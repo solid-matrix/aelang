@@ -1,0 +1,706 @@
+#include <stdio.h>
+
+#include "test_syntax_helpers.h"
+
+/* Declarations (25) */
+static void test_decls(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+
+    /* DECL-001..012: struct/union/variant/enum */
+    {
+        SyntaxParseResult r = test_parse_str(sm, arena, "d1.sl", "struct S;", NULL);
+        const SyntaxStructDecl *d = (const SyntaxStructDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_FALSE(d->has_body);
+        TEST_ASSERT_EQUAL_size_t(0, d->fields.count);
+
+        r = test_parse_str(sm, arena, "d2.sl", "struct S {}", NULL);
+        d = (const SyntaxStructDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_TRUE(d->has_body);
+        TEST_ASSERT_EQUAL_size_t(0, d->fields.count);
+
+        r = test_parse_str(sm, arena, "d3.sl", "struct S {a:T,}", NULL);
+        d = (const SyntaxStructDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_TRUE(d->has_body);
+        TEST_ASSERT_EQUAL_size_t(1, d->fields.count);
+        test_assert_ident(((const SyntaxField *)d->fields.data[0])->name, "a", "DECL-003");
+
+        r = test_parse_str(sm, arena, "d4.sl", "union S;", NULL);
+        const SyntaxUnionDecl *u = (const SyntaxUnionDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_FALSE(u->has_body);
+        r = test_parse_str(sm, arena, "d5.sl", "union S {}", NULL);
+        u = (const SyntaxUnionDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_TRUE(u->has_body);
+        r = test_parse_str(sm, arena, "d6.sl", "union S {a:T,}", NULL);
+        u = (const SyntaxUnionDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(1, u->fields.count);
+
+        r = test_parse_str(sm, arena, "d7.sl", "variant S:u8;", NULL);
+        const SyntaxVariantDecl *v = (const SyntaxVariantDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_FALSE(v->has_body);
+        r = test_parse_str(sm, arena, "d8.sl", "variant S:u8 {}", NULL);
+        v = (const SyntaxVariantDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_TRUE(v->has_body);
+        r = test_parse_str(sm, arena, "d9.sl", "variant S:u8 {A,B:T,}", NULL);
+        v = (const SyntaxVariantDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, v->cases.count);
+        TEST_ASSERT_NULL(((const SyntaxVariantCase *)v->cases.data[0])->payload_type);
+        TEST_ASSERT_NOT_NULL(((const SyntaxVariantCase *)v->cases.data[1])->payload_type);
+
+        r = test_parse_str(sm, arena, "d10.sl", "enum S:u8;", NULL);
+        const SyntaxEnumDecl *e = (const SyntaxEnumDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_FALSE(e->has_body);
+        TEST_ASSERT_NOT_NULL(e->underlying_type);
+        r = test_parse_str(sm, arena, "d11.sl", "enum S:u8 {}", NULL);
+        e = (const SyntaxEnumDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_TRUE(e->has_body);
+        r = test_parse_str(sm, arena, "d12.sl", "enum S:u8 {A,B=2,}", NULL);
+        e = (const SyntaxEnumDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, e->members.count);
+        TEST_ASSERT_NULL(((const SyntaxEnumMember *)e->members.data[0])->value);
+        TEST_ASSERT_NOT_NULL(((const SyntaxEnumMember *)e->members.data[1])->value);
+    }
+
+    /* DECL-013..025 */
+    {
+        SyntaxParseResult r = test_parse_str(sm, arena, "d13.sl", "let x:T;", NULL);
+        const SyntaxLetDecl *l = (const SyntaxLetDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_NULL(l->associated);
+        TEST_ASSERT_NULL(l->initializer);
+
+        r = test_parse_str(sm, arena, "d14.sl", "let A::x:T=0;", NULL);
+        l = (const SyntaxLetDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_NOT_NULL(l->associated);
+        test_assert_ident(l->associated->type_name, "A", "DECL-014");
+        TEST_ASSERT_NOT_NULL(l->initializer);
+
+        r = test_parse_str(sm, arena, "d15.sl", "func f();", NULL);
+        const SyntaxFuncDecl *f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_NULL(f->body);
+        TEST_ASSERT_NULL(f->associated);
+        TEST_ASSERT_NULL(f->calling_convention);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NONE, f->return_kind);
+        TEST_ASSERT_NULL(f->return_type);
+
+        r = test_parse_str(sm, arena, "d16.sl", "func f() {}", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_NOT_NULL(f->body);
+        TEST_ASSERT_EQUAL_size_t(0, f->body->statements.count);
+
+        r = test_parse_str(sm, arena, "d17.sl", "func A::f();", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        test_assert_ident(f->associated->type_name, "A", "DECL-017");
+        TEST_ASSERT_EQUAL_size_t(0, f->associated->generic_names.count);
+
+        r = test_parse_str(sm, arena, "d18.sl", "func A$[T]::f$[U]();", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(1, f->associated->generic_names.count);
+        TEST_ASSERT_EQUAL_size_t(1, f->generic_parameters.count);
+
+        r = test_parse_str(sm, arena, "d19.sl", "func f(@a x:T,y:U) c:T;", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, f->parameters.count);
+        TEST_ASSERT_EQUAL_size_t(1, ((const SyntaxCallParameter *)f->parameters.data[0])->annotations.count);
+        test_assert_ident(f->calling_convention, "c", "DECL-019");
+        TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_TYPE, f->return_kind);
+        TEST_ASSERT_NOT_NULL(f->return_type);
+
+        r = test_parse_str(sm, arena, "d20.sl", "func f() require T::f() require U::g(T):U;", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, f->require_clauses.count);
+        const SyntaxCapabilityRequire *rc0 = (const SyntaxCapabilityRequire *)f->require_clauses.data[0];
+        const SyntaxCapabilityRequire *rc1 = (const SyntaxCapabilityRequire *)f->require_clauses.data[1];
+        TEST_ASSERT_EQUAL_size_t(0, rc0->parameter_types.count);
+        TEST_ASSERT_NULL(rc0->calling_convention);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NONE, rc0->return_kind);
+        TEST_ASSERT_NULL(rc0->return_type);
+        TEST_ASSERT_EQUAL_size_t(1, rc1->parameter_types.count);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_TYPE, rc1->return_kind);
+        TEST_ASSERT_NOT_NULL(rc1->return_type);
+
+        r = test_parse_str(sm, arena, "d21.sl", "@a @b(1) struct S$[T,N:usize]{@x v:T}", NULL);
+        const SyntaxStructDecl *sd = (const SyntaxStructDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, sd->annotations.count);
+        TEST_ASSERT_EQUAL_size_t(2, sd->generic_parameters.count);
+        TEST_ASSERT_NULL(((const SyntaxGenericParameter *)sd->generic_parameters.data[0])->type);
+        TEST_ASSERT_NOT_NULL(((const SyntaxGenericParameter *)sd->generic_parameters.data[1])->type);
+        TEST_ASSERT_EQUAL_size_t(1, ((const SyntaxField *)sd->fields.data[0])->annotations.count);
+
+        r = test_parse_str(sm, arena, "d22.sl", "union U$[T]{x:T} variant V$[T]:u8{@a A:T} enum E:u8{@b X}", NULL);
+        TEST_ASSERT_EQUAL_size_t(3, r.program->declarations.count);
+
+        test_assert_ok_str("let x:Unknown=999999999999999999999999999;");
+
+        r = test_parse_str(sm, arena, "d24.sl", "func f() require T::f(i32) cdecl: i32 require U::g() system;", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(2, f->require_clauses.count);
+        test_assert_ident(((const SyntaxCapabilityRequire *)f->require_clauses.data[0])->calling_convention, "cdecl", "DECL-024a");
+        test_assert_ident(((const SyntaxCapabilityRequire *)f->require_clauses.data[1])->calling_convention, "system", "DECL-024b");
+        TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NONE, ((const SyntaxCapabilityRequire *)f->require_clauses.data[1])->return_kind);
+        TEST_ASSERT_NULL(((const SyntaxCapabilityRequire *)f->require_clauses.data[1])->return_type);
+
+        r = test_parse_str(sm, arena, "d25.sl", "func f$[T](x: T): T;", NULL);
+        f = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_NULL(f->associated);
+        test_assert_ident(f->name, "f", "DECL-025");
+        TEST_ASSERT_EQUAL_size_t(1, f->generic_parameters.count);
+    }
+
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+/* Names & Generics (19) */
+static void test_names(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+
+    static const char *const ok_name_exprs[] = {
+        "let x: T = x;",
+        "let x: T = A::B;",
+        "let x: T = A::B::C;",
+        "let x: T = A$[T]::B$[U];",
+        "let x: T = A.x;",
+        "let x: T = A::x;",
+        "let x: T = @foo(1);",
+        "let x: T = @foo();",
+        "let x: T = @foo(x);",
+        "let x: T = @foo(x)(y);",
+        "let x: T = @foo(A::B);",
+        "let x: T = @foo(&T);",
+        "let x: T = @foo([4]T);",
+        "let x: T = @foo([4]T{});",
+        "let x: T = @foo(&func());",
+        "let x: T = A$[T,1+2,&U];",
+        "let x: T = @unknown(1,2);",
+        "let x: T = @foo([4]T{}[0]);",
+        "let x: T = @foo([4]T{} == a);",
+    };
+    const SyntaxKind expected_root_kinds[] = {
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_DOT_EXPR,
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_CALL_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_NAMED,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_BUILTIN_EXPR,
+    };
+
+    for (size_t i = 0; i < sizeof(ok_name_exprs) / sizeof(ok_name_exprs[0]); ++i) {
+        char path[32];
+        snprintf(path, sizeof(path), "nm_%zu.sl", i);
+        SyntaxParseResult r = test_parse_str(sm, arena, path, ok_name_exprs[i], NULL);
+        TEST_ASSERT_NOT_NULL_MESSAGE(r.program, ok_name_exprs[i]);
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_INT_MESSAGE(expected_root_kinds[i], d->initializer->kind, ok_name_exprs[i]);
+        if (i == 6 || i == 7) {
+            TEST_ASSERT_EQUAL_size_t(i == 6 ? 1 : 0, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.count);
+        } else if (i == 11) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_REFERENCE_TYPE, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        } else if (i == 12) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_ARRAY_TYPE, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        } else if (i == 13) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_COMPOSITE_LITERAL_EXPR, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        } else if (i == 14) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        } else if (i == 17) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        } else if (i == 18) {
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+        }
+    }
+
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+/* Types (17) */
+static void test_types(void) {
+    static const struct {
+        const char *code;
+        SyntaxKind kind;
+    } ok_types[] = {
+        {"let x:T;", SYNTAX_KIND_NAMED},
+        {"let x:A::B;", SYNTAX_KIND_NAMED},
+        {"let x:&T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&readonly T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&writeonly T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&noaccess T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:& &T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:[4]T;", SYNTAX_KIND_ARRAY_TYPE},
+        {"let x:[N+1]T;", SYNTAX_KIND_ARRAY_TYPE},
+        {"let x:[0]T;", SYNTAX_KIND_ARRAY_TYPE},
+        {"let x:[2][3]T;", SYNTAX_KIND_ARRAY_TYPE},
+        {"let x:&func();", SYNTAX_KIND_FUNC_TYPE},
+        {"let x:&func(T,U)c:V;", SYNTAX_KIND_FUNC_TYPE},
+        {"let x:& &func();", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&func():&T;", SYNTAX_KIND_FUNC_TYPE},
+        {"let x:&readonly [4]T;", SYNTAX_KIND_REFERENCE_TYPE},
+    };
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    for (size_t i = 0; i < sizeof(ok_types) / sizeof(ok_types[0]); ++i) {
+        char path[32];
+        snprintf(path, sizeof(path), "ty_%zu.sl", i);
+        SyntaxParseResult r = test_parse_str(sm, arena, path, ok_types[i].code, NULL);
+        TEST_ASSERT_NOT_NULL_MESSAGE(r.program, ok_types[i].code);
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_INT_MESSAGE(ok_types[i].kind, d->type->kind, ok_types[i].code);
+        if (i == 2) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READWRITE, ((const SyntaxReferenceType *)d->type)->modifier);
+        if (i == 3) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READONLY, ((const SyntaxReferenceType *)d->type)->modifier);
+        if (i == 4) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ((const SyntaxReferenceType *)d->type)->modifier);
+        if (i == 5) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_NOACCESS, ((const SyntaxReferenceType *)d->type)->modifier);
+        if (i == 13) TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxReferenceType *)d->type)->referenced_type->kind);
+    }
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+
+    test_assert_err_str("let x:&&T;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
+}
+
+/* Expressions (43) */
+static void test_exprs(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+
+    /* EXPR-001..005: Unary (unary '+' is forbidden) */
+    test_assert_err_str("let x: T = +b;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 11, 11);
+    static const struct { const char *code; SyntaxOperator op; } unaries[] = {
+        {"let x: T = -b;", SYNTAX_OPERATOR_NEGATIVE},
+        {"let x: T = !b;", SYNTAX_OPERATOR_LOGICAL_NOT},
+        {"let x: T = ~b;", SYNTAX_OPERATOR_BITWISE_NOT},
+        {"let x: T = *b;", SYNTAX_OPERATOR_DEREFERENCE},
+    };
+    for (size_t i = 0; i < 4; ++i) {
+        char path[32];
+        snprintf(path, sizeof(path), "u_%zu.sl", i);
+        SyntaxParseResult r = test_parse_str(sm, arena, path, unaries[i].code, NULL);
+        const SyntaxUnaryExpr *u = (const SyntaxUnaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_UNARY_EXPR, u->header.kind);
+        TEST_ASSERT_EQUAL_INT(unaries[i].op, u->op);
+    }
+
+    /* EXPR-006..023: Binary */
+    static const struct { const char *code; SyntaxOperator op; } binaries[] = {
+        {"let x: T = a+b;", SYNTAX_OPERATOR_ADD},
+        {"let x: T = a-b;", SYNTAX_OPERATOR_SUBTRACT},
+        {"let x: T = a*b;", SYNTAX_OPERATOR_MULTIPLY},
+        {"let x: T = a/b;", SYNTAX_OPERATOR_DIVIDE},
+        {"let x: T = a%b;", SYNTAX_OPERATOR_REMAINDER},
+        {"let x: T = a&b;", SYNTAX_OPERATOR_BITWISE_AND},
+        {"let x: T = a|b;", SYNTAX_OPERATOR_BITWISE_OR},
+        {"let x: T = a^b;", SYNTAX_OPERATOR_BITWISE_XOR},
+        {"let x: T = a<<b;", SYNTAX_OPERATOR_SHIFT_LEFT},
+        {"let x: T = a>>b;", SYNTAX_OPERATOR_SHIFT_RIGHT},
+        {"let x: T = a==b;", SYNTAX_OPERATOR_EQUAL},
+        {"let x: T = a!=b;", SYNTAX_OPERATOR_NOT_EQUAL},
+        {"let x: T = a<b;", SYNTAX_OPERATOR_LESS},
+        {"let x: T = a>b;", SYNTAX_OPERATOR_GREATER},
+        {"let x: T = a<=b;", SYNTAX_OPERATOR_LESS_EQUAL},
+        {"let x: T = a>=b;", SYNTAX_OPERATOR_GREATER_EQUAL},
+        {"let x: T = a&&b;", SYNTAX_OPERATOR_LOGICAL_AND},
+        {"let x: T = a||b;", SYNTAX_OPERATOR_LOGICAL_OR},
+    };
+    for (size_t i = 0; i < 18; ++i) {
+        char path[32];
+        snprintf(path, sizeof(path), "b_%zu.sl", i);
+        SyntaxParseResult r = test_parse_str(sm, arena, path, binaries[i].code, NULL);
+        const SyntaxBinaryExpr *b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, b->header.kind);
+        TEST_ASSERT_EQUAL_INT(binaries[i].op, b->op);
+        test_assert_span(b->op_span, b->left->span.end, b->right->span.begin, binaries[i].code);
+    }
+
+    /* EXPR-024..043 */
+    test_assert_ok_str("let x: T = -42;");
+    test_assert_err_str("let x: T = +42;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 11, 11);
+    test_assert_ok_str("let x: T = ((x));");
+    test_assert_ok_str("let x: T = true;");
+    test_assert_ok_str("let x: T = false;");
+    test_assert_ok_str("let x: T = T{};");
+    test_assert_ok_str("let x: T = T{1,2,};");
+    test_assert_ok_str("let x: T = T{x=1,y=2,};");
+    test_assert_ok_str("let x: T = [2]T{1,2};");
+    test_assert_ok_str("let x: T = f();");
+    test_assert_ok_str("let x: T = !-a;");
+
+    /* Precedence & associativity assertions: 027, 028, 029, 030, 037, 040, 041, 042, 043 */
+    {
+        SyntaxParseResult r = test_parse_str(sm, arena, "e27.sl", "let x: T = a-b-c;", NULL);
+        const SyntaxBinaryExpr *b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_SUBTRACT, b->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, b->left->kind);
+
+        r = test_parse_str(sm, arena, "e28.sl", "let x: T = a+b*c;", NULL);
+        b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_ADD, b->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)b->right)->op);
+
+        r = test_parse_str(sm, arena, "e29.sl", "let x: T = a as A is B;", NULL);
+        const SyntaxIsExpr *ie = (const SyntaxIsExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, ie->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, ie->expression->kind);
+
+        r = test_parse_str(sm, arena, "e30.sl", "let x: T = foo.bar(42)[0];", NULL);
+        const SyntaxIndexExpr *idx = (const SyntaxIndexExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, idx->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_CALL_EXPR, idx->expression->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, ((const SyntaxCallExpr *)idx->expression)->callee->kind);
+
+        r = test_parse_str(sm, arena, "e37.sl", "let x: T = a+a;", NULL);
+        b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_NOT_EQUAL(b->left, b->right);
+        TEST_ASSERT_NOT_EQUAL(b->left->span.begin, b->right->span.begin);
+
+        r = test_parse_str(sm, arena, "e40.sl", "let x: T = a|b&c;", NULL);
+        b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_OR, b->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_AND, ((const SyntaxBinaryExpr *)b->right)->op);
+
+        r = test_parse_str(sm, arena, "e41.sl", "let x: T = a<<b+c;", NULL);
+        b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_SHIFT_LEFT, b->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_ADD, ((const SyntaxBinaryExpr *)b->right)->op);
+
+        r = test_parse_str(sm, arena, "e42.sl", "let x: T = a||b&&c;", NULL);
+        b = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_OR, b->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_AND, ((const SyntaxBinaryExpr *)b->right)->op);
+
+        r = test_parse_str(sm, arena, "e43.sl", "let x: T = 0x1.fp2;", NULL);
+        const SyntaxDotExpr *dot = (const SyntaxDotExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, dot->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, dot->expression->kind);
+        test_assert_ident(dot->member, "fp2", "EXPR-043");
+    }
+
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+/* Statements (22) */
+static void test_stmts(void) {
+    static const char *const ok_stmts[] = {
+        "func f(){}",
+        "func f(){{}}",
+        "func f(){let x:T=1;}",
+        "func f(){set x=y;}",
+        "func f(){set a[i]=f();}",
+        "func f(){set 1=2;}",
+        "func f(){if(x){}}",
+        "func f(){if((x)){}}",
+        "func f(){if(x){}else{}}",
+        "func f(){if(x){}else if(y){}}",
+        "func f(){while(x){}}",
+        "func f(){while((x)){break;}}",
+        "func f(){break;}",
+        "func f(){continue;}",
+        "func f(){return;}",
+        "func f(){return unknown;}",
+        "func f(){defer f();}",
+        "func f(){defer {}}",
+        "func f(){defer return;}",
+        "func f(){1;}",
+        "func f(){break;continue;return unknown;}",
+        "func f(){return;return;}",
+    };
+    for (size_t i = 0; i < sizeof(ok_stmts) / sizeof(ok_stmts[0]); ++i) {
+        test_assert_ok_str(ok_stmts[i]);
+    }
+}
+
+/* Source Spans (21) */
+static void test_spans(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+
+    SyntaxParseResult r = test_parse_str(sm, arena, "sp1.sl", "  let x:T; //a", NULL);
+    test_assert_span(r.program->header.span, 0, 14, "SPAN-001");
+    test_assert_span(r.program->declarations.data[0]->span, 2, 10, "SPAN-002");
+
+    r = test_parse_str(sm, arena, "sp3.sl", "let x: i32 = 42;", NULL);
+    const SyntaxLetDecl *ld = (const SyntaxLetDecl *)r.program->declarations.data[0];
+    test_assert_span(ld->name->header.span, 4, 5, "SPAN-003");
+    test_assert_span(ld->type->span, 7, 10, "SPAN-004");
+    test_assert_span(ld->initializer->span, 13, 15, "SPAN-005");
+
+    r = test_parse_str(sm, arena, "sp6.sl", "@a let x:T;", NULL);
+    test_assert_span(r.program->declarations.data[0]->span, 0, 11, "SPAN-006");
+
+    r = test_parse_str(sm, arena, "sp7.sl", "func A$[T]::f();", NULL);
+    test_assert_span(((const SyntaxFuncDecl *)r.program->declarations.data[0])->associated->header.span, 5, 10, "SPAN-007");
+
+    r = test_parse_str(sm, arena, "sp8.sl", "struct S{@a x:T,}", NULL);
+    test_assert_span(((const SyntaxStructDecl *)r.program->declarations.data[0])->fields.data[0]->span, 9, 15, "SPAN-008");
+
+    r = test_parse_str(sm, arena, "sp9.sl", "func f(@z a:T);", NULL);
+    test_assert_span(((const SyntaxFuncDecl *)r.program->declarations.data[0])->parameters.data[0]->span, 7, 13, "SPAN-009");
+
+    r = test_parse_str(sm, arena, "sp10.sl", "func f() require A::g(T):U;", NULL);
+    test_assert_span(((const SyntaxFuncDecl *)r.program->declarations.data[0])->require_clauses.data[0]->span, 9, 26, "SPAN-010");
+
+    r = test_parse_str(sm, arena, "sp11.sl", "let x:T=A$[B]::C;", NULL);
+    const SyntaxNamed *nm = (const SyntaxNamed *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+    test_assert_span(nm->segments.data[0]->span, 8, 13, "SPAN-011");
+
+    r = test_parse_str(sm, arena, "sp12.sl", "let x:T=@f(x)(y);", NULL);
+    const SyntaxCallExpr *ce = (const SyntaxCallExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+    test_assert_span(ce->callee->span, 8, 13, "SPAN-012");
+
+    r = test_parse_str(sm, arena, "sp13.sl", "let x:T=a + // c\n b;", NULL);
+    test_assert_span(((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer->span, 8, 19, "SPAN-013");
+
+    r = test_parse_str(sm, arena, "sp14.sl", "let x:T=T{x=1,};", NULL);
+    const SyntaxCompositeLiteralExpr *cl = (const SyntaxCompositeLiteralExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+    test_assert_span(cl->elements.data[0]->span, 10, 13, "SPAN-014");
+
+    r = test_parse_str(sm, arena, "sp15.sl", "func f(){return;}", NULL);
+    test_assert_span(((const SyntaxFuncDecl *)r.program->declarations.data[0])->body->statements.data[0]->span, 9, 16, "SPAN-015");
+
+    r = test_parse_str(sm, arena, "sp16.sl", "let x:T=\"\xE4\xB8\xAD\";", NULL);
+    test_assert_span(((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer->span, 8, 13, "SPAN-016");
+
+    r = test_parse_str(sm, arena, "sp17.sl", "let x:T=0x_FF_u8;", NULL);
+    test_assert_span(((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer->span, 8, 16, "SPAN-017");
+
+    r = test_parse_str(sm, arena, "sp18.sl", "func f(){if(x){}else{}}", NULL);
+    test_assert_span(((const SyntaxFuncDecl *)r.program->declarations.data[0])->body->statements.data[0]->span, 9, 22, "SPAN-018");
+
+    r = test_parse_str(sm, arena, "sp19.sl", "let x:T=f(1)[2];", NULL);
+    test_assert_span(((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer->span, 8, 15, "SPAN-019");
+
+    r = test_parse_str(sm, arena, "sp20.sl", "let x:T=((a));", NULL);
+    const SyntaxParenthesizedExpr *pe = (const SyntaxParenthesizedExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+    test_assert_span(pe->expression->span, 9, 12, "SPAN-020");
+
+    r = test_parse_str(sm, arena, "sp21.sl", "func f() require A::g() cdecl;", NULL);
+    const SyntaxCapabilityRequire *rc = (const SyntaxCapabilityRequire *)((const SyntaxFuncDecl *)r.program->declarations.data[0])->require_clauses.data[0];
+    test_assert_span(rc->header.span, 9, 29, "SPAN-021 rc");
+    test_assert_span(rc->calling_convention->header.span, 24, 29, "SPAN-021 cc");
+
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+static const SyntaxNode *parse_single_decl(
+    SourceManager *sm, Arena *arena, const char *path, const char *code, SyntaxKind kind
+) {
+    SyntaxParseResult r = test_parse_str(sm, arena, path, code, NULL);
+    TEST_ASSERT_NOT_NULL_MESSAGE(r.program, code);
+    TEST_ASSERT_EQUAL_size_t(1, r.program->declarations.count);
+    const SyntaxNode *decl = r.program->declarations.data[0];
+    TEST_ASSERT_EQUAL_INT(kind, decl->kind);
+    return decl;
+}
+
+static void test_generic_constraints(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "assoc.sl", "func A $ [ T ] :: f $ [ U ] ();", SYNTAX_KIND_FUNC_DECL
+    );
+    test_assert_ok_str("func f$[@a T,N:usize]();");
+    test_assert_ok_str("let A$[T]::x:T;");
+    TEST_ASSERT_NOT_NULL(fn->associated);
+    TEST_ASSERT_EQUAL_size_t(1, fn->associated->generic_names.count);
+    TEST_ASSERT_EQUAL_size_t(1, fn->generic_parameters.count);
+    test_assert_ident((const SyntaxIdentifier *)fn->associated->generic_names.data[0], "T", "owner");
+    test_assert_ident(((const SyntaxGenericParameter *)fn->generic_parameters.data[0])->name, "U", "func");
+
+    const SyntaxVariantDecl *v = (const SyntaxVariantDecl *)parse_single_decl(
+        sm, arena, "tag.sl", "variant V$[T]:u8 require (true) {A,B:T,}", SYNTAX_KIND_VARIANT_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, v->tag_type->kind);
+    test_assert_span(v->tag_type->span, 14, 16, "tag type");
+    TEST_ASSERT_EQUAL_size_t(2, v->cases.count);
+    TEST_ASSERT_EQUAL_size_t(1, v->require_clauses.count);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_STATIC_REQUIRE, v->require_clauses.data[0]->kind);
+    test_assert_span(v->require_clauses.data[0]->span, 17, 31, "static condition");
+
+    const SyntaxStructDecl *s = (const SyntaxStructDecl *)parse_single_decl(
+        sm, arena, "size.sl", "struct S$[N:usize] require (N>0u) {v:[N]u8}", SYNTAX_KIND_STRUCT_DECL
+    );
+    TEST_ASSERT_EQUAL_size_t(1, s->require_clauses.count);
+    const SyntaxStaticRequire *req = (const SyntaxStaticRequire *)s->require_clauses.data[0];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, req->condition->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_GREATER, ((const SyntaxBinaryExpr *)req->condition)->op);
+
+    const SyntaxUnionDecl *u = (const SyntaxUnionDecl *)parse_single_decl(
+        sm, arena, "type.sl", "union U$[T] require (@is_type(T,u8)) {x:T}", SYNTAX_KIND_UNION_DECL
+    );
+    TEST_ASSERT_EQUAL_size_t(1, u->require_clauses.count);
+    req = (const SyntaxStaticRequire *)u->require_clauses.data[0];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, req->condition->kind);
+
+    fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "mixed.sl", "func f$[T]() require (true) require T::g() system:never require (false);",
+        SYNTAX_KIND_FUNC_DECL
+    );
+    TEST_ASSERT_EQUAL_size_t(3, fn->require_clauses.count);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_STATIC_REQUIRE, fn->require_clauses.data[0]->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_CAPABILITY_REQUIRE, fn->require_clauses.data[1]->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_STATIC_REQUIRE, fn->require_clauses.data[2]->kind);
+    const SyntaxCapabilityRequire *cap = (const SyntaxCapabilityRequire *)fn->require_clauses.data[1];
+    test_assert_ident(cap->calling_convention, "system", "capability convention");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NEVER, cap->return_kind);
+    TEST_ASSERT_NULL(cap->return_type);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NONE, fn->return_kind);
+    test_assert_span(cap->header.span, 28, 55, "capability");
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+static void test_return_specs(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "stop.sl", "func f():never;", SYNTAX_KIND_FUNC_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NEVER, fn->return_kind);
+    TEST_ASSERT_NULL(fn->return_type);
+    const SyntaxLetDecl *binding = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "ptr.sl", "let f:&func() cdecl:never;", SYNTAX_KIND_LET_DECL
+    );
+    const SyntaxFuncType *ft = (const SyntaxFuncType *)binding->type;
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NEVER, ft->return_kind);
+    TEST_ASSERT_NULL(ft->return_type);
+    test_assert_ident(ft->calling_convention, "cdecl", "reference convention");
+    test_assert_span(ft->header.span, 6, 25, "function reference");
+    fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "nested.sl", "func f():&func():never;", SYNTAX_KIND_FUNC_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_TYPE, fn->return_kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, fn->return_type->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_RETURN_NEVER, ((const SyntaxFuncType *)fn->return_type)->return_kind);
+    binding = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "prefix.sl", "let nevermore:T;", SYNTAX_KIND_LET_DECL
+    );
+    test_assert_ident(binding->name, "nevermore", "keyword boundary");
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+static void test_builtin_forms(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "annotations.sl", "@a @b() func f();", SYNTAX_KIND_FUNC_DECL
+    );
+    TEST_ASSERT_EQUAL_size_t(2, fn->annotations.count);
+    for (size_t i = 0; i < fn->annotations.count; ++i) {
+        SyntaxKind kind = fn->annotations.data[i]->kind;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_ANNOTATION, kind);
+        TEST_ASSERT_TRUE(solid_syntax_kind_is_aux(kind));
+        TEST_ASSERT_FALSE(solid_syntax_kind_is_expr(kind));
+    }
+    TEST_ASSERT_FALSE(((const SyntaxAnnotation *)fn->annotations.data[0])->has_argument_list);
+    TEST_ASSERT_TRUE(((const SyntaxAnnotation *)fn->annotations.data[1])->has_argument_list);
+
+    fn = (const SyntaxFuncDecl *)parse_single_decl(
+        sm, arena, "queries.sl", "func f(){@line();@column();@function();@location();}", SYNTAX_KIND_FUNC_DECL
+    );
+    TEST_ASSERT_EQUAL_size_t(4, fn->body->statements.count);
+    for (size_t i = 0; i < 4; ++i) {
+        const SyntaxExprStmt *stmt = (const SyntaxExprStmt *)fn->body->statements.data[i];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, stmt->expression->kind);
+        const SyntaxBuiltinExpr *query = (const SyntaxBuiltinExpr *)stmt->expression;
+        TEST_ASSERT_FALSE(solid_syntax_kind_is_aux(query->header.kind));
+        TEST_ASSERT_EQUAL_size_t(0, query->arguments.count);
+    }
+    static const char *const calls[] = {
+        "func f(){trap(@location(\"bad\"));}",
+        "func f():never {trap(@location());}",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        fn = (const SyntaxFuncDecl *)parse_single_decl(
+            sm, arena, i == 0 ? "bad.sl" : "halt.sl", calls[i], SYNTAX_KIND_FUNC_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(i == 1 ? SYNTAX_RETURN_NEVER : SYNTAX_RETURN_NONE, fn->return_kind);
+        const SyntaxExprStmt *stmt = (const SyntaxExprStmt *)fn->body->statements.data[0];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_EXPR_STMT, stmt->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_CALL_EXPR, stmt->expression->kind);
+        const SyntaxCallExpr *call = (const SyntaxCallExpr *)stmt->expression;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, call->callee->kind);
+        TEST_ASSERT_EQUAL_size_t(1, call->arguments.count);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, call->arguments.data[0]->kind);
+        if (i == 0) test_assert_span(call->arguments.data[0]->span, 14, 30, "location");
+    }
+    test_assert_ok_str("func f(){@location(x);}");
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+static void test_expression_boundaries(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "not.sl", "let x:T=!a;", SYNTAX_KIND_LET_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_NOT, ((const SyntaxUnaryExpr *)d->initializer)->op);
+    d = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "dot.sl", "let x:T=(v as V::X).a;", SYNTAX_KIND_LET_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, d->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_PARENTHESIZED_EXPR, ((const SyntaxDotExpr *)d->initializer)->expression->kind);
+    d = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "eq.sl", "let x:T=T{a==b,};", SYNTAX_KIND_LET_DECL
+    );
+    const SyntaxCompositeLiteralExpr *lit = (const SyntaxCompositeLiteralExpr *)d->initializer;
+    TEST_ASSERT_EQUAL_size_t(1, lit->elements.count);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, lit->elements.data[0]->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_EQUAL, ((const SyntaxBinaryExpr *)lit->elements.data[0])->op);
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+static void test_operator_spans(void) {
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    const SyntaxLetDecl *decl = (const SyntaxLetDecl *)parse_single_decl(
+        sm, arena, "operators.sl", "let x:T=f // comment\n (a) [i] as V::A is V::B != b;", SYNTAX_KIND_LET_DECL
+    );
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, decl->initializer->kind);
+    const SyntaxBinaryExpr *binary = (const SyntaxBinaryExpr *)decl->initializer;
+    test_assert_span(binary->op_span, 46, 48, "!=");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, binary->left->kind);
+    const SyntaxIsExpr *test = (const SyntaxIsExpr *)binary->left;
+    test_assert_span(test->op_span, 38, 40, "is");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, test->expression->kind);
+    const SyntaxAsExpr *extract = (const SyntaxAsExpr *)test->expression;
+    test_assert_span(extract->op_span, 30, 32, "as");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, extract->expression->kind);
+    const SyntaxIndexExpr *index = (const SyntaxIndexExpr *)extract->expression;
+    test_assert_span(index->op_span, 26, 27, "[");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_CALL_EXPR, index->expression->kind);
+    const SyntaxCallExpr *call = (const SyntaxCallExpr *)index->expression;
+    test_assert_span(call->op_span, 22, 23, "(");
+    test_assert_span(call->header.span, 8, 25, "call");
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
+}
+
+void run_syntax_ast_tests(void) {
+    RUN_TEST(test_operator_spans);
+    RUN_TEST(test_generic_constraints);
+    RUN_TEST(test_return_specs);
+    RUN_TEST(test_builtin_forms);
+    RUN_TEST(test_expression_boundaries);
+    RUN_TEST(test_decls);
+    RUN_TEST(test_names);
+    RUN_TEST(test_types);
+    RUN_TEST(test_exprs);
+    RUN_TEST(test_stmts);
+    RUN_TEST(test_spans);
+}

@@ -1,0 +1,506 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
+#include "ir_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+SOLID_SLICE_DEFINE(IrByteSlice, solid_ir_byte_slice, uint8_t)
+SOLID_VECTOR_DEFINE(IrDiagnosticVec, ir_diag_vec, Diagnostic)
+SOLID_VECTOR_DEFINE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry)
+
+/* ========================================================================= */
+/* One-time process-level LLVM target registration                           */
+/* ========================================================================= */
+static void init_llvm_targets_impl(void) {
+#ifdef SOLID_LLVM_HAS_X86
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+    LLVMInitializeX86AsmParser();
+#endif
+#ifdef SOLID_LLVM_HAS_AARCH64
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeAArch64AsmParser();
+#endif
+}
+
+#ifdef _WIN32
+static INIT_ONCE g_llvm_init_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK init_llvm_targets_win32(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    init_llvm_targets_impl();
+    return TRUE;
+}
+static void ensure_llvm_targets_initialized(void) {
+    (void)InitOnceExecuteOnce(&g_llvm_init_once, init_llvm_targets_win32, NULL, NULL);
+}
+#else
+static pthread_once_t g_llvm_init_once = PTHREAD_ONCE_INIT;
+static void ensure_llvm_targets_initialized(void) {
+    (void)pthread_once(&g_llvm_init_once, init_llvm_targets_impl);
+}
+#endif
+
+/* ========================================================================= */
+/* Common internal helpers                                                   */
+/* ========================================================================= */
+void ir_emit_error(
+    IrContext *ctx,
+    IrDiagnosticCode code,
+    const Source *source,
+    Span span,
+    const char *detail
+) {
+    Diagnostic d;
+    memset(&d, 0, sizeof(d));
+    d.stage = DIAGNOSTIC_STAGE_IR;
+    d.severity = DIAGNOSTIC_SEVERITY_ERROR;
+    d.code = (DiagnosticCode)code;
+    d.source = source;
+    d.span = source != NULL ? span : (Span){0, 0};
+    if (detail != NULL && detail[0] != '\0') {
+        size_t len = strlen(detail);
+        char *copy = solid_arena_strndup(ctx->result_arena, detail, len);
+        d.message = (StringView){(const uint8_t *)copy, len};
+    }
+    ir_diag_vec_push(&ctx->diagnostics, d);
+    ctx->has_error = true;
+}
+
+char *ir_sv_to_cstr(Arena *arena, StringView sv) {
+    if (sv.length == 0 || sv.data == NULL) {
+        return solid_arena_strndup(arena, "", 0);
+    }
+    return solid_arena_strndup(arena, (const char *)sv.data, sv.length);
+}
+
+bool ir_type_is_signed_int(SemanticTypeKind kind) {
+    return kind == SEMANTIC_TYPE_I8 || kind == SEMANTIC_TYPE_I16 ||
+           kind == SEMANTIC_TYPE_I32 || kind == SEMANTIC_TYPE_I64 ||
+           kind == SEMANTIC_TYPE_ISIZE;
+}
+
+bool ir_type_is_unsigned_int(SemanticTypeKind kind) {
+    return kind == SEMANTIC_TYPE_U8 || kind == SEMANTIC_TYPE_U16 ||
+           kind == SEMANTIC_TYPE_U32 || kind == SEMANTIC_TYPE_U64 ||
+           kind == SEMANTIC_TYPE_USIZE;
+}
+
+bool ir_type_is_int(SemanticTypeKind kind) {
+    return ir_type_is_signed_int(kind) || ir_type_is_unsigned_int(kind);
+}
+
+bool ir_type_is_float(SemanticTypeKind kind) {
+    return kind == SEMANTIC_TYPE_F32 || kind == SEMANTIC_TYPE_F64;
+}
+
+unsigned ir_type_int_bits(const IrContext *ctx, SemanticTypeKind kind) {
+    switch (kind) {
+    case SEMANTIC_TYPE_I8:
+    case SEMANTIC_TYPE_U8:
+        return 8u;
+    case SEMANTIC_TYPE_I16:
+    case SEMANTIC_TYPE_U16:
+        return 16u;
+    case SEMANTIC_TYPE_I32:
+    case SEMANTIC_TYPE_U32:
+        return 32u;
+    case SEMANTIC_TYPE_I64:
+    case SEMANTIC_TYPE_U64:
+        return 64u;
+    case SEMANTIC_TYPE_ISIZE:
+    case SEMANTIC_TYPE_USIZE:
+        return (unsigned)ctx->program->target.pointer_size * 8u;
+    default:
+        return 0u;
+    }
+}
+
+unsigned ir_align_u(uint64_t align) {
+    return align > 0u ? (unsigned)align : 1u;
+}
+
+bool ir_is_mem_agg(const IrContext *ctx, SemanticTypeId tid) {
+    if (tid == SEMANTIC_INVALID_ID || tid >= ctx->program->types.count) return false;
+    const SemanticType *t = &ctx->program->types.data[tid];
+    switch (t->kind) {
+    case SEMANTIC_TYPE_STRUCT:
+    case SEMANTIC_TYPE_UNION:
+    case SEMANTIC_TYPE_VARIANT:
+    case SEMANTIC_TYPE_ARRAY:
+        return t->size > 16u;
+    default:
+        return false;
+    }
+}
+
+bool ir_is_split_module(const IrContext *ctx) {
+    return ctx->options->emit_project_id != SEMANTIC_INVALID_ID;
+}
+
+bool ir_project_is_local(const IrContext *ctx, uint32_t project_id) {
+    return !ir_is_split_module(ctx) || ctx->options->emit_project_id == project_id;
+}
+
+/* ========================================================================= */
+/* Target mapping & options helpers                                          */
+/* ========================================================================= */
+typedef struct IrTargetTripleSpec {
+    const char *triple;
+    const char *cpu;
+    const char *features;
+} IrTargetTripleSpec;
+
+static bool resolve_target_spec(SemanticTarget t, IrTargetTripleSpec *out) {
+    if (t.os == SEMANTIC_OS_LINUX && (t.abi == SEMANTIC_ABI_GNU || t.abi == SEMANTIC_ABI_MUSL)) {
+        bool musl = (t.abi == SEMANTIC_ABI_MUSL);
+        if (t.arch == SEMANTIC_ARCH_X86) {
+            *out = (IrTargetTripleSpec){musl ? "i686-unknown-linux-musl" : "i686-unknown-linux-gnu", "i686", "+cx8,+sse2"};
+            return true;
+        }
+        if (t.arch == SEMANTIC_ARCH_X86_64) {
+            *out = (IrTargetTripleSpec){musl ? "x86_64-unknown-linux-musl" : "x86_64-unknown-linux-gnu", "x86-64", ""};
+            return true;
+        }
+        if (t.arch == SEMANTIC_ARCH_AARCH64) {
+            *out = (IrTargetTripleSpec){musl ? "aarch64-unknown-linux-musl" : "aarch64-unknown-linux-gnu", "generic", ""};
+            return true;
+        }
+    } else if (t.os == SEMANTIC_OS_WINDOWS && (t.abi == SEMANTIC_ABI_MSVC || t.abi == SEMANTIC_ABI_GNU)) {
+        bool gnu = (t.abi == SEMANTIC_ABI_GNU);
+        if (t.arch == SEMANTIC_ARCH_X86) {
+            *out = (IrTargetTripleSpec){gnu ? "i686-w64-windows-gnu" : "i686-pc-windows-msvc", "i686", "+cx8,+sse2"};
+            return true;
+        }
+        if (t.arch == SEMANTIC_ARCH_X86_64) {
+            *out = (IrTargetTripleSpec){gnu ? "x86_64-w64-windows-gnu" : "x86_64-pc-windows-msvc", "x86-64", ""};
+            return true;
+        }
+        if (t.arch == SEMANTIC_ARCH_AARCH64) {
+            *out = (IrTargetTripleSpec){gnu ? "aarch64-w64-windows-gnu" : "aarch64-pc-windows-msvc", "generic", ""};
+            return true;
+        }
+    } else if (t.os == SEMANTIC_OS_MACOS && t.abi == SEMANTIC_ABI_DARWIN) {
+        if (t.arch == SEMANTIC_ARCH_X86_64) {
+            *out = (IrTargetTripleSpec){"x86_64-apple-darwin", "core2", ""};
+            return true;
+        }
+        if (t.arch == SEMANTIC_ARCH_AARCH64) {
+            *out = (IrTargetTripleSpec){"arm64-apple-darwin", "apple-m1", ""};
+            return true;
+        }
+    }
+    return false;
+}
+
+static void validate_inputs_or_abort(
+    const SemanticProgram *program,
+    const IrEmitOptions *options,
+    Arena *result_arena
+) {
+    if (program == NULL || options == NULL || result_arena == NULL) abort();
+    const IrEmitFlags valid_mask = IR_EMIT_LLVM_IR | IR_EMIT_BITCODE | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+    if (options->emit_flags == 0 || (options->emit_flags & ~valid_mask) != 0) abort();
+    if (!solid_string_view_is_valid(options->module_name)) abort();
+    if ((int)options->artifact < (int)IR_ARTIFACT_EXECUTABLE ||
+        (int)options->artifact > (int)IR_ARTIFACT_DYNAMIC_LIB) {
+        abort();
+    }
+    if ((int)options->opt_level < (int)IR_OPT_DEFAULT ||
+        (int)options->opt_level > (int)IR_OPT_O3) {
+        abort();
+    }
+    if ((int)options->reloc_mode < (int)IR_RELOC_DEFAULT ||
+        (int)options->reloc_mode > (int)IR_RELOC_PIC) {
+        abort();
+    }
+    if ((int)options->code_model < (int)IR_CODE_MODEL_DEFAULT ||
+        (int)options->code_model > (int)IR_CODE_MODEL_LARGE) {
+        abort();
+    }
+    if (program->target.pointer_size != 4 && program->target.pointer_size != 8) abort();
+    if (program->has_entry && program->entry_function_id >= program->functions.count) abort();
+    if (options->emit_project_id != SEMANTIC_INVALID_ID &&
+        options->emit_project_id >= program->project_count) {
+        abort();
+    }
+}
+
+static LLVMRelocMode to_llvm_reloc(SemanticTarget t, IrRelocMode mode) {
+    switch (mode) {
+    case IR_RELOC_STATIC: return LLVMRelocStatic;
+    case IR_RELOC_PIC: return LLVMRelocPIC;
+    case IR_RELOC_DEFAULT:
+        if (t.os == SEMANTIC_OS_WINDOWS) return LLVMRelocDefault;
+        return LLVMRelocPIC;
+    }
+    return LLVMRelocDefault;
+}
+
+static LLVMCodeModel to_llvm_code_model(IrCodeModel cm) {
+    switch (cm) {
+    case IR_CODE_MODEL_SMALL: return LLVMCodeModelSmall;
+    case IR_CODE_MODEL_MEDIUM: return LLVMCodeModelMedium;
+    case IR_CODE_MODEL_LARGE: return LLVMCodeModelLarge;
+    case IR_CODE_MODEL_DEFAULT: return LLVMCodeModelDefault;
+    }
+    return LLVMCodeModelDefault;
+}
+
+static IrOptLevel effective_opt_level(const SemanticProgram *program, IrOptLevel opt) {
+    if (opt != IR_OPT_DEFAULT) return opt;
+    return (program->mode == SEMANTIC_BUILD_MODE_RELEASE) ? IR_OPT_O2 : IR_OPT_O0;
+}
+
+static LLVMCodeGenOptLevel to_llvm_codegen_opt(IrOptLevel opt) {
+    switch (opt) {
+    case IR_OPT_O1: return LLVMCodeGenLevelLess;
+    case IR_OPT_O2: return LLVMCodeGenLevelDefault;
+    case IR_OPT_O3: return LLVMCodeGenLevelAggressive;
+    case IR_OPT_O0:
+    case IR_OPT_DEFAULT:
+    default: return LLVMCodeGenLevelNone;
+    }
+}
+
+static const char *to_pass_pipeline(IrOptLevel opt) {
+    switch (opt) {
+    case IR_OPT_O1: return "default<O1>";
+    case IR_OPT_O2: return "default<O2>";
+    case IR_OPT_O3: return "default<O3>";
+    case IR_OPT_O0:
+    case IR_OPT_DEFAULT:
+    default: return NULL;
+    }
+}
+
+static StringView dup_cstr_to_sv(Arena *arena, const char *s) {
+    if (s == NULL) return (StringView){NULL, 0};
+    size_t len = strlen(s);
+    if (len == 0) return (StringView){NULL, 0};
+    char *copy = solid_arena_strndup(arena, s, len);
+    return (StringView){(const uint8_t *)copy, len};
+}
+
+static IrByteSlice dup_membuf_to_bytes(Arena *arena, LLVMMemoryBufferRef buf) {
+    const char *start = LLVMGetBufferStart(buf);
+    size_t len = LLVMGetBufferSize(buf);
+    if (len == 0) return solid_ir_byte_slice_make(NULL, 0);
+    uint8_t *copy = (uint8_t *)solid_arena_memdup(arena, start, len);
+    return solid_ir_byte_slice_make(copy, len);
+}
+
+static StringView dup_membuf_to_sv(Arena *arena, LLVMMemoryBufferRef buf) {
+    const char *start = LLVMGetBufferStart(buf);
+    size_t len = LLVMGetBufferSize(buf);
+    if (len == 0) return (StringView){NULL, 0};
+    char *copy = solid_arena_strndup(arena, start, len);
+    return (StringView){(const uint8_t *)copy, len};
+}
+
+/* ========================================================================= */
+/* Public entry point                                                        */
+/* ========================================================================= */
+IrEmitResult solid_ir_emit(
+    const SemanticProgram *program,
+    const IrEmitOptions *options,
+    Arena *result_arena
+) {
+    validate_inputs_or_abort(program, options, result_arena);
+    ensure_llvm_targets_initialized();
+
+    IrEmitResult result;
+    memset(&result, 0, sizeof(result));
+
+    Arena *scratch = solid_arena_create();
+    IrContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.program = program;
+    ctx.options = options;
+    ctx.result_arena = result_arena;
+    ctx.scratch_arena = scratch;
+    ctx.diagnostics = ir_diag_vec_make(scratch);
+    ctx.string_cache = ir_str_cache_vec_make(scratch);
+
+    IrTargetTripleSpec tspec;
+    if (!resolve_target_spec(program->target.target, &tspec)) {
+        ir_emit_error(&ctx, IR_ERROR_UNSUPPORTED_TARGET, NULL, (Span){0, 0}, "unsupported target triple");
+        goto cleanup;
+    }
+
+    LLVMTargetRef llvm_target = NULL;
+    char *err_msg = NULL;
+    if (LLVMGetTargetFromTriple(tspec.triple, &llvm_target, &err_msg) != 0) {
+        ir_emit_error(&ctx, IR_ERROR_UNSUPPORTED_TARGET, NULL, (Span){0, 0},
+                      err_msg != NULL ? err_msg : "LLVM target not registered");
+        if (err_msg != NULL) LLVMDisposeMessage(err_msg);
+        goto cleanup;
+    }
+
+    IrOptLevel eff_opt = effective_opt_level(program, options->opt_level);
+    ctx.target_machine = LLVMCreateTargetMachine(
+        llvm_target,
+        tspec.triple,
+        tspec.cpu,
+        tspec.features,
+        to_llvm_codegen_opt(eff_opt),
+        to_llvm_reloc(program->target.target, options->reloc_mode),
+        to_llvm_code_model(options->code_model)
+    );
+    if (ctx.target_machine == NULL) {
+        ir_emit_error(&ctx, IR_ERROR_TARGET_MACHINE_FAILED, NULL, (Span){0, 0}, "LLVMCreateTargetMachine returned NULL");
+        goto cleanup;
+    }
+
+    ctx.target_data = LLVMCreateTargetDataLayout(ctx.target_machine);
+    ctx.llvm_ctx = LLVMContextCreate();
+
+    const char *mod_name = "solid_module";
+    if (options->module_name.length > 0) {
+        mod_name = ir_sv_to_cstr(scratch, options->module_name);
+    }
+    ctx.module = LLVMModuleCreateWithNameInContext(mod_name, ctx.llvm_ctx);
+    ctx.builder = LLVMCreateBuilderInContext(ctx.llvm_ctx);
+
+    LLVMSetTarget(ctx.module, tspec.triple);
+    LLVMSetModuleDataLayout(ctx.module, ctx.target_data);
+
+    /* Cache core LLVM primitive types */
+    ctx.i1_ty = LLVMInt1TypeInContext(ctx.llvm_ctx);
+    ctx.i8_ty = LLVMInt8TypeInContext(ctx.llvm_ctx);
+    ctx.i16_ty = LLVMInt16TypeInContext(ctx.llvm_ctx);
+    ctx.i32_ty = LLVMInt32TypeInContext(ctx.llvm_ctx);
+    ctx.i64_ty = LLVMInt64TypeInContext(ctx.llvm_ctx);
+    ctx.usize_ty = (program->target.pointer_size == 4) ? ctx.i32_ty : ctx.i64_ty;
+    ctx.f32_ty = LLVMFloatTypeInContext(ctx.llvm_ctx);
+    ctx.f64_ty = LLVMDoubleTypeInContext(ctx.llvm_ctx);
+    ctx.void_ty = LLVMVoidTypeInContext(ctx.llvm_ctx);
+    ctx.ptr_ty = LLVMPointerTypeInContext(ctx.llvm_ctx, 0);
+
+    /* 1. Lower types & validate layouts against LLVM DataLayout */
+    if (!ir_lower_types(&ctx) || ctx.has_error) goto cleanup;
+
+    /* 2. Declare globals (with rodata) & functions (with C ABI signatures & linkage/visibility) */
+    if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
+    if (!ir_declare_functions(&ctx) || ctx.has_error) goto cleanup;
+
+    /* 3. Lower global initializers, function bodies, @intrinsics & optional @entry main wrapper */
+    if (!ir_init_globals(&ctx) || ctx.has_error) goto cleanup;
+    if (!ir_lower_functions(&ctx) || ctx.has_error) goto cleanup;
+    if (!ir_emit_entry_wrapper(&ctx) || ctx.has_error) goto cleanup;
+
+    /* 4. Verify module before optimization */
+    if (options->verify_module) {
+        char *vmsg = NULL;
+        if (LLVMVerifyModule(ctx.module, LLVMReturnStatusAction, &vmsg) != 0) {
+            ir_emit_error(&ctx, IR_ERROR_VERIFICATION_FAILED, NULL, (Span){0, 0},
+                          vmsg != NULL ? vmsg : "LLVMVerifyModule failed");
+            if (vmsg != NULL) LLVMDisposeMessage(vmsg);
+            goto cleanup;
+        }
+        if (vmsg != NULL) LLVMDisposeMessage(vmsg);
+    }
+
+    /* 5. Run New Pass Manager optimization pipeline (zero fast-math / FMA contraction) */
+    const char *passes = to_pass_pipeline(eff_opt);
+    if (passes != NULL) {
+        LLVMPassBuilderOptionsRef pb_opts = LLVMCreatePassBuilderOptions();
+        LLVMErrorRef perr = LLVMRunPasses(ctx.module, passes, ctx.target_machine, pb_opts);
+        LLVMDisposePassBuilderOptions(pb_opts);
+        if (perr != NULL) {
+            char *pmsg = LLVMGetErrorMessage(perr);
+            ir_emit_error(&ctx, IR_ERROR_PASS_PIPELINE_FAILED, NULL, (Span){0, 0},
+                          pmsg != NULL ? pmsg : "LLVMRunPasses failed");
+            if (pmsg != NULL) LLVMDisposeErrorMessage(pmsg);
+            goto cleanup;
+        }
+        if (options->verify_module) {
+            char *vmsg = NULL;
+            if (LLVMVerifyModule(ctx.module, LLVMReturnStatusAction, &vmsg) != 0) {
+                ir_emit_error(&ctx, IR_ERROR_VERIFICATION_FAILED, NULL, (Span){0, 0},
+                              vmsg != NULL ? vmsg : "post-opt LLVMVerifyModule failed");
+                if (vmsg != NULL) LLVMDisposeMessage(vmsg);
+                goto cleanup;
+            }
+            if (vmsg != NULL) LLVMDisposeMessage(vmsg);
+        }
+    }
+
+    /* 6. Emit requested artifacts into result_arena */
+    char *dl_str = LLVMCopyStringRepOfTargetData(ctx.target_data);
+    result.output.target_triple = dup_cstr_to_sv(result_arena, tspec.triple);
+    result.output.data_layout = dup_cstr_to_sv(result_arena, dl_str);
+    LLVMDisposeMessage(dl_str);
+
+    if ((options->emit_flags & IR_EMIT_LLVM_IR) != 0u) {
+        char *ir_str = LLVMPrintModuleToString(ctx.module);
+        result.output.llvm_ir = dup_cstr_to_sv(result_arena, ir_str);
+        LLVMDisposeMessage(ir_str);
+    }
+    if ((options->emit_flags & IR_EMIT_BITCODE) != 0u) {
+        LLVMMemoryBufferRef bc_buf = LLVMWriteBitcodeToMemoryBuffer(ctx.module);
+        result.output.bitcode = dup_membuf_to_bytes(result_arena, bc_buf);
+        LLVMDisposeMemoryBuffer(bc_buf);
+    }
+    if ((options->emit_flags & IR_EMIT_OBJECT) != 0u) {
+        LLVMMemoryBufferRef obj_buf = NULL;
+        char *emsg = NULL;
+        if (LLVMTargetMachineEmitToMemoryBuffer(ctx.target_machine, ctx.module, LLVMObjectFile, &emsg, &obj_buf) != 0) {
+            ir_emit_error(&ctx, IR_ERROR_OBJECT_EMIT_FAILED, NULL, (Span){0, 0},
+                          emsg != NULL ? emsg : "object emission failed");
+            if (emsg != NULL) LLVMDisposeMessage(emsg);
+            goto cleanup;
+        }
+        if (emsg != NULL) LLVMDisposeMessage(emsg);
+        result.output.object = dup_membuf_to_bytes(result_arena, obj_buf);
+        LLVMDisposeMemoryBuffer(obj_buf);
+    }
+    if ((options->emit_flags & IR_EMIT_ASSEMBLY) != 0u) {
+        LLVMMemoryBufferRef asm_buf = NULL;
+        char *emsg = NULL;
+        if (LLVMTargetMachineEmitToMemoryBuffer(ctx.target_machine, ctx.module, LLVMAssemblyFile, &emsg, &asm_buf) != 0) {
+            ir_emit_error(&ctx, IR_ERROR_OBJECT_EMIT_FAILED, NULL, (Span){0, 0},
+                          emsg != NULL ? emsg : "assembly emission failed");
+            if (emsg != NULL) LLVMDisposeMessage(emsg);
+            goto cleanup;
+        }
+        if (emsg != NULL) LLVMDisposeMessage(emsg);
+        result.output.assembly = dup_membuf_to_sv(result_arena, asm_buf);
+        LLVMDisposeMemoryBuffer(asm_buf);
+    }
+
+    result.ok = true;
+
+cleanup:
+    if (ctx.has_error) {
+        result.ok = false;
+        memset(&result.output, 0, sizeof(result.output));
+        if (ctx.diagnostics.count > 0) {
+            Diagnostic *darr = (Diagnostic *)solid_arena_memdup(
+                result_arena, ctx.diagnostics.data, ctx.diagnostics.count * sizeof(Diagnostic)
+            );
+            result.diagnostics = solid_diagnostic_slice_make(darr, ctx.diagnostics.count);
+        }
+    }
+
+    if (ctx.builder != NULL) LLVMDisposeBuilder(ctx.builder);
+    if (ctx.module != NULL) LLVMDisposeModule(ctx.module);
+    if (ctx.llvm_ctx != NULL) LLVMContextDispose(ctx.llvm_ctx);
+    if (ctx.target_data != NULL) LLVMDisposeTargetData(ctx.target_data);
+    if (ctx.target_machine != NULL) LLVMDisposeTargetMachine(ctx.target_machine);
+    solid_arena_destroy(scratch);
+    return result;
+}

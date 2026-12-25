@@ -1,0 +1,446 @@
+#include "cli_internal.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static bool parse_subcommand_name(const char *s, CliCommand *out) {
+    if (strcmp(s, "check") == 0) { *out = CLI_CMD_CHECK; return true; }
+    if (strcmp(s, "build") == 0) { *out = CLI_CMD_BUILD; return true; }
+    if (strcmp(s, "run") == 0) { *out = CLI_CMD_RUN; return true; }
+    if (strcmp(s, "clean") == 0) { *out = CLI_CMD_CLEAN; return true; }
+    if (strcmp(s, "version") == 0) { *out = CLI_CMD_VERSION; return true; }
+    if (strcmp(s, "help") == 0) { *out = CLI_CMD_HELP; return true; }
+    return false;
+}
+
+static bool parse_emit_list(const char *val, IrEmitFlags *io_flags, char *err_buf, size_t err_buf_sz) {
+    if (val == NULL || val[0] == '\0') {
+        snprintf(err_buf, err_buf_sz, "--emit requires a non-empty comma-separated list (ir,bc,obj,asm)");
+        return false;
+    }
+    const char *p = val;
+    for (;;) {
+        const char *comma = strchr(p, ',');
+        size_t len = (comma != NULL) ? (size_t)(comma - p) : strlen(p);
+        if (len == 0) {
+            snprintf(err_buf, err_buf_sz, "empty item in --emit list '%s'", val);
+            return false;
+        }
+        if (len == 2 && memcmp(p, "ir", 2) == 0) {
+            *io_flags |= IR_EMIT_LLVM_IR;
+        } else if (len == 2 && memcmp(p, "bc", 2) == 0) {
+            *io_flags |= IR_EMIT_BITCODE;
+        } else if (len == 3 && memcmp(p, "obj", 3) == 0) {
+            *io_flags |= IR_EMIT_OBJECT;
+        } else if (len == 3 && memcmp(p, "asm", 3) == 0) {
+            *io_flags |= IR_EMIT_ASSEMBLY;
+        } else {
+            snprintf(err_buf, err_buf_sz, "unknown --emit kind '%.*s' (expected ir, bc, obj, or asm)", (int)len, p);
+            return false;
+        }
+        if (comma == NULL) break;
+        p = comma + 1;
+    }
+    return true;
+}
+
+static bool match_opt_with_value(
+    const char *arg,
+    const char *long_name,
+    const char *short_name,
+    int argc,
+    const char *const *argv,
+    int *io_idx,
+    const char **out_val,
+    bool *out_missing_val
+) {
+    *out_val = NULL;
+    *out_missing_val = false;
+
+    if (short_name != NULL && strcmp(arg, short_name) == 0) {
+        if (*io_idx + 1 >= argc) {
+            *out_missing_val = true;
+            return true;
+        }
+        *io_idx += 1;
+        *out_val = argv[*io_idx];
+        return true;
+    }
+
+    size_t nlen = strlen(long_name);
+    if (strcmp(arg, long_name) == 0) {
+        if (*io_idx + 1 >= argc) {
+            *out_missing_val = true;
+            return true;
+        }
+        *io_idx += 1;
+        *out_val = argv[*io_idx];
+        return true;
+    }
+    if (strncmp(arg, long_name, nlen) == 0 && arg[nlen] == '=') {
+        *out_val = arg + nlen + 1;
+        return true;
+    }
+    return false;
+}
+
+bool cli_parse_args(
+    int argc,
+    const char *const *argv,
+    CliOptions *out_opts,
+    char *err_buf,
+    size_t err_buf_sz
+) {
+    memset(out_opts, 0, sizeof(*out_opts));
+    out_opts->mode = PROJECT_BUILD_MODE_DEBUG;
+    out_opts->diag_format = CLI_DIAG_FORMAT_TEXT;
+    out_opts->color_mode = CLI_COLOR_AUTO;
+
+    if (argc <= 1) {
+        snprintf(err_buf, err_buf_sz, "missing subcommand; run 'solid help' for usage");
+        return false;
+    }
+
+    const char *first = argv[1];
+    if (strcmp(first, "-h") == 0 || strcmp(first, "--help") == 0) {
+        if (argc > 2) {
+            snprintf(err_buf, err_buf_sz, "unexpected argument '%s' after '%s'", argv[2], first);
+            return false;
+        }
+        out_opts->command = CLI_CMD_HELP;
+        out_opts->help_target = CLI_CMD_NONE;
+        return true;
+    }
+    if (strcmp(first, "--version") == 0) {
+        if (argc > 2) {
+            snprintf(err_buf, err_buf_sz, "unexpected argument '%s' after '--version'", argv[2]);
+            return false;
+        }
+        out_opts->command = CLI_CMD_VERSION;
+        return true;
+    }
+
+    CliCommand cmd = CLI_CMD_NONE;
+    if (!parse_subcommand_name(first, &cmd)) {
+        snprintf(err_buf, err_buf_sz, "unknown subcommand '%s'; run 'solid help' for usage", first);
+        return false;
+    }
+    out_opts->command = cmd;
+
+    bool seen_project = false;
+    bool seen_mode = false;
+    bool seen_target = false;
+    bool seen_static = false;
+    bool seen_core = false;
+    bool seen_repo = false;
+    bool seen_diag_fmt = false;
+    bool seen_color = false;
+    bool seen_help_sub = false;
+
+    for (int i = 2; i < argc; ++i) {
+        const char *arg = argv[i];
+
+        if (strcmp(arg, "--") == 0) {
+            if (cmd != CLI_CMD_RUN) {
+                if (i + 1 < argc) {
+                    snprintf(err_buf, err_buf_sz, "passthrough arguments after '--' are only allowed for 'solid run'");
+                    return false;
+                }
+                break;
+            }
+            out_opts->run_args = (i + 1 < argc) ? &argv[i + 1] : NULL;
+            out_opts->run_arg_count = (i + 1 < argc) ? (size_t)(argc - (i + 1)) : 0u;
+            break;
+        }
+
+        if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            out_opts->help_target = (cmd == CLI_CMD_HELP) ? CLI_CMD_NONE : cmd;
+            out_opts->command = CLI_CMD_HELP;
+            return true;
+        }
+
+        if (cmd == CLI_CMD_HELP && arg[0] != '-') {
+            if (seen_help_sub) {
+                snprintf(err_buf, err_buf_sz, "unexpected extra argument '%s' for 'solid help'", arg);
+                return false;
+            }
+            CliCommand target_cmd = CLI_CMD_NONE;
+            if (!parse_subcommand_name(arg, &target_cmd)) {
+                snprintf(err_buf, err_buf_sz, "unknown subcommand '%s' in 'solid help'", arg);
+                return false;
+            }
+            out_opts->help_target = target_cmd;
+            seen_help_sub = true;
+            continue;
+        }
+
+        const char *val = NULL;
+        bool missing = false;
+
+        if (match_opt_with_value(arg, "--project", "-p", argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_CLEAN) {
+                snprintf(err_buf, err_buf_sz, "option '--project' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--project' requires a non-empty path");
+                return false;
+            }
+            if (seen_project) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--project'");
+                return false;
+            }
+            seen_project = true;
+            out_opts->project_path = val;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--mode", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN) {
+                snprintf(err_buf, err_buf_sz, "option '--mode' is not valid for this subcommand");
+                return false;
+            }
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--mode' requires a value ('debug' or 'release')");
+                return false;
+            }
+            if (seen_mode) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--mode'");
+                return false;
+            }
+            if (strcmp(val, "debug") == 0) {
+                out_opts->mode = PROJECT_BUILD_MODE_DEBUG;
+            } else if (strcmp(val, "release") == 0) {
+                out_opts->mode = PROJECT_BUILD_MODE_RELEASE;
+            } else {
+                snprintf(err_buf, err_buf_sz, "invalid --mode '%s' (expected 'debug' or 'release')", val);
+                return false;
+            }
+            seen_mode = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--target", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN) {
+                snprintf(err_buf, err_buf_sz, "option '--target' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--target' requires a target triple");
+                return false;
+            }
+            if (seen_target) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--target'");
+                return false;
+            }
+            seen_target = true;
+            out_opts->target_str = val;
+            continue;
+        }
+
+        if (strcmp(arg, "--static") == 0) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD) {
+                snprintf(err_buf, err_buf_sz, "option '--static' is only valid for 'check' and 'build'");
+                return false;
+            }
+            if (seen_static) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--static'");
+                return false;
+            }
+            seen_static = true;
+            out_opts->emit_static_lib = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--emit", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_BUILD) {
+                snprintf(err_buf, err_buf_sz, "option '--emit' is only valid for 'build'");
+                return false;
+            }
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--emit' requires a value (ir,bc,obj,asm)");
+                return false;
+            }
+            if (!parse_emit_list(val, &out_opts->emit_flags, err_buf, err_buf_sz)) {
+                return false;
+            }
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--core-dir", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+                snprintf(err_buf, err_buf_sz, "option '--core-dir' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--core-dir' requires a non-empty path");
+                return false;
+            }
+            if (seen_core) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--core-dir'");
+                return false;
+            }
+            seen_core = true;
+            out_opts->core_dir = val;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--repo-dir", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+                snprintf(err_buf, err_buf_sz, "option '--repo-dir' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--repo-dir' requires a non-empty path");
+                return false;
+            }
+            if (seen_repo) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--repo-dir'");
+                return false;
+            }
+            seen_repo = true;
+            out_opts->repo_dir = val;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--diag-format", NULL, argc, argv, &i, &val, &missing)) {
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--diag-format' requires 'text' or 'jsonl'");
+                return false;
+            }
+            if (seen_diag_fmt) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--diag-format'");
+                return false;
+            }
+            if (strcmp(val, "text") == 0) {
+                out_opts->diag_format = CLI_DIAG_FORMAT_TEXT;
+            } else if (strcmp(val, "jsonl") == 0) {
+                out_opts->diag_format = CLI_DIAG_FORMAT_JSONL;
+            } else {
+                snprintf(err_buf, err_buf_sz, "invalid --diag-format '%s' (expected 'text' or 'jsonl')", val);
+                return false;
+            }
+            seen_diag_fmt = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--color", NULL, argc, argv, &i, &val, &missing)) {
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--color' requires 'auto', 'always', or 'never'");
+                return false;
+            }
+            if (seen_color) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--color'");
+                return false;
+            }
+            if (strcmp(val, "auto") == 0) {
+                out_opts->color_mode = CLI_COLOR_AUTO;
+            } else if (strcmp(val, "always") == 0) {
+                out_opts->color_mode = CLI_COLOR_ALWAYS;
+            } else if (strcmp(val, "never") == 0) {
+                out_opts->color_mode = CLI_COLOR_NEVER;
+            } else {
+                snprintf(err_buf, err_buf_sz, "invalid --color '%s' (expected 'auto', 'always', or 'never')", val);
+                return false;
+            }
+            seen_color = true;
+            continue;
+        }
+
+        if (arg[0] == '-') {
+            snprintf(err_buf, err_buf_sz, "unknown option '%s'", arg);
+        } else {
+            snprintf(err_buf, err_buf_sz, "unexpected positional argument '%s'", arg);
+        }
+        return false;
+    }
+
+    return true;
+}
+
+void cli_print_help(FILE *out, CliCommand cmd) {
+    switch (cmd) {
+    case CLI_CMD_CHECK:
+        fprintf(out,
+                "Usage: solid check [options]\n\n"
+                "Validate project configuration, syntax, semantics, and deployment conflicts without writing outputs.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --static                        Check non-entry project as static library\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_BUILD:
+        fprintf(out,
+                "Usage: solid build [options]\n\n"
+                "Compile, archive/link, and deploy the entry project.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --static                        Build non-entry project as static library\n"
+                "  --emit <ir,bc,obj,asm>          Emit extra debug artifacts into obj/\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_RUN:
+        fprintf(out,
+                "Usage: solid run [options] [-- <args>...]\n\n"
+                "Build and run an executable entry project on the host platform.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --target <os>-<arch>-<abi>      Host-compatible target triple (default: host)\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_CLEAN:
+        fprintf(out,
+                "Usage: solid clean [options]\n\n"
+                "Remove the entry project's build output directory.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_VERSION:
+        fprintf(out,
+                "Usage: solid version [options]\n\n"
+                "Print toolchain version, default host target, and resolved SOLID_HOME/core/repo paths.\n\n"
+                "Options:\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_NONE:
+    case CLI_CMD_HELP:
+    default:
+        fprintf(out,
+                "Usage: solid <subcommand> [options] [-- <args>...]\n\n"
+                "SOLID-LANG Toolchain (" SOLID_VERSION_STRING ")\n\n"
+                "Subcommands:\n"
+                "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
+                "  build       Compile, archive/link, and deploy project outputs\n"
+                "  run         Build and execute an executable entry project\n"
+                "  clean       Remove the entry project's build directory\n"
+                "  version     Print version, host target, and resolved SOLID_HOME paths\n"
+                "  help        Show help for solid or a subcommand\n\n"
+                "Environment:\n"
+                "  SOLID_HOME  Toolchain root directory (bin/, core/, lib/<target>/, repo/)\n"
+                "  NO_COLOR    Disable ANSI colors in text diagnostics when non-empty\n\n"
+                "Run 'solid help <subcommand>' for subcommand options.\n");
+        break;
+    }
+}

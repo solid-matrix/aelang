@@ -1,0 +1,262 @@
+#ifndef SOLID_CLI_INTERNAL_H
+#define SOLID_CLI_INTERNAL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include <solid/common/diagnostic.h>
+#include <solid/common/memory.h>
+#include <solid/common/source.h>
+#include <solid/common/string_view.h>
+#include <solid/ir/ir.h>
+#include <solid/project/project.h>
+#include <solid/semantic/semantic.h>
+#include <solid/syntax/syntax.h>
+
+typedef enum CliCommand {
+    CLI_CMD_NONE = 0,
+    CLI_CMD_CHECK,
+    CLI_CMD_BUILD,
+    CLI_CMD_RUN,
+    CLI_CMD_CLEAN,
+    CLI_CMD_VERSION,
+    CLI_CMD_HELP,
+} CliCommand;
+
+typedef enum CliDiagFormat {
+    CLI_DIAG_FORMAT_TEXT = 0,
+    CLI_DIAG_FORMAT_JSONL = 1,
+} CliDiagFormat;
+
+typedef enum CliColorMode {
+    CLI_COLOR_AUTO = 0,
+    CLI_COLOR_ALWAYS = 1,
+    CLI_COLOR_NEVER = 2,
+} CliColorMode;
+
+typedef enum CliArtifactType {
+    CLI_ARTIFACT_EXE = 0,
+    CLI_ARTIFACT_DYLIB = 1,
+    CLI_ARTIFACT_STATIC_LIB = 2,
+} CliArtifactType;
+
+typedef enum CliDiagnosticCode {
+    /* DRIVER stage (1..99) */
+    CLI_ERROR_INVALID_ARGS = 1,
+    CLI_ERROR_UNSUPPORTED_TARGET = 2,
+    CLI_ERROR_CORE_NOT_FOUND = 3,
+    CLI_ERROR_IO_FAILED = 4,
+    CLI_ERROR_NOT_RUNNABLE = 5,
+    CLI_ERROR_RUN_FAILED = 6,
+    CLI_ERROR_CLEAN_FAILED = 7,
+    CLI_ERROR_DEPLOY_CONFLICT = 8,
+    CLI_ERROR_ARTIFACT_NAME_CONFLICT = 9,
+
+    /* LINK stage (100..199) */
+    CLI_ERROR_TOOL_NOT_FOUND = 100,
+    CLI_ERROR_RUNTIME_NOT_FOUND = 101,
+    CLI_ERROR_ARCHIVE_FAILED = 102,
+    CLI_ERROR_LINK_FAILED = 103,
+} CliDiagnosticCode;
+
+typedef struct CliOptions {
+    CliCommand command;
+    CliCommand help_target;
+    const char *project_path;
+    const char *target_str;
+    const char *core_dir;
+    const char *repo_dir;
+    ProjectBuildMode mode;
+    bool emit_static_lib;
+    IrEmitFlags emit_flags;
+    CliDiagFormat diag_format;
+    CliColorMode color_mode;
+    const char *const *run_args;
+    size_t run_arg_count;
+} CliOptions;
+
+typedef struct CliEnv {
+    const char *exe_path;
+    const char *cwd;
+    const char *env_solid_home;
+    const char *env_no_color;
+    bool stderr_is_tty;
+    FILE *out_stream;
+    FILE *err_stream;
+} CliEnv;
+
+typedef struct CliTargetSpec {
+    const char *triple;
+    ProjectTarget proj_target;
+    SemanticTarget sem_target;
+} CliTargetSpec;
+
+typedef struct CliResolvedPaths {
+    char *exe_dir;
+    char *solid_home;
+    char *core_dir;
+    char *runtime_dir;
+    char *repo_dir;
+} CliResolvedPaths;
+
+typedef struct CliDisplayMapEntry {
+    const Source *source;
+    const char *display_path;
+} CliDisplayMapEntry;
+
+typedef struct CliDiagContext {
+    CliDiagFormat format;
+    bool use_color;
+    FILE *err_stream;
+    const CliDisplayMapEntry *display_map;
+    size_t display_map_count;
+} CliDiagContext;
+
+typedef struct CliProcessResult {
+    bool spawned;
+    int exit_code;
+    char *captured_output; /* Arena-allocated combined stdout+stderr when capture=true */
+    size_t captured_len;
+} CliProcessResult;
+
+typedef enum CliLinkInputKind {
+    CLI_LINK_INPUT_FILE = 0,
+    CLI_LINK_INPUT_SYSTEM_LIB = 1,
+    CLI_LINK_INPUT_FRAMEWORK = 2,
+} CliLinkInputKind;
+
+typedef struct CliLinkInputItem {
+    CliLinkInputKind kind;
+    const char *value;
+} CliLinkInputItem;
+
+typedef struct CliLinkRequest {
+    CliTargetSpec target;
+    CliArtifactType artifact_type;
+    ProjectWindowsSubsystem windows_subsystem;
+    const char *output_base_name; /* project build.output */
+    const char *out_primary_path; /* Final artifact path in out/ */
+    const char *out_implib_path;  /* Windows MSVC DLL implib path (NULL if none/no exports) */
+    bool has_entry_exports;       /* Windows MSVC DLL: true => /IMPLIB, false => /NOIMPLIB */
+    const char *runtime_lib_path; /* solid_rt.lib / libsolid_rt.a */
+    const CliLinkInputItem *inputs;
+    size_t input_count;
+    const CliResolvedPaths *paths;
+} CliLinkRequest;
+
+/* ========================================================================= */
+/* Entry point (main.c -> cli_pipeline.c)                                    */
+/* ========================================================================= */
+int solid_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
+
+/* ========================================================================= */
+/* cli_args.c                                                                */
+/* ========================================================================= */
+bool cli_parse_args(
+    int argc,
+    const char *const *argv,
+    CliOptions *out_opts,
+    char *err_buf,
+    size_t err_buf_sz
+);
+void cli_print_help(FILE *out, CliCommand cmd);
+
+/* ========================================================================= */
+/* cli_env.c                                                                 */
+/* ========================================================================= */
+CliTargetSpec cli_host_target(void);
+bool cli_parse_target_triple(const char *str, CliTargetSpec *out_spec);
+bool cli_target_runnable_on_host(CliTargetSpec target);
+char *cli_arena_strdup(Arena *arena, const char *s);
+char *cli_path_normalize_abs(Arena *arena, const char *cwd, const char *path);
+char *cli_path_dirname(Arena *arena, const char *path);
+char *cli_path_join(Arena *arena, const char *a, const char *b);
+char *cli_path_real(Arena *arena, const char *path);
+bool cli_file_exists(const char *path);
+bool cli_dir_exists(const char *path);
+bool cli_is_symlink_dir(const char *path);
+bool cli_mkdir_p(const char *path);
+bool cli_remove_dir_recursive(const char *path);
+bool cli_write_file_bytes(const char *path, const uint8_t *data, size_t len);
+uint8_t *cli_read_file_bytes(Arena *arena, const char *path, size_t *out_len);
+bool cli_copy_file(const char *src_path, const char *dst_path);
+bool cli_rename_replace(const char *tmp_path, const char *dst_path);
+void cli_remove_file_if_exists(const char *path);
+uint64_t cli_fnv1a_64(const uint8_t *data, size_t len);
+bool cli_resolve_paths(
+    Arena *arena,
+    const CliEnv *env,
+    const CliOptions *opts,
+    CliTargetSpec target,
+    CliResolvedPaths *out_paths,
+    bool require_core,
+    char *err_buf,
+    size_t err_buf_sz
+);
+
+/* ========================================================================= */
+/* cli_diag.c                                                                */
+/* ========================================================================= */
+CliDiagContext cli_diag_ctx_make(const CliOptions *opts, const CliEnv *env);
+void cli_diag_emit_one(const CliDiagContext *dctx, const Diagnostic *diag);
+void cli_diag_emit_slice(const CliDiagContext *dctx, DiagnosticSlice diags);
+void cli_diag_emit_simple(
+    const CliDiagContext *dctx,
+    DiagnosticStage stage,
+    DiagnosticSeverity severity,
+    DiagnosticCode code,
+    const char *message
+);
+
+/* ========================================================================= */
+/* cli_process.c                                                             */
+/* ========================================================================= */
+char *cli_find_executable(
+    Arena *arena,
+    const char *name,
+    const char *exe_dir,
+    const char *solid_home
+);
+CliProcessResult cli_run_process(
+    Arena *arena,
+    const char *const *argv,
+    size_t argc,
+    const char *cwd,
+    bool capture_output
+);
+
+/* ========================================================================= */
+/* cli_link.c                                                                */
+/* ========================================================================= */
+const char *cli_obj_extension(ProjectTarget target);
+const char *cli_static_lib_prefix(ProjectTarget target);
+const char *cli_static_lib_suffix(ProjectTarget target);
+char *cli_format_artifact_name(
+    Arena *arena,
+    ProjectTarget target,
+    CliArtifactType kind,
+    const char *base_output
+);
+char *cli_find_runtime_lib(
+    Arena *arena,
+    CliTargetSpec target,
+    const CliResolvedPaths *paths
+);
+bool cli_archive_static_lib(
+    Arena *arena,
+    const CliDiagContext *dctx,
+    CliTargetSpec target,
+    const CliResolvedPaths *paths,
+    const char *out_lib_path,
+    const char *const *obj_paths,
+    size_t obj_count
+);
+bool cli_link_artifact(
+    Arena *arena,
+    const CliDiagContext *dctx,
+    const CliLinkRequest *req
+);
+
+#endif

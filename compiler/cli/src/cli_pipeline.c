@@ -1,0 +1,942 @@
+#include "cli_internal.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *sv_to_cstr(Arena *arena, StringView sv) {
+    if (sv.data == NULL || sv.length == 0) return cli_arena_strdup(arena, "");
+    return solid_arena_strndup(arena, (const char *)sv.data, sv.length);
+}
+
+static bool has_error_diag(DiagnosticSlice diags) {
+    for (size_t i = 0; i < diags.count; ++i) {
+        if (diags.data[i].severity == DIAGNOSTIC_SEVERITY_ERROR) return true;
+    }
+    return false;
+}
+
+static bool path_is_case_insensitive(ProjectTarget target) {
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)target;
+    return true;
+#else
+    return target.os == PROJECT_OS_WINDOWS || target.os == PROJECT_OS_MACOS;
+#endif
+}
+
+static bool str_eq_path(const char *a, const char *b, bool ci) {
+    if (!ci) return strcmp(a, b) == 0;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+/* True if a == b, or one is a complete directory prefix of the other */
+static bool paths_conflict_rel(const char *a, const char *b, bool ci) {
+    if (str_eq_path(a, b, ci)) return true;
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    if (la < lb && b[la] == '/') {
+        char *sub = (char *)solid_malloc(la + 1u);
+        memcpy(sub, b, la);
+        sub[la] = '\0';
+        bool eq = str_eq_path(a, sub, ci);
+        solid_free(sub);
+        if (eq) return true;
+    }
+    if (lb < la && a[lb] == '/') {
+        char *sub = (char *)solid_malloc(lb + 1u);
+        memcpy(sub, a, lb);
+        sub[lb] = '\0';
+        bool eq = str_eq_path(b, sub, ci);
+        solid_free(sub);
+        if (eq) return true;
+    }
+    return false;
+}
+
+/* True if child == parent or child is strictly inside parent */
+static bool path_is_within(const char *parent, const char *child, bool ci) {
+    if (parent == NULL || child == NULL) return false;
+    size_t lp = strlen(parent);
+    size_t lc = strlen(child);
+    while (lp > 1 && parent[lp - 1] == '/') --lp;
+    if (lc < lp) return false;
+    for (size_t i = 0; i < lp; ++i) {
+        char ca = parent[i];
+        char cb = child[i];
+        if (ci) {
+            ca = (char)tolower((unsigned char)ca);
+            cb = (char)tolower((unsigned char)cb);
+        }
+        if (ca != cb) return false;
+    }
+    if (lc == lp) return true;
+    return child[lp] == '/';
+}
+
+static bool path_is_strictly_within(const char *parent, const char *child, bool ci) {
+    if (!path_is_within(parent, child, ci)) return false;
+    size_t lp = strlen(parent);
+    size_t lc = strlen(child);
+    while (lp > 1 && parent[lp - 1] == '/') --lp;
+    while (lc > 1 && child[lc - 1] == '/') --lc;
+    return lc > lp;
+}
+
+static char *resolve_entry_config_path(Arena *arena, const CliEnv *env, const CliOptions *opts) {
+    const char *cwd = (env->cwd != NULL && env->cwd[0] != '\0') ? env->cwd : ".";
+    const char *raw = (opts->project_path != NULL) ? opts->project_path : ".";
+    char *abs = cli_path_normalize_abs(arena, cwd, raw);
+    if (cli_dir_exists(abs)) {
+        return cli_path_join(arena, abs, "project.solid.toml");
+    }
+    /* If path does not end in project.solid.toml and isn't an existing file, still join project.solid.toml
+     * so solid_project_load reports a clear CONFIG_NOT_FOUND for directory inputs. */
+    const char *base = strrchr(abs, '/');
+    base = (base != NULL) ? (base + 1) : abs;
+    if (!cli_file_exists(abs) && strcmp(base, "project.solid.toml") != 0) {
+        return cli_path_join(arena, abs, "project.solid.toml");
+    }
+    return abs;
+}
+
+static bool verify_core_isolation(
+    const CliDiagContext *dctx,
+    const ProjectGraph *entry_graph,
+    const ProjectGraph *core_graph,
+    ProjectTarget target
+) {
+    if (core_graph->projects.count != 1u || core_graph->entry_project->dependencies.count != 0u) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+            PROJECT_ERROR_INVALID_FIELD_VALUE,
+            "core library must not declare active dependencies"
+        );
+        return false;
+    }
+    bool ci = path_is_case_insensitive(target);
+    Arena *tmp = solid_arena_create();
+    char *out_root = sv_to_cstr(tmp, entry_graph->output_root);
+    const Project *core = core_graph->entry_project;
+    bool ok = true;
+
+    if (core->config_source != NULL && core->config_source->path != NULL) {
+        if (path_is_within(out_root, core->config_source->path, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INPUT_OUTPUT_CONFLICT,
+                "entry output directory overlaps core project.solid.toml"
+            );
+            ok = false;
+        }
+    }
+    for (size_t i = 0; ok && i < core->sources.count; ++i) {
+        char *sp = sv_to_cstr(tmp, core->sources.data[i].abs_path);
+        if (path_is_within(out_root, sp, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INPUT_OUTPUT_CONFLICT,
+                "entry output directory overlaps core source files"
+            );
+            ok = false;
+        }
+    }
+    solid_arena_destroy(tmp);
+    return ok;
+}
+
+/* ========================================================================= */
+/* Subcommand: version                                                       */
+/* ========================================================================= */
+static int run_version_cmd(Arena *arena, const CliOptions *opts, const CliEnv *env) {
+    CliTargetSpec host = cli_host_target();
+    CliResolvedPaths paths;
+    char err_buf[512];
+    (void)cli_resolve_paths(arena, env, opts, host, &paths, false, err_buf, sizeof(err_buf));
+
+    FILE *out = (env->out_stream != NULL) ? env->out_stream : stdout;
+    fprintf(out, "solid %s\n", SOLID_VERSION_STRING);
+    fprintf(out, "host: %s\n", host.triple);
+    fprintf(out, "solid_home: %s\n", paths.solid_home ? paths.solid_home : "");
+    fprintf(out, "core: %s\n", paths.core_dir ? paths.core_dir : "");
+    fprintf(out, "repo: %s\n", paths.repo_dir ? paths.repo_dir : "");
+    return 0;
+}
+
+/* ========================================================================= */
+/* Subcommand: clean                                                         */
+/* ========================================================================= */
+static int run_clean_cmd(Arena *arena, const CliOptions *opts, const CliEnv *env, const CliDiagContext *dctx) {
+    CliTargetSpec host = cli_host_target();
+    CliResolvedPaths paths;
+    char err_buf[512];
+    (void)cli_resolve_paths(arena, env, opts, host, &paths, false, err_buf, sizeof(err_buf));
+
+    char *cfg_path = resolve_entry_config_path(arena, env, opts);
+    SourceManager *sm = solid_source_manager_create();
+
+    ProjectLoadOptions pl_opts;
+    pl_opts.target = host.proj_target;
+    pl_opts.mode = PROJECT_BUILD_MODE_DEBUG;
+    pl_opts.kind = PROJECT_BUILD_KIND_NORMAL;
+    pl_opts.repo_root = solid_string_view_from_cstr(paths.repo_dir);
+
+    ProjectLoadResult plr = solid_project_load(cfg_path, &pl_opts, sm, arena);
+    if (plr.graph == NULL || has_error_diag(plr.diagnostics)) {
+        cli_diag_emit_slice(dctx, plr.diagnostics);
+        solid_source_manager_destroy(sm);
+        return 1;
+    }
+
+    const Project *entry = plr.graph->entry_project;
+    char *entry_root = sv_to_cstr(arena, entry->root_dir);
+    char *bdir_rel = sv_to_cstr(arena, entry->build_dir);
+    char *bdir_abs = cli_path_normalize_abs(arena, entry_root, bdir_rel);
+    bool ci = path_is_case_insensitive(host.proj_target);
+
+    if (!path_is_strictly_within(entry_root, bdir_abs, ci)) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+            CLI_ERROR_CLEAN_FAILED, "refusing to remove build.dir outside project root"
+        );
+        solid_source_manager_destroy(sm);
+        return 1;
+    }
+
+    if (cli_dir_exists(bdir_abs) || cli_file_exists(bdir_abs)) {
+        if (cli_is_symlink_dir(bdir_abs)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+                CLI_ERROR_CLEAN_FAILED, "refusing to clean symlinked build.dir"
+            );
+            solid_source_manager_destroy(sm);
+            return 1;
+        }
+        char *real_root = cli_path_real(arena, entry_root);
+        char *real_bdir = cli_path_real(arena, bdir_abs);
+        if (real_root == NULL || real_bdir == NULL || !path_is_strictly_within(real_root, real_bdir, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+                CLI_ERROR_CLEAN_FAILED, "refusing to remove build.dir whose real path escapes project root"
+            );
+            solid_source_manager_destroy(sm);
+            return 1;
+        }
+        if (!cli_remove_dir_recursive(bdir_abs)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "failed to remove build directory '%s'", bdir_abs);
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+                CLI_ERROR_CLEAN_FAILED, msg
+            );
+            solid_source_manager_destroy(sm);
+            return 1;
+        }
+    }
+
+    solid_source_manager_destroy(sm);
+    return 0;
+}
+
+/* ========================================================================= */
+/* Subcommands: check / build / run                                          */
+/* ========================================================================= */
+typedef struct DisplayMapVec {
+    CliDisplayMapEntry *data;
+    size_t count;
+    size_t cap;
+} DisplayMapVec;
+
+static void dmap_push(DisplayMapVec *v, const Source *src, const char *display_path) {
+    if (src == NULL || display_path == NULL) return;
+    if (v->count == v->cap) {
+        size_t nc = (v->cap == 0) ? 64u : (v->cap * 2u);
+        CliDisplayMapEntry *na = (CliDisplayMapEntry *)solid_malloc(nc * sizeof(CliDisplayMapEntry));
+        if (v->count > 0) memcpy(na, v->data, v->count * sizeof(CliDisplayMapEntry));
+        solid_free(v->data);
+        v->data = na;
+        v->cap = nc;
+    }
+    v->data[v->count].source = src;
+    v->data[v->count].display_path = display_path;
+    v->count += 1u;
+}
+
+static SemanticLibraryKind to_sem_lib_kind(ProjectLibraryKind k) {
+    switch (k) {
+    case PROJECT_LIBRARY_STATIC: return SEMANTIC_LIBRARY_STATIC;
+    case PROJECT_LIBRARY_DYNAMIC: return SEMANTIC_LIBRARY_DYNAMIC;
+    case PROJECT_LIBRARY_FRAMEWORK: return SEMANTIC_LIBRARY_FRAMEWORK;
+    }
+    return SEMANTIC_LIBRARY_STATIC;
+}
+
+static int run_compile_pipeline(
+    Arena *arena,
+    const CliOptions *opts,
+    const CliEnv *env,
+    CliDiagContext *dctx
+) {
+    /* 1. Target resolution & run host-compatibility precheck */
+    CliTargetSpec target;
+    if (opts->target_str != NULL) {
+        if (!cli_parse_target_triple(opts->target_str, &target)) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "unsupported target triple '%s'", opts->target_str);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_UNSUPPORTED_TARGET, msg);
+            return 1;
+        }
+    } else {
+        target = cli_host_target();
+    }
+
+    if (opts->command == CLI_CMD_RUN && !cli_target_runnable_on_host(target)) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "cannot run target '%s' on host '%s'", target.triple, cli_host_target().triple);
+        cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_NOT_RUNNABLE, msg);
+        return 1;
+    }
+
+    /* 2. Resolve SOLID_HOME, core, lib/<target>, repo */
+    CliResolvedPaths paths;
+    char err_buf[512];
+    if (!cli_resolve_paths(arena, env, opts, target, &paths, true, err_buf, sizeof(err_buf))) {
+        cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_CORE_NOT_FOUND, err_buf);
+        return 1;
+    }
+
+    /* 3. Load entry project graph & core project */
+    char *entry_cfg = resolve_entry_config_path(arena, env, opts);
+    char *core_cfg = cli_path_join(arena, paths.core_dir, "project.solid.toml");
+
+    SourceManager *sm = solid_source_manager_create();
+    DisplayMapVec dmap = {NULL, 0, 0};
+    int exit_code = 1;
+
+    ProjectLoadOptions pl_opts;
+    pl_opts.target = target.proj_target;
+    pl_opts.mode = opts->mode;
+    pl_opts.kind = PROJECT_BUILD_KIND_NORMAL;
+    pl_opts.repo_root = solid_string_view_from_cstr(paths.repo_dir);
+
+    ProjectLoadResult entry_plr = solid_project_load(entry_cfg, &pl_opts, sm, arena);
+    if (entry_plr.graph == NULL || has_error_diag(entry_plr.diagnostics)) {
+        cli_diag_emit_slice(dctx, entry_plr.diagnostics);
+        goto cleanup;
+    }
+    cli_diag_emit_slice(dctx, entry_plr.diagnostics);
+
+    ProjectLoadResult core_plr = solid_project_load(core_cfg, &pl_opts, sm, arena);
+    if (core_plr.graph == NULL || has_error_diag(core_plr.diagnostics)) {
+        cli_diag_emit_slice(dctx, core_plr.diagnostics);
+        goto cleanup;
+    }
+    if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
+        goto cleanup;
+    }
+
+    const ProjectGraph *graph = entry_plr.graph;
+    const Project *core_proj = core_plr.graph->entry_project;
+    size_t total_projs = 1u + graph->projects.count;
+
+    /* Index 0 = core; 1..total_projs-1 = graph->projects[0..count-1] */
+    const Project **proj_table = (const Project **)solid_arena_calloc(arena, total_projs, sizeof(const Project *));
+    char **proj_keys = (char **)solid_arena_calloc(arena, total_projs, sizeof(char *));
+    proj_table[0] = core_proj;
+    proj_keys[0] = cli_arena_strdup(arena, "core");
+
+    uint32_t entry_sem_id = 1u;
+    for (size_t i = 0; i < graph->projects.count; ++i) {
+        const Project *p = graph->projects.data[i];
+        proj_table[i + 1u] = p;
+        if (p->is_entry) {
+            entry_sem_id = (uint32_t)(i + 1u);
+            proj_keys[i + 1u] = cli_arena_strdup(arena, "entry");
+        } else {
+            uint64_t h = cli_fnv1a_64(p->root_dir.data, p->root_dir.length);
+            char kb[64];
+            snprintf(kb, sizeof(kb), "dep_%016llx", (unsigned long long)h);
+            proj_keys[i + 1u] = cli_arena_strdup(arena, kb);
+        }
+    }
+
+    /* 4. Load & parse all selected .sl files + read active [embeds] bytes */
+    SemanticProjectInput *sem_projs = (SemanticProjectInput *)solid_arena_calloc(
+        arena, total_projs, sizeof(SemanticProjectInput)
+    );
+    bool parse_failed = false;
+
+    for (size_t pid = 0; pid < total_projs; ++pid) {
+        const Project *p = proj_table[pid];
+        bool is_entry_proj = (pid > 0u && p->is_entry);
+        sem_projs[pid].project_id = (uint32_t)pid;
+        sem_projs[pid].project_key = solid_string_view_from_cstr(proj_keys[pid]);
+        sem_projs[pid].is_core = (pid == 0u);
+        sem_projs[pid].is_entry = is_entry_proj;
+
+        if (p->config_source != NULL) {
+            char *cfg_disp = NULL;
+            if (is_entry_proj) {
+                cfg_disp = cli_arena_strdup(arena, "project.solid.toml");
+            } else {
+                char buf[128];
+                snprintf(buf, sizeof(buf), "%s:project.solid.toml", proj_keys[pid]);
+                cfg_disp = cli_arena_strdup(arena, buf);
+            }
+            dmap_push(&dmap, p->config_source, cfg_disp);
+        }
+
+        /* Dependencies (do NOT inject synthetic 'core' dep; semantic mounts core automatically) */
+        if (pid > 0 && p->dependencies.count > 0) {
+            SemanticProjectDepInput *deps = (SemanticProjectDepInput *)solid_arena_calloc(
+                arena, p->dependencies.count, sizeof(SemanticProjectDepInput)
+            );
+            for (size_t d = 0; d < p->dependencies.count; ++d) {
+                deps[d].dep_key = p->dependencies.data[d].key;
+                uint32_t target_id = 0u;
+                for (size_t k = 1; k < total_projs; ++k) {
+                    if (proj_table[k] == p->dependencies.data[d].target) {
+                        target_id = (uint32_t)k;
+                        break;
+                    }
+                }
+                deps[d].target_project_id = target_id;
+            }
+            sem_projs[pid].dependencies = solid_semantic_proj_dep_slice_make(deps, p->dependencies.count);
+        }
+
+        /* Named libraries only (anonymous libs omitted from semantic input) */
+        size_t named_lib_cnt = 0;
+        for (size_t l = 0; l < p->libraries.count; ++l) {
+            if (p->libraries.data[l].key.length > 0) named_lib_cnt += 1u;
+        }
+        if (named_lib_cnt > 0) {
+            SemanticLibraryInput *slibs = (SemanticLibraryInput *)solid_arena_calloc(
+                arena, named_lib_cnt, sizeof(SemanticLibraryInput)
+            );
+            size_t wi = 0;
+            for (size_t l = 0; l < p->libraries.count; ++l) {
+                if (p->libraries.data[l].key.length > 0) {
+                    slibs[wi].key = p->libraries.data[l].key;
+                    slibs[wi].kind = to_sem_lib_kind(p->libraries.data[l].kind);
+                    wi += 1u;
+                }
+            }
+            sem_projs[pid].libraries = solid_semantic_lib_input_slice_make(slibs, named_lib_cnt);
+        }
+
+        /* Active embeds */
+        if (p->embeds.count > 0) {
+            SemanticEmbedInput *sembs = (SemanticEmbedInput *)solid_arena_calloc(
+                arena, p->embeds.count, sizeof(SemanticEmbedInput)
+            );
+            for (size_t e = 0; e < p->embeds.count; ++e) {
+                char *epath = sv_to_cstr(arena, p->embeds.data[e].abs_path);
+                size_t elen = 0;
+                uint8_t *ebytes = cli_read_file_bytes(arena, epath, &elen);
+                if (ebytes == NULL) {
+                    char msg[512];
+                    snprintf(msg, sizeof(msg), "failed to read embed file '%s'", epath);
+                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, msg);
+                    goto cleanup;
+                }
+                sembs[e].key = p->embeds.data[e].key;
+                sembs[e].bytes = (elen > 0) ? (StringView){ebytes, elen} : (StringView){NULL, 0};
+            }
+            sem_projs[pid].embeds = solid_semantic_embed_input_slice_make(sembs, p->embeds.count);
+        }
+
+        /* Sources */
+        if (p->sources.count > 0) {
+            SemanticUnitInput *units = (SemanticUnitInput *)solid_arena_calloc(
+                arena, p->sources.count, sizeof(SemanticUnitInput)
+            );
+            for (size_t u = 0; u < p->sources.count; ++u) {
+                char *spath = sv_to_cstr(arena, p->sources.data[u].abs_path);
+                const Source *src = solid_source_manager_load_file(sm, spath);
+                if (src == NULL) {
+                    char msg[512];
+                    snprintf(msg, sizeof(msg), "failed to read source file '%s'", spath);
+                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, msg);
+                    goto cleanup;
+                }
+
+                char *rpath = sv_to_cstr(arena, p->sources.data[u].rel_path);
+                char *proj_rel = rpath;
+                if (p->sources.data[u].abs_path.length > p->root_dir.length) {
+                    const char *ap = (const char *)p->sources.data[u].abs_path.data;
+                    size_t rl = p->root_dir.length;
+                    while (rl > 0 && p->root_dir.data[rl - 1u] == '/') --rl;
+                    if (p->sources.data[u].abs_path.length > rl + 1u &&
+                        memcmp(ap, p->root_dir.data, rl) == 0 &&
+                        ap[rl] == '/') {
+                        proj_rel = solid_arena_strndup(
+                            arena, ap + rl + 1u, p->sources.data[u].abs_path.length - (rl + 1u)
+                        );
+                    }
+                }
+                char *disp = NULL;
+                if (is_entry_proj) {
+                    disp = proj_rel;
+                } else {
+                    size_t dl = strlen(proj_keys[pid]) + 1u + strlen(proj_rel) + 1u;
+                    disp = (char *)solid_arena_calloc(arena, dl, 1u);
+                    snprintf(disp, dl, "%s:%s", proj_keys[pid], proj_rel);
+                }
+                dmap_push(&dmap, src, disp);
+
+                SyntaxParseResult pr = solid_syntax_parse(src, arena);
+                dctx->display_map = dmap.data;
+                dctx->display_map_count = dmap.count;
+                if (pr.diagnostics.count > 0) {
+                    cli_diag_emit_slice(dctx, pr.diagnostics);
+                }
+                if (pr.program == NULL || has_error_diag(pr.diagnostics)) {
+                    parse_failed = true;
+                }
+                units[u].source = src;
+                units[u].ast = pr.program;
+                units[u].rel_path = p->sources.data[u].rel_path;
+                units[u].is_test_unit = false;
+            }
+            sem_projs[pid].units = solid_semantic_unit_input_slice_make(units, p->sources.count);
+        }
+    }
+
+    dctx->display_map = dmap.data;
+    dctx->display_map_count = dmap.count;
+    if (parse_failed) {
+        goto cleanup;
+    }
+
+    /* 5. Full-program semantic analysis & monomorphization */
+    SemanticInput sem_in;
+    sem_in.projects = solid_semantic_proj_input_slice_make(sem_projs, total_projs);
+
+    SemanticOptions sem_opts;
+    sem_opts.target = target.sem_target;
+    sem_opts.mode = (opts->mode == PROJECT_BUILD_MODE_RELEASE)
+                        ? SEMANTIC_BUILD_MODE_RELEASE
+                        : SEMANTIC_BUILD_MODE_DEBUG;
+    sem_opts.kind = SEMANTIC_BUILD_KIND_NORMAL;
+
+    SemanticAnalyzeResult sem_res = solid_semantic_analyze(&sem_in, &sem_opts, arena);
+    if (sem_res.diagnostics.count > 0) {
+        cli_diag_emit_slice(dctx, sem_res.diagnostics);
+    }
+    if (sem_res.program == NULL || has_error_diag(sem_res.diagnostics)) {
+        goto cleanup;
+    }
+
+    const SemanticProgram *prog = sem_res.program;
+
+    /* 6. Artifact finalization & pre-codegen deployment conflict check */
+    if (opts->command == CLI_CMD_RUN && !prog->has_entry) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+            CLI_ERROR_NOT_RUNNABLE, "cannot run a library project (entry project has no @entry function)"
+        );
+        goto cleanup;
+    }
+    if (opts->emit_static_lib && prog->has_entry) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+            CLI_ERROR_INVALID_ARGS, "'--static' is only valid for non-entry library projects"
+        );
+        goto cleanup;
+    }
+
+    CliArtifactType art_type = CLI_ARTIFACT_EXE;
+    if (!prog->has_entry) {
+        art_type = opts->emit_static_lib ? CLI_ARTIFACT_STATIC_LIB : CLI_ARTIFACT_DYLIB;
+    }
+
+    char *base_output = sv_to_cstr(arena, graph->entry_project->build_output);
+    char *primary_name = cli_format_artifact_name(arena, target.proj_target, art_type, base_output);
+    char *reserved_implib_name = NULL;
+    if (art_type == CLI_ARTIFACT_DYLIB &&
+        target.proj_target.os == PROJECT_OS_WINDOWS &&
+        target.proj_target.abi == PROJECT_ABI_MSVC) {
+        size_t nl = strlen(base_output) + 5u;
+        reserved_implib_name = (char *)solid_arena_calloc(arena, nl, 1u);
+        snprintf(reserved_implib_name, nl, "%s.lib", base_output);
+    }
+
+    bool ci_paths = path_is_case_insensitive(target.proj_target);
+    for (size_t i = 0; i < graph->all_copy_mappings.count; ++i) {
+        char *dst_rel = sv_to_cstr(arena, graph->all_copy_mappings.data[i].dst_rel_path);
+        if (paths_conflict_rel(primary_name, dst_rel, ci_paths)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "copy_to_output target '%s' conflicts with entry artifact '%s'", dst_rel, primary_name);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_DEPLOY_CONFLICT, msg);
+            goto cleanup;
+        }
+        if (reserved_implib_name != NULL && paths_conflict_rel(reserved_implib_name, dst_rel, ci_paths)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "copy_to_output target '%s' conflicts with reserved import library '%s'", dst_rel, reserved_implib_name);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_DEPLOY_CONFLICT, msg);
+            goto cleanup;
+        }
+    }
+
+    if (opts->command == CLI_CMD_CHECK) {
+        exit_code = 0;
+        goto cleanup;
+    }
+
+    /* 7. Create output directories under <build.dir>/<target>/<mode>/: out/, deps/, obj/ */
+    char *run_dir = sv_to_cstr(arena, graph->run_dir);
+    char *mode_dir = cli_path_dirname(arena, run_dir);
+    char *deps_dir = cli_path_join(arena, mode_dir, "deps");
+    char *obj_dir = cli_path_join(arena, mode_dir, "obj");
+
+    if (!cli_mkdir_p(run_dir) || !cli_mkdir_p(deps_dir) || !cli_mkdir_p(obj_dir)) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
+            CLI_ERROR_IO_FAILED, "failed to create build output directories"
+        );
+        goto cleanup;
+    }
+
+    const char *obj_ext = cli_obj_extension(target.proj_target);
+    const char *lib_pre = cli_static_lib_prefix(target.proj_target);
+    const char *lib_suf = cli_static_lib_suffix(target.proj_target);
+
+    /* 8. Emit per-project object files & archive dependency static libraries in deps/ */
+    char **proj_artifact_paths = (char **)solid_arena_calloc(arena, total_projs, sizeof(char *));
+    char **used_dep_names = (char **)solid_arena_calloc(arena, total_projs, sizeof(char *));
+    size_t used_dep_cnt = 0;
+
+    /* 8a. Dependency projects (EXE / DYLIB only; STATIC_LIB emits a self-contained whole-program module
+     * so all non-@export internal & core symbols receive internal linkage and never collide across static libs) */
+    if (art_type != CLI_ARTIFACT_STATIC_LIB) {
+        for (size_t pid = 0; pid < total_projs; ++pid) {
+            if (pid == (size_t)entry_sem_id) continue;
+            const Project *dp = proj_table[pid];
+
+            IrEmitOptions ir_opts;
+            memset(&ir_opts, 0, sizeof(ir_opts));
+            ir_opts.module_name = solid_string_view_from_cstr(proj_keys[pid]);
+            ir_opts.emit_flags = IR_EMIT_OBJECT;
+            ir_opts.artifact = IR_ARTIFACT_STATIC_LIB;
+            ir_opts.emit_project_id = (uint32_t)pid;
+            ir_opts.opt_level = IR_OPT_DEFAULT;
+            ir_opts.reloc_mode = IR_RELOC_DEFAULT;
+            ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+            ir_opts.verify_module = true;
+            ir_opts.emit_entry_wrapper = false;
+
+            Arena *ir_arena = solid_arena_create();
+            IrEmitResult ir_res = solid_ir_emit(prog, &ir_opts, ir_arena);
+            if (!ir_res.ok || ir_res.output.object.count == 0) {
+                cli_diag_emit_slice(dctx, ir_res.diagnostics);
+                solid_arena_destroy(ir_arena);
+                goto cleanup;
+            }
+
+            char obj_name[128];
+            snprintf(obj_name, sizeof(obj_name), "dep_%zu%s", pid, obj_ext);
+            char *obj_path = cli_path_join(arena, obj_dir, obj_name);
+            if (!cli_write_file_bytes(obj_path, ir_res.output.object.data, ir_res.output.object.count)) {
+                solid_arena_destroy(ir_arena);
+                cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, "failed to write dependency object file");
+                goto cleanup;
+            }
+            solid_arena_destroy(ir_arena);
+
+            /* Deterministic collision-safe deps/ archive filename: <pre><output>-<hash16><suf> */
+            char *dep_base = sv_to_cstr(arena, dp->build_output);
+            uint64_t rhash = cli_fnv1a_64(dp->root_dir.data, dp->root_dir.length);
+            char cand_name[256];
+            snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx%s", lib_pre, dep_base, (unsigned long long)rhash, lib_suf);
+
+            unsigned suffix_idx = 2u;
+            for (;;) {
+                bool collides = false;
+                for (size_t k = 0; k < used_dep_cnt; ++k) {
+                    if (str_eq_path(used_dep_names[k], cand_name, ci_paths)) {
+                        collides = true;
+                        break;
+                    }
+                }
+                if (!collides) break;
+                if (suffix_idx > 1000u) {
+                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_ARTIFACT_NAME_CONFLICT, "unable to resolve deps/ archive name collision");
+                    goto cleanup;
+                }
+                snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx-%u%s", lib_pre, dep_base, (unsigned long long)rhash, suffix_idx++, lib_suf);
+            }
+            used_dep_names[used_dep_cnt++] = cli_arena_strdup(arena, cand_name);
+
+            char *dep_lib_path = cli_path_join(arena, deps_dir, cand_name);
+            const char *objs_one[1] = {obj_path};
+            if (!cli_archive_static_lib(arena, dctx, target, &paths, dep_lib_path, objs_one, 1u)) {
+                goto cleanup;
+            }
+            proj_artifact_paths[pid] = dep_lib_path;
+        }
+    }
+
+    /* 8b. Entry project IR emission (+ optional --emit debug artifacts into obj/) */
+    {
+        IrEmitOptions ir_opts;
+        memset(&ir_opts, 0, sizeof(ir_opts));
+        ir_opts.module_name = solid_string_view_from_cstr(base_output);
+        ir_opts.emit_flags = IR_EMIT_OBJECT | opts->emit_flags;
+        ir_opts.artifact = (art_type == CLI_ARTIFACT_EXE)
+                               ? IR_ARTIFACT_EXECUTABLE
+                               : (art_type == CLI_ARTIFACT_DYLIB ? IR_ARTIFACT_DYNAMIC_LIB : IR_ARTIFACT_STATIC_LIB);
+        ir_opts.emit_project_id = (art_type == CLI_ARTIFACT_STATIC_LIB) ? SEMANTIC_INVALID_ID : entry_sem_id;
+        ir_opts.opt_level = IR_OPT_DEFAULT;
+        ir_opts.reloc_mode = IR_RELOC_DEFAULT;
+        ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = (art_type == CLI_ARTIFACT_EXE);
+
+        Arena *ir_arena = solid_arena_create();
+        IrEmitResult ir_res = solid_ir_emit(prog, &ir_opts, ir_arena);
+        if (!ir_res.ok || ir_res.output.object.count == 0) {
+            cli_diag_emit_slice(dctx, ir_res.diagnostics);
+            solid_arena_destroy(ir_arena);
+            goto cleanup;
+        }
+
+        char obj_name[256];
+        snprintf(obj_name, sizeof(obj_name), "%s%s", base_output, obj_ext);
+        char *entry_obj_path = cli_path_join(arena, obj_dir, obj_name);
+        if (!cli_write_file_bytes(entry_obj_path, ir_res.output.object.data, ir_res.output.object.count)) {
+            solid_arena_destroy(ir_arena);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, "failed to write entry object file");
+            goto cleanup;
+        }
+        proj_artifact_paths[entry_sem_id] = entry_obj_path;
+
+        if ((opts->emit_flags & IR_EMIT_LLVM_IR) != 0u) {
+            char fn[256];
+            snprintf(fn, sizeof(fn), "%s.ll", base_output);
+            char *p = cli_path_join(arena, obj_dir, fn);
+            if (!cli_write_file_bytes(p, ir_res.output.llvm_ir.data, ir_res.output.llvm_ir.length)) {
+                solid_arena_destroy(ir_arena);
+                cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, "failed to write .ll debug output");
+                goto cleanup;
+            }
+        }
+        if ((opts->emit_flags & IR_EMIT_BITCODE) != 0u) {
+            char fn[256];
+            snprintf(fn, sizeof(fn), "%s.bc", base_output);
+            char *p = cli_path_join(arena, obj_dir, fn);
+            if (!cli_write_file_bytes(p, ir_res.output.bitcode.data, ir_res.output.bitcode.count)) {
+                solid_arena_destroy(ir_arena);
+                cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, "failed to write .bc debug output");
+                goto cleanup;
+            }
+        }
+        if ((opts->emit_flags & IR_EMIT_ASSEMBLY) != 0u) {
+            char fn[256];
+            snprintf(fn, sizeof(fn), "%s.s", base_output);
+            char *p = cli_path_join(arena, obj_dir, fn);
+            if (!cli_write_file_bytes(p, ir_res.output.assembly.data, ir_res.output.assembly.length)) {
+                solid_arena_destroy(ir_arena);
+                cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, "failed to write .s debug output");
+                goto cleanup;
+            }
+        }
+        solid_arena_destroy(ir_arena);
+    }
+
+    /* 9. Final archive or native link */
+    char *out_primary_path = cli_path_join(arena, run_dir, primary_name);
+
+    if (art_type == CLI_ARTIFACT_STATIC_LIB) {
+        const char *objs_one[1] = {proj_artifact_paths[entry_sem_id]};
+        if (!cli_archive_static_lib(arena, dctx, target, &paths, out_primary_path, objs_one, 1u)) {
+            goto cleanup;
+        }
+    } else {
+        char *rt_path = cli_find_runtime_lib(arena, target, &paths);
+        if (rt_path == NULL) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "target runtime library solid_rt not found for '%s' in '%s'", target.triple, paths.runtime_dir);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_RUNTIME_NOT_FOUND, msg);
+            goto cleanup;
+        }
+
+        /* Assemble inputs in strict topological order: entry -> deps -> core,
+         * each project followed immediately by its own active [libraries] in select order. */
+        size_t max_inputs = total_projs;
+        for (size_t i = 0; i < total_projs; ++i) {
+            max_inputs += proj_table[i]->libraries.count;
+        }
+        CliLinkInputItem *linputs = (CliLinkInputItem *)solid_arena_calloc(
+            arena, max_inputs > 0 ? max_inputs : 1u, sizeof(CliLinkInputItem)
+        );
+        size_t licnt = 0;
+
+        /* Order: graph->projects[0..count-1] (which is already topological: entry first, then deps), then core (pid=0) */
+        for (size_t step = 0; step < total_projs; ++step) {
+            size_t pid = (step < graph->projects.count) ? (step + 1u) : 0u;
+            const Project *p = proj_table[pid];
+            linputs[licnt].kind = CLI_LINK_INPUT_FILE;
+            linputs[licnt].value = proj_artifact_paths[pid];
+            licnt += 1u;
+
+            for (size_t l = 0; l < p->libraries.count; ++l) {
+                const ProjectLibrary *lib = &p->libraries.data[l];
+                if (lib->source == PROJECT_LIBRARY_SOURCE_PATH) {
+                    linputs[licnt].kind = CLI_LINK_INPUT_FILE;
+                    linputs[licnt].value = sv_to_cstr(arena, lib->abs_path);
+                    licnt += 1u;
+                } else if (lib->kind == PROJECT_LIBRARY_FRAMEWORK) {
+                    linputs[licnt].kind = CLI_LINK_INPUT_FRAMEWORK;
+                    linputs[licnt].value = sv_to_cstr(arena, lib->system_name);
+                    licnt += 1u;
+                } else {
+                    linputs[licnt].kind = CLI_LINK_INPUT_SYSTEM_LIB;
+                    linputs[licnt].value = sv_to_cstr(arena, lib->system_name);
+                    licnt += 1u;
+                }
+            }
+        }
+
+        bool has_entry_exports = false;
+        for (size_t f = 0; f < prog->functions.count; ++f) {
+            if (prog->functions.data[f].linkage == SEMANTIC_LINKAGE_EXPORT &&
+                prog->functions.data[f].is_entry_project) {
+                has_entry_exports = true;
+                break;
+            }
+        }
+        if (!has_entry_exports) {
+            for (size_t g = 0; g < prog->globals.count; ++g) {
+                if (prog->globals.data[g].linkage == SEMANTIC_LINKAGE_EXPORT &&
+                    prog->globals.data[g].is_entry_project) {
+                    has_entry_exports = true;
+                    break;
+                }
+            }
+        }
+
+        CliLinkRequest lreq;
+        memset(&lreq, 0, sizeof(lreq));
+        lreq.target = target;
+        lreq.artifact_type = art_type;
+        lreq.windows_subsystem = graph->entry_project->windows_subsystem;
+        lreq.output_base_name = base_output;
+        lreq.out_primary_path = out_primary_path;
+        lreq.out_implib_path = (reserved_implib_name != NULL) ? cli_path_join(arena, run_dir, reserved_implib_name) : NULL;
+        lreq.has_entry_exports = has_entry_exports;
+        lreq.runtime_lib_path = rt_path;
+        lreq.inputs = linputs;
+        lreq.input_count = licnt;
+        lreq.paths = &paths;
+
+        if (!cli_link_artifact(arena, dctx, &lreq)) {
+            goto cleanup;
+        }
+    }
+
+    /* 10. Deploy [copy_to_output] files safely into run_dir (out/) */
+    char *real_run_dir = cli_path_real(arena, run_dir);
+    for (size_t i = 0; i < graph->all_copy_mappings.count; ++i) {
+        char *src_abs = sv_to_cstr(arena, graph->all_copy_mappings.data[i].src_abs_path);
+        char *dst_rel = sv_to_cstr(arena, graph->all_copy_mappings.data[i].dst_rel_path);
+        char *dst_abs = cli_path_join(arena, run_dir, dst_rel);
+        char *dst_parent = cli_path_dirname(arena, dst_abs);
+
+        if (!cli_mkdir_p(dst_parent)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "failed to create deploy parent directory '%s'", dst_parent);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, msg);
+            goto cleanup;
+        }
+
+        char *real_parent = cli_path_real(arena, dst_parent);
+        if (real_run_dir == NULL || real_parent == NULL || !path_is_within(real_run_dir, real_parent, ci_paths)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "deploy destination '%s' escapes output run directory", dst_rel);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_DEPLOY_CONFLICT, msg);
+            goto cleanup;
+        }
+
+        if (!cli_copy_file(src_abs, dst_abs)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "failed to copy '%s' to '%s'", src_abs, dst_abs);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_IO_FAILED, msg);
+            goto cleanup;
+        }
+    }
+
+    /* 11. If 'solid run', execute built binary in caller's CWD and forward exit code */
+    if (opts->command == CLI_CMD_RUN) {
+        size_t run_argc = 1u + opts->run_arg_count;
+        const char **run_argv = (const char **)solid_arena_calloc(arena, run_argc, sizeof(const char *));
+        run_argv[0] = out_primary_path;
+        for (size_t i = 0; i < opts->run_arg_count; ++i) {
+            run_argv[i + 1u] = opts->run_args[i];
+        }
+        CliProcessResult rp = cli_run_process(arena, run_argv, run_argc, env->cwd, false);
+        if (!rp.spawned) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "failed to execute built binary '%s'", out_primary_path);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_RUN_FAILED, msg);
+            goto cleanup;
+        }
+        exit_code = rp.exit_code;
+        goto cleanup;
+    }
+
+    exit_code = 0;
+
+cleanup:
+    solid_free(dmap.data);
+    solid_source_manager_destroy(sm);
+    return exit_code;
+}
+
+int solid_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env) {
+    CliOptions opts;
+    char err_buf[512];
+    if (!cli_parse_args(argc, argv, &opts, err_buf, sizeof(err_buf))) {
+        /* Respect --diag-format=jsonl even on parse error if already parsed */
+        CliDiagContext dctx = cli_diag_ctx_make(&opts, env);
+        cli_diag_emit_simple(&dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_INVALID_ARGS, err_buf);
+        return 1;
+    }
+
+    if (opts.command == CLI_CMD_HELP) {
+        FILE *out = (env->out_stream != NULL) ? env->out_stream : stdout;
+        cli_print_help(out, opts.help_target);
+        return 0;
+    }
+
+    Arena *arena = solid_arena_create();
+    CliDiagContext dctx = cli_diag_ctx_make(&opts, env);
+    int rc = 1;
+
+    switch (opts.command) {
+    case CLI_CMD_VERSION:
+        rc = run_version_cmd(arena, &opts, env);
+        break;
+    case CLI_CMD_CLEAN:
+        rc = run_clean_cmd(arena, &opts, env, &dctx);
+        break;
+    case CLI_CMD_CHECK:
+    case CLI_CMD_BUILD:
+    case CLI_CMD_RUN:
+        rc = run_compile_pipeline(arena, &opts, env, &dctx);
+        break;
+    case CLI_CMD_NONE:
+    case CLI_CMD_HELP:
+        rc = 0;
+        break;
+    }
+
+    solid_arena_destroy(arena);
+    return rc;
+}

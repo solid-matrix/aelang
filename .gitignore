@@ -1,0 +1,14 @@
+# IDE
+.vs/
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ARCHIVE
+.archive
+
+# Build
+compiler/build/

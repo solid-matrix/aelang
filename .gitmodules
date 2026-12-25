@@ -1,0 +1,9 @@
+[submodule "compiler/vendor/mimalloc"]
+	path = compiler/vendor/mimalloc
+	url = https://github.com/microsoft/mimalloc.git
+[submodule "compiler/vendor/unity"]
+	path = compiler/vendor/unity
+	url = https://github.com/ThrowTheSwitch/Unity.git
+[submodule "compiler/vendor/tomlc17"]
+	path = compiler/vendor/tomlc17
+	url = https://github.com/cktan/tomlc17.git

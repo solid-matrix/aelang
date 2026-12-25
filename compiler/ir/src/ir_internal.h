@@ -1,0 +1,191 @@
+#ifndef SOLID_IR_INTERNAL_H
+#define SOLID_IR_INTERNAL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <llvm-c/Analysis.h>
+#include <llvm-c/BitWriter.h>
+#include <llvm-c/Core.h>
+#include <llvm-c/Error.h>
+#include <llvm-c/Target.h>
+#include <llvm-c/TargetMachine.h>
+#include <llvm-c/Transforms/PassBuilder.h>
+
+#include <solid/common/vector.h>
+#include <solid/ir/ir.h>
+
+SOLID_VECTOR_DECLARE(IrDiagnosticVec, ir_diag_vec, Diagnostic);
+
+typedef struct IrStringCacheEntry {
+    StringView bytes;
+    LLVMValueRef global_ptr;
+} IrStringCacheEntry;
+
+SOLID_VECTOR_DECLARE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry);
+
+/* ========================================================================= */
+/* Type lowering metadata (per SemanticTypeId)                               */
+/* ========================================================================= */
+typedef struct IrStructFieldMap {
+    uint32_t *llvm_indices; /* Length = fields.count */
+    uint32_t llvm_elem_count;
+    bool is_packed;
+} IrStructFieldMap;
+
+/* ========================================================================= */
+/* C ABI classification (ir_abi.c)                                           */
+/* ========================================================================= */
+typedef enum IrAbiArgKind {
+    IR_ABI_ARG_IGNORE = 0,   /* void / never return */
+    IR_ABI_ARG_DIRECT = 1,   /* Direct value (scalar, ptr, or coerced packed type) */
+    IR_ABI_ARG_BYVAL = 2,    /* Stack pass-by-value: ptr byval(T) align A */
+    IR_ABI_ARG_INDIRECT = 3, /* Caller-copied hidden ptr (NO byval) */
+    IR_ABI_ARG_SRET = 4,     /* Hidden param 0: ptr sret(T) align A */
+} IrAbiArgKind;
+
+typedef struct IrAbiArgInfo {
+    IrAbiArgKind kind;
+    SemanticTypeId orig_tid;
+    LLVMTypeRef orig_ty;
+    LLVMTypeRef coerced_ty;    /* Valid when DIRECT */
+    unsigned align;            /* Used by BYVAL / SRET / coercion temp alloca */
+    unsigned alignstack;       /* Non-zero (8) for Linux AArch64 HFA parameter alignstack(8) */
+    bool is_zeroext;           /* bool / narrow unsigned int -> zeroext in C ABI */
+    bool is_signext;           /* narrow signed int -> signext in C ABI */
+    bool is_sysv_two_eb;       /* SysV AMD64 2-eightbyte struct { eb0, eb1 } at offsets 0 and 8 */
+    LLVMTypeRef eb_tys[2];     /* Used when is_sysv_two_eb */
+} IrAbiArgInfo;
+
+typedef struct IrAbiFnSig {
+    unsigned llvm_call_conv;
+    IrAbiArgInfo ret;
+    IrAbiArgInfo *params;      /* Length = param_count */
+    size_t param_count;
+    LLVMTypeRef llvm_fn_type;
+    bool has_sret;
+} IrAbiFnSig;
+
+/* ========================================================================= */
+/* Per-module IR lowering context                                            */
+/* ========================================================================= */
+typedef struct IrContext {
+    const SemanticProgram *program;
+    const IrEmitOptions *options;
+    Arena *result_arena;
+    Arena *scratch_arena;
+
+    LLVMContextRef llvm_ctx;
+    LLVMModuleRef module;
+    LLVMBuilderRef builder;
+    LLVMTargetMachineRef target_machine;
+    LLVMTargetDataRef target_data;
+
+    LLVMTypeRef i1_ty;
+    LLVMTypeRef i8_ty;
+    LLVMTypeRef i16_ty;
+    LLVMTypeRef i32_ty;
+    LLVMTypeRef i64_ty;
+    LLVMTypeRef usize_ty;
+    LLVMTypeRef f32_ty;
+    LLVMTypeRef f64_ty;
+    LLVMTypeRef void_ty;
+    LLVMTypeRef ptr_ty;
+
+    /* Indexed by SemanticTypeId */
+    LLVMTypeRef *llvm_types;
+    IrStructFieldMap *struct_maps;
+    IrAbiFnSig **abi_sigs; /* Cached per SEMANTIC_TYPE_FUNCTION SemanticTypeId */
+
+    /* Indexed by SemanticRodataId (lazy in split-project mode, eager in whole-program mode) */
+    LLVMValueRef *rodata_globals;
+
+    /* Indexed by SemanticGlobalId */
+    LLVMValueRef *globals;
+
+    /* Indexed by SemanticFunctionId */
+    LLVMValueRef *functions;
+
+    /* Runtime trap declaration: declare void @__solid_trap(ptr, usize) noreturn cold */
+    LLVMValueRef trap_fn;
+    LLVMTypeRef trap_fn_ty;
+
+    /* Module-local deduplicated trap/aux string cache */
+    IrStringCacheVec string_cache;
+
+    /* Diagnostics */
+    IrDiagnosticVec diagnostics;
+    bool has_error;
+} IrContext;
+
+/* ========================================================================= */
+/* ir_main.c helpers                                                         */
+/* ========================================================================= */
+void ir_emit_error(
+    IrContext *ctx,
+    IrDiagnosticCode code,
+    const Source *source,
+    Span span,
+    const char *detail
+);
+char *ir_sv_to_cstr(Arena *arena, StringView sv);
+bool ir_type_is_signed_int(SemanticTypeKind kind);
+bool ir_type_is_unsigned_int(SemanticTypeKind kind);
+bool ir_type_is_int(SemanticTypeKind kind);
+bool ir_type_is_float(SemanticTypeKind kind);
+unsigned ir_type_int_bits(const IrContext *ctx, SemanticTypeKind kind);
+unsigned ir_align_u(uint64_t align);
+bool ir_is_mem_agg(const IrContext *ctx, SemanticTypeId tid);
+bool ir_is_split_module(const IrContext *ctx);
+bool ir_project_is_local(const IrContext *ctx, uint32_t project_id);
+
+/* ========================================================================= */
+/* ir_types.c                                                                */
+/* ========================================================================= */
+bool ir_lower_types(IrContext *ctx);
+LLVMTypeRef ir_get_llvm_type(const IrContext *ctx, SemanticTypeId tid);
+
+/* ========================================================================= */
+/* ir_abi.c                                                                  */
+/* ========================================================================= */
+const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid);
+void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_never);
+void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_never);
+LLVMValueRef ir_abi_create_entry_alloca(
+    IrContext *ctx,
+    LLVMValueRef fn,
+    LLVMTypeRef ty,
+    unsigned align,
+    const char *name
+);
+LLVMValueRef ir_abi_pack_value(
+    IrContext *ctx,
+    LLVMValueRef fn,
+    const IrAbiArgInfo *info,
+    LLVMValueRef orig_val
+);
+LLVMValueRef ir_abi_unpack_value(
+    IrContext *ctx,
+    LLVMValueRef fn,
+    const IrAbiArgInfo *info,
+    LLVMValueRef passed_val
+);
+
+/* ========================================================================= */
+/* ir_const.c                                                                */
+/* ========================================================================= */
+LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid);
+LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes);
+bool ir_declare_globals(IrContext *ctx);
+bool ir_init_globals(IrContext *ctx);
+LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv);
+
+/* ========================================================================= */
+/* ir_codegen.c                                                              */
+/* ========================================================================= */
+bool ir_declare_functions(IrContext *ctx);
+bool ir_lower_functions(IrContext *ctx);
+bool ir_emit_entry_wrapper(IrContext *ctx);
+
+#endif
