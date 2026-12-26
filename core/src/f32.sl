@@ -28,7 +28,7 @@ func f32::one(): f32 {
 }
 
 @public
-func f32::neg(value: f32): f32 {
+func f32::negate(value: f32): f32 {
     return -value;
 }
 
@@ -73,31 +73,46 @@ func f32::div(left: f32, right: f32): f32 {
 }
 
 @public
-func f32::eq(left: f32, right: f32): bool {
+func f32::equals(left: f32, right: f32): bool {
     return left == right;
 }
 
 @public
-func f32::ne(left: f32, right: f32): bool {
-    return left != right;
-}
-
-@public
-func f32::lt(left: f32, right: f32): bool {
+func f32::less_than(left: f32, right: f32): bool {
     return left < right;
 }
 
 @public
-func f32::gt(left: f32, right: f32): bool {
+func f32::greater_than(left: f32, right: f32): bool {
     return left > right;
 }
 
 @public
-func f32::le(left: f32, right: f32): bool {
+func f32::less_or_equal(left: f32, right: f32): bool {
     return left <= right;
 }
 
 @public
-func f32::ge(left: f32, right: f32): bool {
+func f32::greater_or_equal(left: f32, right: f32): bool {
     return left >= right;
+}
+
+@public
+func f32::format(w: &io::Writer, value: f32, spec: String): Status$[Error] {
+    return fmt_float_core(w, @ftof(f64, value), 7u, 7_i32, spec);
+}
+
+@public
+func f32::parse(s: String, spec: String): Result$[f32, Error] {
+    let res = parse_f64_core(s, spec);
+    if (res is Result$[f64, Error]::Err) {
+        return Result$[f32, Error]::Err{ res as Result$[f64, Error]::Err };
+    }
+    return Result$[f32, Error]::Ok{ @ftof(f32, res as Result$[f64, Error]::Ok) };
+}
+
+@public
+func f32::from_random_bytes(bytes: Slice$[u8]): f32 {
+    let bits = u32::from_random_bytes(bytes);
+    return @itof(f32, bits >> 8u) * (1.0_f32 / 16777216.0_f32);
 }

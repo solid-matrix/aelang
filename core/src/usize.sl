@@ -44,42 +44,37 @@ func usize::rem(left: usize, right: usize): usize {
 }
 
 @public
-func usize::shl(left: usize, right: usize): usize {
+func usize::shift_left(left: usize, right: usize): usize {
     return left << right;
 }
 
 @public
-func usize::shr(left: usize, right: usize): usize {
+func usize::shift_right(left: usize, right: usize): usize {
     return left >> right;
 }
 
 @public
-func usize::eq(left: usize, right: usize): bool {
+func usize::equals(left: usize, right: usize): bool {
     return left == right;
 }
 
 @public
-func usize::ne(left: usize, right: usize): bool {
-    return left != right;
-}
-
-@public
-func usize::lt(left: usize, right: usize): bool {
+func usize::less_than(left: usize, right: usize): bool {
     return left < right;
 }
 
 @public
-func usize::gt(left: usize, right: usize): bool {
+func usize::greater_than(left: usize, right: usize): bool {
     return left > right;
 }
 
 @public
-func usize::le(left: usize, right: usize): bool {
+func usize::less_or_equal(left: usize, right: usize): bool {
     return left <= right;
 }
 
 @public
-func usize::ge(left: usize, right: usize): bool {
+func usize::greater_or_equal(left: usize, right: usize): bool {
     return left >= right;
 }
 
@@ -105,7 +100,7 @@ func usize::bit_not(value: usize): usize {
 
 @public
 func usize::checked_add(left: usize, right: usize): Option$[usize] {
-    let sum: usize = left + right;
+    let sum = left + right;
     if (sum < left) {
         return Option$[usize]::None;
     }
@@ -125,7 +120,7 @@ func usize::checked_mul(left: usize, right: usize): Option$[usize] {
     if (left == 0u || right == 0u) {
         return Option$[usize]::Some{ 0u };
     }
-    let prod: usize = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[usize]::None;
     }
@@ -150,7 +145,7 @@ func usize::checked_rem(left: usize, right: usize): Option$[usize] {
 
 @public
 func usize::saturating_add(left: usize, right: usize): usize {
-    let sum: usize = left + right;
+    let sum = left + right;
     if (sum < left) {
         return usize::MAX;
     }
@@ -167,7 +162,7 @@ func usize::saturating_sub(left: usize, right: usize): usize {
 
 @public
 func usize::saturating_mul(left: usize, right: usize): usize {
-    let checked: Option$[usize] = usize::checked_mul(left, right);
+    let checked = usize::checked_mul(left, right);
     if (checked is Option$[usize]::None) {
         return usize::MAX;
     }
@@ -184,12 +179,34 @@ func usize::align_up(value: usize, align: usize): Option$[usize] {
     if (!usize::is_power_of_two(align)) {
         return Option$[usize]::None;
     }
-    let mask: usize = align - 1u;
-    let added: Option$[usize] = usize::checked_add(value, mask);
+    let mask = align - 1u;
+    let added = usize::checked_add(value, mask);
     if (added is Option$[usize]::None) {
         return Option$[usize]::None;
     }
     return Option$[usize]::Some{ (added as Option$[usize]::Some) & ~mask };
+}
+
+@public
+func usize::format(w: &io::Writer, value: usize, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, @itoi(u64, value), spec);
+}
+
+@public
+func usize::parse(s: String, spec: String): Result$[usize, Error] {
+    let res = parse_u64_bounded(s, spec, @itoi(u64, usize::MAX));
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[usize, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    return Result$[usize, Error]::Ok{ @itoi(usize, res as Result$[u64, Error]::Ok) };
+}
+
+@public
+func usize::from_random_bytes(bytes: Slice$[u8]): usize {
+    if (bytes.length < @sizeof(usize)) {
+        trap(@location("usize::from_random_bytes requires at least @sizeof(usize) bytes"));
+    }
+    return mem::unaligned_load$[usize](bytes.data);
 }
 
 @public

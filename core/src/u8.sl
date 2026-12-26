@@ -44,42 +44,37 @@ func u8::rem(left: u8, right: u8): u8 {
 }
 
 @public
-func u8::shl(left: u8, right: usize): u8 {
+func u8::shift_left(left: u8, right: usize): u8 {
     return left << right;
 }
 
 @public
-func u8::shr(left: u8, right: usize): u8 {
+func u8::shift_right(left: u8, right: usize): u8 {
     return left >> right;
 }
 
 @public
-func u8::eq(left: u8, right: u8): bool {
+func u8::equals(left: u8, right: u8): bool {
     return left == right;
 }
 
 @public
-func u8::ne(left: u8, right: u8): bool {
-    return left != right;
-}
-
-@public
-func u8::lt(left: u8, right: u8): bool {
+func u8::less_than(left: u8, right: u8): bool {
     return left < right;
 }
 
 @public
-func u8::gt(left: u8, right: u8): bool {
+func u8::greater_than(left: u8, right: u8): bool {
     return left > right;
 }
 
 @public
-func u8::le(left: u8, right: u8): bool {
+func u8::less_or_equal(left: u8, right: u8): bool {
     return left <= right;
 }
 
 @public
-func u8::ge(left: u8, right: u8): bool {
+func u8::greater_or_equal(left: u8, right: u8): bool {
     return left >= right;
 }
 
@@ -105,7 +100,7 @@ func u8::bit_not(value: u8): u8 {
 
 @public
 func u8::checked_add(left: u8, right: u8): Option$[u8] {
-    let sum: u8 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return Option$[u8]::None;
     }
@@ -125,7 +120,7 @@ func u8::checked_mul(left: u8, right: u8): Option$[u8] {
     if (left == 0_u8 || right == 0_u8) {
         return Option$[u8]::Some{ 0_u8 };
     }
-    let prod: u8 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[u8]::None;
     }
@@ -150,7 +145,7 @@ func u8::checked_rem(left: u8, right: u8): Option$[u8] {
 
 @public
 func u8::saturating_add(left: u8, right: u8): u8 {
-    let sum: u8 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return u8::MAX;
     }
@@ -167,7 +162,7 @@ func u8::saturating_sub(left: u8, right: u8): u8 {
 
 @public
 func u8::saturating_mul(left: u8, right: u8): u8 {
-    let checked: Option$[u8] = u8::checked_mul(left, right);
+    let checked = u8::checked_mul(left, right);
     if (checked is Option$[u8]::None) {
         return u8::MAX;
     }
@@ -189,6 +184,28 @@ func u8::trailing_zeros(value: u8): u32;
 @public
 func u8::byte_swap(value: u8): u8 {
     return value;
+}
+
+@public
+func u8::format(w: &io::Writer, value: u8, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, @itoi(u64, value), spec);
+}
+
+@public
+func u8::parse(s: String, spec: String): Result$[u8, Error] {
+    let res = parse_u64_bounded(s, spec, @itoi(u64, u8::MAX));
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[u8, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    return Result$[u8, Error]::Ok{ @itoi(u8, res as Result$[u64, Error]::Ok) };
+}
+
+@public
+func u8::from_random_bytes(bytes: Slice$[u8]): u8 {
+    if (bytes.length < 1u) {
+        trap(@location("u8::from_random_bytes requires at least 1 byte"));
+    }
+    return *Slice$[u8]::at(bytes, 0u);
 }
 
 @public

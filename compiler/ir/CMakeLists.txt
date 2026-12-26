@@ -96,14 +96,20 @@ if(BUILD_TESTING)
         PRIVATE
             solid_ir
             solid_semantic
+            solid_project
             solid_syntax
             solid_common
             solid_unity
             solid_build_options
     )
+    target_include_directories(test_solid_ir
+        PRIVATE
+            "${CMAKE_SOURCE_DIR}/tests"
+    )
+    get_filename_component(_solid_core_dir "${CMAKE_SOURCE_DIR}/../core" ABSOLUTE)
     target_compile_definitions(test_solid_ir
         PRIVATE
-            SOLID_CORE_LIB_DIR="${CMAKE_SOURCE_DIR}/../core"
+            SOLID_CORE_LIB_DIR="${_solid_core_dir}"
     )
     if(SOLID_LLVM_RUNTIME_DLL)
         add_custom_command(TARGET test_solid_ir POST_BUILD
@@ -123,13 +129,18 @@ if(BUILD_TESTING)
         PRIVATE
             solid_ir
             solid_semantic
+            solid_project
             solid_syntax
             solid_common
             solid_build_options
     )
+    target_include_directories(gen_ir_abi_obj
+        PRIVATE
+            "${CMAKE_SOURCE_DIR}/tests"
+    )
     target_compile_definitions(gen_ir_abi_obj
         PRIVATE
-            SOLID_CORE_LIB_DIR="${CMAKE_SOURCE_DIR}/../core"
+            SOLID_CORE_LIB_DIR="${_solid_core_dir}"
     )
     if(SOLID_LLVM_RUNTIME_DLL)
         add_custom_command(TARGET gen_ir_abi_obj POST_BUILD
@@ -140,11 +151,15 @@ if(BUILD_TESTING)
         )
     endif()
 
+    file(GLOB_RECURSE _solid_core_sources CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/../core/project.solid.toml"
+        "${CMAKE_SOURCE_DIR}/../core/src/*.sl"
+    )
     set(_solid_abi_obj "${CMAKE_CURRENT_BINARY_DIR}/solid_abi_interop${CMAKE_C_OUTPUT_EXTENSION}")
     add_custom_command(
         OUTPUT "${_solid_abi_obj}"
         COMMAND $<TARGET_FILE:gen_ir_abi_obj> "${_solid_abi_obj}"
-        DEPENDS gen_ir_abi_obj
+        DEPENDS gen_ir_abi_obj ${_solid_core_sources}
         COMMENT "Generating SOLID-LANG native object for C ABI interop test"
         VERBATIM
     )

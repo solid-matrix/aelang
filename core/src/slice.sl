@@ -42,6 +42,28 @@ func Slice$[T]::subslice(s: Slice$[T], start: usize, count: usize): Slice$[T] {
 }
 
 @public
+func Slice$[T]::format(w: &io::Writer, s: Slice$[T], spec: String): Status$[Error]
+    require T::format(&io::Writer, T, String): Status$[Error]
+{
+    if (spec.length != 0u) {
+        return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
+    }
+    let st_open = io::Writer::write_byte(w, 91_u8); // '['
+    if (Status$[Error]::is_err(st_open)) { return st_open; }
+    let idx = @var(0u);
+    while (*idx < s.length) {
+        if (*idx > 0u) {
+            let st_sep = io::Writer::write_string(w, ", ");
+            if (Status$[Error]::is_err(st_sep)) { return st_sep; }
+        }
+        let st_el = T::format(w, *@offset(s.data, @itoi(isize, *idx)), "");
+        if (Status$[Error]::is_err(st_el)) { return st_el; }
+        set idx = *idx + 1u;
+    }
+    return io::Writer::write_byte(w, 93_u8); // ']'
+}
+
+@public
 struct MutSlice$[T] {
     data: &T,
     length: usize,
@@ -91,7 +113,7 @@ func MutSlice$[T]::as_readonly(s: MutSlice$[T]): Slice$[T] {
 
 @public
 func MutSlice$[T]::fill(dst: MutSlice$[T], value: T) {
-    let idx: &usize = @var(0u);
+    let idx = @var(0u);
     while (*idx < dst.length) {
         set @offset(dst.data, @itoi(isize, *idx)) = value;
         set idx = *idx + 1u;
@@ -106,24 +128,31 @@ func MutSlice$[T]::copy_from(dst: MutSlice$[T], src: Slice$[T]) {
     if (dst.length == 0u) {
         return;
     }
-    let dst_addr: usize = @bitcast(usize, dst.data);
-    let src_addr: usize = @bitcast(usize, src.data);
+    let dst_addr = @bitcast(usize, dst.data);
+    let src_addr = @bitcast(usize, src.data);
     if (dst_addr == src_addr) {
         return;
     }
     if (dst_addr < src_addr) {
-        let idx: &usize = @var(0u);
+        let idx = @var(0u);
         while (*idx < dst.length) {
-            let offset: isize = @itoi(isize, *idx);
+            let offset = @itoi(isize, *idx);
             set @offset(dst.data, offset) = *@offset(src.data, offset);
             set idx = *idx + 1u;
         }
     } else {
-        let rem: &usize = @var(dst.length);
+        let rem = @var(dst.length);
         while (*rem > 0u) {
             set rem = *rem - 1u;
-            let offset: isize = @itoi(isize, *rem);
+            let offset = @itoi(isize, *rem);
             set @offset(dst.data, offset) = *@offset(src.data, offset);
         }
     }
+}
+
+@public
+func MutSlice$[T]::format(w: &io::Writer, s: MutSlice$[T], spec: String): Status$[Error]
+    require T::format(&io::Writer, T, String): Status$[Error]
+{
+    return Slice$[T]::format(w, MutSlice$[T]::as_readonly(s), spec);
 }

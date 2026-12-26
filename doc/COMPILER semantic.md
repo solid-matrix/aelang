@@ -1,6 +1,6 @@
 # COMPILER semantic
 
-> 适用规范：[SOLID-LANG 语义规范 0.1.0](./SOLID-LANG%20语义规范.md)、[SOLID-LANG 项目规范 0.1.0](./SOLID-LANG%20项目规范.md)
+> 适用规范：[SOLID-LANG 语义规范 0.1.1](./SOLID-LANG%20语义规范.md)、[SOLID-LANG 项目规范 0.1.1](./SOLID-LANG%20项目规范.md)
 > 文档性质：语义分析模块实现指南与验收契约
 
 `solid_semantic`（CMake target：`solid_semantic`）以纯内存方式消费调度层（`cli` 或单元测试）提供的多项目 Parser AST、构建选项与生效资源/库映射，执行名称解析、可见性校验、类型与目标布局计算、编译期求值、控制流与可达性分析、泛型定义阶段检查与按需单态化、FFI 边界校验及 `core` 内建契约验证，输出完全单态化的只读 **`SemanticProgram`（Typed HIR）**。
@@ -777,7 +777,7 @@ SemanticAnalyzeResult solid_semantic_analyze(
 - `types.c`：规范化类型驻留表（`TypeId`）、结构化同型/权限收窄判定、泛型类型展开栈与按值包含环检测、目标布局计算；
 - `const_eval.c`：需求驱动常量与可重定位静态初值求值器、三色依赖环检测、精确十进制浮点转 IEEE 754、端序字节序列化（`@bitcast` 与 `union` 字节掩码）、局部 `let` 惰性常量链求值；
 - `generics.c`：泛型定义阶段符号化检查（含依赖常量表达式结构匹配与递归能力约束环检测）、按需单态化实例缓存与实例化深度/数量上限保护；
-- `check_expr.c` / `check_stmt.c`：自底向上表达式类型检查、复合字面量保序降低、存储原语、`set`、`defer`、返回完备性与结构化不可达 `INFO` 分析；
+- `check_expr.c` / `check_stmt.c`：自底向上表达式类型检查、局部 `let` 可选类型单向定型（`type == NULL` 时直接取初值完整静态类型，含 `@var`/`@var_uninit` 产出 `&T`）、复合字面量保序降低、存储原语、`set`、`defer`、返回完备性与结构化不可达 `INFO` 分析；
 - `ffi_core.c`：`@public` 接口泄露检查、全局 FFI 逻辑符号表与 C ABI 递归检查、`@entry` 判定、`core` 受信任声明与 584 原子内建模式校验；
 - `lower_hir.c`：只读字节池去重、确定性 `link_name` / `qualified_name` 生成与 `SemanticProgram` 冻结。
 
@@ -851,7 +851,7 @@ SemanticAnalyzeResult solid_semantic_analyze(
 | `SEMANTIC-CONST-02` | 精确十进制浮点舍入（次正规数、溢出无穷、非零下溢零）、算术 NaN 标为位未确定、`@bitcast` 与 `union` 字节序列化、`@zeroed(Padded)` 直接 `@bitcast` 合法但绑定至 `let` 后填充未确定报 `309` | 精确命中 `402` 与 `309`，`float_bits` 无损保留确定位模式 |
 | `SEMANTIC-CONST-03` | `@target_os`/`@target_arch`/`@target_abi`/`@build_mode`、`@line`/`@column`/`@function`/`@location`（含泛型实例化取书写位置与非字面量报错）、`@embed("key")` 跨项目按定义所属项目查找与 `rodata` 去重 | 合法结果折叠入 `rodata` 与 `SEMANTIC_EXPR_CONST`；缺失键报 `307`；非法参数报 `306` |
 | `SEMANTIC-EXPR-01` | 无后缀整数字面量与 `-128i8`/`-(128i8)`、复合字面量乱序字段保留源码求值序、`&T` 权限收窄显式生成 `REF_NARROW`、`set` 校验可写数据引用、`is`/`as`、`debug` 投影标记 `is_ref_projection` | 精确产出预期 Typed HIR，越界字面量报 `402`，写只读引用报 `407`/`408` |
-| `SEMANTIC-STMT-01` | 返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配 `500`–`504` 与 `550`（`INFO`） |
+| `SEMANTIC-STMT-01` | 局部 `let` 省略 `: Type`（字面量/表达式/`@var`/`@var_uninit`/泛型/常量链/显式权限收窄/无返回值报错）、返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配预期类型与 `500`–`504`、`550`（`INFO`） |
 | `SEMANTIC-GEN-01` | 泛型定义阶段全检（含未实例化错误、局部 `let` 依赖运行期形参报错、`[N+1u]u8` 与 `[1u+N]u8` 定义期放行与实例化精确校验、泛型类型递归实例化同参合法/异参报 `607`、无限递归函数实例化触上限报 `608`） | 精准捕获所有定义期与实例化期错误 |
 | `SEMANTIC-GEN-02` | `require (条件)`、`require T::name(...)`（含关联函数自身无泛型形参但属泛型类型、直接调用点所属项目可见性不穿透外层调用方、定义期与实例化期约束环检测） | 合法实例化通过；违规分别报 `603`–`606` |
 | `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[libraries]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |

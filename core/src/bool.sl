@@ -16,13 +16,27 @@ func bool::not(value: bool): bool {
 }
 
 @public
-func bool::eq(left: bool, right: bool): bool {
+func bool::equals(left: bool, right: bool): bool {
     return left == right;
 }
 
 @public
-func bool::ne(left: bool, right: bool): bool {
-    return left != right;
+func bool::format(w: &io::Writer, value: bool, spec: String): Status$[Error] {
+    if (spec.length != 0u) {
+        return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
+    }
+    if (value) {
+        return io::Writer::write_string(w, "true");
+    }
+    return io::Writer::write_string(w, "false");
+}
+
+@public
+func bool::from_random_bytes(bytes: Slice$[u8]): bool {
+    if (bytes.length < 1u) {
+        trap(@location("bool::from_random_bytes requires at least 1 byte"));
+    }
+    return (*Slice$[u8]::at(bytes, 0u) & 1_u8) != 0_u8;
 }
 
 @public

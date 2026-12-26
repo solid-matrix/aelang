@@ -19,7 +19,7 @@ func i64::one(): i64 {
 }
 
 @public
-func i64::neg(value: i64): i64 {
+func i64::negate(value: i64): i64 {
     return -value;
 }
 
@@ -49,42 +49,37 @@ func i64::rem(left: i64, right: i64): i64 {
 }
 
 @public
-func i64::shl(left: i64, right: usize): i64 {
+func i64::shift_left(left: i64, right: usize): i64 {
     return left << right;
 }
 
 @public
-func i64::shr(left: i64, right: usize): i64 {
+func i64::shift_right(left: i64, right: usize): i64 {
     return left >> right;
 }
 
 @public
-func i64::eq(left: i64, right: i64): bool {
+func i64::equals(left: i64, right: i64): bool {
     return left == right;
 }
 
 @public
-func i64::ne(left: i64, right: i64): bool {
-    return left != right;
-}
-
-@public
-func i64::lt(left: i64, right: i64): bool {
+func i64::less_than(left: i64, right: i64): bool {
     return left < right;
 }
 
 @public
-func i64::gt(left: i64, right: i64): bool {
+func i64::greater_than(left: i64, right: i64): bool {
     return left > right;
 }
 
 @public
-func i64::le(left: i64, right: i64): bool {
+func i64::less_or_equal(left: i64, right: i64): bool {
     return left <= right;
 }
 
 @public
-func i64::ge(left: i64, right: i64): bool {
+func i64::greater_or_equal(left: i64, right: i64): bool {
     return left >= right;
 }
 
@@ -138,7 +133,7 @@ func i64::checked_mul(left: i64, right: i64): Option$[i64] {
     if ((left == i64::MIN && right == -1_i64) || (left == -1_i64 && right == i64::MIN)) {
         return Option$[i64]::None;
     }
-    let prod: i64 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[i64]::None;
     }
@@ -185,7 +180,7 @@ func i64::saturating_sub(left: i64, right: i64): i64 {
 
 @public
 func i64::saturating_mul(left: i64, right: i64): i64 {
-    let checked: Option$[i64] = i64::checked_mul(left, right);
+    let checked = i64::checked_mul(left, right);
     if (checked is Option$[i64]::Some) {
         return checked as Option$[i64]::Some;
     }
@@ -193,6 +188,21 @@ func i64::saturating_mul(left: i64, right: i64): i64 {
         return i64::MAX;
     }
     return i64::MIN;
+}
+
+@public
+func i64::format(w: &io::Writer, value: i64, spec: String): Status$[Error] {
+    return fmt_i64_core(w, value, spec);
+}
+
+@public
+func i64::parse(s: String, spec: String): Result$[i64, Error] {
+    return parse_i64_bounded(s, spec, 9223372036854775807_u64, 9223372036854775808_u64);
+}
+
+@public
+func i64::from_random_bytes(bytes: Slice$[u8]): i64 {
+    return @bitcast(i64, u64::from_random_bytes(bytes));
 }
 
 @public

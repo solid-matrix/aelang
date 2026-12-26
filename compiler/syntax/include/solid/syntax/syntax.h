@@ -315,7 +315,7 @@ typedef struct SyntaxBlockStmt {
 typedef struct SyntaxLetStmt {
     SyntaxNode header;
     const SyntaxIdentifier *name;
-    const SyntaxNode *type;
+    const SyntaxNode *type; /* NULL when omitted */
     const SyntaxNode *initializer;
 } SyntaxLetStmt;
 

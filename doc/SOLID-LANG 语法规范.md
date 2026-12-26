@@ -1,6 +1,6 @@
 # SOLID-LANG 语法规范
 
-> 版本：0.1.0
+> 版本：0.1.1
 
 本文档是 SOLID-LANG 词法与句法的权威规范，使用 EBNF 规定单个源文件（`.sl`）的词法记号与语法结构。
 
@@ -268,7 +268,7 @@ Stmt         = BlockStmt | LetStmt | SetStmt | IfStmt | WhileStmt | DeferStmt
                | BreakStmt | ContinueStmt | ReturnStmt | ExprStmt .
 
 BlockStmt    = "{" { Stmt } "}" .
-LetStmt      = "let" identifier ":" Type "=" Expr ";" .
+LetStmt      = "let" identifier [ ":" Type ] "=" Expr ";" .
 SetStmt      = "set" Expr "=" Expr ";" .
 ExprStmt     = Expr ";" .
 

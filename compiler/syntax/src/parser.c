@@ -1364,9 +1364,12 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
     advance(p);
     const SyntaxIdentifier *name = parse_identifier(p);
     if (name == NULL) return NULL;
-    if (!expect_token(p, TOKEN_COLON, SYNTAX_ERROR_EXPECTED_COLON, NULL)) return NULL;
-    const SyntaxNode *type = parse_type(p);
-    if (type == NULL) return NULL;
+    const SyntaxNode *type = NULL;
+    if (p->current.kind == TOKEN_COLON) {
+        advance(p);
+        type = parse_type(p);
+        if (type == NULL) return NULL;
+    }
     if (!expect_token(p, TOKEN_EQUAL, SYNTAX_ERROR_EXPECTED_EQUAL, NULL)) return NULL;
     const SyntaxNode *init = parse_expr(p);
     if (init == NULL) return NULL;

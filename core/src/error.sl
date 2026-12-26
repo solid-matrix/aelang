@@ -12,6 +12,7 @@ enum ErrorKind: u16 {
     UnexpectedEof = 5_u16,
     OutOfMemory = 6_u16,
     Unsupported = 7_u16,
+    EndOfStream = 8_u16,
 
     // OS / Resource / Concurrency / Network
     NotFound = 16_u16,
@@ -85,7 +86,7 @@ func Error::is_domain(err: Error, target: &readonly ErrorDomain): bool {
     if (err.domain == @null(&readonly ErrorDomain) || target == @null(&readonly ErrorDomain)) {
         return false;
     }
-    return String::eq(*(err.domain.name), *(target.name));
+    return String::equals(*(err.domain.name), *(target.name));
 }
 
 @public
@@ -105,6 +106,7 @@ func Error::kind_name(kind: ErrorKind): String {
     if (kind == ErrorKind::UnexpectedEof) { return "UnexpectedEof"; }
     if (kind == ErrorKind::OutOfMemory) { return "OutOfMemory"; }
     if (kind == ErrorKind::Unsupported) { return "Unsupported"; }
+    if (kind == ErrorKind::EndOfStream) { return "EndOfStream"; }
     if (kind == ErrorKind::NotFound) { return "NotFound"; }
     if (kind == ErrorKind::PermissionDenied) { return "PermissionDenied"; }
     if (kind == ErrorKind::AlreadyExists) { return "AlreadyExists"; }
@@ -125,9 +127,9 @@ func Error::kind_name(kind: ErrorKind): String {
 @public
 func Error::message(err: Error): String {
     if (err.domain != @null(&readonly ErrorDomain)) {
-        let msg_fn: &func(u32): String = *(err.domain.message);
+        let msg_fn = *(err.domain.message);
         if (msg_fn != @null(&func(u32): String)) {
-            let msg: String = msg_fn(err.code);
+            let msg = msg_fn(err.code);
             if (msg.length > 0u) {
                 return msg;
             }
@@ -136,46 +138,30 @@ func Error::message(err: Error): String {
     return Error::kind_name(err.kind);
 }
 
-@internal
-func write_u32_decimal(w: &io::Writer, val: u32): Status$[Error] {
-    let digits: &[10u]u8 = @var_uninit([10u]u8);
-    let n: &u32 = @var(val);
-    let len: &usize = @var(0u);
-    if (*n == 0_u32) {
-        return io::Writer::write_byte(w, 48_u8);
-    }
-    while (*n > 0_u32) {
-        let d: u32 = *n % 10_u32;
-        set digits[*len] = @itoi(u8, 48_u32 + d);
-        set len = *len + 1u;
-        set n = *n / 10_u32;
-    }
-    let rev: &[10u]u8 = @var_uninit([10u]u8);
-    let i: &usize = @var(0u);
-    while (*i < *len) {
-        set rev[*i] = *(digits[*len - 1u - *i]);
-        set i = *i + 1u;
-    }
-    let slice: Slice$[u8] = Slice$[u8]{ data = rev[0u], length = *len };
-    return io::Writer::write(w, slice);
-}
-
 @public
-func Error::format(err: Error, w: &io::Writer, spec: String): Status$[Error] {
+func Error::format(w: &io::Writer, err: Error, spec: String): Status$[Error] {
     if (spec.length != 0u) {
         return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
     }
-    let st1: Status$[Error] = io::Writer::write_str(w, Error::domain_name(err));
+    let st1 = io::Writer::write_string(w, Error::domain_name(err));
     if (Status$[Error]::is_err(st1)) { return st1; }
     if (err.code != 0_u32) {
-        let st2: Status$[Error] = io::Writer::write_byte(w, 40_u8); // '('
+        let st2 = io::Writer::write_byte(w, 40_u8); // '('
         if (Status$[Error]::is_err(st2)) { return st2; }
-        let st3: Status$[Error] = write_u32_decimal(w, err.code);
+        let st3 = u32::format(w, err.code, "");
         if (Status$[Error]::is_err(st3)) { return st3; }
-        let st4: Status$[Error] = io::Writer::write_byte(w, 41_u8); // ')'
+        let st4 = io::Writer::write_byte(w, 41_u8); // ')'
         if (Status$[Error]::is_err(st4)) { return st4; }
     }
-    let st5: Status$[Error] = io::Writer::write_str(w, ": ");
+    let st5 = io::Writer::write_string(w, ": ");
     if (Status$[Error]::is_err(st5)) { return st5; }
-    return io::Writer::write_str(w, Error::message(err));
+    return io::Writer::write_string(w, Error::message(err));
+}
+
+@public
+func ErrorKind::format(w: &io::Writer, kind: ErrorKind, spec: String): Status$[Error] {
+    if (spec.length != 0u) {
+        return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
+    }
+    return io::Writer::write_string(w, Error::kind_name(kind));
 }

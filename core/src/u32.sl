@@ -44,42 +44,37 @@ func u32::rem(left: u32, right: u32): u32 {
 }
 
 @public
-func u32::shl(left: u32, right: usize): u32 {
+func u32::shift_left(left: u32, right: usize): u32 {
     return left << right;
 }
 
 @public
-func u32::shr(left: u32, right: usize): u32 {
+func u32::shift_right(left: u32, right: usize): u32 {
     return left >> right;
 }
 
 @public
-func u32::eq(left: u32, right: u32): bool {
+func u32::equals(left: u32, right: u32): bool {
     return left == right;
 }
 
 @public
-func u32::ne(left: u32, right: u32): bool {
-    return left != right;
-}
-
-@public
-func u32::lt(left: u32, right: u32): bool {
+func u32::less_than(left: u32, right: u32): bool {
     return left < right;
 }
 
 @public
-func u32::gt(left: u32, right: u32): bool {
+func u32::greater_than(left: u32, right: u32): bool {
     return left > right;
 }
 
 @public
-func u32::le(left: u32, right: u32): bool {
+func u32::less_or_equal(left: u32, right: u32): bool {
     return left <= right;
 }
 
 @public
-func u32::ge(left: u32, right: u32): bool {
+func u32::greater_or_equal(left: u32, right: u32): bool {
     return left >= right;
 }
 
@@ -105,7 +100,7 @@ func u32::bit_not(value: u32): u32 {
 
 @public
 func u32::checked_add(left: u32, right: u32): Option$[u32] {
-    let sum: u32 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return Option$[u32]::None;
     }
@@ -125,7 +120,7 @@ func u32::checked_mul(left: u32, right: u32): Option$[u32] {
     if (left == 0_u32 || right == 0_u32) {
         return Option$[u32]::Some{ 0_u32 };
     }
-    let prod: u32 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[u32]::None;
     }
@@ -150,7 +145,7 @@ func u32::checked_rem(left: u32, right: u32): Option$[u32] {
 
 @public
 func u32::saturating_add(left: u32, right: u32): u32 {
-    let sum: u32 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return u32::MAX;
     }
@@ -167,11 +162,33 @@ func u32::saturating_sub(left: u32, right: u32): u32 {
 
 @public
 func u32::saturating_mul(left: u32, right: u32): u32 {
-    let checked: Option$[u32] = u32::checked_mul(left, right);
+    let checked = u32::checked_mul(left, right);
     if (checked is Option$[u32]::None) {
         return u32::MAX;
     }
     return checked as Option$[u32]::Some;
+}
+
+@public
+func u32::format(w: &io::Writer, value: u32, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, @itoi(u64, value), spec);
+}
+
+@public
+func u32::parse(s: String, spec: String): Result$[u32, Error] {
+    let res = parse_u64_bounded(s, spec, @itoi(u64, u32::MAX));
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[u32, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    return Result$[u32, Error]::Ok{ @itoi(u32, res as Result$[u64, Error]::Ok) };
+}
+
+@public
+func u32::from_random_bytes(bytes: Slice$[u8]): u32 {
+    if (bytes.length < 4u) {
+        trap(@location("u32::from_random_bytes requires at least 4 bytes"));
+    }
+    return mem::unaligned_load$[u32](bytes.data);
 }
 
 @public

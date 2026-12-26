@@ -19,7 +19,7 @@ func i8::one(): i8 {
 }
 
 @public
-func i8::neg(value: i8): i8 {
+func i8::negate(value: i8): i8 {
     return -value;
 }
 
@@ -49,42 +49,37 @@ func i8::rem(left: i8, right: i8): i8 {
 }
 
 @public
-func i8::shl(left: i8, right: usize): i8 {
+func i8::shift_left(left: i8, right: usize): i8 {
     return left << right;
 }
 
 @public
-func i8::shr(left: i8, right: usize): i8 {
+func i8::shift_right(left: i8, right: usize): i8 {
     return left >> right;
 }
 
 @public
-func i8::eq(left: i8, right: i8): bool {
+func i8::equals(left: i8, right: i8): bool {
     return left == right;
 }
 
 @public
-func i8::ne(left: i8, right: i8): bool {
-    return left != right;
-}
-
-@public
-func i8::lt(left: i8, right: i8): bool {
+func i8::less_than(left: i8, right: i8): bool {
     return left < right;
 }
 
 @public
-func i8::gt(left: i8, right: i8): bool {
+func i8::greater_than(left: i8, right: i8): bool {
     return left > right;
 }
 
 @public
-func i8::le(left: i8, right: i8): bool {
+func i8::less_or_equal(left: i8, right: i8): bool {
     return left <= right;
 }
 
 @public
-func i8::ge(left: i8, right: i8): bool {
+func i8::greater_or_equal(left: i8, right: i8): bool {
     return left >= right;
 }
 
@@ -138,7 +133,7 @@ func i8::checked_mul(left: i8, right: i8): Option$[i8] {
     if ((left == i8::MIN && right == -1_i8) || (left == -1_i8 && right == i8::MIN)) {
         return Option$[i8]::None;
     }
-    let prod: i8 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[i8]::None;
     }
@@ -185,7 +180,7 @@ func i8::saturating_sub(left: i8, right: i8): i8 {
 
 @public
 func i8::saturating_mul(left: i8, right: i8): i8 {
-    let checked: Option$[i8] = i8::checked_mul(left, right);
+    let checked = i8::checked_mul(left, right);
     if (checked is Option$[i8]::Some) {
         return checked as Option$[i8]::Some;
     }
@@ -193,6 +188,25 @@ func i8::saturating_mul(left: i8, right: i8): i8 {
         return i8::MAX;
     }
     return i8::MIN;
+}
+
+@public
+func i8::format(w: &io::Writer, value: i8, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func i8::parse(s: String, spec: String): Result$[i8, Error] {
+    let res = parse_i64_bounded(s, spec, 127_u64, 128_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[i8, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[i8, Error]::Ok{ @itoi(i8, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func i8::from_random_bytes(bytes: Slice$[u8]): i8 {
+    return @bitcast(i8, u8::from_random_bytes(bytes));
 }
 
 @public

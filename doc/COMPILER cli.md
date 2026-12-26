@@ -1,6 +1,6 @@
 # COMPILER cli
 
-> 适用规范：[SOLID-LANG 工具链规范 0.1.0](./SOLID-LANG%20工具链.md)、[SOLID-LANG 项目规范 0.1.0](./SOLID-LANG%20项目规范.md)、[SOLID-LANG 语义规范 0.1.0](./SOLID-LANG%20语义规范.md)、[COMPILER overview](./COMPILER%20overview.md)
+> 适用规范：[SOLID-LANG 工具链规范 0.1.1](./SOLID-LANG%20工具链.md)、[SOLID-LANG 项目规范 0.1.1](./SOLID-LANG%20项目规范.md)、[SOLID-LANG 语义规范 0.1.1](./SOLID-LANG%20语义规范.md)、[COMPILER overview](./COMPILER%20overview.md)
 > 文档性质：命令行驱动（`cli`）与最小目标运行时（`runtime`）实现指南与验收契约
 
 本工程文档规定 **`compiler/runtime`**（目标运行时 `solid_rt`）与 **`compiler/cli`**（统一命令行入口 `solid`）的模块边界、内部可测分层、管线编排、外部归档器与链接器调用模板、诊断渲染与端到端黑盒验收契约。

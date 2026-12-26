@@ -238,7 +238,7 @@ static void test_cli_args_parsing_and_validation(void) {
         const char *a3[] = {"solid", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "solid 0.1.0", "--version");
+        assert_contains(c3.out_text, "solid 0.1.1", "--version");
     }
 
     solid_arena_destroy(a);
@@ -255,7 +255,7 @@ static void test_cli_env_and_version(void) {
         const char *argv[] = {"solid", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "solid 0.1.0", "version header");
+        assert_contains(c.out_text, "solid 0.1.1", "version header");
         assert_contains(c.out_text, "host: " SOLID_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "solid_home: ", "solid_home line");
         assert_contains(c.out_text, "core: ", "core line");
@@ -784,7 +784,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
             ssrc,
             "@export(\"solslib_check\")\n"
             "func solslib_check(x: i32) cdecl: i32 {\n"
-            "    if (String::eq(\"ok\", \"ok\")) { return x + 7_i32; }\n"
+            "    if (String::equals(\"ok\", \"ok\")) { return x + 7_i32; }\n"
             "    return 0_i32;\n"
             "}\n"
         );
@@ -821,7 +821,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
             "@import(sl, \"solslib_check\")\n"
             "func solslib_check(x: i32) cdecl: i32;\n"
             "@entry func main() {\n"
-            "    if (!String::eq(\"a\", \"a\") || solslib_check(35_i32) != 42_i32) {\n"
+            "    if (!String::equals(\"a\", \"a\") || solslib_check(35_i32) != 42_i32) {\n"
             "        trap(@location(\"slib mismatch\"));\n"
             "    }\n"
             "}\n"

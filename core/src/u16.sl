@@ -44,42 +44,37 @@ func u16::rem(left: u16, right: u16): u16 {
 }
 
 @public
-func u16::shl(left: u16, right: usize): u16 {
+func u16::shift_left(left: u16, right: usize): u16 {
     return left << right;
 }
 
 @public
-func u16::shr(left: u16, right: usize): u16 {
+func u16::shift_right(left: u16, right: usize): u16 {
     return left >> right;
 }
 
 @public
-func u16::eq(left: u16, right: u16): bool {
+func u16::equals(left: u16, right: u16): bool {
     return left == right;
 }
 
 @public
-func u16::ne(left: u16, right: u16): bool {
-    return left != right;
-}
-
-@public
-func u16::lt(left: u16, right: u16): bool {
+func u16::less_than(left: u16, right: u16): bool {
     return left < right;
 }
 
 @public
-func u16::gt(left: u16, right: u16): bool {
+func u16::greater_than(left: u16, right: u16): bool {
     return left > right;
 }
 
 @public
-func u16::le(left: u16, right: u16): bool {
+func u16::less_or_equal(left: u16, right: u16): bool {
     return left <= right;
 }
 
 @public
-func u16::ge(left: u16, right: u16): bool {
+func u16::greater_or_equal(left: u16, right: u16): bool {
     return left >= right;
 }
 
@@ -105,7 +100,7 @@ func u16::bit_not(value: u16): u16 {
 
 @public
 func u16::checked_add(left: u16, right: u16): Option$[u16] {
-    let sum: u16 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return Option$[u16]::None;
     }
@@ -125,7 +120,7 @@ func u16::checked_mul(left: u16, right: u16): Option$[u16] {
     if (left == 0_u16 || right == 0_u16) {
         return Option$[u16]::Some{ 0_u16 };
     }
-    let prod: u16 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[u16]::None;
     }
@@ -150,7 +145,7 @@ func u16::checked_rem(left: u16, right: u16): Option$[u16] {
 
 @public
 func u16::saturating_add(left: u16, right: u16): u16 {
-    let sum: u16 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return u16::MAX;
     }
@@ -167,11 +162,33 @@ func u16::saturating_sub(left: u16, right: u16): u16 {
 
 @public
 func u16::saturating_mul(left: u16, right: u16): u16 {
-    let checked: Option$[u16] = u16::checked_mul(left, right);
+    let checked = u16::checked_mul(left, right);
     if (checked is Option$[u16]::None) {
         return u16::MAX;
     }
     return checked as Option$[u16]::Some;
+}
+
+@public
+func u16::format(w: &io::Writer, value: u16, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, @itoi(u64, value), spec);
+}
+
+@public
+func u16::parse(s: String, spec: String): Result$[u16, Error] {
+    let res = parse_u64_bounded(s, spec, @itoi(u64, u16::MAX));
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[u16, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    return Result$[u16, Error]::Ok{ @itoi(u16, res as Result$[u64, Error]::Ok) };
+}
+
+@public
+func u16::from_random_bytes(bytes: Slice$[u8]): u16 {
+    if (bytes.length < 2u) {
+        trap(@location("u16::from_random_bytes requires at least 2 bytes"));
+    }
+    return mem::unaligned_load$[u16](bytes.data);
 }
 
 @public

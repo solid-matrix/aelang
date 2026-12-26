@@ -419,6 +419,43 @@ static void test_stmts(void) {
     for (size_t i = 0; i < sizeof(ok_stmts) / sizeof(ok_stmts[0]); ++i) {
         test_assert_ok_str(ok_stmts[i]);
     }
+
+    /* Optional local let type annotation; top-level let still requires : Type */
+    SourceManager *sm = solid_source_manager_create();
+    Arena *arena = solid_arena_create();
+    SyntaxParseResult r = test_parse_str(
+        sm, arena, "let_inferred.sl", "func f(){let x=1;let p=@var(42);let y:T=2;}", NULL
+    );
+    TEST_ASSERT_NOT_NULL(r.program);
+    TEST_ASSERT_EQUAL_size_t(1u, r.program->declarations.count);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_DECL, r.program->declarations.data[0]->kind);
+    const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)r.program->declarations.data[0];
+    TEST_ASSERT_EQUAL_size_t(3u, fn->body->statements.count);
+    const SyntaxLetStmt *s0 = (const SyntaxLetStmt *)fn->body->statements.data[0];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s0->header.kind);
+    test_assert_ident(s0->name, "x", "STMT-024 name");
+    TEST_ASSERT_NULL(s0->type);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, s0->initializer->kind);
+    test_assert_span(s0->header.span, 9, 17, "STMT-024 span");
+
+    const SyntaxLetStmt *s1 = (const SyntaxLetStmt *)fn->body->statements.data[1];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s1->header.kind);
+    test_assert_ident(s1->name, "p", "STMT-024b name");
+    TEST_ASSERT_NULL(s1->type);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, s1->initializer->kind);
+
+    const SyntaxLetStmt *s2 = (const SyntaxLetStmt *)fn->body->statements.data[2];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s2->header.kind);
+    test_assert_ident(s2->name, "y", "STMT-003 name");
+    TEST_ASSERT_NOT_NULL(s2->type);
+
+    test_assert_err_str("func f(){let x:=1;}", SYNTAX_ERROR_EXPECTED_TYPE, 15, 15);
+    test_assert_err_str("func f(){let x;}", SYNTAX_ERROR_EXPECTED_EQUAL, 14, 14);
+    test_assert_err_str("let x = 1;", SYNTAX_ERROR_EXPECTED_COLON, 6, 6);
+    test_assert_err_str("let A::x = 1;", SYNTAX_ERROR_EXPECTED_COLON, 9, 9);
+
+    solid_arena_destroy(arena);
+    solid_source_manager_destroy(sm);
 }
 
 /* Source Spans (21) */

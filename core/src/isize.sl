@@ -19,7 +19,7 @@ func isize::one(): isize {
 }
 
 @public
-func isize::neg(value: isize): isize {
+func isize::negate(value: isize): isize {
     return -value;
 }
 
@@ -49,42 +49,37 @@ func isize::rem(left: isize, right: isize): isize {
 }
 
 @public
-func isize::shl(left: isize, right: usize): isize {
+func isize::shift_left(left: isize, right: usize): isize {
     return left << right;
 }
 
 @public
-func isize::shr(left: isize, right: usize): isize {
+func isize::shift_right(left: isize, right: usize): isize {
     return left >> right;
 }
 
 @public
-func isize::eq(left: isize, right: isize): bool {
+func isize::equals(left: isize, right: isize): bool {
     return left == right;
 }
 
 @public
-func isize::ne(left: isize, right: isize): bool {
-    return left != right;
-}
-
-@public
-func isize::lt(left: isize, right: isize): bool {
+func isize::less_than(left: isize, right: isize): bool {
     return left < right;
 }
 
 @public
-func isize::gt(left: isize, right: isize): bool {
+func isize::greater_than(left: isize, right: isize): bool {
     return left > right;
 }
 
 @public
-func isize::le(left: isize, right: isize): bool {
+func isize::less_or_equal(left: isize, right: isize): bool {
     return left <= right;
 }
 
 @public
-func isize::ge(left: isize, right: isize): bool {
+func isize::greater_or_equal(left: isize, right: isize): bool {
     return left >= right;
 }
 
@@ -138,7 +133,7 @@ func isize::checked_mul(left: isize, right: isize): Option$[isize] {
     if ((left == isize::MIN && right == -1i) || (left == -1i && right == isize::MIN)) {
         return Option$[isize]::None;
     }
-    let prod: isize = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[isize]::None;
     }
@@ -185,7 +180,7 @@ func isize::saturating_sub(left: isize, right: isize): isize {
 
 @public
 func isize::saturating_mul(left: isize, right: isize): isize {
-    let checked: Option$[isize] = isize::checked_mul(left, right);
+    let checked = isize::checked_mul(left, right);
     if (checked is Option$[isize]::Some) {
         return checked as Option$[isize]::Some;
     }
@@ -193,6 +188,26 @@ func isize::saturating_mul(left: isize, right: isize): isize {
         return isize::MAX;
     }
     return isize::MIN;
+}
+
+@public
+func isize::format(w: &io::Writer, value: isize, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func isize::parse(s: String, spec: String): Result$[isize, Error] {
+    let max_pos = @itoi(u64, isize::MAX);
+    let res = parse_i64_bounded(s, spec, max_pos, max_pos + 1_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[isize, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[isize, Error]::Ok{ @itoi(isize, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func isize::from_random_bytes(bytes: Slice$[u8]): isize {
+    return @bitcast(isize, usize::from_random_bytes(bytes));
 }
 
 @public

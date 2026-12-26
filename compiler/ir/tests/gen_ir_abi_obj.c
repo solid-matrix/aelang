@@ -14,31 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const kRealCoreRelPaths[23] = {
-    "bool.sl",
-    "cstring.sl",
-    "f32.sl",
-    "f64.sl",
-    "i8.sl",
-    "i16.sl",
-    "i32.sl",
-    "i64.sl",
-    "isize.sl",
-    "u8.sl",
-    "u16.sl",
-    "u32.sl",
-    "u64.sl",
-    "usize.sl",
-    "opaque.sl",
-    "option.sl",
-    "result.sl",
-    "slice.sl",
-    "string.sl",
-    "trap.sl",
-    "mem/fence.sl",
-    "mem/unaligned.sl",
-    "mem/volatile.sl",
-};
+#include "core_fixture.h"
 
 static const char *const kSolidAbiPart1 =
     "struct S1 { a: u8 }\n"
@@ -232,24 +208,10 @@ int main(int argc, char **argv) {
     Arena *sem_arena = solid_arena_create();
     Arena *ir_arena = solid_arena_create();
 
-    SemanticUnitInput core_units[23];
-    for (size_t i = 0; i < 23; ++i) {
-        char full_path[512];
-        snprintf(full_path, sizeof(full_path), "%s/src/%s", SOLID_CORE_LIB_DIR, kRealCoreRelPaths[i]);
-        const Source *src = solid_source_manager_load_file(sm, full_path);
-        if (src == NULL) {
-            fprintf(stderr, "gen_ir_abi_obj: failed to load %s\n", full_path);
-            return 1;
-        }
-        SyntaxParseResult pr = solid_syntax_parse(src, ast_arena);
-        if (pr.program == NULL) {
-            fprintf(stderr, "gen_ir_abi_obj: failed to parse %s\n", full_path);
-            return 1;
-        }
-        core_units[i].source = src;
-        core_units[i].ast = pr.program;
-        core_units[i].rel_path = solid_string_view_from_cstr(kRealCoreRelPaths[i]);
-        core_units[i].is_test_unit = false;
+    SemanticUnitInputSlice core_units = {NULL, 0};
+    if (!solid_test_load_core_units(SOLID_CORE_LIB_DIR, sm, ast_arena, &core_units)) {
+        fprintf(stderr, "gen_ir_abi_obj: failed to load core project from %s\n", SOLID_CORE_LIB_DIR);
+        return 1;
     }
 
     size_t len1 = strlen(kSolidAbiPart1);
@@ -292,7 +254,7 @@ int main(int argc, char **argv) {
     projs[0].dependencies = solid_semantic_proj_dep_slice_make(NULL, 0);
     projs[0].embeds = solid_semantic_embed_input_slice_make(NULL, 0);
     projs[0].libraries = solid_semantic_lib_input_slice_make(NULL, 0);
-    projs[0].units = solid_semantic_unit_input_slice_make(core_units, 23);
+    projs[0].units = core_units;
 
     projs[1].project_id = 1u;
     projs[1].project_key = solid_string_view_from_cstr("abi_interop");

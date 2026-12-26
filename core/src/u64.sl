@@ -44,42 +44,37 @@ func u64::rem(left: u64, right: u64): u64 {
 }
 
 @public
-func u64::shl(left: u64, right: usize): u64 {
+func u64::shift_left(left: u64, right: usize): u64 {
     return left << right;
 }
 
 @public
-func u64::shr(left: u64, right: usize): u64 {
+func u64::shift_right(left: u64, right: usize): u64 {
     return left >> right;
 }
 
 @public
-func u64::eq(left: u64, right: u64): bool {
+func u64::equals(left: u64, right: u64): bool {
     return left == right;
 }
 
 @public
-func u64::ne(left: u64, right: u64): bool {
-    return left != right;
-}
-
-@public
-func u64::lt(left: u64, right: u64): bool {
+func u64::less_than(left: u64, right: u64): bool {
     return left < right;
 }
 
 @public
-func u64::gt(left: u64, right: u64): bool {
+func u64::greater_than(left: u64, right: u64): bool {
     return left > right;
 }
 
 @public
-func u64::le(left: u64, right: u64): bool {
+func u64::less_or_equal(left: u64, right: u64): bool {
     return left <= right;
 }
 
 @public
-func u64::ge(left: u64, right: u64): bool {
+func u64::greater_or_equal(left: u64, right: u64): bool {
     return left >= right;
 }
 
@@ -105,7 +100,7 @@ func u64::bit_not(value: u64): u64 {
 
 @public
 func u64::checked_add(left: u64, right: u64): Option$[u64] {
-    let sum: u64 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return Option$[u64]::None;
     }
@@ -125,7 +120,7 @@ func u64::checked_mul(left: u64, right: u64): Option$[u64] {
     if (left == 0_u64 || right == 0_u64) {
         return Option$[u64]::Some{ 0_u64 };
     }
-    let prod: u64 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[u64]::None;
     }
@@ -150,7 +145,7 @@ func u64::checked_rem(left: u64, right: u64): Option$[u64] {
 
 @public
 func u64::saturating_add(left: u64, right: u64): u64 {
-    let sum: u64 = left + right;
+    let sum = left + right;
     if (sum < left) {
         return u64::MAX;
     }
@@ -167,11 +162,29 @@ func u64::saturating_sub(left: u64, right: u64): u64 {
 
 @public
 func u64::saturating_mul(left: u64, right: u64): u64 {
-    let checked: Option$[u64] = u64::checked_mul(left, right);
+    let checked = u64::checked_mul(left, right);
     if (checked is Option$[u64]::None) {
         return u64::MAX;
     }
     return checked as Option$[u64]::Some;
+}
+
+@public
+func u64::format(w: &io::Writer, value: u64, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, value, spec);
+}
+
+@public
+func u64::parse(s: String, spec: String): Result$[u64, Error] {
+    return parse_u64_bounded(s, spec, u64::MAX);
+}
+
+@public
+func u64::from_random_bytes(bytes: Slice$[u8]): u64 {
+    if (bytes.length < 8u) {
+        trap(@location("u64::from_random_bytes requires at least 8 bytes"));
+    }
+    return mem::unaligned_load$[u64](bytes.data);
 }
 
 @public

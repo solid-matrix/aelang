@@ -19,53 +19,20 @@
 
 #include <unity.h>
 
+#include "core_fixture.h"
+
 static const char *g_exe_path = NULL;
 static SourceManager *g_core_sm = NULL;
 static Arena *g_core_ast_arena = NULL;
-static SemanticUnitInput g_real_core_units[23];
+static SemanticUnitInputSlice g_real_core_units = {NULL, 0};
 static bool g_real_core_loaded = false;
-
-static const char *const kRealCoreRelPaths[23] = {
-    "bool.sl",
-    "cstring.sl",
-    "f32.sl",
-    "f64.sl",
-    "i8.sl",
-    "i16.sl",
-    "i32.sl",
-    "i64.sl",
-    "isize.sl",
-    "u8.sl",
-    "u16.sl",
-    "u32.sl",
-    "u64.sl",
-    "usize.sl",
-    "opaque.sl",
-    "option.sl",
-    "result.sl",
-    "slice.sl",
-    "string.sl",
-    "trap.sl",
-    "mem/fence.sl",
-    "mem/unaligned.sl",
-    "mem/volatile.sl",
-};
 
 static void ensure_real_core_loaded(void) {
     if (g_real_core_loaded) return;
     g_core_sm = solid_source_manager_create();
     g_core_ast_arena = solid_arena_create();
-    for (size_t i = 0; i < 23; ++i) {
-        char full_path[512];
-        snprintf(full_path, sizeof(full_path), "%s/src/%s", SOLID_CORE_LIB_DIR, kRealCoreRelPaths[i]);
-        const Source *src = solid_source_manager_load_file(g_core_sm, full_path);
-        if (src == NULL) abort();
-        SyntaxParseResult pr = solid_syntax_parse(src, g_core_ast_arena);
-        if (pr.program == NULL) abort();
-        g_real_core_units[i].source = src;
-        g_real_core_units[i].ast = pr.program;
-        g_real_core_units[i].rel_path = solid_string_view_from_cstr(kRealCoreRelPaths[i]);
-        g_real_core_units[i].is_test_unit = false;
+    if (!solid_test_load_core_units(SOLID_CORE_LIB_DIR, g_core_sm, g_core_ast_arena, &g_real_core_units)) {
+        abort();
     }
     g_real_core_loaded = true;
 }
@@ -157,7 +124,7 @@ static SemanticAnalyzeResult run_projects(
         for (size_t u = 0; u < specs[p].unit_count; ++u) {
             if (specs[p].is_core && specs[p].units[u].code == kMinimalCoreSource) {
                 ensure_real_core_loaded();
-                total_units += 23;
+                total_units += g_real_core_units.count;
             } else {
                 total_units += 1;
             }
@@ -171,8 +138,8 @@ static SemanticAnalyzeResult run_projects(
         size_t out_u = 0;
         for (size_t u = 0; u < specs[p].unit_count; ++u) {
             if (specs[p].is_core && specs[p].units[u].code == kMinimalCoreSource) {
-                for (size_t c = 0; c < 23; ++c) {
-                    units[out_u++] = g_real_core_units[c];
+                for (size_t c = 0; c < g_real_core_units.count; ++c) {
+                    units[out_u++] = g_real_core_units.data[c];
                 }
                 continue;
             }
@@ -742,8 +709,12 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
         "}\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
     assert_ok_res(r, "CONST-01 valid");
-    /* Pure value let MUST NOT appear in program->globals! Only N1 and N2! */
-    TEST_ASSERT_EQUAL_size_t(2u, r.program->globals.count);
+    /* Pure value let MUST NOT appear in app globals! Only N1 and N2! */
+    size_t app_globals = 0u;
+    for (size_t i = 0; i < r.program->globals.count; ++i) {
+        if (r.program->globals.data[i].project_id == 1u) app_globals += 1u;
+    }
+    TEST_ASSERT_EQUAL_size_t(2u, app_globals);
     TEST_ASSERT_NOT_NULL(find_global_by_dname(r.program, "N1"));
     TEST_ASSERT_NOT_NULL(find_global_by_dname(r.program, "N2"));
     TEST_ASSERT_NULL(find_global_by_dname(r.program, "PURE_VAL"));
@@ -979,6 +950,60 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
     assert_err_res(run_single_app(sm, ast, out, "func f() { while (true) { defer break; } }\n", default_opts()), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "STMT-01 defer break");
     /* non-call expr stmt -> 504 */
     assert_err_res(run_single_app(sm, ast, out, "func f() { 1 + 2; }\n", default_opts()), SEMANTIC_ERROR_INVALID_EXPR_STATEMENT, "STMT-01 non-call expr stmt");
+
+    /* Optional local let `: Type` (bottom-up single-direction typing, no reverse inference) */
+    {
+        const char *inferred_ok =
+            "func helper(v: u32): u32 { return v + 1_u32; }\n"
+            "func wrap_id$[T](x: T): T {\n"
+            "    let p = @var(x);\n"
+            "    let v = *p;\n"
+            "    return v;\n"
+            "}\n"
+            "@entry func main() {\n"
+            "    let a = 42;\n"
+            "    let b = 4u;\n"
+            "    let arr = @var_uninit([b]u8);\n"
+            "    set arr[0u] = 7_u8;\n"
+            "    let p = @var(10_u32);\n"
+            "    set p = helper(*p);\n"
+            "    let ro: &readonly u32 = p;\n"
+            "    let q: &readonly u8 = @var(1_u8);\n"
+            "    let fref = helper;\n"
+            "    let out = wrap_id$[u32](fref(*ro) + @itoi(u32, *q) + @itoi(u32, a) + @itoi(u32, *(arr[0u])));\n"
+            "    let _unused = out;\n"
+            "}\n";
+        SemanticAnalyzeResult ir_ok = run_single_app(sm, ast, out, inferred_ok, default_opts());
+        assert_ok_res(ir_ok, "STMT-01 optional local let type valid cases");
+
+        /* No reverse inference: unsuffixed 1 is i32, cannot return as u64 */
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(): u64 { let x = 1; return x; }\n", default_opts()),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "STMT-01 no reverse inference"
+        );
+        /* Void / never calls cannot initialize untyped local let */
+        assert_err_res(
+            run_single_app(sm, ast, out, "func h() {}\nfunc f() { let x = h(); }\n", default_opts()),
+            SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE, "STMT-01 untyped let void init"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func halt(): never { trap(\"x\"); }\nfunc f() { let x = halt(); }\n", default_opts()),
+            SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE, "STMT-01 untyped let never init"
+        );
+        /* Shadowing, invalid storage primitive, incomplete @var_uninit still rejected */
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(x: i32) { let x = 1; }\n", default_opts()),
+            SEMANTIC_ERROR_SHADOWING_FORBIDDEN, "STMT-01 untyped let shadowing"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f() { let p = @static(1); }\n", default_opts()),
+            SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "STMT-01 untyped let @static"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "struct Inc;\nfunc f() { let p = @var_uninit(Inc); }\n", default_opts()),
+            SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, "STMT-01 untyped let incomplete @var_uninit"
+        );
+    }
 
     solid_arena_destroy(out);
     solid_arena_destroy(ast);
@@ -1349,19 +1374,11 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         Arena *ast = solid_arena_create();
         Arena *out = solid_arena_create();
 
-        SemanticUnitInput core_units[23];
-        for (size_t i = 0; i < 23; ++i) {
-            char full_path[512];
-            snprintf(full_path, sizeof(full_path), "%s/src/%s", SOLID_CORE_LIB_DIR, kRealCoreRelPaths[i]);
-            const Source *src = solid_source_manager_load_file(sm, full_path);
-            TEST_ASSERT_NOT_NULL_MESSAGE(src, full_path);
-            SyntaxParseResult pr = solid_syntax_parse(src, ast);
-            TEST_ASSERT_NOT_NULL_MESSAGE(pr.program, full_path);
-            core_units[i].source = src;
-            core_units[i].ast = pr.program;
-            core_units[i].rel_path = solid_string_view_from_cstr(kRealCoreRelPaths[i]);
-            core_units[i].is_test_unit = false;
-        }
+        SemanticUnitInputSlice core_units = {NULL, 0};
+        TEST_ASSERT_TRUE_MESSAGE(
+            solid_test_load_core_units(SOLID_CORE_LIB_DIR, sm, ast, &core_units),
+            "load real core via project.solid.toml"
+        );
 
         const char *app_code =
             "@entry func main() {\n"
@@ -1386,7 +1403,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         projs[0].project_id = 0;
         projs[0].project_key = SOLID_STRING_VIEW_LIT("core");
         projs[0].is_core = true;
-        projs[0].units = solid_semantic_unit_input_slice_make(core_units, 23);
+        projs[0].units = core_units;
 
         projs[1].project_id = 1;
         projs[1].project_key = SOLID_STRING_VIEW_LIT("app");
@@ -1481,15 +1498,22 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         /* Tampered core (mem/volatile.sl missing require (@is_scalar(T))) -> 11 */
         {
             ensure_real_core_loaded();
-            SemanticUnitInput tampered_units[23];
-            for (size_t i = 0; i < 23; ++i) tampered_units[i] = g_real_core_units[i];
+            size_t vol_idx = solid_test_find_core_unit(g_real_core_units, "mem/volatile.sl");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, vol_idx);
+            SemanticUnitInput *tampered_units = (SemanticUnitInput *)solid_arena_calloc(
+                ast, g_real_core_units.count, sizeof(SemanticUnitInput)
+            );
+            TEST_ASSERT_NOT_NULL(tampered_units);
+            for (size_t i = 0; i < g_real_core_units.count; ++i) {
+                tampered_units[i] = g_real_core_units.data[i];
+            }
             const char *bad_vol =
                 "@public @intrinsic func volatile_load$[T](ptr: &readonly T): T;\n"
                 "@public @intrinsic func volatile_store$[T](ptr: &writeonly T, value: T);\n";
             const Source *bv_src = solid_source_manager_add_buffer(sm, "tampered/mem/volatile.sl", solid_string_view_from_cstr(bad_vol));
             SyntaxParseResult bv_pr = solid_syntax_parse(bv_src, ast);
             TEST_ASSERT_NOT_NULL(bv_pr.program);
-            tampered_units[22] = (SemanticUnitInput){bv_src, bv_pr.program, SOLID_STRING_VIEW_LIT("mem/volatile.sl"), false};
+            tampered_units[vol_idx] = (SemanticUnitInput){bv_src, bv_pr.program, SOLID_STRING_VIEW_LIT("mem/volatile.sl"), false};
 
             SemanticProjectInput tproj;
             memset(&tproj, 0, sizeof(tproj));
@@ -1497,7 +1521,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             tproj.project_key = SOLID_STRING_VIEW_LIT("core");
             tproj.is_core = true;
             tproj.is_entry = true;
-            tproj.units = solid_semantic_unit_input_slice_make(tampered_units, 23);
+            tproj.units = solid_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
             SemanticInput tin = {solid_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
             assert_err_res(solid_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered volatile require");

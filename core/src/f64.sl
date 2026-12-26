@@ -28,7 +28,7 @@ func f64::one(): f64 {
 }
 
 @public
-func f64::neg(value: f64): f64 {
+func f64::negate(value: f64): f64 {
     return -value;
 }
 
@@ -73,31 +73,42 @@ func f64::div(left: f64, right: f64): f64 {
 }
 
 @public
-func f64::eq(left: f64, right: f64): bool {
+func f64::equals(left: f64, right: f64): bool {
     return left == right;
 }
 
 @public
-func f64::ne(left: f64, right: f64): bool {
-    return left != right;
-}
-
-@public
-func f64::lt(left: f64, right: f64): bool {
+func f64::less_than(left: f64, right: f64): bool {
     return left < right;
 }
 
 @public
-func f64::gt(left: f64, right: f64): bool {
+func f64::greater_than(left: f64, right: f64): bool {
     return left > right;
 }
 
 @public
-func f64::le(left: f64, right: f64): bool {
+func f64::less_or_equal(left: f64, right: f64): bool {
     return left <= right;
 }
 
 @public
-func f64::ge(left: f64, right: f64): bool {
+func f64::greater_or_equal(left: f64, right: f64): bool {
     return left >= right;
+}
+
+@public
+func f64::format(w: &io::Writer, value: f64, spec: String): Status$[Error] {
+    return fmt_float_core(w, value, 15u, 15_i32, spec);
+}
+
+@public
+func f64::parse(s: String, spec: String): Result$[f64, Error] {
+    return parse_f64_core(s, spec);
+}
+
+@public
+func f64::from_random_bytes(bytes: Slice$[u8]): f64 {
+    let bits = u64::from_random_bytes(bytes);
+    return @itof(f64, bits >> 11u) * (1.0_f64 / 9007199254740992.0_f64);
 }

@@ -1,6 +1,6 @@
 # SOLID-LANG 语义规范
 
-> 版本：0.1.0
+> 版本：0.1.1
 
 本文档规定 SOLID-LANG 的编译期、链接期与运行期语义，包括程序的合法性、实现必须报告的诊断、程序执行的可观察行为，以及程序员必须满足的操作前置条件。
 
@@ -591,8 +591,8 @@ SOLID-LANG 保证所有完整值类型的全零位模式均为有效表示。
 
 ```solid-lang
 func example() {
-    let p: &i32 = @var(42);
-    let q: &readonly u8 = @var(0u8);
+    let p = @var(42);                // 省略类型，绑定类型为 &i32
+    let q: &readonly u8 = @var(0u8); // 显式类型可用于权限收窄
 
     // let bad: &u8 = @var(0);       // 初值类型为 i32
     // let bad: &i32 = (@var(42));   // 原语外有分组括号
@@ -1171,7 +1171,12 @@ let Buffer$[T, N]::COUNT: &u32 = @static(0u32);
 
 ### 局部绑定（`let`）
 
-局部 `let` 在当前作用域内建立不可变绑定。初值求值一次，所得值须与声明类型兼容。名称自声明结束后生效，不参与自身初值的名称解析。局部绑定不得前向引用或遮蔽外层可见名称。
+局部 `let` 在当前作用域内建立不可变绑定，类型标注 `: Type` 可省略。初值求值一次。
+
+- 显式声明类型时，所得值须与声明类型兼容（包含最外层数据引用权限收窄）。
+- 省略类型时，绑定类型严格取初值表达式独立确定的静态类型，不进行反向类型推断，且该类型须为完整值类型；直接以 `@var(init)` 或 `@var_uninit(T)` 作为初值时，绑定类型为对应的可读写数据引用 `&T`。
+
+名称自声明结束后生效，不参与自身初值的名称解析。局部绑定不得前向引用或遮蔽外层可见名称。
 
 ### 写入（`set`）
 
@@ -2028,7 +2033,7 @@ struct Slice$[T] { data: &readonly T, length: usize }
 variant Result$[T, E]: u8 { Ok: T, Err: E }
 ```
 
-其他库声明按普通语言规则处理。例如，`Option$[T]` 使用 `u8` 标签，依次声明 `None` 和 `Some: T`；`Status$[E]` 使用 `u8` 标签，依次声明 `Ok` 和 `Err: E`；`Error`、`ErrorKind`、`ErrorDomain` 与 `io::Writer` 为零 OS 依赖的普通库类型；`Opaque` 是不完整的 `struct`。上述类型均无特殊的编译器布局规则。
+其他库声明按普通语言规则处理。例如，`Option$[T]` 使用 `u8` 标签，依次声明 `None` 和 `Some: T`；`Status$[E]` 使用 `u8` 标签，依次声明 `Ok` 和 `Err: E`；`Error`、`ErrorKind`、`ErrorDomain` 与 `io::Reader`、`io::Writer` 为零 OS 依赖的普通库类型；`Opaque` 是不完整的 `struct`。上述类型均无特殊的编译器布局规则。
 
 ### 字符串与切片
 

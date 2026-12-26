@@ -1,6 +1,6 @@
 # COMPILER ir
 
-> 适用规范：[SOLID-LANG 语义规范 0.1.0](./SOLID-LANG%20语义规范.md)、[COMPILER semantic](./COMPILER%20semantic.md)
+> 适用规范：[SOLID-LANG 语义规范 0.1.1](./SOLID-LANG%20语义规范.md)、[COMPILER semantic](./COMPILER%20semantic.md)
 > 文档性质：LLVM 代码生成模块实现指南与验收契约
 
 `solid_ir`（CMake target：`solid_ir`）以纯内存方式消费 `solid_semantic` 产出的只读、完全单态化 `SemanticProgram`（Typed HIR），通过 **LLVM C API**（LLVM 18+，Opaque Pointers + New Pass Manager）执行目标 C ABI 分类与 IR 降低、模块校验及按构建模式选择的优化管线，并在 `result_arena` 中交付所请求的 LLVM IR 文本（`.ll`）、Bitcode（`.bc`）、目标文件（`.o` / `.obj`）或目标汇编（`.s`）。
@@ -287,7 +287,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`solid_ir` �
 
 ### 7.2 运算符与 9 个 `SemanticBuiltinOp` 精确降低
 
-严格对齐 [SOLID-LANG 语义规范 0.1.0](./SOLID-LANG%20语义规范.md)：
+严格对齐 [SOLID-LANG 语义规范 0.1.1](./SOLID-LANG%20语义规范.md)：
 
 | 运算 / 内建 | 精确 LLVM IR 降低 |
 | --- | --- |

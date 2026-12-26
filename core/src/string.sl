@@ -10,6 +10,11 @@ func String::empty(): String {
 }
 
 @public
+func String::from_bytes(bytes: Slice$[u8]): String {
+    return String{ data = bytes.data, length = bytes.length };
+}
+
+@public
 func String::is_empty(s: String): bool {
     return s.length == 0u;
 }
@@ -42,15 +47,15 @@ func String::subslice(s: String, start: usize, count: usize): String {
 }
 
 @public
-func String::eq(left: String, right: String): bool {
+func String::equals(left: String, right: String): bool {
     if (left.length != right.length) {
         return false;
     }
-    let idx: &usize = @var(0u);
+    let idx = @var(0u);
     while (*idx < left.length) {
-        let offset: isize = @itoi(isize, *idx);
-        let a: u8 = *@offset(left.data, offset);
-        let b: u8 = *@offset(right.data, offset);
+        let offset = @itoi(isize, *idx);
+        let a = *@offset(left.data, offset);
+        let b = *@offset(right.data, offset);
         if (a != b) {
             return false;
         }
@@ -60,16 +65,11 @@ func String::eq(left: String, right: String): bool {
 }
 
 @public
-func String::ne(left: String, right: String): bool {
-    return !String::eq(left, right);
-}
-
-@public
 func String::starts_with(s: String, prefix: String): bool {
     if (prefix.length > s.length) {
         return false;
     }
-    return String::eq(String::subslice(s, 0u, prefix.length), prefix);
+    return String::equals(String::subslice(s, 0u, prefix.length), prefix);
 }
 
 @public
@@ -77,5 +77,13 @@ func String::ends_with(s: String, suffix: String): bool {
     if (suffix.length > s.length) {
         return false;
     }
-    return String::eq(String::subslice(s, s.length - suffix.length, suffix.length), suffix);
+    return String::equals(String::subslice(s, s.length - suffix.length, suffix.length), suffix);
+}
+
+@public
+func String::format(w: &io::Writer, s: String, spec: String): Status$[Error] {
+    if (spec.length != 0u) {
+        return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
+    }
+    return io::Writer::write_string(w, s);
 }

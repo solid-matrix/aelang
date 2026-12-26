@@ -19,7 +19,7 @@ func i32::one(): i32 {
 }
 
 @public
-func i32::neg(value: i32): i32 {
+func i32::negate(value: i32): i32 {
     return -value;
 }
 
@@ -49,42 +49,37 @@ func i32::rem(left: i32, right: i32): i32 {
 }
 
 @public
-func i32::shl(left: i32, right: usize): i32 {
+func i32::shift_left(left: i32, right: usize): i32 {
     return left << right;
 }
 
 @public
-func i32::shr(left: i32, right: usize): i32 {
+func i32::shift_right(left: i32, right: usize): i32 {
     return left >> right;
 }
 
 @public
-func i32::eq(left: i32, right: i32): bool {
+func i32::equals(left: i32, right: i32): bool {
     return left == right;
 }
 
 @public
-func i32::ne(left: i32, right: i32): bool {
-    return left != right;
-}
-
-@public
-func i32::lt(left: i32, right: i32): bool {
+func i32::less_than(left: i32, right: i32): bool {
     return left < right;
 }
 
 @public
-func i32::gt(left: i32, right: i32): bool {
+func i32::greater_than(left: i32, right: i32): bool {
     return left > right;
 }
 
 @public
-func i32::le(left: i32, right: i32): bool {
+func i32::less_or_equal(left: i32, right: i32): bool {
     return left <= right;
 }
 
 @public
-func i32::ge(left: i32, right: i32): bool {
+func i32::greater_or_equal(left: i32, right: i32): bool {
     return left >= right;
 }
 
@@ -138,7 +133,7 @@ func i32::checked_mul(left: i32, right: i32): Option$[i32] {
     if ((left == i32::MIN && right == -1_i32) || (left == -1_i32 && right == i32::MIN)) {
         return Option$[i32]::None;
     }
-    let prod: i32 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[i32]::None;
     }
@@ -185,7 +180,7 @@ func i32::saturating_sub(left: i32, right: i32): i32 {
 
 @public
 func i32::saturating_mul(left: i32, right: i32): i32 {
-    let checked: Option$[i32] = i32::checked_mul(left, right);
+    let checked = i32::checked_mul(left, right);
     if (checked is Option$[i32]::Some) {
         return checked as Option$[i32]::Some;
     }
@@ -193,6 +188,25 @@ func i32::saturating_mul(left: i32, right: i32): i32 {
         return i32::MAX;
     }
     return i32::MIN;
+}
+
+@public
+func i32::format(w: &io::Writer, value: i32, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func i32::parse(s: String, spec: String): Result$[i32, Error] {
+    let res = parse_i64_bounded(s, spec, 2147483647_u64, 2147483648_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[i32, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[i32, Error]::Ok{ @itoi(i32, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func i32::from_random_bytes(bytes: Slice$[u8]): i32 {
+    return @bitcast(i32, u32::from_random_bytes(bytes));
 }
 
 @public

@@ -23,7 +23,7 @@ func CString::length(s: CString): usize {
     if (s.data == @null(&readonly u8)) {
         return 0u;
     }
-    let len: &usize = @var(0u);
+    let len = @var(0u);
     while (*@offset(s.data, @itoi(isize, *len)) != 0u8) {
         set len = *len + 1u;
     }
@@ -32,7 +32,7 @@ func CString::length(s: CString): usize {
 
 @public
 func CString::as_bytes(s: CString): Slice$[u8] {
-    let n: usize = CString::length(s);
+    let n = CString::length(s);
     if (n == 0u) {
         return Slice$[u8]::empty();
     }
@@ -41,9 +41,17 @@ func CString::as_bytes(s: CString): Slice$[u8] {
 
 @public
 func CString::as_string(s: CString): String {
-    let n: usize = CString::length(s);
+    let n = CString::length(s);
     if (n == 0u) {
         return String::empty();
     }
     return String{ data = s.data, length = n };
+}
+
+@public
+func CString::format(w: &io::Writer, s: CString, spec: String): Status$[Error] {
+    if (spec.length != 0u) {
+        return Status$[Error]::Err{ Error::new(ErrorKind::InvalidFormat) };
+    }
+    return io::Writer::write_string(w, CString::as_string(s));
 }

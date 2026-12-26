@@ -19,7 +19,7 @@ func i16::one(): i16 {
 }
 
 @public
-func i16::neg(value: i16): i16 {
+func i16::negate(value: i16): i16 {
     return -value;
 }
 
@@ -49,42 +49,37 @@ func i16::rem(left: i16, right: i16): i16 {
 }
 
 @public
-func i16::shl(left: i16, right: usize): i16 {
+func i16::shift_left(left: i16, right: usize): i16 {
     return left << right;
 }
 
 @public
-func i16::shr(left: i16, right: usize): i16 {
+func i16::shift_right(left: i16, right: usize): i16 {
     return left >> right;
 }
 
 @public
-func i16::eq(left: i16, right: i16): bool {
+func i16::equals(left: i16, right: i16): bool {
     return left == right;
 }
 
 @public
-func i16::ne(left: i16, right: i16): bool {
-    return left != right;
-}
-
-@public
-func i16::lt(left: i16, right: i16): bool {
+func i16::less_than(left: i16, right: i16): bool {
     return left < right;
 }
 
 @public
-func i16::gt(left: i16, right: i16): bool {
+func i16::greater_than(left: i16, right: i16): bool {
     return left > right;
 }
 
 @public
-func i16::le(left: i16, right: i16): bool {
+func i16::less_or_equal(left: i16, right: i16): bool {
     return left <= right;
 }
 
 @public
-func i16::ge(left: i16, right: i16): bool {
+func i16::greater_or_equal(left: i16, right: i16): bool {
     return left >= right;
 }
 
@@ -138,7 +133,7 @@ func i16::checked_mul(left: i16, right: i16): Option$[i16] {
     if ((left == i16::MIN && right == -1_i16) || (left == -1_i16 && right == i16::MIN)) {
         return Option$[i16]::None;
     }
-    let prod: i16 = left * right;
+    let prod = left * right;
     if (prod / left != right) {
         return Option$[i16]::None;
     }
@@ -185,7 +180,7 @@ func i16::saturating_sub(left: i16, right: i16): i16 {
 
 @public
 func i16::saturating_mul(left: i16, right: i16): i16 {
-    let checked: Option$[i16] = i16::checked_mul(left, right);
+    let checked = i16::checked_mul(left, right);
     if (checked is Option$[i16]::Some) {
         return checked as Option$[i16]::Some;
     }
@@ -193,6 +188,25 @@ func i16::saturating_mul(left: i16, right: i16): i16 {
         return i16::MAX;
     }
     return i16::MIN;
+}
+
+@public
+func i16::format(w: &io::Writer, value: i16, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func i16::parse(s: String, spec: String): Result$[i16, Error] {
+    let res = parse_i64_bounded(s, spec, 32767_u64, 32768_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[i16, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[i16, Error]::Ok{ @itoi(i16, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func i16::from_random_bytes(bytes: Slice$[u8]): i16 {
+    return @bitcast(i16, u16::from_random_bytes(bytes));
 }
 
 @public

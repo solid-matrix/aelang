@@ -27,57 +27,24 @@
 
 #include <unity.h>
 
+#include "core_fixture.h"
+
 /* ========================================================================= */
 /* Shared core/src pre-parsed fixture & test helpers                         */
 /* ========================================================================= */
 static const char *g_exe_path = NULL;
 static SourceManager *g_core_sm = NULL;
 static Arena *g_core_ast_arena = NULL;
-static SemanticUnitInput g_real_core_units[23];
+static SemanticUnitInputSlice g_real_core_units = {NULL, 0};
 static bool g_real_core_loaded = false;
 static size_t g_vpath_seq = 0;
-
-static const char *const kRealCoreRelPaths[23] = {
-    "bool.sl",
-    "cstring.sl",
-    "f32.sl",
-    "f64.sl",
-    "i8.sl",
-    "i16.sl",
-    "i32.sl",
-    "i64.sl",
-    "isize.sl",
-    "u8.sl",
-    "u16.sl",
-    "u32.sl",
-    "u64.sl",
-    "usize.sl",
-    "opaque.sl",
-    "option.sl",
-    "result.sl",
-    "slice.sl",
-    "string.sl",
-    "trap.sl",
-    "mem/fence.sl",
-    "mem/unaligned.sl",
-    "mem/volatile.sl",
-};
 
 static void ensure_real_core_loaded(void) {
     if (g_real_core_loaded) return;
     g_core_sm = solid_source_manager_create();
     g_core_ast_arena = solid_arena_create();
-    for (size_t i = 0; i < 23; ++i) {
-        char full_path[512];
-        snprintf(full_path, sizeof(full_path), "%s/src/%s", SOLID_CORE_LIB_DIR, kRealCoreRelPaths[i]);
-        const Source *src = solid_source_manager_load_file(g_core_sm, full_path);
-        if (src == NULL) abort();
-        SyntaxParseResult pr = solid_syntax_parse(src, g_core_ast_arena);
-        if (pr.program == NULL) abort();
-        g_real_core_units[i].source = src;
-        g_real_core_units[i].ast = pr.program;
-        g_real_core_units[i].rel_path = solid_string_view_from_cstr(kRealCoreRelPaths[i]);
-        g_real_core_units[i].is_test_unit = false;
+    if (!solid_test_load_core_units(SOLID_CORE_LIB_DIR, g_core_sm, g_core_ast_arena, &g_real_core_units)) {
+        abort();
     }
     g_real_core_loaded = true;
 }
@@ -188,7 +155,7 @@ static CompiledIr compile_projects(
         projs[p].libraries = solid_semantic_lib_input_slice_make(specs[p].libs, specs[p].lib_count);
 
         if (specs[p].is_core && specs[p].unit_count == 0) {
-            projs[p].units = solid_semantic_unit_input_slice_make(g_real_core_units, 23);
+            projs[p].units = g_real_core_units;
         } else {
             SemanticUnitInput *units = (SemanticUnitInput *)solid_arena_calloc(
                 ci.ast_arena, specs[p].unit_count, sizeof(SemanticUnitInput)
@@ -368,7 +335,7 @@ static int exec_death_case(const char *case_name) {
     projs[0].project_id = 0u;
     projs[0].project_key = solid_string_view_from_cstr("core");
     projs[0].is_core = true;
-    projs[0].units = solid_semantic_unit_input_slice_make(g_real_core_units, 23);
+    projs[0].units = g_real_core_units;
     projs[1].project_id = 1u;
     projs[1].project_key = solid_string_view_from_cstr("app");
     projs[1].is_entry = true;
@@ -1018,14 +985,17 @@ static void test_ir_ctrl_01_eval_order_defer_never_entry(void) {
         "}\n"
         "@export(\"defer_loop\") func defer_loop(n: i32) cdecl: i32 {\n"
         "    defer step1();\n"
-        "    let i: &i32 = @var(0);\n"
-        "    while (*i < n) {\n"
+        "    let i = @var(0);\n"
+        "    let ro: &readonly i32 = i;\n"
+        "    let scratch = @var_uninit([2u]i32);\n"
+        "    set scratch[0u] = 0;\n"
+        "    while (*ro < n) {\n"
         "        defer step2();\n"
         "        set i = *i + 1;\n"
         "        if (*i == 2) { continue; }\n"
         "        if (*i == 4) { break; }\n"
         "    }\n"
-        "    return *i;\n"
+        "    return *i + *(scratch[0u]);\n"
         "}\n"
         "@export(\"never_fall\") func never_fall() cdecl: never {\n"
         "    defer outer_never_defer();\n"

@@ -1,6 +1,6 @@
 # COMPILER syntax
 
-> 适用规范：[SOLID-LANG 语法规范 0.1.0](./SOLID-LANG%20语法规范.md)
+> 适用规范：[SOLID-LANG 语法规范 0.1.1](./SOLID-LANG%20语法规范.md)
 > 文档性质：语法分析模块实现指南与验收契约
 
 `solid_syntax` 将单个源文件解析为保留源码位置的只读 AST。语法规范决定哪些输入合法，本文规定如何表示解析结果、如何定位错误，以及如何验收模块。实现只依赖 [COMPILER common](./COMPILER%20common.md) 提供的公共类型和服务，模块边界遵循 [COMPILER overview](./COMPILER%20overview.md)。
@@ -308,7 +308,7 @@ typedef struct SyntaxBlockStmt {
 typedef struct SyntaxLetStmt {
     SyntaxNode header;
     const SyntaxIdentifier *name;
-    const SyntaxNode *type; // TYPE
+    const SyntaxNode *type; // TYPE，可空
     const SyntaxNode *initializer; // EXPR
 } SyntaxLetStmt;
 
@@ -560,7 +560,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 ### 语句
 
-`BlockStmt.statements` 按顺序保留全部语句，包括不可达语句。局部 `LetStmt` 必须有名称、类型与初值，不接受注解及关联前缀。`SetStmt` 的两侧均按表达式读取，不判断左侧能否写入。
+`BlockStmt.statements` 按顺序保留全部语句，包括不可达语句。局部 `LetStmt` 必须有名称与初值，`type` 可省略（此时为 `NULL`），不接受注解及关联前缀；顶层 `LetDecl` 仍强制显式 `: Type`。`SetStmt` 的两侧均按表达式读取，不判断左侧能否写入。
 
 `if` 与 `while` 的必需条件括号不建分组节点，`if ((x))` 仍保留内层分组。主体须为块。`else_branch` 可缺省、为块或嵌套 `IfStmt`。`defer` 接受任意完整语句。`break`、`continue` 无子节点，`return` 的值可省略。
 
@@ -950,13 +950,15 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-EXPR-049` | `"let x:T=T{a==b,};"` | 成功 · 位置元素为 EQUAL(a,b) |
 | `SYNTAX-EXPR-050` | `"let x:T=$;"` | 错误 `600 [8,8)` |
 
-### 语句（23）
+### 语句（25）
 
 | 用例 | 输入或操作 | 预期输出 |
 | --- | --- | --- |
 | `SYNTAX-STMT-001` | `"func f(){}"` | 成功 · 空函数体 |
 | `SYNTAX-STMT-002` | `"func f(){{}}"` | 成功 · `BlockStmt`，空序列 |
 | `SYNTAX-STMT-003` | `"func f(){let x:T=1;}"` | 成功 · `LetStmt(x,T,1)` |
+| `SYNTAX-STMT-024` | `"func f(){let x=1;}"` | 成功 · `LetStmt(x,NULL,1)` |
+| `SYNTAX-STMT-025` | `"func f(){let x:=1;}"` | 错误 `500 [15,15)`（出现 `:` 后仍须提供类型） |
 | `SYNTAX-STMT-004` | `"func f(){set x=y;}"` | 成功 · `SetStmt(x,y)` |
 | `SYNTAX-STMT-005` | `"func f(){set a[i]=f();}"` | 成功 · `SetStmt(IndexExpr,CallExpr)` |
 | `SYNTAX-STMT-006` | `"func f(){set 1=2;}"` | 成功 · `SetStmt`，保留两个数字 |
