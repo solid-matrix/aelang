@@ -312,6 +312,90 @@ static void test_fmt_real_core_idempotent(void) {
     TEST_ASSERT_TRUE_MESSAGE(n >= 30u, "expected at least 30 core .ae files");
 }
 
+static void test_fmt_decl_signature(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const char *code =
+        "@public\n"
+        "struct Box$[T] {\n"
+        "    // leading comment inside struct\n"
+        "    data: &T,\n"
+        "    @internal cap: usize,\n"
+        "}\n"
+        "\n"
+        "@public\n"
+        "func Box$[T]::get(self: &readonly Box$[T]): T\n"
+        "    require T::equal(T, T): bool\n"
+        "{\n"
+        "    return *(self.data);\n"
+        "}\n"
+        "\n"
+        "@public\n"
+        "let MAX_N: usize = 64u;\n"
+        "\n"
+        "@public\n"
+        "let PRIV_INIT: Box$[u8] = Box$[u8]{ data = @bitcast(&u8, 0u), cap = 0u };\n";
+
+    const Source *src = ae_source_manager_add_buffer(sm, "sig.ae", ae_string_view_from_cstr(code));
+    SyntaxParseResult pr = ae_syntax_parse(src, arena);
+    TEST_ASSERT_NOT_NULL(pr.program);
+    TEST_ASSERT_EQUAL_UINT64(4u, pr.program->declarations.count);
+
+    /* Public struct omits @internal field and appends `// private fields` */
+    StringView s_pub = ae_fmt_decl_signature(src, pr.program->declarations.data[0], false, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "struct Box$[T] {\n"
+        "    data: &T,\n"
+        "    // private fields\n"
+        "}",
+        (const char *)s_pub.data
+    );
+
+    /* Internal mode retains @internal field without placeholder */
+    StringView s_all = ae_fmt_decl_signature(src, pr.program->declarations.data[0], true, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "struct Box$[T] {\n"
+        "    data: &T,\n"
+        "    @internal cap: usize,\n"
+        "}",
+        (const char *)s_all.data
+    );
+
+    /* Function signature omits body and keeps require clauses */
+    StringView f_sig = ae_fmt_decl_signature(src, pr.program->declarations.data[1], false, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "func Box$[T]::get(self: &readonly Box$[T]): T\n"
+        "    require T::equal(T, T): bool",
+        (const char *)f_sig.data
+    );
+
+    /* Simple literal let keeps initializer; composite-literal let hides it in public mode */
+    StringView l_simple = ae_fmt_decl_signature(src, pr.program->declarations.data[2], false, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "let MAX_N: usize = 64u;",
+        (const char *)l_simple.data
+    );
+    StringView l_comp_pub = ae_fmt_decl_signature(src, pr.program->declarations.data[3], false, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "let PRIV_INIT: Box$[u8];",
+        (const char *)l_comp_pub.data
+    );
+    StringView l_comp_all = ae_fmt_decl_signature(src, pr.program->declarations.data[3], true, arena);
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\n"
+        "let PRIV_INIT: Box$[u8] = Box$[u8]{ data = @bitcast(&u8, 0u), cap = 0u };",
+        (const char *)l_comp_all.data
+    );
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_fmt_empty_bom_and_crlf);
@@ -320,5 +404,6 @@ int main(void) {
     RUN_TEST(test_fmt_comments_and_blank_lines);
     RUN_TEST(test_fmt_syntax_error_fails_cleanly);
     RUN_TEST(test_fmt_real_core_idempotent);
+    RUN_TEST(test_fmt_decl_signature);
     return UNITY_END();
 }

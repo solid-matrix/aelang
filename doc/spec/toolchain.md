@@ -1,6 +1,6 @@
 # aelang 工具链规范
 
-> 版本：0.1.2
+> 版本：0.1.3
 
 本文档规定 aelang 统一命令行工具链 **`ae`** 的外部可观察行为，包括子命令体系、选项语法、目标平台与安装布局、构建流水线与产物管理、三平台链接与动态库加载契约、内嵌最小目标运行期支撑、诊断输出格式、环境变量及进程退出码。
 
@@ -10,7 +10,7 @@
 - [项目规范](./project.md)：`project.ae.toml` 配置格式、依赖图、`[embeds]`、`[libraries]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
 - [语义规范](./semantic.md)：语言静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
 - [标准库规范](./std.md)：核心库 `core`（含编译器受信任内建契约）及官方标准库公开契约的唯一权威来源。
-- [测试框架](./test.md)：单元测试组织与运行器契约（接入预留子命令 `ae test`）。
+- [测试框架](./test.md)：单元测试组织与运行器契约（`ae test`）。
 
 本文档仅规定 `ae` 的外部契约，不规定编译器内部模块划分、C API 或 LLVM 实现细节（见 [编译器开发文档](../../compiler/doc/overview.md) 系列工程文档）。
 
@@ -41,6 +41,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | --- | --- | --- | --- |
 | `ae init` | 在指定目录（默认 `.`）生成最小规范项目脚手架（`project.ae.toml`、`src/`、`tests/`） | 否 | 是 |
 | `ae fmt` | 按[官方代码格式规范](../guide/format.md)确定性格式化 `.ae` 源码文件（支持 `--check` / `--stdin`） | 否 | 是（`--check`/`--stdin` 除外） |
+| `ae doc` | 按[文档注释规范](../guide/doc.md)基于入口项目 `@public` 声明、顶层 `///` 注释与目录 `doc.md` 生成 Markdown 文档 | 否 | 是（`--check` 除外） |
 | `ae check` | 执行目标校验、项目图加载、源码解析、完整语义检查、产物定型及部署/产物冲突校验 | 否 | 否 |
 | `ae build` | 执行完整检查、代码生成、依赖静态归档、最终链接/归档与 `[copy_to_output]` 文件部署 | 是 | 是 |
 | `ae run` | 先执行 `ae build`（要求产出可在当前宿主机运行的可执行文件），再运行产物并透传参数与退出码 | 是 | 是 |
@@ -64,6 +65,10 @@ ae <subcommand> [options] [-- <passthrough-args>...]
   - `--check` 仅校验不写盘：若有文件未符合标准格式，向 `stdout` 逐行输出需格式化的文件路径并以退出码 `1` 退出；全部合规返回 `0`。
   - `--stdin` 从标准输入读取源码并将格式化结果输出至 `stdout`（不可与路径参数或 `--check` 同时使用）。
   - 遇词法/语法错误时按 `--diag-format` 向 `stderr` 输出 `PARSE` 诊断，绝不覆盖原文件，并以退出码 `1` 退出。
+- **`ae doc`**：
+  - 语法：`ae doc [-p <path>] [--mode <debug|release>] [--target <os>-<arch>-<abi>] [-o <dir>] [--internal] [--check]`。详细规范见 [文档注释规范与 `ae doc`](../guide/doc.md)。
+  - 仅针对入口项目选中 `[sources]` 运行至语义分析（不触发代码生成与链接），将结果以单层扁平 Markdown 输出至 `<build.dir>/doc/`（或 `-o` 指定目录）：根命名空间与项目入口为 `doc.md`，各子命名空间为 `<点分路径>.doc.md`。
+  - 默认仅导出 `@public` 声明；`--internal` 同时导出 `@internal` 声明与私有字段；`--check` 不写盘，存在错位或悬空 `///` 警告时返回退出码 `1`。
 - **`ae check`**：
   - 执行除代码生成、归档、链接与磁盘写入之外的**全部静态校验**，包括结合入口判定与 `--static` 计算产物文件名并执行入口产物（含 Windows MSVC 导入库 `<output>.lib`）与 `[copy_to_output]` 的冲突检查。
   - 保证不创建输出目录、不修改磁盘上的任何已有产物。
@@ -73,12 +78,6 @@ ae <subcommand> [options] [-- <passthrough-args>...]
   - 命令行中第一个独立 `--` 之后的全部参数原样作为子进程 `argv[1..]` 透传；保持调用者的当前工作目录（CWD）启动子进程，不静默切换目录；透传 `stdin`、`stdout`、`stderr`。
 - **`ae clean`**：
   - 加载并校验入口项目配置以确认 `build.dir`（遵循项目规范的目录隔离与边界检查，确保绝不越界删除项目根目录外或与源码/测试重叠的目录），随后递归删除该目录。
-
-### 2.3 预留扩展子命令
-
-以下子命令名称由本规范保留，待对应专项规范定稿后按同一选项与诊断契约挂入：
-
-- `ae doc`：按[文档注释规范与 `ae doc`](../guide/doc.md)，基于 `@public` 接口、顶层 `///` 文档注释与目录 `doc.md` 生成 Markdown API 文档。
 
 ---
 
@@ -92,11 +91,13 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | --- | --- | --- | --- |
 | `--lib` | `init` | 关闭 | 生成库项目模板（`src/lib.ae` 与 `tests/lib_test.ae`，无 `@entry`） |
 | `--name <name>` | `init` | 由目录名派生 | 显式设置生成配置中的 `[project].name` 与 `[build].output` |
-| `--check` | `fmt` | 关闭 | 仅检查格式是否合规，不修改磁盘（有不合规文件时返回 `1`） |
+| `--check` | `fmt` / `doc` | 关闭 | 仅校验不写盘（`fmt` 遇未格式化文件返回 `1`；`doc` 遇错位/悬空 `///` 警告返回 `1`） |
 | `--stdin` | `fmt` | 关闭 | 从标准输入读取源码并输出格式化结果至 `stdout` |
-| `-p, --project <path>` | `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
-| `--mode <debug\|release>` | `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
-| `--target <os>-<arch>-<abi>` | `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
+| `-o, --output <dir>` | `doc` | `<build.dir>/doc` | 指定 `ae doc` 生成 Markdown 文档的输出目录 |
+| `--internal` | `doc` | 关闭 | 同时导出 `@internal` 声明与私有字段 |
+| `-p, --project <path>` | `doc` / `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
+| `--mode <debug\|release>` | `doc` / `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
+| `--target <os>-<arch>-<abi>` | `doc` / `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
 | `--static` | `check` / `build` | 关闭 | 仅对无 `@entry` 入口项目生效：指定产出静态库而非默认动态链接库；用于有 `@entry` 项目时报 `DRIVER` 错误 |
 | `--emit <kind>[,<kind>...]` | `build` | 无 | 额外保留调试产物，取值集合 `{ir, bc, obj, asm}`（逗号分隔，禁止空项与未知项），落盘至 `obj/` |
 | `--filter <substr>` | `test` | 无 | 仅选择完全限定名包含 `<substr>` 的测试用例 |
@@ -105,9 +106,9 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | `--nocapture` | `test` | 关闭 | 对通过的测试也展示捕获的标准输出与标准错误 |
 | `-j, --jobs <N>` | `test` | `1` | 测试最大并发子进程数（正整数） |
 | `--timeout <ms>` | `test` | `0`（不限） | 单个测试子进程超时毫秒数 |
-| `--core-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定核心库 `core` 项目根目录 |
-| `--sysroot-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定目标平台系统库根（`sysroot/`，含各开源目标 CRT 与基础库） |
-| `--repo-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependencies]` 中的 `repo`） |
+| `--core-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定核心库 `core` 项目根目录 |
+| `--sysroot-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定目标平台系统库根（`sysroot/`，含各开源目标 CRT 与基础库） |
+| `--repo-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependencies]` 中的 `repo`） |
 | `--diag-format <text\|jsonl>` | 全部 | `text` | 诊断输出格式；`text` 面向终端阅读，`jsonl` 面向自动化工具与 AI 精确解析 |
 | `--color <auto\|always\|never>` | 全部 | `auto` | 仅对 `text` 诊断格式生效；`auto` 时仅在 `stderr` 为交互式终端且未设置非空 `NO_COLOR` 时启用 ANSI 颜色 |
 | `-h, --help` | 全部 | — | 输出对应帮助至 `stdout` 并以退出码 `0` 退出 |
@@ -219,7 +220,7 @@ $AE_HOME/
 | 目录 | 写入内容 |
 | --- | --- |
 | `out/` | 普通构建入口最终产物与 `[copy_to_output]` 部署文件 |
-| `test/` | 测试构建测试可执行文件与 `[copy_to_output]` 部署文件（预留给 `ae test`） |
+| `test/` | 测试构建测试可执行文件与 `[copy_to_output]` 部署文件（`ae test`） |
 | `deps/` | `debug` 分项目构建中被依赖项目（含 `core`）的静态归档库（`release` 与 `--static` 走单模块时不生成） |
 | `obj/` | 中间目标文件（`.o`/`.obj`）及 `--emit` 调试产物 |
 
@@ -339,7 +340,7 @@ error[DRIVER-0001]: unsupported target triple 'freebsd-x86_64-gnu'
 
 | 场景 | 退出码 |
 | --- | --- |
-| `init` / `fmt` / `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`） | `0` |
+| `init` / `fmt` / `doc` / `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`，`--check` 除外） | `0` |
 | 命令行参数非法、项目配置错误、语法 / 语义 / IR / 链接 / 部署失败 | `1` |
 | `ae run` 构建失败、目标不兼容宿主机或入口项目无 `@entry` | `1`（不启动子进程） |
 | `ae run` 成功启动目标可执行文件 | **原样透传目标进程退出码**（若目标因信号或 `trap` 异常终止，返回非零异常退出码） |

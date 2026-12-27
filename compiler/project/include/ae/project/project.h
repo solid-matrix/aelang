@@ -113,6 +113,7 @@ AE_SLICE_DECLARE(ProjectLibrarySlice, ae_project_library_slice, ProjectLibrary);
 typedef struct Project {
     const Source *config_source;
     StringView root_dir;
+    StringView sources_dir;
     StringView build_output;
     StringView build_dir;
     ProjectWindowsSubsystem windows_subsystem;

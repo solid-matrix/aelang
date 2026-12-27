@@ -6,6 +6,7 @@
 static bool parse_subcommand_name(const char *s, CliCommand *out) {
     if (strcmp(s, "init") == 0) { *out = CLI_CMD_INIT; return true; }
     if (strcmp(s, "fmt") == 0) { *out = CLI_CMD_FMT; return true; }
+    if (strcmp(s, "doc") == 0) { *out = CLI_CMD_DOC; return true; }
     if (strcmp(s, "check") == 0) { *out = CLI_CMD_CHECK; return true; }
     if (strcmp(s, "build") == 0) { *out = CLI_CMD_BUILD; return true; }
     if (strcmp(s, "run") == 0) { *out = CLI_CMD_RUN; return true; }
@@ -166,6 +167,9 @@ bool cli_parse_args(
     bool seen_init_lib = false;
     bool seen_fmt_check = false;
     bool seen_fmt_stdin = false;
+    bool seen_doc_output = false;
+    bool seen_doc_internal = false;
+    bool seen_doc_check = false;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -235,16 +239,57 @@ bool cli_parse_args(
         bool missing = false;
 
         if (strcmp(arg, "--check") == 0) {
-            if (cmd != CLI_CMD_FMT) {
-                snprintf(err_buf, err_buf_sz, "option '--check' is only valid for 'fmt'");
+            if (cmd == CLI_CMD_FMT) {
+                if (seen_fmt_check) {
+                    snprintf(err_buf, err_buf_sz, "duplicate option '--check'");
+                    return false;
+                }
+                seen_fmt_check = true;
+                out_opts->fmt_check = true;
+                continue;
+            }
+            if (cmd == CLI_CMD_DOC) {
+                if (seen_doc_check) {
+                    snprintf(err_buf, err_buf_sz, "duplicate option '--check'");
+                    return false;
+                }
+                seen_doc_check = true;
+                out_opts->doc_check = true;
+                continue;
+            }
+            snprintf(err_buf, err_buf_sz, "option '--check' is only valid for 'fmt' and 'doc'");
+            return false;
+        }
+
+        if (strcmp(arg, "--internal") == 0) {
+            if (cmd != CLI_CMD_DOC) {
+                snprintf(err_buf, err_buf_sz, "option '--internal' is only valid for 'doc'");
                 return false;
             }
-            if (seen_fmt_check) {
-                snprintf(err_buf, err_buf_sz, "duplicate option '--check'");
+            if (seen_doc_internal) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--internal'");
                 return false;
             }
-            seen_fmt_check = true;
-            out_opts->fmt_check = true;
+            seen_doc_internal = true;
+            out_opts->doc_internal = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--output", "-o", argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_DOC) {
+                snprintf(err_buf, err_buf_sz, "option '--output' is only valid for 'doc'");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--output' requires a non-empty directory path");
+                return false;
+            }
+            if (seen_doc_output) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--output'");
+                return false;
+            }
+            seen_doc_output = true;
+            out_opts->doc_output_dir = val;
             continue;
         }
 
@@ -296,7 +341,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--project", "-p", argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_CLEAN) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_CLEAN && cmd != CLI_CMD_DOC) {
                 snprintf(err_buf, err_buf_sz, "option '--project' is not valid for this subcommand");
                 return false;
             }
@@ -314,7 +359,8 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--mode", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_TEST) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC) {
                 snprintf(err_buf, err_buf_sz, "option '--mode' is not valid for this subcommand");
                 return false;
             }
@@ -339,7 +385,8 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--target", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_TEST) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC) {
                 snprintf(err_buf, err_buf_sz, "option '--target' is not valid for this subcommand");
                 return false;
             }
@@ -493,7 +540,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--core-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--core-dir' is not valid for this subcommand");
                 return false;
             }
@@ -512,7 +559,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--sysroot-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--sysroot-dir' is not valid for this subcommand");
                 return false;
             }
@@ -531,7 +578,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--repo-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--repo-dir' is not valid for this subcommand");
                 return false;
             }
@@ -642,6 +689,24 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
                 "  -h, --help                      Show this help\n");
         break;
+    case CLI_CMD_DOC:
+        fprintf(out,
+                "Usage: ae doc [options]\n\n"
+                "Generate Markdown API documentation for the entry project.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
+                "  --mode <debug|release>          Build mode for conditional source selection (default: debug)\n"
+                "  --target <os>-<arch>-<abi>      Target triple for conditional source selection (default: host)\n"
+                "  -o, --output <dir>              Output directory for Markdown files (default: <build.dir>/doc)\n"
+                "  --internal                      Include @internal declarations and fields in generated docs\n"
+                "  --check                         Validate doc comments without writing files (exit 1 on warnings)\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
     case CLI_CMD_CHECK:
         fprintf(out,
                 "Usage: ae check [options]\n\n"
@@ -740,6 +805,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Subcommands:\n"
                 "  init        Initialize a new aelang project scaffold\n"
                 "  fmt         Format aelang source files according to canonical style\n"
+                "  doc         Generate Markdown API documentation for the entry project\n"
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"

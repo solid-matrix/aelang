@@ -1450,3 +1450,301 @@ FmtResult ae_fmt_source(const Source *source, Arena *result_arena) {
     ae_arena_destroy(scratch);
     return res;
 }
+
+/* ========================================================================= */
+/* Documentation signature formatter                                         */
+/* ========================================================================= */
+static bool slice_has_annotation(SyntaxNodeSlice anns, const char *name) {
+    StringView target = ae_string_view_from_cstr(name);
+    for (size_t i = 0u; i < anns.count; ++i) {
+        const SyntaxAnnotation *ann = (const SyntaxAnnotation *)anns.data[i];
+        if (ae_string_view_equal(ann->name->value, target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
+    if (expr == NULL) return false;
+    switch (expr->kind) {
+    case SYNTAX_KIND_INTEGER_LITERAL_EXPR:
+    case SYNTAX_KIND_FLOAT_LITERAL_EXPR:
+    case SYNTAX_KIND_RUNE_LITERAL_EXPR:
+    case SYNTAX_KIND_STRING_LITERAL_EXPR:
+    case SYNTAX_KIND_NAMED:
+    case SYNTAX_KIND_REFERENCE_TYPE:
+    case SYNTAX_KIND_ARRAY_TYPE:
+    case SYNTAX_KIND_FUNC_TYPE:
+        return true;
+
+    case SYNTAX_KIND_UNARY_EXPR:
+        return expr_is_public_doc_initializer(((const SyntaxUnaryExpr *)expr)->operand);
+
+    case SYNTAX_KIND_BINARY_EXPR: {
+        const SyntaxBinaryExpr *be = (const SyntaxBinaryExpr *)expr;
+        return expr_is_public_doc_initializer(be->left) &&
+               expr_is_public_doc_initializer(be->right);
+    }
+
+    case SYNTAX_KIND_PARENTHESIZED_EXPR:
+        return expr_is_public_doc_initializer(((const SyntaxParenthesizedExpr *)expr)->expression);
+
+    case SYNTAX_KIND_BUILTIN_EXPR: {
+        const SyntaxBuiltinExpr *bi = (const SyntaxBuiltinExpr *)expr;
+        StringView bn = bi->name->value;
+        if (ae_string_view_equal(bn, AE_STRING_VIEW_LIT("const")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("static")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("thread_local")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("var")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("var_uninit")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("embed")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("location")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("function")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("line")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("column"))) {
+            return false;
+        }
+        for (size_t i = 0u; i < bi->arguments.count; ++i) {
+            if (!expr_is_public_doc_initializer(bi->arguments.data[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
+static void fmt_sig_member_body(
+    FmtCtx *f,
+    SyntaxNodeSlice members,
+    bool is_struct_or_union,
+    bool include_internal_fields,
+    bool has_requires
+) {
+    size_t visible_cnt = 0u;
+    bool has_hidden = false;
+    for (size_t i = 0u; i < members.count; ++i) {
+        if (is_struct_or_union && !include_internal_fields) {
+            const SyntaxField *fl = (const SyntaxField *)members.data[i];
+            if (slice_has_annotation(fl->annotations, "internal")) {
+                has_hidden = true;
+                continue;
+            }
+        }
+        visible_cnt += 1u;
+    }
+
+    if (visible_cnt == 0u && !has_hidden) {
+        buf_puts(&f->out, has_requires ? "\n{}" : " {}");
+        return;
+    }
+
+    buf_puts(&f->out, has_requires ? "\n{\n" : " {\n");
+    for (size_t i = 0u; i < members.count; ++i) {
+        const SyntaxNode *m = members.data[i];
+        if (is_struct_or_union && !include_internal_fields) {
+            const SyntaxField *fl = (const SyntaxField *)m;
+            if (slice_has_annotation(fl->annotations, "internal")) {
+                continue;
+            }
+        }
+        buf_indent(&f->out, 1u);
+        fmt_node(f, m, 1u);
+        buf_puts(&f->out, ",\n");
+    }
+    if (has_hidden) {
+        buf_indent(&f->out, 1u);
+        buf_puts(&f->out, "// private fields\n");
+    }
+    buf_putc(&f->out, '}');
+}
+
+StringView ae_fmt_decl_signature(
+    const Source *source,
+    const SyntaxNode *decl,
+    bool include_internal_fields,
+    Arena *result_arena
+) {
+    if (source == NULL || decl == NULL || result_arena == NULL) {
+        abort();
+    }
+
+    Arena *scratch = ae_arena_create();
+    FmtCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.src = source->content.data;
+    ctx.src_len = source->content.length;
+    ctx.scratch = scratch;
+    /* Intentionally leave comments empty so no source comments leak into doc signatures */
+
+    switch (decl->kind) {
+    case SYNTAX_KIND_STRUCT_DECL:
+    case SYNTAX_KIND_UNION_DECL: {
+        bool is_struct = (decl->kind == SYNTAX_KIND_STRUCT_DECL);
+        const SyntaxStructDecl *sd = (const SyntaxStructDecl *)decl;
+        SyntaxNodeSlice anns = is_struct ? sd->annotations : ((const SyntaxUnionDecl *)decl)->annotations;
+        const SyntaxIdentifier *name = is_struct ? sd->name : ((const SyntaxUnionDecl *)decl)->name;
+        SyntaxNodeSlice gparams = is_struct ? sd->generic_parameters : ((const SyntaxUnionDecl *)decl)->generic_parameters;
+        SyntaxNodeSlice reqs = is_struct ? sd->require_clauses : ((const SyntaxUnionDecl *)decl)->require_clauses;
+        SyntaxNodeSlice fields = is_struct ? sd->fields : ((const SyntaxUnionDecl *)decl)->fields;
+        bool has_body = is_struct ? sd->has_body : ((const SyntaxUnionDecl *)decl)->has_body;
+
+        size_t kw_off = (anns.count > 0u)
+                            ? find_char_forward(&ctx, anns.data[anns.count - 1u]->span.end, name->header.span.begin, is_struct ? 's' : 'u')
+                            : decl->span.begin;
+        fmt_decl_annotations(&ctx, anns, kw_off);
+        buf_puts(&ctx.out, is_struct ? "struct " : "union ");
+        buf_put_sv(&ctx.out, name->value);
+
+        size_t after_hdr = name->header.span.end;
+        if (gparams.count > 0u) {
+            size_t open_br = find_char_forward(&ctx, name->header.span.end, gparams.data[0]->span.begin, '[');
+            size_t close_br = find_char_forward(&ctx, gparams.data[gparams.count - 1u]->span.end, decl->span.end, ']');
+            fmt_delimited_list(&ctx, "$[", ']', open_br, close_br, gparams, 0u);
+            after_hdr = close_br + 1u;
+        }
+        if (reqs.count > 0u) {
+            fmt_require_list(&ctx, reqs, after_hdr);
+        }
+        if (!has_body) {
+            buf_putc(&ctx.out, ';');
+        } else {
+            fmt_sig_member_body(&ctx, fields, true, include_internal_fields, reqs.count > 0u);
+        }
+        break;
+    }
+
+    case SYNTAX_KIND_VARIANT_DECL: {
+        const SyntaxVariantDecl *vd = (const SyntaxVariantDecl *)decl;
+        size_t kw_off = (vd->annotations.count > 0u)
+                            ? find_char_forward(&ctx, vd->annotations.data[vd->annotations.count - 1u]->span.end, vd->name->header.span.begin, 'v')
+                            : decl->span.begin;
+        fmt_decl_annotations(&ctx, vd->annotations, kw_off);
+        buf_puts(&ctx.out, "variant ");
+        buf_put_sv(&ctx.out, vd->name->value);
+
+        if (vd->generic_parameters.count > 0u) {
+            size_t open_br = find_char_forward(&ctx, vd->name->header.span.end, vd->generic_parameters.data[0]->span.begin, '[');
+            size_t close_br = find_char_forward(&ctx, vd->generic_parameters.data[vd->generic_parameters.count - 1u]->span.end, vd->tag_type->span.begin, ']');
+            fmt_delimited_list(&ctx, "$[", ']', open_br, close_br, vd->generic_parameters, 0u);
+        }
+        buf_puts(&ctx.out, ": ");
+        fmt_type(&ctx, vd->tag_type, 0u);
+
+        if (vd->require_clauses.count > 0u) {
+            fmt_require_list(&ctx, vd->require_clauses, vd->tag_type->span.end);
+        }
+        if (!vd->has_body) {
+            buf_putc(&ctx.out, ';');
+        } else {
+            fmt_sig_member_body(&ctx, vd->cases, false, true, vd->require_clauses.count > 0u);
+        }
+        break;
+    }
+
+    case SYNTAX_KIND_ENUM_DECL: {
+        const SyntaxEnumDecl *ed = (const SyntaxEnumDecl *)decl;
+        size_t kw_off = (ed->annotations.count > 0u)
+                            ? find_char_forward(&ctx, ed->annotations.data[ed->annotations.count - 1u]->span.end, ed->name->header.span.begin, 'e')
+                            : decl->span.begin;
+        fmt_decl_annotations(&ctx, ed->annotations, kw_off);
+        buf_puts(&ctx.out, "enum ");
+        buf_put_sv(&ctx.out, ed->name->value);
+        buf_puts(&ctx.out, ": ");
+        fmt_type(&ctx, ed->underlying_type, 0u);
+        if (!ed->has_body) {
+            buf_putc(&ctx.out, ';');
+        } else {
+            fmt_sig_member_body(&ctx, ed->members, false, true, false);
+        }
+        break;
+    }
+
+    case SYNTAX_KIND_LET_DECL: {
+        const SyntaxLetDecl *ld = (const SyntaxLetDecl *)decl;
+        size_t first_target = (ld->associated != NULL) ? ld->associated->header.span.begin : ld->name->header.span.begin;
+        size_t kw_off = (ld->annotations.count > 0u)
+                            ? find_char_forward(&ctx, ld->annotations.data[ld->annotations.count - 1u]->span.end, first_target, 'l')
+                            : decl->span.begin;
+        fmt_decl_annotations(&ctx, ld->annotations, kw_off);
+        buf_puts(&ctx.out, "let ");
+        if (ld->associated != NULL) {
+            fmt_associated(&ctx, ld->associated);
+            buf_puts(&ctx.out, "::");
+        }
+        buf_put_sv(&ctx.out, ld->name->value);
+        buf_puts(&ctx.out, ": ");
+        fmt_type(&ctx, ld->type, 0u);
+        if (ld->initializer != NULL &&
+            (include_internal_fields || expr_is_public_doc_initializer(ld->initializer))) {
+            buf_puts(&ctx.out, " = ");
+            fmt_expr(&ctx, ld->initializer, 0u, 1u, false);
+        }
+        buf_putc(&ctx.out, ';');
+        break;
+    }
+
+    case SYNTAX_KIND_FUNC_DECL: {
+        const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
+        size_t first_target = (fd->associated != NULL) ? fd->associated->header.span.begin : fd->name->header.span.begin;
+        size_t kw_off = (fd->annotations.count > 0u)
+                            ? find_char_forward(&ctx, fd->annotations.data[fd->annotations.count - 1u]->span.end, first_target, 'f')
+                            : decl->span.begin;
+        fmt_decl_annotations(&ctx, fd->annotations, kw_off);
+        buf_puts(&ctx.out, "func ");
+        if (fd->associated != NULL) {
+            fmt_associated(&ctx, fd->associated);
+            buf_puts(&ctx.out, "::");
+        }
+        buf_put_sv(&ctx.out, fd->name->value);
+
+        size_t after_name = fd->name->header.span.end;
+        if (fd->generic_parameters.count > 0u) {
+            size_t open_br = find_char_forward(&ctx, after_name, fd->generic_parameters.data[0]->span.begin, '[');
+            size_t close_br = find_char_forward(
+                &ctx,
+                fd->generic_parameters.data[fd->generic_parameters.count - 1u]->span.end,
+                decl->span.end,
+                ']'
+            );
+            fmt_delimited_list(&ctx, "$[", ']', open_br, close_br, fd->generic_parameters, 0u);
+            after_name = close_br + 1u;
+        }
+
+        size_t params_limit = (fd->body != NULL) ? fd->body->header.span.begin : decl->span.end;
+        size_t open_p = find_char_forward(&ctx, after_name, params_limit, '(');
+        size_t after_last_param = (fd->parameters.count > 0u)
+                                      ? fd->parameters.data[fd->parameters.count - 1u]->span.end
+                                      : (open_p + 1u);
+        size_t close_p = find_char_forward(&ctx, after_last_param, params_limit, ')');
+        fmt_delimited_list(&ctx, "(", ')', open_p, close_p, fd->parameters, 0u);
+
+        fmt_return_tail(&ctx, fd->calling_convention, fd->return_kind, fd->return_type, 0u);
+
+        size_t after_sig = close_p + 1u;
+        if (fd->return_type != NULL) after_sig = fd->return_type->span.end;
+        else if (fd->calling_convention != NULL) after_sig = fd->calling_convention->header.span.end;
+
+        if (fd->require_clauses.count > 0u) {
+            fmt_require_list(&ctx, fd->require_clauses, after_sig);
+        }
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    StringView out = {NULL, 0u};
+    if (ctx.out.len > 0u) {
+        char *copy = ae_arena_strndup(result_arena, ctx.out.data, ctx.out.len);
+        out = (StringView){(const uint8_t *)copy, ctx.out.len};
+    }
+    ae_free(ctx.out.data);
+    ae_arena_destroy(scratch);
+    return out;
+}

@@ -275,7 +275,7 @@ static void test_cli_args_parsing_and_validation(void) {
         const char *a3[] = {"ae", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "ae 0.1.2", "--version");
+        assert_contains(c3.out_text, "ae 0.1.3", "--version");
     }
 
     ae_arena_destroy(a);
@@ -292,7 +292,7 @@ static void test_cli_env_and_version(void) {
         const char *argv[] = {"ae", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "ae 0.1.2", "version header");
+        assert_contains(c.out_text, "ae 0.1.3", "version header");
         assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
@@ -1713,6 +1713,313 @@ static void test_cli_fmt(void) {
     ae_arena_destroy(a);
 }
 
+/* ========================================================================= */
+/* CLI-DOC-01: ae doc Markdown generation, visibility, doc.md & diagnostics  */
+/* ========================================================================= */
+static void test_cli_doc(void) {
+    Arena *a = ae_arena_create();
+
+    char ws[512], proj[512], out_dir[512];
+    make_path(ws, sizeof(ws), g_test_root, "doc_suite");
+    make_path(proj, sizeof(proj), ws, "demo_lib");
+    make_path(out_dir, sizeof(out_dir), ws, "custom_docs");
+    TEST_ASSERT_TRUE(cli_mkdir_p(ws));
+
+    /* 1. Help & option validation */
+    {
+        const char *hargv[] = {"ae", "help", "doc"};
+        CliRunCapture ch = run_cli(a, 3, hargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, ch.rc);
+        assert_contains(ch.out_text, "Usage: ae doc", "help doc");
+
+        const char *bad1[] = {"ae", "build", "--internal"};
+        CliRunCapture cb1 = run_cli(a, 3, bad1, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cb1.rc);
+        assert_contains(cb1.err_text, "DRIVER-0001", "--internal rejected on build");
+
+        const char *bad2[] = {"ae", "doc", "-o", ""};
+        CliRunCapture cb2 = run_cli(a, 4, bad2, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cb2.rc);
+        assert_contains(cb2.err_text, "DRIVER-0001", "empty -o rejected");
+    }
+
+    /* 2. Build a multi-namespace library with collision-prone names ('doc', 'index', 'io', 'io/windows'),
+     *    private fields, @test functions, headings + code fences inside ///, and conditional platform files */
+    {
+        char cfg[512], root_doc[512], root_ae[512], io_doc[512], io_ae[512],
+             win_ae[512], doc_ns_ae[512], idx_ns_ae[512], priv_ns_ae[512];
+        make_path(cfg, sizeof(cfg), proj, "project.ae.toml");
+        make_path(root_doc, sizeof(root_doc), proj, "src/doc.md");
+        make_path(root_ae, sizeof(root_ae), proj, "src/lib.ae");
+        make_path(io_doc, sizeof(io_doc), proj, "src/io/doc.md");
+        make_path(io_ae, sizeof(io_ae), proj, "src/io/stream.ae");
+        make_path(win_ae, sizeof(win_ae), proj, "src/io/windows/win32.windows.ae");
+        make_path(doc_ns_ae, sizeof(doc_ns_ae), proj, "src/doc/node.ae");
+        make_path(idx_ns_ae, sizeof(idx_ns_ae), proj, "src/index/table.ae");
+        make_path(priv_ns_ae, sizeof(priv_ns_ae), proj, "src/secret/only_priv.ae");
+
+        write_text_file(
+            cfg,
+            "[project]\n"
+            "name = \"IGNORED_META_NAME\"\n"
+            "version = \"9.9.9\"\n"
+            "description = \"IGNORED_META_DESC\"\n"
+            "\n"
+            "[build]\n"
+            "output = \"demo_lib\"\n"
+            "\n"
+            "[sources]\n"
+            "dir = \"src\"\n"
+            "select = [\n"
+            "    { files = [\"**/*.ae\", \"!**/*.windows.ae\"] },\n"
+            "    { when = { os = \"windows\" }, files = \"**/*.windows.ae\" },\n"
+            "]\n"
+        );
+        write_text_file(root_doc, "Demo root overview paragraph.\n\n## Architecture\n\nClean layered design.\n");
+        write_text_file(
+            root_ae,
+            "/// A bounded counter.\n"
+            "///\n"
+            "/// ## Fields\n"
+            "/// - `limit`: Upper bound.\n"
+            "///\n"
+            "/// ## Examples\n"
+            "/// ```ae\n"
+            "/// # not-a-heading-inside-code\n"
+            "/// let c = Counter::make(10u);\n"
+            "/// ```\n"
+            "@public\n"
+            "struct Counter {\n"
+            "    limit: usize,\n"
+            "    @internal current: usize,\n"
+            "}\n"
+            "\n"
+            "/// Default counter limit.\n"
+            "@public\n"
+            "let Counter::DEFAULT_LIMIT: usize = 16u;\n"
+            "\n"
+            "/// Create a counter initialized to zero.\n"
+            "///\n"
+            "/// ## Parameters\n"
+            "/// - `limit`: Maximum value.\n"
+            "///\n"
+            "/// ## Traps\n"
+            "/// Traps if `limit == 0u`.\n"
+            "@public\n"
+            "func Counter::make(limit: usize): Counter {\n"
+            "    if (limit == 0u) {\n"
+            "        trap(\"limit must be positive\");\n"
+            "    }\n"
+            "    return Counter{ limit = limit, current = 0u };\n"
+            "}\n"
+            "\n"
+            "/// Internal helper doc.\n"
+            "@internal\n"
+            "func helper_secret(): usize {\n"
+            "    return 42u;\n"
+            "}\n"
+            "\n"
+            "/// Test case must be ignored by ae doc.\n"
+            "@test\n"
+            "func test_counter_ignored() {\n"
+            "    let _c = Counter::make(4u);\n"
+            "}\n"
+        );
+        write_text_file(io_doc, "Streaming I/O primitives.\n");
+        write_text_file(
+            io_ae,
+            "/// Flush target stream.\n"
+            "@public\n"
+            "func flush_all(): bool {\n"
+            "    return true;\n"
+            "}\n"
+        );
+        write_text_file(
+            win_ae,
+            "/// Windows-only handle helper.\n"
+            "@public\n"
+            "func win_id(): u32 {\n"
+            "    return 7_u32;\n"
+            "}\n"
+        );
+        write_text_file(
+            doc_ns_ae,
+            "/// Namespace literally named doc.\n"
+            "@public\n"
+            "let DOC_MAGIC: u32 = 1_u32;\n"
+        );
+        write_text_file(
+            idx_ns_ae,
+            "/// Namespace literally named index.\n"
+            "@public\n"
+            "let INDEX_MAGIC: u32 = 2_u32;\n"
+        );
+        write_text_file(
+            priv_ns_ae,
+            "/// Private namespace item.\n"
+            "func hidden_fn(): u32 {\n"
+            "    return 9_u32;\n"
+            "}\n"
+        );
+
+        /* Clean --check passes with exit code 0 and writes nothing */
+        const char *chk_argv[] = {"ae", "doc", "-p", proj, "--check", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cchk = run_cli(a, 7, chk_argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cchk.rc, cchk.err_text);
+        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, proj, "build/doc")));
+
+        /* Generate for windows-x86_64-gnu into custom -o dir (public only) */
+        const char *win_argv[] = {
+            "ae", "doc", "-p", proj, "--target", "windows-x86_64-gnu",
+            "-o", out_dir, "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cwin = run_cli(a, 10, win_argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cwin.rc, cwin.err_text);
+
+        char *p_root = cli_path_join(a, out_dir, "doc.md");
+        char *p_io = cli_path_join(a, out_dir, "io.doc.md");
+        char *p_win = cli_path_join(a, out_dir, "io.windows.doc.md");
+        char *p_doc = cli_path_join(a, out_dir, "doc.doc.md");
+        char *p_idx = cli_path_join(a, out_dir, "index.doc.md");
+        char *p_sec = cli_path_join(a, out_dir, "secret.doc.md");
+
+        TEST_ASSERT_TRUE(cli_file_exists(p_root));
+        TEST_ASSERT_TRUE(cli_file_exists(p_io));
+        TEST_ASSERT_TRUE(cli_file_exists(p_win));
+        TEST_ASSERT_TRUE(cli_file_exists(p_doc));
+        TEST_ASSERT_TRUE(cli_file_exists(p_idx));
+        TEST_ASSERT_FALSE(cli_file_exists(p_sec));
+
+        char *root_md = read_stream_file(a, p_root);
+        assert_contains(root_md, "# demo_lib", "title uses build.output");
+        assert_contains(root_md, "> Target: `windows-x86_64-gnu`", "target header");
+        TEST_ASSERT_NULL(strstr(root_md, "IGNORED_META_NAME"));
+        TEST_ASSERT_NULL(strstr(root_md, "9.9.9"));
+        TEST_ASSERT_NULL(strstr(root_md, "IGNORED_META_DESC"));
+        assert_contains(root_md, "Demo root overview paragraph.", "src/doc.md overview");
+        assert_contains(root_md, "| `doc` | [doc.doc.md](./doc.doc.md) |", "doc namespace zero collision");
+        assert_contains(root_md, "| `index` | [index.doc.md](./index.doc.md) |", "index namespace zero collision");
+        assert_contains(root_md, "| `io` | [io.doc.md](./io.doc.md) | Streaming I/O primitives. |", "io summary");
+        assert_contains(root_md, "| `io::windows` | [io.windows.doc.md](./io.windows.doc.md) |", "windows ns");
+        assert_contains(root_md, "// private fields", "private struct field marker");
+        assert_contains(root_md, "#### Fields", "type doc heading shifted +2");
+        assert_contains(root_md, "# not-a-heading-inside-code", "heading untouched inside code fence");
+        assert_contains(root_md, "##### Parameters", "assoc func heading shifted +3");
+        assert_contains(root_md, "##### Traps", "assoc func traps heading shifted +3");
+        TEST_ASSERT_NULL(strstr(root_md, "current: usize"));
+        TEST_ASSERT_NULL(strstr(root_md, "helper_secret"));
+        TEST_ASSERT_NULL(strstr(root_md, "test_counter_ignored"));
+
+        /* Cross-target linux-x86_64-gnu omits io.windows.doc.md */
+        char out_linux[512];
+        make_path(out_linux, sizeof(out_linux), ws, "linux_docs");
+        const char *lin_argv[] = {
+            "ae", "doc", "-p", proj, "--target", "linux-x86_64-gnu",
+            "-o", out_linux, "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture clin = run_cli(a, 10, lin_argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, clin.rc, clin.err_text);
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, out_linux, "io.doc.md")));
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, out_linux, "io.windows.doc.md")));
+
+        /* --internal reveals internal decls, internal fields, and secret.doc.md */
+        char out_int[512];
+        make_path(out_int, sizeof(out_int), ws, "internal_docs");
+        const char *int_argv[] = {
+            "ae", "doc", "-p", proj, "--target", "linux-x86_64-gnu",
+            "--internal", "-o", out_int, "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cint = run_cli(a, 11, int_argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cint.rc, cint.err_text);
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, out_int, "secret.doc.md")));
+        char *int_root = read_stream_file(a, cli_path_join(a, out_int, "doc.md"));
+        assert_contains(int_root, "@internal current: usize,", "internal field shown");
+        assert_contains(int_root, "### `helper_secret` *(internal)*", "internal func shown");
+        TEST_ASSERT_NULL(strstr(int_root, "test_counter_ignored"));
+    }
+
+    /* 3. Misplaced & dangling /// diagnostics (text + jsonl + --check exit 1) & [project] metadata ignored */
+    {
+        char warn_proj[512], wcfg[512], wsrc[512];
+        make_path(warn_proj, sizeof(warn_proj), ws, "warn_lib");
+        make_path(wcfg, sizeof(wcfg), warn_proj, "project.ae.toml");
+        make_path(wsrc, sizeof(wsrc), warn_proj, "src/lib.ae");
+
+        write_text_file(
+            wcfg,
+            "[project]\n"
+            "name = \"MUST_NOT_APPEAR\"\n"
+            "version = \"8.8.8\"\n"
+            "description = \"MUST_NOT_FALLBACK\"\n"
+            "[build]\n"
+            "output = \"warn_lib\"\n"
+        );
+        write_text_file(
+            wsrc,
+            "/// Dangling top comment separated by blank line.\n"
+            "\n"
+            "@public\n"
+            "struct S {\n"
+            "    /// Misplaced field doc comment.\n"
+            "    x: i32,\n"
+            "}\n"
+            "\n"
+            "/// Dangling comment blocked by ordinary comment.\n"
+            "// separator\n"
+            "@public\n"
+            "func f(): i32 {\n"
+            "    /// Misplaced inside function body.\n"
+            "    return 1_i32;\n"
+            "}\n"
+            "\n"
+            "@public\n"
+            "let K: i32 = 2_i32; /// Misplaced trailing inline doc.\n"
+        );
+
+        /* --check returns 1 with JSONL warnings and writes no output dir */
+        const char *wchk[] = {
+            "ae", "doc", "-p", warn_proj, "--check",
+            "--diag-format=jsonl", "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cw = run_cli(a, 8, wchk, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cw.rc);
+        assert_contains(cw.err_text, "\"severity\":\"warning\"", "jsonl warning severity");
+        assert_contains(cw.err_text, "\"code\":20", "misplaced doc warning code");
+        assert_contains(cw.err_text, "\"code\":21", "dangling doc warning code");
+        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, warn_proj, "build/doc")));
+
+        /* Normal ae doc returns 0 despite warnings, emits default build/doc/doc.md and never reads [project] */
+        const char *wgen[] = {"ae", "doc", "-p", warn_proj, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cg = run_cli(a, 6, wgen, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cg.rc, cg.err_text);
+        assert_contains(cg.err_text, "warning[DRIVER-0020]", "text misplaced warning");
+        assert_contains(cg.err_text, "warning[DRIVER-0021]", "text dangling warning");
+        char *wdoc = read_stream_file(a, cli_path_join(a, warn_proj, "build/doc/doc.md"));
+        assert_contains(wdoc, "# warn_lib", "title from build.output");
+        TEST_ASSERT_NULL(strstr(wdoc, "MUST_NOT_APPEAR"));
+        TEST_ASSERT_NULL(strstr(wdoc, "8.8.8"));
+        TEST_ASSERT_NULL(strstr(wdoc, "MUST_NOT_FALLBACK"));
+    }
+
+    /* 4. Real-world smoke test: ae doc on core itself */
+    {
+        char core_out[512];
+        make_path(core_out, sizeof(core_out), ws, "core_docs");
+        const char *cargv[] = {
+            "ae", "doc", "-p", AE_CORE_LIB_DIR, "-o", core_out, "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cc = run_cli(a, 8, cargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cc.rc, cc.err_text);
+        char *core_doc = read_stream_file(a, cli_path_join(a, core_out, "doc.md"));
+        assert_contains(core_doc, "### `struct Allocator`", "core Allocator documented");
+        assert_contains(core_doc, "#### `String::index_of_byte`", "core String assoc func documented");
+        assert_contains(core_doc, "### `trap`", "core trap documented");
+        assert_contains(core_doc, "// private fields", "core FixedArena/Buffer private fields hidden");
+    }
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -1729,6 +2036,7 @@ int main(void) {
     RUN_TEST(test_cli_diagnostics_text_and_jsonl);
     RUN_TEST(test_cli_init);
     RUN_TEST(test_cli_fmt);
+    RUN_TEST(test_cli_doc);
     RUN_TEST(test_cli_check_and_deploy_conflicts);
     RUN_TEST(test_cli_e2e_build_run_multi_project);
     RUN_TEST(test_cli_e2e_trap_debug_and_release);

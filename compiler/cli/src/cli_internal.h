@@ -20,6 +20,7 @@ typedef enum CliCommand {
     CLI_CMD_NONE = 0,
     CLI_CMD_INIT,
     CLI_CMD_FMT,
+    CLI_CMD_DOC,
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
@@ -58,6 +59,8 @@ typedef enum CliDiagnosticCode {
     CLI_ERROR_DEPLOY_CONFLICT = 8,
     CLI_ERROR_ARTIFACT_NAME_CONFLICT = 9,
     CLI_ERROR_INIT_FAILED = 10,
+    CLI_WARN_MISPLACED_DOC = 20,
+    CLI_WARN_DANGLING_DOC = 21,
 
     /* LINK stage (100..199) */
     CLI_ERROR_TOOL_NOT_FOUND = 100,
@@ -97,6 +100,10 @@ typedef struct CliOptions {
     size_t fmt_path_count;
     bool fmt_check;
     bool fmt_stdin;
+    /* ae doc options */
+    const char *doc_output_dir;
+    bool doc_internal;
+    bool doc_check;
 } CliOptions;
 
 typedef struct CliEnv {
@@ -287,6 +294,19 @@ int cli_run_fmt_cmd(
     const CliOptions *opts,
     const CliEnv *env,
     CliDiagContext *dctx
+);
+
+/* ========================================================================= */
+/* cli_doc.c                                                                 */
+/* ========================================================================= */
+int cli_run_doc_emit(
+    Arena *arena,
+    const Project *entry_proj,
+    const SemanticUnitInputSlice *entry_units,
+    CliTargetSpec target,
+    const CliOptions *opts,
+    const CliEnv *env,
+    const CliDiagContext *dctx
 );
 
 /* ========================================================================= */

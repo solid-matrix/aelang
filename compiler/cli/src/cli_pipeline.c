@@ -342,32 +342,51 @@ static int run_compile_pipeline(
         cli_diag_emit_slice(dctx, core_plr.diagnostics);
         goto cleanup;
     }
-    if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
+    const ProjectGraph *graph = entry_plr.graph;
+    const Project *core_proj = core_plr.graph->entry_project;
+
+    /* If entry project IS core itself, merge into a single (is_core && is_entry) project. */
+    bool entry_is_core = str_eq_path(
+        sv_to_cstr(arena, graph->entry_project->root_dir),
+        sv_to_cstr(arena, core_proj->root_dir),
+        path_is_case_insensitive(target.proj_target)
+    );
+
+    if (entry_is_core) {
+        if (graph->projects.count != 1u || graph->entry_project->dependencies.count != 0u) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INVALID_FIELD_VALUE,
+                "core library must not declare active dependencies"
+            );
+            goto cleanup;
+        }
+    } else if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
         goto cleanup;
     }
 
-    const ProjectGraph *graph = entry_plr.graph;
-    const Project *core_proj = core_plr.graph->entry_project;
-    size_t total_projs = 1u + graph->projects.count;
+    size_t total_projs = entry_is_core ? 1u : (1u + graph->projects.count);
 
-    /* Index 0 = core; 1..total_projs-1 = graph->projects[0..count-1] */
+    /* Index 0 = core; when !entry_is_core, 1..total_projs-1 = graph->projects[0..count-1] */
     const Project **proj_table = (const Project **)ae_arena_calloc(arena, total_projs, sizeof(const Project *));
     char **proj_keys = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
-    proj_table[0] = core_proj;
+    proj_table[0] = entry_is_core ? graph->entry_project : core_proj;
     proj_keys[0] = cli_arena_strdup(arena, "core");
 
-    uint32_t entry_sem_id = 1u;
-    for (size_t i = 0; i < graph->projects.count; ++i) {
-        const Project *p = graph->projects.data[i];
-        proj_table[i + 1u] = p;
-        if (p->is_entry) {
-            entry_sem_id = (uint32_t)(i + 1u);
-            proj_keys[i + 1u] = cli_arena_strdup(arena, "entry");
-        } else {
-            uint64_t h = cli_fnv1a_64(p->root_dir.data, p->root_dir.length);
-            char kb[64];
-            snprintf(kb, sizeof(kb), "dep_%016llx", (unsigned long long)h);
-            proj_keys[i + 1u] = cli_arena_strdup(arena, kb);
+    uint32_t entry_sem_id = entry_is_core ? 0u : 1u;
+    if (!entry_is_core) {
+        for (size_t i = 0; i < graph->projects.count; ++i) {
+            const Project *p = graph->projects.data[i];
+            proj_table[i + 1u] = p;
+            if (p->is_entry) {
+                entry_sem_id = (uint32_t)(i + 1u);
+                proj_keys[i + 1u] = cli_arena_strdup(arena, "entry");
+            } else {
+                uint64_t h = cli_fnv1a_64(p->root_dir.data, p->root_dir.length);
+                char kb[64];
+                snprintf(kb, sizeof(kb), "dep_%016llx", (unsigned long long)h);
+                proj_keys[i + 1u] = cli_arena_strdup(arena, kb);
+            }
         }
     }
 
@@ -379,7 +398,7 @@ static int run_compile_pipeline(
 
     for (size_t pid = 0; pid < total_projs; ++pid) {
         const Project *p = proj_table[pid];
-        bool is_entry_proj = (pid > 0u && p->is_entry);
+        bool is_entry_proj = (pid == (size_t)entry_sem_id);
         sem_projs[pid].project_id = (uint32_t)pid;
         sem_projs[pid].project_key = ae_string_view_from_cstr(proj_keys[pid]);
         sem_projs[pid].is_core = (pid == 0u);
@@ -546,6 +565,19 @@ static int run_compile_pipeline(
     }
 
     const SemanticProgram *prog = sem_res.program;
+
+    if (opts->command == CLI_CMD_DOC) {
+        exit_code = cli_run_doc_emit(
+            arena,
+            graph->entry_project,
+            &sem_projs[entry_sem_id].units,
+            target,
+            opts,
+            env,
+            dctx
+        );
+        goto cleanup;
+    }
 
     if (is_test && opts->test_list) {
         cli_test_print_list(prog, opts, env);
@@ -974,6 +1006,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env) {
     case CLI_CMD_CLEAN:
         rc = run_clean_cmd(arena, &opts, env, &dctx);
         break;
+    case CLI_CMD_DOC:
     case CLI_CMD_CHECK:
     case CLI_CMD_BUILD:
     case CLI_CMD_RUN:

@@ -1,6 +1,6 @@
 # COMPILER cli
 
-> 适用规范：[aelang 工具链规范 0.1.2](../../doc/spec/toolchain.md)、[aelang 项目规范 0.1.2](../../doc/spec/project.md)、[aelang 语义规范 0.1.2](../../doc/spec/semantic.md)、[COMPILER overview](./overview.md)
+> 适用规范：[aelang 工具链规范 0.1.3](../../doc/spec/toolchain.md)、[aelang 项目规范 0.1.3](../../doc/spec/project.md)、[aelang 语义规范 0.1.3](../../doc/spec/semantic.md)、[COMPILER overview](./overview.md)
 > 文档性质：命令行驱动（`cli`）实现指南与验收契约
 
 本工程文档规定 **`compiler/cli`**（统一命令行入口 `ae`）的模块边界、内部可测分层、管线编排、外部归档器与链接器调用模板、诊断渲染与端到端黑盒验收契约。最小目标运行期符号 `@__ae_trap` 由 `ae_ir` 直接通过 LLVM C API 按目标平台内嵌发射（见 [COMPILER ir](./ir.md) 第 7.3 节），不再维护外置 `compiler/runtime` 预编译库。
@@ -13,7 +13,7 @@
 
 | 子目录 | CMake Target | 类型 | 允许依赖 | 产物定位与职责 |
 | --- | --- | --- | --- | --- |
-| `compiler/cli` | `ae_cli_core` | `STATIC`（内部） | `ae_common`、`ae_project`、`ae_syntax`、`ae_semantic`、`ae_ir` | 封装命令行解析、`AE_HOME` 定位、管线编排、归档/链接器调度、部署与诊断渲染，供黑盒单测直接调用 |
+| `compiler/cli` | `ae_cli_core` | `STATIC`（内部） | `ae_common`、`ae_project`、`ae_syntax`、`ae_fmt`、`ae_semantic`、`ae_ir` | 封装命令行解析、`AE_HOME` 定位、`init`/`fmt`/`doc` 驱动、管线编排、归档/链接器调度、部署与诊断渲染，供黑盒单测直接调用 |
 | `compiler/cli` | `ae_cli` | `EXECUTABLE`（输出名 `ae`） | `ae_cli_core` | 极薄命令行外壳（仅 `main.c`），输出至 `<build>/bin/ae(.exe)`；Windows 下自动在同目录复制 `LLVM-C.dll` |
 
 关键隔离要求：
@@ -30,6 +30,9 @@
 ```c
 typedef enum CliCommand {
     CLI_CMD_NONE = 0,
+    CLI_CMD_INIT,
+    CLI_CMD_FMT,
+    CLI_CMD_DOC,
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
@@ -101,6 +104,9 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 | `DRIVER` | `7` | `CLI_ERROR_CLEAN_FAILED` | `ae clean` 目标校验失败或删除目录失败 |
 | `DRIVER` | `8` | `CLI_ERROR_DEPLOY_CONFLICT` | 入口最终产物（含 Windows MSVC 导入库）与 `[copy_to_output]` 目标冲突，或目标越界逃逸 |
 | `DRIVER` | `9` | `CLI_ERROR_ARTIFACT_NAME_CONFLICT` | `deps/` 依赖静态库或入口产物命名冲突无法消解 |
+| `DRIVER` | `10` | `CLI_ERROR_INIT_FAILED` | `ae init` 目标路径冲突或初始化失败 |
+| `DRIVER` | `20` | `CLI_WARN_MISPLACED_DOC` | `ae doc` 发现位于非顶层声明位置或行尾的错位 `///` 文档注释（`warning`） |
+| `DRIVER` | `21` | `CLI_WARN_DANGLING_DOC` | `ae doc` 发现未紧邻贴附任何顶层声明的悬空 `///` 文档注释（`warning`） |
 | `LINK` | `100` | `CLI_ERROR_TOOL_NOT_FOUND` | 目标平台所需归档器或链接器未找到 |
 | `LINK` | `102` | `CLI_ERROR_ARCHIVE_FAILED` | 静态库归档失败（进程内归档或外部归档器返回错误） |
 | `LINK` | `103` | `CLI_ERROR_LINK_FAILED` | 链接器返回非零退出码（转发关键链接错误输出） |
@@ -114,7 +120,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 
 1. 无参数（`argc <= 1`）：向 `err_stream` 输出简明用法并返回 `1`。
 2. 顶层拦截：`argv[1]` 为 `-h`/`--help` 转 `CLI_CMD_HELP`，为 `--version` 转 `CLI_CMD_VERSION`。
-3. 子命令识别：仅接受 `check`、`build`、`run`、`clean`、`version`、`help`；未知子命令报 `CLI_ERROR_INVALID_ARGS`。
+3. 子命令识别：仅接受 `init`、`fmt`、`doc`、`check`、`build`、`run`、`test`、`clean`、`version`、`help`；未知子命令报 `CLI_ERROR_INVALID_ARGS`。
 4. 选项扫描：
    - 遇到独立 `--` 立即停止选项解析，仅 `run` 允许其后携带透传参数（其余子命令在 `--` 后出现多余参数报 `CLI_ERROR_INVALID_ARGS`）；
    - 长选项统一支持 `--opt val` 与 `--opt=val`；每个选项严格检查子命令白名单与重复标志（仅 `--emit` 允许逗号列表或多次追加并做位或合并，禁止空项与未知项）；
@@ -276,6 +282,7 @@ compiler/cli/
 | `CLI-DIAG-01` | `text` 格式源码摘录与 `^~~~` 标尺、`--color=always/never/auto` 与 `NO_COLOR` 联动、`--diag-format=jsonl` 含特殊字符转义与无位置诊断 `path: null`、仅 `warning`/`info` 返回 `0` | `stderr` 文本与 JSONL 结构精确匹配规范，`stdout` 保持纯净 |
 | `CLI-INIT-01` | `ae init` 应用模板与 `--lib` 库模板（含 `init -> check -> build -> run/test` 闭环）、当前目录 `.`、显式与非法 `--name`、非法目录名自动回退、部分文件冲突零写入保护 | 脚手架开箱通过构建与测试（含 `ae/testing`）；冲突报 `DRIVER-0010` 且不改写磁盘 |
 | `CLI-FMT-01` | `ae fmt` 单文件/目录递归/无参项目模式、`--check`（未格式化返回 `1`、已格式化返回 `0`）、`--stdin`、幂等性、语法错误不破坏原文件并返回 `PARSE` 诊断 | 输出 100% 符合标准格式，非法语法不修改原文件 |
+| `CLI-DOC-01` | `ae doc` 多命名空间（含 `doc`/`index` 零冲突）、`src/doc.md` 概览与严禁读取 `[project]` 元信息、私有字段隐藏与 `--internal`、`@test` 排除、标题降级（保护代码块内 `#`）、错位/悬空 `///` 告警（`text`/`jsonl`/`--check`）、跨平台条件文档与真实 `core` 冒烟 | 输出严格符合扁平 `doc.md` + `<ns>.doc.md` 布局与可见性规则，无磁盘越界写入 |
 | `CLI-CHECK-01` | `ae check` 验证合法项目、语法/语义错误定位、入口产物名（含 Windows MSVC `.lib`）与 `[copy_to_output]` 冲突终检 | 零目录创建、零文件写入，冲突报 `DRIVER-0008` 并退出 `1` |
 | `CLI-E2E-01` | 端到端 `ae build` + `ae run`：多项目依赖（含 `deps/<output>-<hash16>` 隔离归档）、`[embeds]` 静态嵌入、`[copy_to_output]` 部署、`--emit ir,bc,obj,asm` 落盘 `obj/`、`--mode debug` 与 `--mode release` | 产物与部署文件落位精确，运行原生可执行文件并正确校验输出与退出码 `0` |
 | `CLI-E2E-02` | 运行期 `trap` 端到端验证（`debug` 与 `release` 均测）：显式 `trap("msg")` 与自动除零/越界检查触发 `__ae_trap` | 两种模式下均向 `stderr` 输出精确诊断消息（含 `@location`），并以非零退出码立即中止（`ae run` 透传非零退出码） |
