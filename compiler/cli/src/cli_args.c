@@ -167,7 +167,6 @@ bool cli_parse_args(
     bool seen_init_lib = false;
     bool seen_fmt_check = false;
     bool seen_fmt_stdin = false;
-    bool seen_doc_output = false;
     bool seen_doc_internal = false;
     bool seen_doc_check = false;
 
@@ -272,24 +271,6 @@ bool cli_parse_args(
             }
             seen_doc_internal = true;
             out_opts->doc_internal = true;
-            continue;
-        }
-
-        if (match_opt_with_value(arg, "--output", "-o", argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_DOC) {
-                snprintf(err_buf, err_buf_sz, "option '--output' is only valid for 'doc'");
-                return false;
-            }
-            if (missing || val[0] == '\0') {
-                snprintf(err_buf, err_buf_sz, "option '--output' requires a non-empty directory path");
-                return false;
-            }
-            if (seen_doc_output) {
-                snprintf(err_buf, err_buf_sz, "duplicate option '--output'");
-                return false;
-            }
-            seen_doc_output = true;
-            out_opts->doc_output_dir = val;
             continue;
         }
 
@@ -666,7 +647,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
     case CLI_CMD_INIT:
         fprintf(out,
                 "Usage: ae init [path] [options]\n\n"
-                "Initialize a new aelang project scaffold (project.ae.toml, src/, tests/).\n\n"
+                "Initialize a new aelang project scaffold (project.ae.toml, src/, test/).\n\n"
                 "Arguments:\n"
                 "  [path]                          Target project directory (default: .)\n\n"
                 "Options:\n"
@@ -692,12 +673,11 @@ void cli_print_help(FILE *out, CliCommand cmd) {
     case CLI_CMD_DOC:
         fprintf(out,
                 "Usage: ae doc [options]\n\n"
-                "Generate Markdown API documentation for the entry project.\n\n"
+                "Generate Markdown API documentation for the entry project into [doc].output (default: doc).\n\n"
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode for conditional source selection (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple for conditional source selection (default: host)\n"
-                "  -o, --output <dir>              Output directory for Markdown files (default: <build.dir>/doc)\n"
                 "  --internal                      Include @internal declarations and fields in generated docs\n"
                 "  --check                         Validate doc comments without writing files (exit 1 on warnings)\n"
                 "  --core-dir <path>               Override core library directory\n"

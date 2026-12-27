@@ -390,7 +390,7 @@ static int run_compile_pipeline(
         }
     }
 
-    /* 4. Load & parse all selected .ae files + read active [embeds] bytes */
+    /* 4. Load & parse all selected .ae files + read active [embed] bytes */
     SemanticProjectInput *sem_projs = (SemanticProjectInput *)ae_arena_calloc(
         arena, total_projs, sizeof(SemanticProjectInput)
     );
@@ -476,7 +476,7 @@ static int run_compile_pipeline(
             sem_projs[pid].embeds = ae_semantic_embed_input_slice_make(sembs, p->embeds.count);
         }
 
-        /* Sources (+ entry project [tests] in test builds) */
+        /* Sources (+ entry project [test] in test builds) */
         size_t test_file_cnt = (is_test && is_entry_proj) ? p->tests.count : 0u;
         size_t total_units = p->sources.count + test_file_cnt;
         if (total_units > 0) {
@@ -573,7 +573,6 @@ static int run_compile_pipeline(
             &sem_projs[entry_sem_id].units,
             target,
             opts,
-            env,
             dctx
         );
         goto cleanup;
@@ -645,10 +644,10 @@ static int run_compile_pipeline(
         goto cleanup;
     }
 
-    /* 7. Create output directories under <build.dir>/<target>/<mode>/: out/, deps/, obj/ */
+    /* 7. Create output directories under <build.dir>/<target>/<mode>/: out/, dep/, obj/ */
     char *run_dir = sv_to_cstr(arena, graph->run_dir);
     char *mode_dir = cli_path_dirname(arena, run_dir);
-    char *deps_dir = cli_path_join(arena, mode_dir, "deps");
+    char *deps_dir = cli_path_join(arena, mode_dir, "dep");
     char *obj_dir = cli_path_join(arena, mode_dir, "obj");
 
     if (!cli_mkdir_p(run_dir) || !cli_mkdir_p(deps_dir) || !cli_mkdir_p(obj_dir)) {
@@ -665,8 +664,8 @@ static int run_compile_pipeline(
 
     /* 8. Emit object files:
      *    - STATIC_LIB (--static) and RELEASE builds emit a whole-program single LLVM module
-     *      (unlocking cross-project inlining / Full-LTO-grade O2 optimization & zero deps/ archiving).
-     *    - DEBUG EXE / DYLIB builds emit per-project split objects & archive deps/ static libraries. */
+     *      (unlocking cross-project inlining / Full-LTO-grade O2 optimization & zero dep/ archiving).
+     *    - DEBUG EXE / DYLIB builds emit per-project split objects & archive dep/ static libraries. */
     bool whole_program_module = (art_type == CLI_ARTIFACT_STATIC_LIB) ||
                                 (opts->mode == PROJECT_BUILD_MODE_RELEASE);
 
@@ -716,7 +715,7 @@ static int run_compile_pipeline(
             }
             ae_arena_destroy(ir_arena);
 
-            /* Deterministic collision-safe deps/ archive filename: <pre><output>-<hash16><suf> */
+            /* Deterministic collision-safe dep/ archive filename: <pre><output>-<hash16><suf> */
             char *dep_base = sv_to_cstr(arena, dp->build_output);
             uint64_t rhash = cli_fnv1a_64(dp->root_dir.data, dp->root_dir.length);
             char cand_name[256];
@@ -733,7 +732,7 @@ static int run_compile_pipeline(
                 }
                 if (!collides) break;
                 if (suffix_idx > 1000u) {
-                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_ARTIFACT_NAME_CONFLICT, "unable to resolve deps/ archive name collision");
+                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_ARTIFACT_NAME_CONFLICT, "unable to resolve dep/ archive name collision");
                     goto cleanup;
                 }
                 snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx-%u%s", lib_pre, dep_base, (unsigned long long)rhash, suffix_idx++, lib_suf);
@@ -833,7 +832,7 @@ static int run_compile_pipeline(
         }
     } else {
         /* Assemble inputs in strict topological order: entry -> deps -> core,
-         * each project followed immediately by its own active [libraries] in select order. */
+         * each project followed immediately by its own active [library] in select order. */
         size_t max_inputs = total_projs;
         for (size_t i = 0; i < total_projs; ++i) {
             max_inputs += proj_table[i]->libraries.count;

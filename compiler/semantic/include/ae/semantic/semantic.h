@@ -88,12 +88,12 @@ typedef enum SemanticLibraryKind {
 } SemanticLibraryKind;
 
 typedef struct SemanticLibraryInput {
-    StringView key; /* Non-empty active [libraries] logical key */
+    StringView key; /* Non-empty active [library] logical key */
     SemanticLibraryKind kind;
 } SemanticLibraryInput;
 
 typedef struct SemanticEmbedInput {
-    StringView key;   /* Non-empty active [embeds] key */
+    StringView key;   /* Non-empty active [embed] key */
     StringView bytes; /* Raw file bytes; {NULL, 0} when empty */
 } SemanticEmbedInput;
 
@@ -106,7 +106,7 @@ typedef struct SemanticUnitInput {
     const Source *source;
     const SyntaxProgram *ast;
     StringView rel_path; /* Normalized relative path under sources.dir or tests.dir using '/' */
-    bool is_test_unit;   /* true only for entry project's [tests] units in TEST build */
+    bool is_test_unit;   /* true only for entry project's [test] units in TEST build */
 } SemanticUnitInput;
 
 AE_SLICE_DECLARE(SemanticLibraryInputSlice, ae_semantic_lib_input_slice, SemanticLibraryInput);

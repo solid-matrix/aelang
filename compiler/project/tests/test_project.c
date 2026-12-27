@@ -259,7 +259,7 @@ static void test_schema_targets_and_when(void) {
     write_text_file("tmp_proj/sc2/project.ae.toml", "[build]\nunknown = 1\n");
     assert_load_err("tmp_proj/sc2/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-    write_text_file("tmp_proj/sc3/project.ae.toml", "[sources]\nselect = [{}]\n");
+    write_text_file("tmp_proj/sc3/project.ae.toml", "[source]\nselect = [{}]\n");
     assert_load_err("tmp_proj/sc3/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
     write_text_file("tmp_proj/sc4/project.ae.toml", "[build]\noutput = \".bad\"\n");
@@ -268,7 +268,7 @@ static void test_schema_targets_and_when(void) {
     /* PROJECT-SCHEMA-002: static check even when `when` is false */
     write_text_file(
         "tmp_proj/sc5/project.ae.toml",
-        "[sources]\nselect = [{ when = { os = \"linux\" }, files = \"a**b.ae\" }]\n"
+        "[source]\nselect = [{ when = { os = \"linux\" }, files = \"a**b.ae\" }]\n"
     );
     assert_load_err("tmp_proj/sc5/project.ae.toml", &opts, PROJECT_ERROR_INVALID_GLOB_PATTERN);
 
@@ -283,18 +283,18 @@ static void test_schema_targets_and_when(void) {
     assert_load_err("tmp_proj/tg3/project.ae.toml", &opts, PROJECT_ERROR_UNSUPPORTED_TARGET);
 
     /* PROJECT-WHEN-001 */
-    write_text_file("tmp_proj/wh1/project.ae.toml", "[sources]\nselect = [{ when = {}, files = \"*.ae\" }]\n");
+    write_text_file("tmp_proj/wh1/project.ae.toml", "[source]\nselect = [{ when = {}, files = \"*.ae\" }]\n");
     assert_load_err("tmp_proj/wh1/project.ae.toml", &opts, PROJECT_ERROR_INVALID_WHEN_CONDITION);
 
     write_text_file(
         "tmp_proj/wh2/project.ae.toml",
-        "[sources]\nselect = [{ when = { not = { not = { os = \"linux\" } } }, files = \"*.ae\" }]\n"
+        "[source]\nselect = [{ when = { not = { not = { os = \"linux\" } } }, files = \"*.ae\" }]\n"
     );
     assert_load_err("tmp_proj/wh2/project.ae.toml", &opts, PROJECT_ERROR_NESTED_WHEN_NOT);
 
     write_text_file(
         "tmp_proj/wh3/project.ae.toml",
-        "[tests]\ndir = \"tests\"\nselect = [{ when = { test = true }, files = \"*.ae\" }]\n"
+        "[test]\ndir = \"tests\"\nselect = [{ when = { test = true }, files = \"*.ae\" }]\n"
     );
     write_text_file("tmp_proj/wh3/src/a.ae", "");
     opts.kind = PROJECT_BUILD_KIND_TEST;
@@ -312,24 +312,24 @@ static void test_dependencies(void) {
 
     write_text_file(
         "tmp_proj/diam_ok/d/project.ae.toml",
-        "[dependencies]\nselect = [{ key = \"e\", path = \"../e\", when = { test = false } }]\n"
-        "[tests]\ndir = \"missing_tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
-        "[libraries]\nselect = [{ key = \"dlib\", kind = \"static\", path = \"native/d.lib\" }]\n"
+        "[dependency]\nselect = [{ key = \"e\", path = \"../e\", when = { test = false } }]\n"
+        "[test]\ndir = \"missing_tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
+        "[library]\nselect = [{ key = \"dlib\", kind = \"static\", path = \"native/d.lib\" }]\n"
     );
     write_text_file("tmp_proj/diam_ok/d/src/d.ae", "");
     write_text_file("tmp_proj/diam_ok/d/native/d.lib", "libd");
 
     write_text_file(
         "tmp_proj/diam_ok/b/project.ae.toml",
-        "[dependencies]\nselect = [{ key = \"d\", path = \"../d\" }]\n"
-        "[libraries]\nselect = [{ key = \"blib\", kind = \"dynamic\", path = \"native/b.lib\" }]\n"
+        "[dependency]\nselect = [{ key = \"d\", path = \"../d\" }]\n"
+        "[library]\nselect = [{ key = \"blib\", kind = \"dynamic\", path = \"native/b.lib\" }]\n"
     );
     write_text_file("tmp_proj/diam_ok/b/src/b.ae", "");
     write_text_file("tmp_proj/diam_ok/b/native/b.lib", "libb");
 
     write_text_file(
         "tmp_proj/diam_ok/c/project.ae.toml",
-        "[dependencies]\n"
+        "[dependency]\n"
         "select = [\n"
         "    { key = \"d\", path = \"../d\" },\n"
         "    { key = \"only_test\", path = \"../nonexistent\", when = { test = true } },\n"
@@ -339,12 +339,12 @@ static void test_dependencies(void) {
 
     write_text_file(
         "tmp_proj/diam_ok/a/project.ae.toml",
-        "[dependencies]\n"
+        "[dependency]\n"
         "select = [\n"
         "    { key = \"b\", path = \"../b\" },\n"
         "    { key = \"c\", path = \"../c\" },\n"
         "]\n"
-        "[tests]\ndir = \"tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
+        "[test]\ndir = \"tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
     );
     write_text_file("tmp_proj/diam_ok/a/src/a.ae", "");
     write_text_file("tmp_proj/diam_ok/a/tests/a_test.ae", "");
@@ -380,29 +380,29 @@ static void test_dependencies(void) {
 
     /* PROJECT-DEP-001: keyword key, duplicate target, cycle, select schema & duplicate active key */
     opts = default_opts();
-    write_text_file("tmp_proj/dep_err/kw/project.ae.toml", "[dependencies]\nselect = [{ key = \"if\", path = \"../x\" }]\n");
+    write_text_file("tmp_proj/dep_err/kw/project.ae.toml", "[dependency]\nselect = [{ key = \"if\", path = \"../x\" }]\n");
     assert_load_err("tmp_proj/dep_err/kw/project.ae.toml", &opts, PROJECT_ERROR_INVALID_DEPENDENCY_KEY);
 
     write_text_file("tmp_proj/dep_err/t/project.ae.toml", "");
     write_text_file("tmp_proj/dep_err/t/src/t.ae", "");
-    write_text_file("tmp_proj/dep_err/dup/project.ae.toml", "[dependencies]\nselect = [{ key = \"x\", path = \"../t\" }, { key = \"y\", path = \"../t\" }]\n");
+    write_text_file("tmp_proj/dep_err/dup/project.ae.toml", "[dependency]\nselect = [{ key = \"x\", path = \"../t\" }, { key = \"y\", path = \"../t\" }]\n");
     assert_load_err("tmp_proj/dep_err/dup/project.ae.toml", &opts, PROJECT_ERROR_DUPLICATE_DEPENDENCY_TARGET);
 
-    write_text_file("tmp_proj/dep_err/cyc_a/project.ae.toml", "[dependencies]\nselect = [{ key = \"b\", path = \"../cyc_b\" }]\n");
-    write_text_file("tmp_proj/dep_err/cyc_b/project.ae.toml", "[dependencies]\nselect = [{ key = \"a\", path = \"../cyc_a\" }]\n");
+    write_text_file("tmp_proj/dep_err/cyc_a/project.ae.toml", "[dependency]\nselect = [{ key = \"b\", path = \"../cyc_b\" }]\n");
+    write_text_file("tmp_proj/dep_err/cyc_b/project.ae.toml", "[dependency]\nselect = [{ key = \"a\", path = \"../cyc_a\" }]\n");
     assert_load_err("tmp_proj/dep_err/cyc_a/project.ae.toml", &opts, PROJECT_ERROR_DEPENDENCY_CYCLE);
 
     /* DEP-14: missing select, legacy map key, missing rule key, empty select, mutually exclusive key reuse, duplicate active key */
-    write_text_file("tmp_proj/dep_err/no_sel/project.ae.toml", "[dependencies]\n");
+    write_text_file("tmp_proj/dep_err/no_sel/project.ae.toml", "[dependency]\n");
     assert_load_err("tmp_proj/dep_err/no_sel/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
-    write_text_file("tmp_proj/dep_err/old_map/project.ae.toml", "[dependencies]\nx = { path = \"../t\" }\n");
+    write_text_file("tmp_proj/dep_err/old_map/project.ae.toml", "[dependency]\nx = { path = \"../t\" }\n");
     assert_load_err("tmp_proj/dep_err/old_map/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-    write_text_file("tmp_proj/dep_err/no_key/project.ae.toml", "[dependencies]\nselect = [{ path = \"../t\" }]\n");
+    write_text_file("tmp_proj/dep_err/no_key/project.ae.toml", "[dependency]\nselect = [{ path = \"../t\" }]\n");
     assert_load_err("tmp_proj/dep_err/no_key/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
-    write_text_file("tmp_proj/dep_err/empty_sel/project.ae.toml", "[sources]\nselect = []\n[dependencies]\nselect = []\n");
+    write_text_file("tmp_proj/dep_err/empty_sel/project.ae.toml", "[source]\nselect = []\n[dependency]\nselect = []\n");
     {
         SourceManager *sm2 = ae_source_manager_create();
         Arena *arena2 = ae_arena_create();
@@ -413,12 +413,12 @@ static void test_dependencies(void) {
         ae_source_manager_destroy(sm2);
     }
 
-    write_text_file("tmp_proj/dep_err/win_impl/project.ae.toml", "[build]\noutput = \"win_be\"\n[sources]\nselect = []\n");
-    write_text_file("tmp_proj/dep_err/unix_impl/project.ae.toml", "[build]\noutput = \"unix_be\"\n[sources]\nselect = []\n");
+    write_text_file("tmp_proj/dep_err/win_impl/project.ae.toml", "[build]\noutput = \"win_be\"\n[source]\nselect = []\n");
+    write_text_file("tmp_proj/dep_err/unix_impl/project.ae.toml", "[build]\noutput = \"unix_be\"\n[source]\nselect = []\n");
     write_text_file(
         "tmp_proj/dep_err/cond_key/project.ae.toml",
-        "[sources]\nselect = []\n"
-        "[dependencies]\n"
+        "[source]\nselect = []\n"
+        "[dependency]\n"
         "select = [\n"
         "    { key = \"backend\", path = \"../win_impl\", when = { os = \"windows\" } },\n"
         "    { key = \"backend\", path = \"../unix_impl\", when = { not = { os = \"windows\" } } },\n"
@@ -446,8 +446,8 @@ static void test_dependencies(void) {
 
     write_text_file(
         "tmp_proj/dep_err/dup_key/project.ae.toml",
-        "[sources]\nselect = []\n"
-        "[dependencies]\n"
+        "[source]\nselect = []\n"
+        "[dependency]\n"
         "select = [\n"
         "    { key = \"backend\", path = \"../win_impl\" },\n"
         "    { key = \"backend\", path = \"../unix_impl\", when = { os = \"windows\" } },\n"
@@ -458,7 +458,7 @@ static void test_dependencies(void) {
 
 static void test_relocated_tree(void) {
     const char *configs[] = {"tmp_proj/move_a/project.ae.toml", "tmp_proj/move_b/project.ae.toml"};
-    const char *contents = "[dependencies]\nselect=[{key='z',path='first'},{key='a',path='last'}]\n";
+    const char *contents = "[dependency]\nselect=[{key='z',path='first'},{key='a',path='last'}]\n";
     write_text_file(configs[0], contents);
     write_text_file(configs[1], contents);
     const char *roots[] = {"tmp_proj/move_a", "tmp_proj/move_b"};
@@ -472,7 +472,7 @@ static void test_relocated_tree(void) {
             char path[128];
             if (j) {
                 snprintf(path, sizeof(path), "%s%s/project.ae.toml", roots[i], parts[j]);
-                write_text_file(path, "[libraries]\nselect=[{kind='static',path='lib/input.a'}]\n");
+                write_text_file(path, "[library]\nselect=[{kind='static',path='lib/input.a'}]\n");
                 snprintf(path, sizeof(path), "%s%s/lib/input.a", roots[i], parts[j]);
                 write_text_file(path, "");
             }
@@ -508,7 +508,7 @@ static void test_relocated_tree(void) {
 
 static void test_repository_contract(void) {
     const char *cfg = "tmp_proj/contract/project.ae.toml";
-    write_text_file(cfg, "[sources]\nselect=[]\n[dependencies]\nselect=[{key='x',repo='unused',when={test=true}}]\n");
+    write_text_file(cfg, "[source]\nselect=[]\n[dependency]\nselect=[{key='x',repo='unused',when={test=true}}]\n");
     ProjectLoadOptions opts = default_opts();
     const StringView invalid[] = {
         {0}, AE_STRING_VIEW_LIT("relative"), AE_STRING_VIEW_LIT(ROOT_PREFIX "a//b"),
@@ -548,16 +548,16 @@ static void test_repository_contract(void) {
 static void test_static_path_checks(void) {
     ProjectLoadOptions opts = default_opts();
     const char *cfg = "tmp_proj/path_values/project.ae.toml";
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',path='',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',path='',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_PATH);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',path=\"dir\\u0000bad\",when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',path=\"dir\\u0000bad\",when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_PATH);
-    write_text_file(cfg, "[sources]\nselect=[{files=\"*.ae\\u0000bad\",when={test=true}}]\n");
+    write_text_file(cfg, "[source]\nselect=[{files=\"*.ae\\u0000bad\",when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_GLOB_PATTERN);
-    write_text_file(cfg, "[build]\nsupported_targets=['linux-*-*']\n[dependencies]\nselect=[{key='self',path='.'}]\n");
+    write_text_file(cfg, "[build]\nsupported_targets=['linux-*-*']\n[dependency]\nselect=[{key='self',path='.'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DEPENDENCY_CYCLE);
 
-    write_text_file(cfg, "[sources]\nselect=[]\n[embeds]\nselect=[\n"
+    write_text_file(cfg, "[source]\nselect=[]\n[embed]\nselect=[\n"
                          "{key='one',path='$HOME/data'},\n"
                          "{key='two',path='%USERPROFILE%/data'},\n"
                          "{key='three',path='~/data'}\n]\n");
@@ -577,7 +577,7 @@ static void test_link_boundaries(void) {
     const char *cfg = "tmp_proj/boundary/repo/project.ae.toml";
     const char *alias = "tmp_proj/boundary/repo/alias";
     make_dirs("tmp_proj/boundary/repo");
-    write_text_file("tmp_proj/boundary/outside/project.ae.toml", "[sources]\nselect=[]\n");
+    write_text_file("tmp_proj/boundary/outside/project.ae.toml", "[source]\nselect=[]\n");
 #ifdef _WIN32
     if (GetFileAttributesA(alias) == INVALID_FILE_ATTRIBUTES &&
         !CreateSymbolicLinkA(alias, "..\\outside", SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
@@ -594,24 +594,24 @@ static void test_link_boundaries(void) {
     char root[2200];
     repository_path(root, sizeof(root), "tmp_proj/boundary/repo");
     opts.repo_root = ae_string_view_from_cstr(root);
-    write_text_file(cfg, "[sources]\nselect=[]\n[dependencies]\nselect=[{key='a',repo='alias'}]\n");
+    write_text_file(cfg, "[source]\nselect=[]\n[dependency]\nselect=[{key='a',repo='alias'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_REPO_PATH);
-    write_text_file(cfg, "[sources]\nselect=[]\n[build]\ndir='alias/absent/build'\n");
+    write_text_file(cfg, "[source]\nselect=[]\n[build]\ndir='alias/absent/build'\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_PATH_ESCAPES_ROOT);
 }
 
 static void test_repository_and_order(void) {
     ProjectLoadOptions opts = default_opts();
     const char *cfg = "tmp_proj/repository/app/project.ae.toml";
-    write_text_file(cfg, "[build]\nwindows_subsystem='gui'\n[sources]\nselect=[]\n"
-                         "[dependencies]\nselect=[\n"
+    write_text_file(cfg, "[build]\nwindows_subsystem='gui'\n[source]\nselect=[]\n"
+                         "[dependency]\nselect=[\n"
                          "{key='z',path='../first'},\n"
                          "{key='a',repo='ae/pkg@0.0.10'},\n"
                          "{key='skip',repo='missing',when={test=true}}\n]\n");
     write_text_file("tmp_proj/repository/app/ae/pkg@0.0.10/project.ae.toml",
-                    "[sources]\nselect=[]\n[dependencies]\nselect=[{key='x',path='../leaf'}]\n");
-    write_text_file("tmp_proj/repository/app/ae/leaf/project.ae.toml","[sources]\nselect=[]\n");
-    write_text_file("tmp_proj/repository/first/project.ae.toml","[sources]\nselect=[]\n");
+                    "[source]\nselect=[]\n[dependency]\nselect=[{key='x',path='../leaf'}]\n");
+    write_text_file("tmp_proj/repository/app/ae/leaf/project.ae.toml","[source]\nselect=[]\n");
+    write_text_file("tmp_proj/repository/first/project.ae.toml","[source]\nselect=[]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_REPO_PATH);
     char root[2200];
     repository_path(root, sizeof(root), "tmp_proj/repository/app");
@@ -636,21 +636,21 @@ static void test_repository_and_order(void) {
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',repo='ae/leaf'},{key='b',path='ae/./leaf'}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',repo='ae/leaf'},{key='b',path='ae/./leaf'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DUPLICATE_DEPENDENCY_TARGET);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',repo='.',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',repo='.',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_REPO_PATH);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',repo='../app',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',repo='../app',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_REPO_PATH);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',repo='abc',path='foo',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',repo='abc',path='foo',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DEPENDENCY_LOCATION);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DEPENDENCY_LOCATION);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='never',path='missing',when={test=true}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='never',path='missing',when={test=true}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_DEPENDENCY_KEY);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',path='.',when={features={x=true}}}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',path='.',when={features={x=true}}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_UNKNOWN_FIELD);
-    write_text_file(cfg, "[dependencies]\nselect=[{key='a',path='.'}]\n");
+    write_text_file(cfg, "[dependency]\nselect=[{key='a',path='.'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DEPENDENCY_CYCLE);
 }
 
@@ -660,11 +660,11 @@ static void test_shared_directories(void) {
     opts.kind = PROJECT_BUILD_KIND_TEST;
     write_text_file("tmp_proj/shared/src/lib.ae", "");
     write_text_file("tmp_proj/shared/src/spec.ae", "");
-    write_text_file(cfg, "[sources]\nselect=[{files='lib.ae'}]\n"
-                         "[tests]\ndir='src'\nselect=[{files='spec.ae',when={test=true}}]\n"
-                         "[libraries]\nselect=[{kind='static',path='absent/a.a',when={test=false}}]\n"
+    write_text_file(cfg, "[source]\nselect=[{files='lib.ae'}]\n"
+                         "[test]\ndir='src'\nselect=[{files='spec.ae',when={test=true}}]\n"
+                         "[library]\nselect=[{kind='static',path='absent/a.a',when={test=false}}]\n"
                          "[copy_to_output]\nselect=[{files='absent/*',when={test=false}}]\n"
-                         "[embeds]\nselect=[{key='never',path='src/lib.ae'}]\n");
+                         "[embed]\nselect=[{key='never',path='src/lib.ae'}]\n");
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
     ProjectLoadResult r = ae_project_load(cfg, &opts, sm, arena);
@@ -675,14 +675,14 @@ static void test_shared_directories(void) {
     TEST_ASSERT_TRUE(ae_string_view_ends_with(r.graph->run_dir, AE_STRING_VIEW_LIT("/debug/test")));
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
-    write_text_file(cfg, "[tests]\ndir='src'\nselect=[{files='spec.ae'}]\n");
+    write_text_file(cfg, "[test]\ndir='src'\nselect=[{files='spec.ae'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DUPLICATE_SOURCE);
-    write_text_file(cfg, "[embeds]\nselect=[{key='key',path='build/unused',when={test=false}}]\n");
+    write_text_file(cfg, "[embed]\nselect=[{key='key',path='build/unused',when={test=false}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
     write_text_file(cfg, "[build]\nwindows_subsystem='GUI'\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_FIELD_VALUE);
-    write_text_file(cfg, "[sources]\nselect=[{files='**',when={test=false}}]\n"
-                         "[tests]\ndir='missing'\nselect=[{files='*.ae',when={test=false}}]\n");
+    write_text_file(cfg, "[source]\nselect=[{files='**',when={test=false}}]\n"
+                         "[test]\ndir='missing'\nselect=[{files='*.ae',when={test=false}}]\n");
     sm = ae_source_manager_create();
     arena = ae_arena_create();
     r = ae_project_load(cfg, &opts, sm, arena);
@@ -722,7 +722,7 @@ static void test_physical_alias(void) {
 static void test_unicode_selection(void) {
     ProjectLoadOptions opts = default_opts();
     const char *cfg = "tmp_proj/utf8/project.ae.toml";
-    write_text_file(cfg, "[sources]\nselect=[{files=['?.ae','assets/**']}]\n");
+    write_text_file(cfg, "[source]\nselect=[{files=['?.ae','assets/**']}]\n");
     write_text_file("tmp_proj/utf8/src/ab.ae", "");
     write_text_file("tmp_proj/utf8/src/assets", "");
     write_text_file("tmp_proj/utf8/src/a.AE", "");
@@ -746,12 +746,12 @@ static void test_unicode_selection(void) {
 
 static void test_shortest_key_path(void) {
     const char *cfg = "tmp_proj/shortest/project.ae.toml";
-    write_text_file(cfg, "[sources]\nselect=[]\n[dependencies]\nselect=[\n"
+    write_text_file(cfg, "[source]\nselect=[]\n[dependency]\nselect=[\n"
                          "{key='z',path='direct'},{key='m',path='middle'},{key='a',path='parent'}]\n");
-    write_text_file("tmp_proj/shortest/direct/project.ae.toml", "[sources]\nselect=[]\n");
-    write_text_file("tmp_proj/shortest/middle/project.ae.toml", "[sources]\nselect=[]\n");
+    write_text_file("tmp_proj/shortest/direct/project.ae.toml", "[source]\nselect=[]\n");
+    write_text_file("tmp_proj/shortest/middle/project.ae.toml", "[source]\nselect=[]\n");
     write_text_file("tmp_proj/shortest/parent/project.ae.toml",
-                    "[sources]\nselect=[]\n[dependencies]\nselect=[{key='b',path='../direct'}]\n");
+                    "[source]\nselect=[]\n[dependency]\nselect=[{key='b',path='../direct'}]\n");
     ProjectLoadOptions opts = default_opts();
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
@@ -770,21 +770,21 @@ static void test_shortest_key_path(void) {
 static void test_output_isolation(void) {
     ProjectLoadOptions opts = default_opts();
     const char *cfg = "tmp_proj/isolation/project.ae.toml";
-    /* Cross-project: entry build.dir covers dep's active [libraries] file -> 508 */
-    write_text_file(cfg, "[build]\ndir='dep/native'\n[sources]\nselect=[]\n[dependencies]\nselect=[{key='d',path='dep'}]\n");
-    write_text_file("tmp_proj/isolation/dep/project.ae.toml", "[sources]\nselect=[]\n"
-                     "[libraries]\nselect=[{kind='static',path='native/sub/nothing.a'}]\n");
+    /* Cross-project: entry build.dir covers dep's active [library] file -> 508 */
+    write_text_file(cfg, "[build]\ndir='dep/native'\n[source]\nselect=[]\n[dependency]\nselect=[{key='d',path='dep'}]\n");
+    write_text_file("tmp_proj/isolation/dep/project.ae.toml", "[source]\nselect=[]\n"
+                     "[library]\nselect=[{kind='static',path='native/sub/nothing.a'}]\n");
     write_text_file("tmp_proj/isolation/dep/native/sub/nothing.a", "a");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INPUT_OUTPUT_CONFLICT);
 
     /* Cross-project: entry build.dir covers dep's project.ae.toml -> 508 */
-    write_text_file(cfg, "[build]\ndir='dep'\n[sources]\nselect=[]\n[dependencies]\nselect=[{key='d',path='dep'}]\n");
+    write_text_file(cfg, "[build]\ndir='dep'\n[source]\nselect=[]\n[dependency]\nselect=[{key='d',path='dep'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_INPUT_OUTPUT_CONFLICT);
 
-    /* Static: [libraries] / [copy_to_output] path or positive pattern prefix inside build.dir -> 503 even when inactive */
-    write_text_file(cfg, "[sources]\nselect=[]\n[libraries]\nselect=[{kind='static',path='build/a.lib',when={os='linux'}}]\n");
+    /* Static: [library] / [copy_to_output] path or positive pattern prefix inside build.dir -> 503 even when inactive */
+    write_text_file(cfg, "[source]\nselect=[]\n[library]\nselect=[{kind='static',path='build/a.lib',when={os='linux'}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
-    write_text_file(cfg, "[sources]\nselect=[]\n[copy_to_output]\nselect=[{files='build/**',when={os='linux'}}]\n");
+    write_text_file(cfg, "[source]\nselect=[]\n[copy_to_output]\nselect=[{files='build/**',when={os='linux'}}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 
     /* Root traversal skips existing build/ directory (Run 1 == Run 2 idempotence) */
@@ -806,11 +806,11 @@ static void test_output_isolation(void) {
 
     write_text_file("tmp_proj/isolation/data/assets", "");
     write_text_file("tmp_proj/isolation/data/logo", "");
-    write_text_file(cfg, "[sources]\nselect=[]\n[copy_to_output]\n"
+    write_text_file(cfg, "[source]\nselect=[]\n[copy_to_output]\n"
                          "select=[{files='data/assets',strip_prefix='data'},{files='data/logo',strip_prefix='data',to='ASSETS'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_COPY_TARGET_CONFLICT);
     opts.kind = PROJECT_BUILD_KIND_TEST;
-    write_text_file(cfg, "[sources]\nselect=[]\n[copy_to_output]\n"
+    write_text_file(cfg, "[source]\nselect=[]\n[copy_to_output]\n"
                          "select=[{files='data/logo',strip_prefix='data',to='output-test.exe'}]\n");
     assert_load_err(cfg, &opts, PROJECT_ERROR_COPY_ARTIFACT_CONFLICT);
 }
@@ -821,7 +821,7 @@ static void test_sources_order_and_validation(void) {
     /* PROJECT-SRC-001: ordered set exclude & re-add moves to end */
     write_text_file(
         "tmp_proj/src_ord/project.ae.toml",
-        "[sources]\ndir = \"src\"\nselect = [\n"
+        "[source]\ndir = \"src\"\nselect = [\n"
         "  { files = [\"**/*.ae\", \"!a.ae\", \"a.ae\"] }\n"
         "]\n"
     );
@@ -839,7 +839,7 @@ static void test_sources_order_and_validation(void) {
     ae_source_manager_destroy(sm);
 
     /* PROJECT-SRC-002: non-.ae, invalid parent dir, keyword dir, dir overlap */
-    write_text_file("tmp_proj/src_bad1/project.ae.toml", "[sources]\nselect = [{ files = \"**/*\" }]\n");
+    write_text_file("tmp_proj/src_bad1/project.ae.toml", "[source]\nselect = [{ files = \"**/*\" }]\n");
     write_text_file("tmp_proj/src_bad1/src/readme.txt", "");
     assert_load_err("tmp_proj/src_bad1/project.ae.toml", &opts, PROJECT_ERROR_NON_AE_SOURCE_FILE);
 
@@ -854,7 +854,7 @@ static void test_sources_order_and_validation(void) {
     write_text_file("tmp_proj/src_bad4/project.ae.toml", "[build]\ndir = \"src/out\"\n");
     assert_load_err("tmp_proj/src_bad4/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 
-    write_text_file("tmp_proj/src_bad5/project.ae.toml", "[tests]\ndir = \"build/tests\"\nselect = []\n");
+    write_text_file("tmp_proj/src_bad5/project.ae.toml", "[test]\ndir = \"build/tests\"\nselect = []\n");
     assert_load_err("tmp_proj/src_bad5/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 }
 
@@ -918,7 +918,7 @@ static void test_copy_to_output_and_conflicts(void) {
     write_text_file("tmp_proj/cp_conf/dep/rt/a.dll", "1");
     write_text_file(
         "tmp_proj/cp_conf/app/project.ae.toml",
-        "[dependencies]\nselect = [{ key = \"d\", path = \"../dep\" }]\n"
+        "[dependency]\nselect = [{ key = \"d\", path = \"../dep\" }]\n"
         "[copy_to_output]\nselect = [{ files = \"rt/A.dll\", strip_prefix = \"rt\" }]\n"
     );
     write_text_file("tmp_proj/cp_conf/app/src/a.ae", "");
@@ -939,11 +939,11 @@ static void test_copy_to_output_and_conflicts(void) {
 static void test_embeds_table_and_validation(void) {
     ProjectLoadOptions opts = default_opts();
 
-    /* Valid [embeds] select: unconditional + active when + mutually exclusive same key +
+    /* Valid [embed] select: unconditional + active when + mutually exclusive same key +
      * multiple keys pointing to same file (EMBED-01) + inactive when (missing file skipped) */
     write_text_file(
         "tmp_proj/em_ok/project.ae.toml",
-        "[embeds]\nselect = [\n"
+        "[embed]\nselect = [\n"
         "  { key = \"logo\", path = \"assets/logo.bin\" },\n"
         "  { key = \"logo_alias\", path = \"assets/logo.bin\" },\n"
         "  { key = \"banner\", path = \"assets/banner.txt\", when = { mode = \"debug\" } },\n"
@@ -987,30 +987,30 @@ static void test_embeds_table_and_validation(void) {
 
     /* Legacy map syntax / dir field rejected as 101; missing select rejected as 102 */
     write_text_file("tmp_proj/em_bad/src/a.ae", "");
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nlogo = { path = \"assets/logo.bin\" }\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nlogo = { path = \"assets/logo.bin\" }\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\ndir = \"assets\"\nselect = []\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\ndir = \"assets\"\nselect = []\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
     /* Non-table rule element rejected as 103; missing key/path rejected as 102 */
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [\"assets/logo.bin\"]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [\"assets/logo.bin\"]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_FIELD_TYPE);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ path = \"assets/logo.bin\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ path = \"assets/logo.bin\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
     /* Invalid key (empty or NUL) rejected statically as 700 even when inactive */
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"\", path = \"a.bin\", when = { os = \"linux\" } }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"\", path = \"a.bin\", when = { os = \"linux\" } }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_EMBED_KEY);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"a\\u0000b\", path = \"a.bin\", when = { os = \"linux\" } }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"a\\u0000b\", path = \"a.bin\", when = { os = \"linux\" } }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_EMBED_KEY);
 
     /* Duplicate active key rejected as 702 (with related location) */
@@ -1018,7 +1018,7 @@ static void test_embeds_table_and_validation(void) {
     write_text_file("tmp_proj/em_bad/assets/b.bin", "b");
     write_text_file(
         "tmp_proj/em_bad/project.ae.toml",
-        "[embeds]\nselect = [\n"
+        "[embed]\nselect = [\n"
         "  { key = \"dup\", path = \"assets/a.bin\" },\n"
         "  { key = \"dup\", path = \"assets/b.bin\" },\n"
         "]\n"
@@ -1026,29 +1026,29 @@ static void test_embeds_table_and_validation(void) {
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_DUPLICATE_EMBED_KEY);
 
     /* Restricted relative path with '..' or '.' rejected as 500 */
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \"../outside.bin\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \"../outside.bin\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \"assets/../outside.bin\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \"assets/../outside.bin\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \".\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \".\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
     /* Missing active file or directory path rejected as 701 */
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \"assets/nope.bin\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \"assets/nope.bin\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_EMBED_NOT_FOUND);
 
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \"assets\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \"assets\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_EMBED_NOT_FOUND);
 
     /* Overlap with build.dir rejected as 503 */
     write_text_file("tmp_proj/em_bad/build/out.bin", "x");
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = [{ key = \"logo\", path = \"build/out.bin\" }]\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = [{ key = \"logo\", path = \"build/out.bin\" }]\n");
     assert_load_err("tmp_proj/em_bad/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 
     /* Empty select = [] is valid */
-    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embeds]\nselect = []\n");
+    write_text_file("tmp_proj/em_bad/project.ae.toml", "[embed]\nselect = []\n");
     sm = ae_source_manager_create();
     arena = ae_arena_create();
     r = ae_project_load("tmp_proj/em_bad/project.ae.toml", &opts, sm, arena);
@@ -1086,28 +1086,28 @@ static void test_bom_and_cross_host_paths(void) {
         const char *cfg = "tmp_proj/rpath/project.ae.toml";
         write_text_file("tmp_proj/rpath/src/a.ae", "");
 
-        write_text_file(cfg, "[sources]\ndir = \"D:/src\"\n");
+        write_text_file(cfg, "[source]\ndir = \"D:/src\"\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
         write_text_file(cfg, "[build]\ndir = \"src\\\\out\"\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[embeds]\nselect = [{ key = \"a\", path = \"/abs/file\" }]\n");
+        write_text_file(cfg, "[embed]\nselect = [{ key = \"a\", path = \"/abs/file\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[sources]\ndir = \"a/../b\"\n");
+        write_text_file(cfg, "[source]\ndir = \"a/../b\"\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", path = \"D:/a.lib\", when = { os = \"linux\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", path = \"D:/a.lib\", when = { os = \"linux\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", path = \"../a.lib\", when = { os = \"linux\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", path = \"../a.lib\", when = { os = \"linux\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", path = \"a\\\\b.lib\", when = { os = \"linux\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", path = \"a\\\\b.lib\", when = { os = \"linux\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", path = \".\", when = { os = \"linux\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", path = \".\", when = { os = \"linux\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
     }
 }
@@ -1124,7 +1124,7 @@ static void test_glob_rules_and_ae_case(void) {
         write_text_file("tmp_proj/glob17/src/assets", "");
         write_text_file("tmp_proj/glob17/src/sub/deep.ae", "");
 
-        write_text_file(cfg, "[sources]\nselect = [{ files = [\"[a-z].ae\", \"{a,b}.ae\", \"assets/**\"] }]\n");
+        write_text_file(cfg, "[source]\nselect = [{ files = [\"[a-z].ae\", \"{a,b}.ae\", \"assets/**\"] }]\n");
         SourceManager *sm = ae_source_manager_create();
         Arena *arena = ae_arena_create();
         ProjectLoadResult r = ae_project_load(cfg, &opts, sm, arena);
@@ -1135,7 +1135,7 @@ static void test_glob_rules_and_ae_case(void) {
         ae_arena_destroy(arena);
         ae_source_manager_destroy(sm);
 
-        write_text_file("tmp_proj/glob17_all/project.ae.toml", "[sources]\nselect = [{ files = \"**\" }]\n");
+        write_text_file("tmp_proj/glob17_all/project.ae.toml", "[source]\nselect = [{ files = \"**\" }]\n");
         write_text_file("tmp_proj/glob17_all/src/top.ae", "");
         write_text_file("tmp_proj/glob17_all/src/nested/leaf.ae", "");
         sm = ae_source_manager_create();
@@ -1166,18 +1166,18 @@ static void test_glob_rules_and_ae_case(void) {
         };
         for (size_t i = 0; i < sizeof(bad_globs) / sizeof(bad_globs[0]); ++i) {
             char buf[128];
-            snprintf(buf, sizeof(buf), "[sources]\nselect = [{ files = \"%s\" }]\n", bad_globs[i]);
+            snprintf(buf, sizeof(buf), "[source]\nselect = [{ files = \"%s\" }]\n", bad_globs[i]);
             write_text_file(cfg, buf);
             assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_GLOB_PATTERN);
         }
 
-        write_text_file(cfg, "[sources]\nselect = [{ files = \"**\" }]\n");
+        write_text_file(cfg, "[source]\nselect = [{ files = \"**\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_NON_AE_SOURCE_FILE);
     }
 }
 
 static void test_libraries(void) {
-    /* LIB-01: unified [libraries] with 1-rule-1-library `path` / `system`, static/dynamic/framework,
+    /* LIB-01: unified [library] with 1-rule-1-library `path` / `system`, static/dynamic/framework,
      * anonymous link-only libs, cross-platform shared key under mutually exclusive `when`,
      * and cross-project topological preservation */
     {
@@ -1185,8 +1185,8 @@ static void test_libraries(void) {
         write_text_file("tmp_proj/lib1/dep/native/libdep_mac.a", "m");
         write_text_file(
             "tmp_proj/lib1/dep/project.ae.toml",
-            "[sources]\nselect = []\n"
-            "[libraries]\n"
+            "[source]\nselect = []\n"
+            "[library]\n"
             "select = [\n"
             "  { key = \"core_c\", kind = \"static\", path = \"native/dep_win.lib\", when = { os = \"windows\" } },\n"
             "  { key = \"core_c\", kind = \"static\", path = \"native/libdep_mac.a\", when = { os = \"macos\" } },\n"
@@ -1200,9 +1200,9 @@ static void test_libraries(void) {
         write_text_file("tmp_proj/lib1/app/native/libsqlite3.dylib", "d");
         write_text_file(
             "tmp_proj/lib1/app/project.ae.toml",
-            "[sources]\nselect = []\n"
-            "[dependencies]\nselect = [{ key = \"dep\", path = \"../dep\" }]\n"
-            "[libraries]\n"
+            "[source]\nselect = []\n"
+            "[dependency]\nselect = [{ key = \"dep\", path = \"../dep\" }]\n"
+            "[library]\n"
             "select = [\n"
             "  { key = \"sqlite\", kind = \"dynamic\", path = \"native/sqlite3.lib\", when = { os = \"windows\" } },\n"
             "  { key = \"sqlite\", kind = \"dynamic\", path = \"native/libsqlite3.dylib\", when = { os = \"macos\" } },\n"
@@ -1297,55 +1297,55 @@ static void test_libraries(void) {
 
         /* LIB-02: dir & legacy files forbidden (101), missing select/kind (102), array path/system (103),
          * invalid kind (104), path/system XOR (805), framework+path (805) */
-        write_text_file(cfg, "[libraries]\ndir = \"native\"\nselect = []\n");
+        write_text_file(cfg, "[library]\ndir = \"native\"\nselect = []\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", files = \"native/a.lib\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", files = \"native/a.lib\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_UNKNOWN_FIELD);
 
-        write_text_file(cfg, "[libraries]\n");
+        write_text_file(cfg, "[library]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ system = \"m\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ system = \"m\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_MISSING_REQUIRED_FIELD);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"dynamic\", system = [\"m\"] }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"dynamic\", system = [\"m\"] }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_FIELD_TYPE);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"static\", path = [\"a.lib\"] }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"static\", path = [\"a.lib\"] }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_FIELD_TYPE);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"shared\", system = \"m\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"shared\", system = \"m\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_FIELD_VALUE);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"dynamic\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"dynamic\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_LIBRARY_RULE);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"dynamic\", path = \"a.lib\", system = \"m\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"dynamic\", path = \"a.lib\", system = \"m\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_LIBRARY_RULE);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ kind = \"framework\", path = \"a.dylib\", when = { os = \"macos\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ kind = \"framework\", path = \"a.dylib\", when = { os = \"macos\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_LIBRARY_RULE);
 
         /* LIB-03: invalid key (802), invalid system name (800), framework on non-macOS (801),
          * duplicate active key (803), missing or directory active path (804) */
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"never\", kind = \"dynamic\", system = \"m\", when = { os = \"linux\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"never\", kind = \"dynamic\", system = \"m\", when = { os = \"linux\" } }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_LIBRARY_KEY);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"bad-key\", kind = \"dynamic\", system = \"m\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"bad-key\", kind = \"dynamic\", system = \"m\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_LIBRARY_KEY);
 
         static const char *const bad_names[] = {"-lm", ".foo", "a/b", "a\\\\b", "a b", ""};
         for (size_t i = 0; i < sizeof(bad_names) / sizeof(bad_names[0]); ++i) {
             char buf[192];
             snprintf(buf, sizeof(buf),
-                     "[libraries]\nselect = [{ when = { os = \"linux\" }, kind = \"dynamic\", system = \"%s\" }]\n",
+                     "[library]\nselect = [{ when = { os = \"linux\" }, kind = \"dynamic\", system = \"%s\" }]\n",
                      bad_names[i]);
             write_text_file(cfg, buf);
             assert_load_err(cfg, &opts, PROJECT_ERROR_INVALID_SYSTEM_LIBRARY_NAME);
         }
 
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"cocoa\", kind = \"framework\", system = \"Cocoa\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"cocoa\", kind = \"framework\", system = \"Cocoa\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_UNSUPPORTED_FRAMEWORK_TARGET);
 
         opts.target.os = PROJECT_OS_LINUX;
@@ -1354,7 +1354,7 @@ static void test_libraries(void) {
 
         write_text_file(
             cfg,
-            "[libraries]\nselect = [\n"
+            "[library]\nselect = [\n"
             "  { key = \"dup\", kind = \"dynamic\", system = \"m\" },\n"
             "  { key = \"dup\", kind = \"dynamic\", system = \"dl\" },\n"
             "]\n"
@@ -1362,14 +1362,14 @@ static void test_libraries(void) {
         assert_load_err(cfg, &opts, PROJECT_ERROR_DUPLICATE_LIBRARY_KEY);
 
         /* Active missing path or directory path -> 804 */
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"miss\", kind = \"static\", path = \"native/missing.a\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"miss\", kind = \"static\", path = \"native/missing.a\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_LIBRARY_NOT_FOUND);
 
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"dir\", kind = \"static\", path = \"native_dir\" }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"dir\", kind = \"static\", path = \"native_dir\" }]\n");
         assert_load_err(cfg, &opts, PROJECT_ERROR_LIBRARY_NOT_FOUND);
 
         /* Inactive missing path is allowed */
-        write_text_file(cfg, "[libraries]\nselect = [{ key = \"miss\", kind = \"static\", path = \"native/missing.a\", when = { os = \"windows\" } }]\n");
+        write_text_file(cfg, "[library]\nselect = [{ key = \"miss\", kind = \"static\", path = \"native/missing.a\", when = { os = \"windows\" } }]\n");
         SourceManager *sm = ae_source_manager_create();
         Arena *arena = ae_arena_create();
         ProjectLoadResult r_inact = ae_project_load(cfg, &opts, sm, arena);
@@ -1377,7 +1377,7 @@ static void test_libraries(void) {
         TEST_ASSERT_EQUAL_size_t(0, r_inact.graph->entry_project->libraries.count);
 
         /* Empty select = [] is valid */
-        write_text_file(cfg, "[libraries]\nselect = []\n");
+        write_text_file(cfg, "[library]\nselect = []\n");
         ProjectLoadResult r = ae_project_load(cfg, &opts, sm, arena);
         TEST_ASSERT_NOT_NULL(r.graph);
         TEST_ASSERT_NULL(r.graph->entry_project->libraries.data);
@@ -1476,14 +1476,14 @@ static void test_file_symlink_boundaries(void) {
     }
     write_text_file(
         "tmp_proj/fsym/proj/project.ae.toml",
-        "[embeds]\nselect = [{ key = \"ext\", path = \"assets/ext.bin\" }]\n"
+        "[embed]\nselect = [{ key = \"ext\", path = \"assets/ext.bin\" }]\n"
     );
     assert_load_err("tmp_proj/fsym/proj/project.ae.toml", &opts, PROJECT_ERROR_PATH_ESCAPES_ROOT);
 
     /* LIB symlink pointing outside project root -> 501 */
     write_text_file(
         "tmp_proj/fsym/proj/project.ae.toml",
-        "[libraries]\nselect = [{ key = \"ext\", kind = \"static\", path = \"assets/ext.bin\" }]\n"
+        "[library]\nselect = [{ key = \"ext\", kind = \"static\", path = \"assets/ext.bin\" }]\n"
     );
     assert_load_err("tmp_proj/fsym/proj/project.ae.toml", &opts, PROJECT_ERROR_PATH_ESCAPES_ROOT);
 
@@ -1496,7 +1496,7 @@ static void test_file_symlink_boundaries(void) {
     }
     write_text_file(
         "tmp_proj/fsym/proj/project.ae.toml",
-        "[sources]\nselect = [{ files = \"**/*.ae\" }]\n"
+        "[source]\nselect = [{ files = \"**/*.ae\" }]\n"
     );
     {
         SourceManager *sm = ae_source_manager_create();
@@ -1510,13 +1510,164 @@ static void test_file_symlink_boundaries(void) {
 
     write_text_file(
         "tmp_proj/fsym/proj_sel/project.ae.toml",
-        "[sources]\nselect = [{ files = \"**/*.ae\" }]\n"
+        "[source]\nselect = [{ files = \"**/*.ae\" }]\n"
     );
     make_dirs("tmp_proj/fsym/proj_sel/src");
     if (!create_file_symlink_or_ignore("tmp_proj/fsym/proj_sel/src/ext_selected.ae", outside_rel)) {
         return;
     }
     assert_load_err("tmp_proj/fsym/proj_sel/project.ae.toml", &opts, PROJECT_ERROR_PATH_ESCAPES_ROOT);
+}
+
+static void test_doc_table_and_singular_keys(void) {
+    ProjectLoadOptions opts = default_opts();
+
+    /* Default doc.output is "doc" when [doc] is omitted */
+    write_text_file("tmp_proj/doc_cfg/default/project.ae.toml", "");
+    write_text_file("tmp_proj/doc_cfg/default/src/main.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult r = ae_project_load("tmp_proj/doc_cfg/default/project.ae.toml", &opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(r.graph);
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.graph->entry_project->doc_output, AE_STRING_VIEW_LIT("doc")));
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* Custom [doc].output normalized cleanly */
+    write_text_file("tmp_proj/doc_cfg/custom/project.ae.toml", "[doc]\noutput = \"docs/api/\"\n");
+    write_text_file("tmp_proj/doc_cfg/custom/src/main.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult r = ae_project_load("tmp_proj/doc_cfg/custom/project.ae.toml", &opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(r.graph);
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.graph->entry_project->doc_output, AE_STRING_VIEW_LIT("docs/api")));
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* Invalid [doc] field / type / "." / ".." / overlap with source.dir & build.dir */
+    write_text_file("tmp_proj/doc_cfg/bad/src/main.ae", "");
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\ndir = \"doc\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
+
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = 123\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_FIELD_TYPE);
+
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \".\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
+
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"../outside\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
+
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"src\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
+
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"build/doc\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
+
+    /* Legacy plural top-level table names must be rejected */
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[sources]\ndir = \"src\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY);
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[dependencies]\nselect = []\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY);
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[docs]\noutput = \"doc\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY);
+}
+
+static void test_default_test_table(void) {
+    ProjectLoadOptions test_opts = default_opts();
+    test_opts.kind = PROJECT_BUILD_KIND_TEST;
+    ProjectLoadOptions norm_opts = default_opts();
+
+    // 1. Omitted [test] with existing test/ selects only **/*.test.ae in TEST build, none in NORMAL build
+    write_text_file("tmp_proj/def_test/auto/project.ae.toml", "");
+    write_text_file("tmp_proj/def_test/auto/src/main.ae", "");
+    write_text_file("tmp_proj/def_test/auto/test/a.test.ae", "");
+    write_text_file("tmp_proj/def_test/auto/test/sub/b.test.ae", "");
+    write_text_file("tmp_proj/def_test/auto/test/helper.ae", "");
+    write_text_file("tmp_proj/def_test/auto/test/notes.txt", "ignored");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult rt = ae_project_load("tmp_proj/def_test/auto/project.ae.toml", &test_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rt.graph);
+        TEST_ASSERT_EQUAL_size_t(2, rt.graph->entry_project->tests.count);
+        TEST_ASSERT_TRUE(ae_string_view_equal(rt.graph->entry_project->tests.data[0].rel_path, AE_STRING_VIEW_LIT("a.test.ae")));
+        TEST_ASSERT_TRUE(ae_string_view_equal(rt.graph->entry_project->tests.data[1].rel_path, AE_STRING_VIEW_LIT("sub/b.test.ae")));
+
+        ProjectLoadResult rn = ae_project_load("tmp_proj/def_test/auto/project.ae.toml", &norm_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rn.graph);
+        TEST_ASSERT_EQUAL_size_t(0, rn.graph->entry_project->tests.count);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* 2. Omitted [test] with NO test/ directory succeeds in TEST build with 0 test files */
+    write_text_file("tmp_proj/def_test/no_dir/project.ae.toml", "");
+    write_text_file("tmp_proj/def_test/no_dir/src/main.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult rt = ae_project_load("tmp_proj/def_test/no_dir/project.ae.toml", &test_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rt.graph);
+        TEST_ASSERT_EQUAL_size_t(0, rt.graph->entry_project->tests.count);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* 3. Explicit empty [test] requires test/ to exist in TEST build (allowed missing in NORMAL build) */
+    write_text_file("tmp_proj/def_test/explicit_missing/project.ae.toml", "[test]\n");
+    write_text_file("tmp_proj/def_test/explicit_missing/src/main.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult rn = ae_project_load("tmp_proj/def_test/explicit_missing/project.ae.toml", &norm_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rn.graph);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+    assert_load_err("tmp_proj/def_test/explicit_missing/project.ae.toml", &test_opts, PROJECT_ERROR_DIRECTORY_NOT_FOUND);
+
+    // 4. Explicit [test] with only dir uses default **/*.test.ae
+    write_text_file("tmp_proj/def_test/dir_only/project.ae.toml", "[test]\ndir = \"spec\"\n");
+    write_text_file("tmp_proj/def_test/dir_only/src/main.ae", "");
+    write_text_file("tmp_proj/def_test/dir_only/spec/ok.test.ae", "");
+    write_text_file("tmp_proj/def_test/dir_only/spec/util.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult rt = ae_project_load("tmp_proj/def_test/dir_only/project.ae.toml", &test_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rt.graph);
+        TEST_ASSERT_EQUAL_size_t(1, rt.graph->entry_project->tests.count);
+        TEST_ASSERT_TRUE(ae_string_view_equal(rt.graph->entry_project->tests.data[0].rel_path, AE_STRING_VIEW_LIT("ok.test.ae")));
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* 5. Explicit [test] with only select uses default dir = "test" */
+    write_text_file("tmp_proj/def_test/sel_only/project.ae.toml", "[test]\nselect = [{ files = \"**/*.ae\" }]\n");
+    write_text_file("tmp_proj/def_test/sel_only/src/main.ae", "");
+    write_text_file("tmp_proj/def_test/sel_only/test/ok.test.ae", "");
+    write_text_file("tmp_proj/def_test/sel_only/test/util.ae", "");
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        ProjectLoadResult rt = ae_project_load("tmp_proj/def_test/sel_only/project.ae.toml", &test_opts, sm, arena);
+        TEST_ASSERT_NOT_NULL(rt.graph);
+        TEST_ASSERT_EQUAL_size_t(2, rt.graph->entry_project->tests.count);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* 6. Overlap with default test.dir ("test") is rejected statically even when [test] is omitted */
+    write_text_file("tmp_proj/def_test/overlap/src/main.ae", "");
+    write_text_file("tmp_proj/def_test/overlap/project.ae.toml", "[build]\ndir = \"test\"\n");
+    assert_load_err("tmp_proj/def_test/overlap/project.ae.toml", &norm_opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
+    write_text_file("tmp_proj/def_test/overlap/project.ae.toml", "[doc]\noutput = \"test\"\n");
+    assert_load_err("tmp_proj/def_test/overlap/project.ae.toml", &norm_opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 }
 
 static void remove_tree_safe(const char *path) {
@@ -1660,6 +1811,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_libraries);
     RUN_TEST(test_copy_strip_full_and_macos_ci);
     RUN_TEST(test_file_symlink_boundaries);
+    RUN_TEST(test_doc_table_and_singular_keys);
+    RUN_TEST(test_default_test_table);
     int res = UNITY_END();
 
     if (has_tmp_workdir) {

@@ -119,8 +119,8 @@ static bool discover(Loader *l) {
                 if (ae_string_view_equal(edge.key, dep->key)) {
                     char *field = ae_arena_malloc(l->scratch, 64);
                     char *rel_field = ae_arena_malloc(l->scratch, 64);
-                    snprintf(field, 64, "dependencies.select[%zu]", dep->rule_index);
-                    snprintf(rel_field, 64, "dependencies.select[%zu]", edge.rule_index);
+                    snprintf(field, 64, "dependency.select[%zu]", dep->rule_index);
+                    snprintf(rel_field, 64, "dependency.select[%zu]", edge.rule_index);
                     set_site(l, p->config_source, ae_string_view_from_cstr(field), dep->key);
                     l->related = (ProjectErrorSite){
                         l->primary.config_path,

@@ -97,6 +97,7 @@ AE_VECTOR_DECLARE(ActiveDepEdgeVector, active_dep_vector, ActiveDepEdge);
 typedef struct ParsedProject {
     const Source *config_source;
     StringView root_dir;
+    StringView doc_output;
     StringView build_output;
     StringView build_dir;
     bool has_supported_targets;
@@ -111,6 +112,7 @@ typedef struct ParsedProject {
 
     StringView tests_dir;
     SelectRuleVector tests_select;
+    bool has_test_table;
 
     LibraryRuleVector libraries_select;
 

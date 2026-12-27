@@ -14,7 +14,7 @@ aelang 提供零配置的官方格式化工具 `ae fmt`，所有项目共享同�
 ae fmt [paths...] [--check] [--stdin]
 ```
 
-- `ae fmt`：格式化当前项目（需存在 `project.ae.toml`）下 `[sources]` 与 `[tests]` 中的全部 `.ae` 文件；
+- `ae fmt`：格式化当前项目（需存在 `project.ae.toml`）下 `[source]` 与 `[test]` 中的全部 `.ae` 文件；
 - `ae fmt <file_or_dir>...`：格式化指定 `.ae` 文件或递归格式化目录中的 `.ae` 文件（无需 `project.ae.toml`）；
 - `ae fmt --check [paths...]`：仅检查不写盘；有未格式化文件时向 `stdout` 输出文件路径并返回退出码 `1`，全部合规返回 `0`（适合 CI）；
 - `ae fmt --stdin`：从标准输入读取源码并向 `stdout` 输出格式化结果（不可与路径或 `--check` 混用）；

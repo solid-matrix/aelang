@@ -170,11 +170,12 @@ typedef struct Selection {
     StringView dir;
     const SelectRuleVector *rules;
     bool enabled;
+    bool allow_missing_dir;
     ProjectFileSlice *files_out;
 } Selection;
 
 static bool select_source_group(Loader *l, const ParsedProject *p, Project *out, const Selection *group,
-                                StringView local_output) {
+                                StringView local_output, StringView real_doc) {
     const SelectRuleVector *rules = group->rules;
     bool active = false;
     for (size_t r = 0; group->enabled && r < rules->count; ++r) {
@@ -187,8 +188,20 @@ static bool select_source_group(Loader *l, const ParsedProject *p, Project *out,
     StringView dir = ae_project_path_join(l->scratch, p->root_dir, group->dir);
     set_site(l, p->config_source, group->field, dir);
     if (!check_input(l, p, dir, local_output, true, active)) return false;
+    {
+        StringView real_dir;
+        if (!ae_project_fs_resolve_parent(l->scratch, dir, &real_dir)) return fail(l, p, PROJECT_ERROR_FILE_ACCESS);
+        if (ae_project_dirs_overlap(real_doc, real_dir)) {
+            l->related = (ProjectErrorSite){ae_string_view_from_cstr(p->config_source->path),
+                                            AE_STRING_VIEW_LIT("doc.output"), p->doc_output};
+            return fail(l, p, PROJECT_ERROR_DIRECTORY_OVERLAP);
+        }
+    }
     if (!active) return true;
-    if (!ae_project_fs_is_directory((const char *)dir.data)) return fail(l, p, PROJECT_ERROR_DIRECTORY_NOT_FOUND);
+    if (!ae_project_fs_is_directory((const char *)dir.data)) {
+        if (group->allow_missing_dir) return true;
+        return fail(l, p, PROJECT_ERROR_DIRECTORY_NOT_FOUND);
+    }
 
     StringViewVector files = sv_vector_make(l->scratch);
     if (!ae_project_fs_collect_files(l->scratch, dir, NULL, 0, &files)) {
@@ -275,7 +288,7 @@ static bool select_libraries(
     for (size_t r = 0; r < p->libraries_select.count; ++r) {
         const ParsedLibraryRule *rule = &p->libraries_select.data[r];
         char *field_buf = ae_arena_malloc(l->scratch, 64);
-        snprintf(field_buf, 64, "libraries.select[%zu]", r);
+        snprintf(field_buf, 64, "library.select[%zu]", r);
         StringView field = ae_string_view_from_cstr(field_buf);
         bool active = eval_when(&rule->when, l->options, out->is_entry);
         StringView abs_path = {NULL, 0};
@@ -294,7 +307,7 @@ static bool select_libraries(
             for (size_t si = 0; si < seen_count; ++si) {
                 if (ae_string_view_equal(seen[si].key, rule->key)) {
                     char *rel_field = ae_arena_malloc(l->scratch, 64);
-                    snprintf(rel_field, 64, "libraries.select[%zu]", seen[si].rule_index);
+                    snprintf(rel_field, 64, "library.select[%zu]", seen[si].rule_index);
                     set_site(l, p->config_source, field, rule->key);
                     l->related = (ProjectErrorSite){
                         ae_string_view_from_cstr(p->config_source->path),
@@ -417,7 +430,7 @@ static bool select_embeds(Loader *l, const ParsedProject *p, Project *out, Strin
         const ParsedEmbedDecl *e = &p->embeds.data[i];
         bool active = eval_when(&e->when, l->options, out->is_entry);
         char *field_buf = ae_arena_malloc(l->scratch, 64);
-        snprintf(field_buf, 64, "embeds.select[%zu]", i);
+        snprintf(field_buf, 64, "embed.select[%zu]", i);
         StringView field = ae_string_view_from_cstr(field_buf);
         StringView path = ae_project_path_join(l->scratch, p->root_dir, e->norm_rel_path);
         set_site(l, p->config_source, field, path);
@@ -426,7 +439,7 @@ static bool select_embeds(Loader *l, const ParsedProject *p, Project *out, Strin
         for (size_t si = 0; si < seen_count; ++si) {
             if (ae_string_view_equal(seen[si].key, e->key)) {
                 char *rel_field = ae_arena_malloc(l->scratch, 64);
-                snprintf(rel_field, 64, "embeds.select[%zu]", seen[si].rule_index);
+                snprintf(rel_field, 64, "embed.select[%zu]", seen[si].rule_index);
                 set_site(l, p->config_source, field, e->key);
                 l->related = (ProjectErrorSite){
                     ae_string_view_from_cstr(p->config_source->path),
@@ -478,7 +491,7 @@ static bool unique_sources(Loader *l, const ParsedProject *p, const Project *out
     for (size_t i = 0; i < n; ++i) {
         bool test = i >= out->sources.count;
         StringView path = test ? out->tests.data[i - out->sources.count].abs_path : out->sources.data[i].abs_path;
-        set_site(l, p->config_source, test ? AE_STRING_VIEW_LIT("tests") : AE_STRING_VIEW_LIT("sources"), path);
+        set_site(l, p->config_source, test ? AE_STRING_VIEW_LIT("test") : AE_STRING_VIEW_LIT("source"), path);
         ids[i].site = l->primary;
         if (!ae_project_fs_file_id((const char *)path.data, &ids[i].id)) return fail(l, p, PROJECT_ERROR_FILE_ACCESS);
     }
@@ -511,13 +524,22 @@ bool select_inputs(Loader *l, const ParsedProject *p, Project *out) {
         return conflict(l, p, l->loaded.data[0], PROJECT_ERROR_INPUT_OUTPUT_CONFLICT);
     }
 
+    StringView doc_abs = ae_project_path_join(l->scratch, p->root_dir, p->doc_output);
+    set_site(l, p->config_source, AE_STRING_VIEW_LIT("doc.output"), doc_abs);
+    StringView real_doc;
+    if (!ae_project_fs_resolve_parent(l->scratch, doc_abs, &real_doc)) return fail(l, p, PROJECT_ERROR_FILE_ACCESS);
+    if (!inside(p->root_dir, real_doc)) return fail(l, p, PROJECT_ERROR_PATH_ESCAPES_ROOT);
+    if (ae_project_dirs_overlap(local_output, real_doc)) {
+        return conflict(l, p, p, PROJECT_ERROR_DIRECTORY_OVERLAP);
+    }
+
     Selection groups[] = {
-        {AE_STRING_VIEW_LIT("sources"), p->sources_dir, &p->sources_select, true, &out->sources},
-        {AE_STRING_VIEW_LIT("tests"), p->tests_dir, &p->tests_select,
-         out->is_entry && l->options->kind == PROJECT_BUILD_KIND_TEST, &out->tests},
+        {AE_STRING_VIEW_LIT("source"), p->sources_dir, &p->sources_select, true, false, &out->sources},
+        {AE_STRING_VIEW_LIT("test"), p->tests_dir, &p->tests_select,
+         out->is_entry && l->options->kind == PROJECT_BUILD_KIND_TEST, !p->has_test_table, &out->tests},
     };
     for (size_t i = 0; i < sizeof(groups)/sizeof(groups[0]); ++i) {
-        if (groups[i].dir.length && !select_source_group(l, p, out, &groups[i], local_output)) return false;
+        if (groups[i].dir.length && !select_source_group(l, p, out, &groups[i], local_output, real_doc)) return false;
     }
     if (!unique_sources(l, p, out)) return false;
 

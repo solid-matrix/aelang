@@ -10,7 +10,7 @@
 构建为 C17 静态库，公开依赖 `ae_common` 与 `ae_syntax`，**严禁依赖 `ae_project`**，不链接任何第三方库。公共类型与生命周期遵循 [COMPILER common](./common.md)，输入 AST 不变量遵循 [COMPILER syntax](./syntax.md)，模块依赖方向遵循 [COMPILER overview](./overview.md)。
 
 - **模块边界**：
-  - 不读取文件系统，不解析 `project.ae.toml`（全部项目拓扑、源码 AST、`[embeds]` 原始字节与 `[libraries]` 活跃键表均由调用方显式注入）；
+  - 不读取文件系统，不解析 `project.ae.toml`（全部项目拓扑、源码 AST、`[embed]` 原始字节与 `[library]` 活跃键表均由调用方显式注入）；
   - 不原地修改任何输入 `Source`、`SyntaxProgram` 或切片，不重置或销毁借入的 `result_arena`；
   - 不执行 C ABI 聚合体寄存器/栈分类（归属 `ae_ir`），不生成 LLVM IR，不向 `stdout`/`stderr` 打印文本，不维护可变全局业务状态。
 - **单次调用模型**：每次 `ae_semantic_analyze` 独立分析一组完整项目（恰好包含 1 个 `is_core == true` 项目与 1 个 `is_entry == true` 项目；单独测试 `core` 时允许同一项目同时满足 `is_core && is_entry`）。
@@ -142,12 +142,12 @@ typedef enum SemanticLibraryKind {
 } SemanticLibraryKind;
 
 typedef struct SemanticLibraryInput {
-    StringView key; /* Non-empty active [libraries] logical key */
+    StringView key; /* Non-empty active [library] logical key */
     SemanticLibraryKind kind;
 } SemanticLibraryInput;
 
 typedef struct SemanticEmbedInput {
-    StringView key;   /* Non-empty active [embeds] key */
+    StringView key;   /* Non-empty active [embed] key */
     StringView bytes; /* Raw file bytes; {NULL, 0} when empty */
 } SemanticEmbedInput;
 
@@ -160,7 +160,7 @@ typedef struct SemanticUnitInput {
     const Source *source;
     const SyntaxProgram *ast;
     StringView rel_path; /* Normalized relative path under sources.dir or tests.dir using '/' */
-    bool is_test_unit;   /* true only for entry project's [tests] units in TEST build */
+    bool is_test_unit;   /* true only for entry project's [test] units in TEST build */
 } SemanticUnitInput;
 
 AE_SLICE_DECLARE(SemanticLibraryInputSlice, ae_semantic_lib_input_slice, SemanticLibraryInput);
@@ -874,7 +874,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 | `SEMANTIC-STMT-01` | 局部 `let` 省略 `: Type`（字面量/表达式/`@var`/`@var_uninit`/泛型/常量链/显式权限收窄/无返回值报错）、返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配预期类型与 `500`–`504`、`550`（`INFO`） |
 | `SEMANTIC-GEN-01` | 泛型定义阶段全检（含未实例化错误、局部 `let` 依赖运行期形参报错、`[N+1u]u8` 与 `[1u+N]u8` 定义期放行与实例化精确校验、泛型类型递归实例化同参合法/异参报 `607`、无限递归函数实例化触上限报 `608`） | 精准捕获所有定义期与实例化期错误 |
 | `SEMANTIC-GEN-02` | `require (条件)`、`require T::name(...)`（含关联函数自身无泛型形参但属泛型类型、直接调用点所属项目可见性不穿透外层调用方、定义期与实例化期约束环检测） | 合法实例化通过；违规分别报 `603`–`606` |
-| `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[libraries]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |
+| `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[library]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |
 | `SEMANTIC-FFI-02` | 跨项目重复 `@export`（`704`）、`__ae_` 导出禁止（`700`）、同符号 `func`/`let` 冲突与静/动态形态冲突及动态导入本构建 `@export`（`705`）、C ABI 直接数组/递归 `variant`/递归默认调用约定 `&func`（`703`）、入口与测试构建 `@entry` 规则 | 三平台统一精准拦截 |
 | `SEMANTIC-CORE-01` | 载入仓库全部 `core/src/**/*.ae`（`is_core = true, is_entry = true`）执行完整语义分析；另测非 `core` 使用 `@intrinsic`（`9`）、`core` 声明依赖（`10`）、缺失/签名错配内建（`11`）、超目标原子宽度（`12`） | 全量 `core` 零 `ERROR` 通过，全部内建函数携带精确 `SemanticIntrinsicInfo` |
 | `SEMANTIC-TEST-01` | 正常构建与依赖项目中的 `@test` 忽略规则（含依赖测试专用模块且不产生未解析错误）；测试构建收集 `@test`/`@expect_trap`/`@expect_trap("msg")` 确定性元数据；各类非法注解与签名组合（`@public @test`、含参数/返回值/泛型/调用约定、无体、单独 `@expect_trap`、空串参数、重复注解、与 `@entry`/`@export` 互斥） | 合法测试精确产出 `program->tests`；非测试构建与依赖项安全跳过 `@test` 函数体；非法形式精准报 `2`/`3`/`4`/`5`/`13` |

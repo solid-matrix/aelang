@@ -101,7 +101,6 @@ typedef struct CliOptions {
     bool fmt_check;
     bool fmt_stdin;
     /* ae doc options */
-    const char *doc_output_dir;
     bool doc_internal;
     bool doc_check;
 } CliOptions;
@@ -305,7 +304,6 @@ int cli_run_doc_emit(
     const SemanticUnitInputSlice *entry_units,
     CliTargetSpec target,
     const CliOptions *opts,
-    const CliEnv *env,
     const CliDiagContext *dctx
 );
 

@@ -145,11 +145,11 @@ int cli_run_init_cmd(
     }
 
     const char *src_rel = opts->init_lib ? "src/lib.ae" : "src/main.ae";
-    const char *test_rel = opts->init_lib ? "tests/lib_test.ae" : "tests/main_test.ae";
+    const char *test_rel = opts->init_lib ? "test/lib.test.ae" : "test/main.test.ae";
 
     char *cfg_path = cli_path_join(arena, abs_dir, "project.ae.toml");
     char *src_dir = cli_path_join(arena, abs_dir, "src");
-    char *tests_dir = cli_path_join(arena, abs_dir, "tests");
+    char *test_dir = cli_path_join(arena, abs_dir, "test");
     char *src_path = cli_path_join(arena, abs_dir, src_rel);
     char *test_path = cli_path_join(arena, abs_dir, test_rel);
 
@@ -160,9 +160,9 @@ int cli_run_init_cmd(
         cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_INIT_FAILED, msg);
         return 1;
     }
-    if (cli_file_exists(tests_dir)) {
+    if (cli_file_exists(test_dir)) {
         char msg[512];
-        snprintf(msg, sizeof(msg), "cannot initialize project: '%s' exists and is not a directory", tests_dir);
+        snprintf(msg, sizeof(msg), "cannot initialize project: '%s' exists and is not a directory", test_dir);
         cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_INIT_FAILED, msg);
         return 1;
     }
@@ -186,7 +186,7 @@ int cli_run_init_cmd(
     }
 
     /* Create directories */
-    if (!cli_mkdir_p(src_dir) || !cli_mkdir_p(tests_dir)) {
+    if (!cli_mkdir_p(src_dir) || !cli_mkdir_p(test_dir)) {
         char msg[512];
         snprintf(msg, sizeof(msg), "failed to create project directories under '%s'", abs_dir);
         cli_diag_emit_simple(
@@ -207,17 +207,13 @@ int cli_run_init_cmd(
         "[build]\n"
         "output = \"%s\"\n"
         "\n"
-        "[dependencies]\n"
+        "[dependency]\n"
         "select = [\n"
         "    { key = \"testing\", repo = \"ae/testing\", when = { test = true } },\n"
         "]\n"
         "\n"
-        "[sources]\n"
-        "dir = \"src\"\n"
-        "\n"
-        "[tests]\n"
-        "dir = \"tests\"\n"
-        "select = [{ files = \"**/*.ae\" }]\n",
+        "[source]\n"
+        "dir = \"src\"\n",
         proj_name, proj_name
     );
     if (toml_len <= 0 || (size_t)toml_len >= sizeof(toml_buf)) {

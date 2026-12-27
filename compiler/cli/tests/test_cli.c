@@ -343,7 +343,7 @@ static void test_cli_env_and_version(void) {
         make_path(cfg, sizeof(cfg), proj_dir, "project.ae.toml");
         make_path(src, sizeof(src), proj_dir, "src/main.ae");
         TEST_ASSERT_TRUE(cli_mkdir_p(empty_home));
-        write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {}\n");
 
         const char *argv[] = {"ae", "check", "-p", proj_dir};
@@ -367,7 +367,7 @@ static void test_cli_diagnostics_text_and_jsonl(void) {
     make_path(proj_dir, sizeof(proj_dir), g_test_root, "diag_proj");
     make_path(cfg, sizeof(cfg), proj_dir, "project.ae.toml");
     make_path(src, sizeof(src), proj_dir, "src/main.ae");
-    write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+    write_text_file(cfg, "[source]\ndir = \"src\"\n");
     write_text_file(src, "@entry func main() {\n    let x: i32 = @;\n}\n");
 
     /* Text snippet + caret + portable relative path + no color when non-TTY */
@@ -465,7 +465,7 @@ static void test_cli_check_and_deploy_conflicts(void) {
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
         make_path(bdir, sizeof(bdir), pdir, "build");
-        write_text_file(cfg, "[build]\noutput = \"okapp\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"okapp\"\n[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {\n    let x: i32 = 1_i32 + 2_i32;\n    let _: i32 = x;\n}\n");
 
         const char *argv[] = {"ae", "check", "-p", pdir, "--core-dir", AE_CORE_LIB_DIR};
@@ -480,7 +480,7 @@ static void test_cli_check_and_deploy_conflicts(void) {
         make_path(pdir, sizeof(pdir), g_test_root, "check_sem_err");
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
-        write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {\n    let x: i32 = true;\n}\n");
 
         const char *argv[] = {"ae", "check", "--project", pdir, "--core-dir", AE_CORE_LIB_DIR};
@@ -502,7 +502,7 @@ static void test_cli_check_and_deploy_conflicts(void) {
         snprintf(
             toml, sizeof(toml),
             "[build]\noutput = \"clashapp\"\n"
-            "[sources]\ndir = \"src\"\n"
+            "[source]\ndir = \"src\"\n"
             "[copy_to_output]\nselect = [{ files = \"assets/*\", strip_prefix = \"assets\" }]\n"
         );
         write_text_file(cfg, toml);
@@ -526,7 +526,7 @@ static void test_cli_check_and_deploy_conflicts(void) {
         write_text_file(
             cfg,
             "[build]\noutput = \"clashlib\"\n"
-            "[sources]\ndir = \"src\"\n"
+            "[source]\ndir = \"src\"\n"
             "[copy_to_output]\nselect = [{ files = \"assets/*\", strip_prefix = \"assets\" }]\n"
         );
         write_text_file(src, "@public func f(): i32 { return 1_i32; }\n");
@@ -567,7 +567,7 @@ static void test_cli_e2e_build_run_multi_project(void) {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), repo_pkg, "project.ae.toml");
         make_path(src, sizeof(src), repo_pkg, "src/math.ae");
-        write_text_file(cfg, "[build]\noutput = \"mathpkg\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"mathpkg\"\n[source]\ndir = \"src\"\n");
         write_text_file(src, "@public func add_ten(x: i32): i32 { return x + 10_i32; }\n");
     }
 
@@ -576,7 +576,7 @@ static void test_cli_e2e_build_run_multi_project(void) {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), local_dep, "project.ae.toml");
         make_path(src, sizeof(src), local_dep, "src/local.ae");
-        write_text_file(cfg, "[build]\noutput = \"localdep\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"localdep\"\n[source]\ndir = \"src\"\n");
         write_text_file(src, "@public func mul_two(x: i32): i32 { return x * 2_i32; }\n");
     }
 
@@ -591,16 +591,16 @@ static void test_cli_e2e_build_run_multi_project(void) {
         write_text_file(
             cfg,
             "[build]\noutput = \"multiapp\"\n"
-            "[dependencies]\n"
+            "[dependency]\n"
             "select = [\n"
             "    { key = \"ldep\", path = \"../local_dep\" },\n"
             "    { key = \"rdep\", repo = \"math/pkg\" },\n"
             "]\n"
-            "[embeds]\n"
+            "[embed]\n"
             "select = [{ key = \"banner\", path = \"data/banner.txt\" }]\n"
             "[copy_to_output]\n"
             "select = [{ files = \"assets/*.txt\", strip_prefix = \"assets\" }]\n"
-            "[sources]\ndir = \"src\"\n"
+            "[source]\ndir = \"src\"\n"
         );
         write_text_file(emb, "AE_OK!");
         write_text_file(dep_asset, "deployed=true\n");
@@ -652,14 +652,14 @@ static void test_cli_e2e_build_run_multi_project(void) {
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(obj_s), "obj/multiapp.s exists");
         TEST_ASSERT_FALSE_MESSAGE(cli_file_exists(out_ll), "--emit files must NOT pollute out/");
 
-        /* Verify deps/ static archives exist with <pre><output>-<hash16><suf> naming */
+        /* Verify dep/ static archives exist with <pre><output>-<hash16><suf> naming */
         char dep_lib[512];
         char *abs_local = cli_path_real(a, local_dep);
         TEST_ASSERT_NOT_NULL(abs_local);
         uint64_t h = cli_fnv1a_64((const uint8_t *)abs_local, strlen(abs_local));
         ProjectTarget ht = cli_host_target().proj_target;
         snprintf(
-            dep_lib, sizeof(dep_lib), "%s/build/%s/debug/deps/%slocaldep-%016llx%s",
+            dep_lib, sizeof(dep_lib), "%s/build/%s/debug/dep/%slocaldep-%016llx%s",
             app_dir, AE_HOST_TARGET_STR, cli_static_lib_prefix(ht), (unsigned long long)h, cli_static_lib_suffix(ht)
         );
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(dep_lib), dep_lib);
@@ -708,7 +708,7 @@ static void test_cli_e2e_trap_debug_and_release(void) {
         make_path(pdir, sizeof(pdir), g_test_root, "e2e_trap_explicit");
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
-        write_text_file(cfg, "[build]\noutput = \"trapexp\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"trapexp\"\n[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main(): never {\n    trap(@location(\"boom_explicit\"));\n}\n");
 
         const char *modes[2] = {"debug", "release"};
@@ -749,7 +749,7 @@ static void test_cli_e2e_trap_debug_and_release(void) {
         make_path(pdir, sizeof(pdir), g_test_root, "e2e_trap_auto");
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
-        write_text_file(cfg, "[build]\noutput = \"trapauto\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"trapauto\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
             "func do_div(a: i32, b: i32): i32 {\n"
@@ -798,7 +798,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
     make_path(libdir, sizeof(libdir), g_test_root, "e2e_noexp_lib");
     make_path(cfg, sizeof(cfg), libdir, "project.ae.toml");
     make_path(src, sizeof(src), libdir, "src/lib.ae");
-    write_text_file(cfg, "[build]\noutput = \"noexplib\"\n[sources]\ndir = \"src\"\n");
+    write_text_file(cfg, "[build]\noutput = \"noexplib\"\n[source]\ndir = \"src\"\n");
     write_text_file(src, "@public func internal_helper(x: i32): i32 { return x + 1_i32; }\n");
 
     /* Default build -> dynamic library; on Windows MSVC, NO .lib when zero exports */
@@ -825,7 +825,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
         make_path(slibdir, sizeof(slibdir), g_test_root, "e2e_ae_slib");
         make_path(scfg, sizeof(scfg), slibdir, "project.ae.toml");
         make_path(ssrc, sizeof(ssrc), slibdir, "src/lib.ae");
-        write_text_file(scfg, "[build]\noutput = \"solslib\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(scfg, "[build]\noutput = \"solslib\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             ssrc,
             "@export(\"solslib_check\")\n"
@@ -857,8 +857,8 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
         snprintf(
             atoml, sizeof(atoml),
             "[build]\noutput = \"slibhost\"\n"
-            "[libraries]\nselect = [{ key = \"sl\", kind = \"static\", path = \"vendor/%s\" }]\n"
-            "[sources]\ndir = \"src\"\n",
+            "[library]\nselect = [{ key = \"sl\", kind = \"static\", path = \"vendor/%s\" }]\n"
+            "[source]\ndir = \"src\"\n",
             sname
         );
         write_text_file(acfg, atoml);
@@ -904,7 +904,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
         make_path(adir, sizeof(adir), g_test_root, "e2e_static_on_entry");
         make_path(acfg, sizeof(acfg), adir, "project.ae.toml");
         make_path(asrc, sizeof(asrc), adir, "src/main.ae");
-        write_text_file(acfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(acfg, "[source]\ndir = \"src\"\n");
         write_text_file(asrc, "@entry func main() {}\n");
 
         const char *argv[] = {"ae", "build", "-p", adir, "--static", "--core-dir", AE_CORE_LIB_DIR};
@@ -927,7 +927,7 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
     make_path(libdir, sizeof(libdir), g_test_root, "e2e_dynlib");
     make_path(lcfg, sizeof(lcfg), libdir, "project.ae.toml");
     make_path(lsrc, sizeof(lsrc), libdir, "src/lib.ae");
-    write_text_file(lcfg, "[build]\noutput = \"dynlib\"\n[sources]\ndir = \"src\"\n");
+    write_text_file(lcfg, "[build]\noutput = \"dynlib\"\n[source]\ndir = \"src\"\n");
     write_text_file(
         lsrc,
         "@export(\"dynlib_compute\")\n"
@@ -982,11 +982,11 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
     snprintf(
         app_toml, sizeof(app_toml),
         "[build]\noutput = \"dynapp\"\n"
-        "[libraries]\n"
+        "[library]\n"
         "select = [{ key = \"dynlib\", kind = \"dynamic\", path = \"%s\" }]\n"
         "[copy_to_output]\n"
         "select = [{ files = \"vendor/%s\", strip_prefix = \"vendor\" }]\n"
-        "[sources]\ndir = \"src\"\n",
+        "[source]\ndir = \"src\"\n",
         link_rel, dname
     );
     write_text_file(acfg, app_toml);
@@ -1023,9 +1023,9 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
         write_text_file(
             gcfg,
             "[build]\noutput = \"guiapp\"\nwindows_subsystem = \"gui\"\n"
-            "[libraries]\n"
+            "[library]\n"
             "select = [{ key = \"k32\", kind = \"dynamic\", system = \"kernel32\" }]\n"
-            "[sources]\ndir = \"src\"\n"
+            "[source]\ndir = \"src\"\n"
         );
         write_text_file(
             gsrc,
@@ -1064,7 +1064,7 @@ static void test_cli_e2e_cross_compile_matrix(void) {
     make_path(pdir, sizeof(pdir), g_test_root, "e2e_xcompile");
     make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
     make_path(src, sizeof(src), pdir, "src/main.ae");
-    write_text_file(cfg, "[build]\noutput = \"xapp\"\n[sources]\ndir = \"src\"\n");
+    write_text_file(cfg, "[build]\noutput = \"xapp\"\n[source]\ndir = \"src\"\n");
     write_text_file(
         src,
         "@entry func main() {\n"
@@ -1139,7 +1139,7 @@ static void test_cli_clean(void) {
         make_path(src, sizeof(src), pdir, "src/main.ae");
         make_path(bdir, sizeof(bdir), pdir, "build");
         make_path(bfile, sizeof(bfile), pdir, "build/debug/out/artifact.tmp");
-        write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {}\n");
         write_text_file(bfile, "stale");
         TEST_ASSERT_TRUE(cli_dir_exists(bdir));
@@ -1213,7 +1213,7 @@ static void test_cli_e2e_test_framework(void) {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
         make_path(src, sizeof(src), testing_pkg, "src/testing.ae");
-        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
             "@import(\"__ae_test_fail\") func raw_fail(p: &readonly u8, n: usize) cdecl;\n"
@@ -1225,7 +1225,7 @@ static void test_cli_e2e_test_framework(void) {
         );
     }
 
-    /* Entry project with @entry, inline @test in src/, [tests], when={test=true} dep & copy_to_output */
+    /* Entry project with @entry, inline @test in src/, [test], when={test=true} dep & copy_to_output */
     {
         char cfg[512], main_ae[512], t_pass[512], t_fail[512], asset[512];
         make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
@@ -1237,14 +1237,14 @@ static void test_cli_e2e_test_framework(void) {
         write_text_file(
             cfg,
             "[build]\noutput = \"tapp\"\n"
-            "[dependencies]\nselect = [\n"
+            "[dependency]\nselect = [\n"
             "  { key = \"testing\", repo = \"ae/testing\", when = { test = true } },\n"
             "]\n"
             "[copy_to_output]\nselect = [\n"
             "  { files = \"fixtures/*\", strip_prefix = \"fixtures\", when = { test = true } },\n"
             "]\n"
-            "[sources]\ndir = \"src\"\n"
-            "[tests]\ndir = \"tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
+            "[source]\ndir = \"src\"\n"
+            "[test]\ndir = \"tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
         );
         write_text_file(asset, "fixture_ok");
         write_text_file(
@@ -1369,7 +1369,7 @@ static void test_cli_e2e_test_framework(void) {
         make_path(tdir, sizeof(tdir), ws, "timeout_app");
         make_path(cfg, sizeof(cfg), tdir, "project.ae.toml");
         make_path(src, sizeof(src), tdir, "src/main.ae");
-        write_text_file(cfg, "[build]\noutput = \"hang\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"hang\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
             "@test func hang_forever() { let x = @var(0_u64); while (true) { set x = *x + 1_u64; } }\n"
@@ -1392,7 +1392,7 @@ static void test_cli_e2e_test_framework(void) {
         make_path(zdir, sizeof(zdir), ws, "zero_app");
         make_path(cfg, sizeof(cfg), zdir, "project.ae.toml");
         make_path(src, sizeof(src), zdir, "src/lib.ae");
-        write_text_file(cfg, "[build]\noutput = \"zapp\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"zapp\"\n[source]\ndir = \"src\"\n");
         write_text_file(src, "@public func f(): i32 { return 1_i32; }\n");
         const char *argv[] = {"ae", "test", "-p", zdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
@@ -1462,7 +1462,7 @@ static void test_cli_init(void) {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
         make_path(src, sizeof(src), testing_pkg, "src/testing.ae");
-        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
             "@import(\"__ae_test_abort\") func raw_abort(p: &readonly u8, n: usize) cdecl: never;\n"
@@ -1513,7 +1513,7 @@ static void test_cli_init(void) {
         assert_contains(ci.out_text, "Initialized aelang application 'my-app'", "init app stdout");
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "project.ae.toml")));
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "src/main.ae")));
-        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "tests/main_test.ae")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "test/main.test.ae")));
         TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, app_dir, ".gitignore")));
 
         /* Normal check & run succeed even without repo (testing is gated by when={test=true}) */
@@ -1525,7 +1525,7 @@ static void test_cli_init(void) {
         CliRunCapture cr = run_cli(a, 6, rargv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
 
-        /* ae test runs generated tests/main_test.ae via ae/testing */
+        /* ae test runs generated test/main.test.ae via ae/testing */
         const char *targv[] = {"ae", "test", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir};
         CliRunCapture ct = run_cli(a, 8, targv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, ct.rc, ct.err_text[0] ? ct.err_text : ct.out_text);
@@ -1548,7 +1548,7 @@ static void test_cli_init(void) {
         assert_contains(ci.out_text, "Initialized aelang library 'mylib'", "init lib stdout");
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "project.ae.toml")));
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "src/lib.ae")));
-        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "tests/lib_test.ae")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "test/lib.test.ae")));
         TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, lib_dir, "src/main.ae")));
 
         const char *bargv[] = {"ae", "build", "-p", lib_dir, "--static", "--core-dir", AE_CORE_LIB_DIR};
@@ -1570,9 +1570,9 @@ static void test_cli_init(void) {
         CliRunCapture ci = run_cli(a, 3, iargv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, ci.rc);
         assert_contains(ci.err_text, "DRIVER-0010", "partial conflict refused");
-        /* Pre-check prevented writing project.ae.toml or tests/main_test.ae */
+        /* Pre-check prevented writing project.ae.toml or test/main.test.ae */
         TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, cdir, "project.ae.toml")));
-        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, cdir, "tests/main_test.ae")));
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, cdir, "test/main.test.ae")));
 
         const char *rargv[] = {"ae", "init", "___", "--lib"};
         CliRunCapture cr = run_cli(a, 4, rargv, ws, g_fake_home, NULL, false);
@@ -1628,7 +1628,7 @@ static void test_cli_fmt(void) {
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
         make_path(bld, sizeof(bld), pdir, "build/gen.ae");
-        write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(cfg, "[source]\ndir = \"src\"\n");
         write_text_file(src, "@entry\nfunc main(){if(true){return;}}\n");
         write_text_file(bld, "func broken( {"); /* inside build/: must be skipped! */
 
@@ -1719,13 +1719,12 @@ static void test_cli_fmt(void) {
 static void test_cli_doc(void) {
     Arena *a = ae_arena_create();
 
-    char ws[512], proj[512], out_dir[512];
+    char ws[512], proj[512];
     make_path(ws, sizeof(ws), g_test_root, "doc_suite");
     make_path(proj, sizeof(proj), ws, "demo_lib");
-    make_path(out_dir, sizeof(out_dir), ws, "custom_docs");
     TEST_ASSERT_TRUE(cli_mkdir_p(ws));
 
-    /* 1. Help & option validation */
+    /* 1. Help & option validation (-o/--output removed from ae doc) */
     {
         const char *hargv[] = {"ae", "help", "doc"};
         CliRunCapture ch = run_cli(a, 3, hargv, ws, g_fake_home, NULL, false);
@@ -1737,10 +1736,15 @@ static void test_cli_doc(void) {
         TEST_ASSERT_EQUAL_INT(1, cb1.rc);
         assert_contains(cb1.err_text, "DRIVER-0001", "--internal rejected on build");
 
-        const char *bad2[] = {"ae", "doc", "-o", ""};
+        const char *bad2[] = {"ae", "doc", "-o", "out_doc"};
         CliRunCapture cb2 = run_cli(a, 4, bad2, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, cb2.rc);
-        assert_contains(cb2.err_text, "DRIVER-0001", "empty -o rejected");
+        assert_contains(cb2.err_text, "DRIVER-0001", "removed -o option rejected");
+
+        const char *bad3[] = {"ae", "doc", "--output", "out_doc"};
+        CliRunCapture cb3 = run_cli(a, 4, bad3, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cb3.rc);
+        assert_contains(cb3.err_text, "DRIVER-0001", "removed --output option rejected");
     }
 
     /* 2. Build a multi-namespace library with collision-prone names ('doc', 'index', 'io', 'io/windows'),
@@ -1758,23 +1762,28 @@ static void test_cli_doc(void) {
         make_path(idx_ns_ae, sizeof(idx_ns_ae), proj, "src/index/table.ae");
         make_path(priv_ns_ae, sizeof(priv_ns_ae), proj, "src/secret/only_priv.ae");
 
-        write_text_file(
-            cfg,
-            "[project]\n"
-            "name = \"IGNORED_META_NAME\"\n"
-            "version = \"9.9.9\"\n"
-            "description = \"IGNORED_META_DESC\"\n"
-            "\n"
-            "[build]\n"
-            "output = \"demo_lib\"\n"
-            "\n"
-            "[sources]\n"
-            "dir = \"src\"\n"
-            "select = [\n"
-            "    { files = [\"**/*.ae\", \"!**/*.windows.ae\"] },\n"
-            "    { when = { os = \"windows\" }, files = \"**/*.windows.ae\" },\n"
+#define DOC_TEST_BASE_TOML \
+            "[project]\n" \
+            "name = \"IGNORED_META_NAME\"\n" \
+            "version = \"9.9.9\"\n" \
+            "description = \"IGNORED_META_DESC\"\n" \
+            "\n" \
+            "[build]\n" \
+            "output = \"demo_lib\"\n" \
+            "\n" \
+            "[doc]\n" \
+            "output = \"%s\"\n" \
+            "\n" \
+            "[source]\n" \
+            "dir = \"src\"\n" \
+            "select = [\n" \
+            "    { files = [\"**/*.ae\", \"!**/*.windows.ae\"] },\n" \
+            "    { when = { os = \"windows\" }, files = \"**/*.windows.ae\" },\n" \
             "]\n"
-        );
+
+        char cfg_buf[1024];
+        snprintf(cfg_buf, sizeof(cfg_buf), DOC_TEST_BASE_TOML, "custom_docs");
+        write_text_file(cfg, cfg_buf);
         write_text_file(root_doc, "Demo root overview paragraph.\n\n## Architecture\n\nClean layered design.\n");
         write_text_file(
             root_ae,
@@ -1866,16 +1875,17 @@ static void test_cli_doc(void) {
         const char *chk_argv[] = {"ae", "doc", "-p", proj, "--check", "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture cchk = run_cli(a, 7, chk_argv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cchk.rc, cchk.err_text);
-        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, proj, "build/doc")));
+        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, proj, "custom_docs")));
 
-        /* Generate for windows-x86_64-gnu into custom -o dir (public only) */
+        /* Generate for windows-x86_64-gnu into configured [doc].output = "custom_docs" (public only) */
         const char *win_argv[] = {
             "ae", "doc", "-p", proj, "--target", "windows-x86_64-gnu",
-            "-o", out_dir, "--core-dir", AE_CORE_LIB_DIR
+            "--core-dir", AE_CORE_LIB_DIR
         };
-        CliRunCapture cwin = run_cli(a, 10, win_argv, ws, g_fake_home, NULL, false);
+        CliRunCapture cwin = run_cli(a, 8, win_argv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cwin.rc, cwin.err_text);
 
+        char *out_dir = cli_path_join(a, proj, "custom_docs");
         char *p_root = cli_path_join(a, out_dir, "doc.md");
         char *p_io = cli_path_join(a, out_dir, "io.doc.md");
         char *p_win = cli_path_join(a, out_dir, "io.windows.doc.md");
@@ -1910,27 +1920,30 @@ static void test_cli_doc(void) {
         TEST_ASSERT_NULL(strstr(root_md, "helper_secret"));
         TEST_ASSERT_NULL(strstr(root_md, "test_counter_ignored"));
 
-        /* Cross-target linux-x86_64-gnu omits io.windows.doc.md */
-        char out_linux[512];
-        make_path(out_linux, sizeof(out_linux), ws, "linux_docs");
+        /* Cross-target linux-x86_64-gnu into linux_docs omits io.windows.doc.md */
+        snprintf(cfg_buf, sizeof(cfg_buf), DOC_TEST_BASE_TOML, "linux_docs");
+        write_text_file(cfg, cfg_buf);
         const char *lin_argv[] = {
             "ae", "doc", "-p", proj, "--target", "linux-x86_64-gnu",
-            "-o", out_linux, "--core-dir", AE_CORE_LIB_DIR
+            "--core-dir", AE_CORE_LIB_DIR
         };
-        CliRunCapture clin = run_cli(a, 10, lin_argv, ws, g_fake_home, NULL, false);
+        CliRunCapture clin = run_cli(a, 8, lin_argv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, clin.rc, clin.err_text);
+        char *out_linux = cli_path_join(a, proj, "linux_docs");
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, out_linux, "io.doc.md")));
         TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, out_linux, "io.windows.doc.md")));
 
-        /* --internal reveals internal decls, internal fields, and secret.doc.md */
-        char out_int[512];
-        make_path(out_int, sizeof(out_int), ws, "internal_docs");
+        /* --internal into internal_docs reveals internal decls, internal fields, and secret.doc.md */
+        snprintf(cfg_buf, sizeof(cfg_buf), DOC_TEST_BASE_TOML, "internal_docs");
+        write_text_file(cfg, cfg_buf);
+#undef DOC_TEST_BASE_TOML
         const char *int_argv[] = {
             "ae", "doc", "-p", proj, "--target", "linux-x86_64-gnu",
-            "--internal", "-o", out_int, "--core-dir", AE_CORE_LIB_DIR
+            "--internal", "--core-dir", AE_CORE_LIB_DIR
         };
-        CliRunCapture cint = run_cli(a, 11, int_argv, ws, g_fake_home, NULL, false);
+        CliRunCapture cint = run_cli(a, 9, int_argv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cint.rc, cint.err_text);
+        char *out_int = cli_path_join(a, proj, "internal_docs");
         TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, out_int, "secret.doc.md")));
         char *int_root = read_stream_file(a, cli_path_join(a, out_int, "doc.md"));
         assert_contains(int_root, "@internal current: usize,", "internal field shown");
@@ -1938,7 +1951,8 @@ static void test_cli_doc(void) {
         TEST_ASSERT_NULL(strstr(int_root, "test_counter_ignored"));
     }
 
-    /* 3. Misplaced & dangling /// diagnostics (text + jsonl + --check exit 1) & [project] metadata ignored */
+    /* 3. Misplaced & dangling /// diagnostics (text + jsonl + --check exit 1),
+     *    default [doc].output = "doc" (root-level, untouched by ae clean), & [project] metadata ignored */
     {
         char warn_proj[512], wcfg[512], wsrc[512];
         make_path(warn_proj, sizeof(warn_proj), ws, "warn_lib");
@@ -1976,7 +1990,7 @@ static void test_cli_doc(void) {
             "let K: i32 = 2_i32; /// Misplaced trailing inline doc.\n"
         );
 
-        /* --check returns 1 with JSONL warnings and writes no output dir */
+        /* --check returns 1 with JSONL warnings and writes no doc dir */
         const char *wchk[] = {
             "ae", "doc", "-p", warn_proj, "--check",
             "--diag-format=jsonl", "--core-dir", AE_CORE_LIB_DIR
@@ -1986,35 +2000,34 @@ static void test_cli_doc(void) {
         assert_contains(cw.err_text, "\"severity\":\"warning\"", "jsonl warning severity");
         assert_contains(cw.err_text, "\"code\":20", "misplaced doc warning code");
         assert_contains(cw.err_text, "\"code\":21", "dangling doc warning code");
-        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, warn_proj, "build/doc")));
+        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, warn_proj, "doc")));
 
-        /* Normal ae doc returns 0 despite warnings, emits default build/doc/doc.md and never reads [project] */
+        /* Normal ae doc returns 0 despite warnings, emits default <root>/doc/doc.md and never reads [project] */
         const char *wgen[] = {"ae", "doc", "-p", warn_proj, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture cg = run_cli(a, 6, wgen, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cg.rc, cg.err_text);
         assert_contains(cg.err_text, "warning[DRIVER-0020]", "text misplaced warning");
         assert_contains(cg.err_text, "warning[DRIVER-0021]", "text dangling warning");
-        char *wdoc = read_stream_file(a, cli_path_join(a, warn_proj, "build/doc/doc.md"));
+        char *wdoc = read_stream_file(a, cli_path_join(a, warn_proj, "doc/doc.md"));
         assert_contains(wdoc, "# warn_lib", "title from build.output");
         TEST_ASSERT_NULL(strstr(wdoc, "MUST_NOT_APPEAR"));
         TEST_ASSERT_NULL(strstr(wdoc, "8.8.8"));
         TEST_ASSERT_NULL(strstr(wdoc, "MUST_NOT_FALLBACK"));
+
+        /* ae clean must NOT remove <root>/doc/doc.md */
+        const char *cln[] = {"ae", "clean", "-p", warn_proj};
+        CliRunCapture ccln = run_cli(a, 4, cln, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, ccln.rc);
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, warn_proj, "doc/doc.md")));
     }
 
-    /* 4. Real-world smoke test: ae doc on core itself */
+    /* 4. Real-world smoke test: ae doc --check on core itself (writes nothing into repo core/) */
     {
-        char core_out[512];
-        make_path(core_out, sizeof(core_out), ws, "core_docs");
         const char *cargv[] = {
-            "ae", "doc", "-p", AE_CORE_LIB_DIR, "-o", core_out, "--core-dir", AE_CORE_LIB_DIR
+            "ae", "doc", "--check", "-p", AE_CORE_LIB_DIR, "--core-dir", AE_CORE_LIB_DIR
         };
-        CliRunCapture cc = run_cli(a, 8, cargv, ws, g_fake_home, NULL, false);
+        CliRunCapture cc = run_cli(a, 7, cargv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cc.rc, cc.err_text);
-        char *core_doc = read_stream_file(a, cli_path_join(a, core_out, "doc.md"));
-        assert_contains(core_doc, "### `struct Allocator`", "core Allocator documented");
-        assert_contains(core_doc, "#### `String::index_of_byte`", "core String assoc func documented");
-        assert_contains(core_doc, "### `trap`", "core trap documented");
-        assert_contains(core_doc, "// private fields", "core FixedArena/Buffer private fields hidden");
     }
 
     ae_arena_destroy(a);

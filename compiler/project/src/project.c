@@ -192,6 +192,7 @@ static const ProjectGraph *assemble(Loader *l, const size_t *topo_order) {
         fp->config_source = pp->config_source;
         fp->root_dir = dup_sv(result_arena, pp->root_dir);
         fp->sources_dir = dup_sv(result_arena, pp->sources_dir);
+        fp->doc_output = dup_sv(result_arena, pp->doc_output);
         fp->build_output = dup_sv(result_arena, pp->build_output);
         fp->build_dir = dup_sv(result_arena, pp->build_dir);
         fp->is_entry = is_entry;

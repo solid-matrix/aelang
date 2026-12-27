@@ -77,7 +77,7 @@ variant SeekPos: u8 {
 
 在源码目录中放置普通 Markdown 文件 `doc.md`，即可为整个项目或子命名空间添加概览说明：
 
-- `src/doc.md`（或 `<sources.dir>/doc.md`）：项目与根命名空间概览；
+- `src/doc.md`（或 `<source.dir>/doc.md`）：项目与根命名空间概览；
 - `src/<子目录>/doc.md`（如 `src/io/doc.md`）：对应子命名空间概览（首段同时作为首页导航表摘要）。
 
 > 建议直接从概述正文写起，不必重复写 `# 标题`（页面标题由 `ae doc` 生成）。`ae doc` 不会读取 `README.md`，也绝不读取 `project.ae.toml` 中的 `[project]` 字段。
@@ -87,13 +87,12 @@ variant SeekPos: u8 {
 ## 4. 使用 `ae doc`
 
 ```text
-ae doc [-p <path>] [--target <os>-<arch>-<abi>] [--mode <debug|release>] [-o <dir>] [--internal] [--check]
+ae doc [-p <path>] [--target <os>-<arch>-<abi>] [--mode <debug|release>] [--internal] [--check]
 ```
 
 常用用法：
 
-- `ae doc`：为当前项目生成 Markdown 文档，默认输出至 `<build.dir>/doc/`；
-- `ae doc -o docs/api`：指定输出目录；
+- `ae doc`：为当前项目生成 Markdown 文档，输出目录由 `project.ae.toml` 中的 `[doc].output` 指定（省略时默认为项目根目录下的 `doc/`）；
 - `ae doc --internal`：同时导出 `@internal` 声明与私有字段（默认仅导出 `@public`，含私有字段的公开结构体末尾自动标 `// private fields`，`@test` 始终忽略）；
 - `ae doc --check`：不写盘，仅检查错位或悬空 `///` 注释（存在告警时退出码为 `1`，适合 CI）；
 - `ae doc --target windows-x86_64-gnu`：在任意宿主机上按指定目标平台生成条件编译文档（无需链接或 sysroot）。
@@ -103,7 +102,7 @@ ae doc [-p <path>] [--target <os>-<arch>-<abi>] [--mode <debug|release>] [-o <di
 所有文件平铺在输出目录同一层，零命名冲突：
 
 ```text
-build/doc/
+doc/
 ├── doc.md              # 项目概览（src/doc.md）+ 全部子命名空间索引 + 根命名空间 API
 ├── io.doc.md           # io 命名空间 API
 └── io.windows.doc.md   # io::windows 命名空间 API

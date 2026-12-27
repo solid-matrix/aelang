@@ -7,7 +7,7 @@
 本文档与以下规范共同构成完整语言与工程规范体系：
 
 - [设计总览](./overview.md)：语言定位、设计哲学与评审原则。
-- [项目规范](./project.md)：`project.ae.toml` 配置格式、依赖图、`[embeds]`、`[libraries]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
+- [项目规范](./project.md)：`project.ae.toml` 配置格式、依赖图、`[embed]`、`[library]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
 - [语义规范](./semantic.md)：语言静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
 - [库设计规范](./library.md)：库的设计原则、通用契约与正交命名规范（各库具体 API 文档由源码经 `ae doc` 生成）。
 - [测试框架](./test.md)：单元测试组织与运行器契约（`ae test`）。
@@ -39,13 +39,13 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 | 子命令 | 用途 | 触发代码生成与链接 | 写入磁盘 |
 | --- | --- | --- | --- |
-| `ae init` | 在指定目录（默认 `.`）生成最小规范项目脚手架（`project.ae.toml`、`src/`、`tests/`） | 否 | 是 |
+| `ae init` | 在指定目录（默认 `.`）生成最小规范项目脚手架（`project.ae.toml`、`src/`、`test/`） | 否 | 是 |
 | `ae fmt` | 按[官方代码格式规范](../guide/format.md)确定性格式化 `.ae` 源码文件（支持 `--check` / `--stdin`） | 否 | 是（`--check`/`--stdin` 除外） |
 | `ae doc` | 按[文档注释规范](../guide/doc.md)基于入口项目 `@public` 声明、顶层 `///` 注释与目录 `doc.md` 生成 Markdown 文档 | 否 | 是（`--check` 除外） |
 | `ae check` | 执行目标校验、项目图加载、源码解析、完整语义检查、产物定型及部署/产物冲突校验 | 否 | 否 |
 | `ae build` | 执行完整检查、代码生成、依赖静态归档、最终链接/归档与 `[copy_to_output]` 文件部署 | 是 | 是 |
 | `ae run` | 先执行 `ae build`（要求产出可在当前宿主机运行的可执行文件），再运行产物并透传参数与退出码 | 是 | 是 |
-| `ae test` | 执行测试构建（启用 `[tests]` 与 `when = { test = true }`），发现并经子进程隔离运行入口项目 `@test` 用例 | 是（`--list` 除外） | 是（`--list` 除外） |
+| `ae test` | 执行测试构建（启用 `[test]` 与 `when = { test = true }`），发现并经子进程隔离运行入口项目 `@test` 用例 | 是（`--list` 除外） | 是（`--list` 除外） |
 | `ae clean` | 安全删除入口项目 `build.dir` 目录（目录不存在时视为成功空操作） | 否 | 是（仅删除） |
 | `ae version` | 向 `stdout` 输出工具链版本、宿主机默认目标三元组、解析后的 `AE_HOME`、`core`、`sysroot` 与 `repo` 路径 | 否 | 否 |
 | `ae help [subcommand]` | 向 `stdout` 输出总览或指定子命令帮助（等价于 `-h` / `--help`） | 否 | 否 |
@@ -56,18 +56,18 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 - **`ae init`**：
   - 语法：`ae init [path] [--lib] [--name <name>]`，省略 `[path]` 时默认为当前目录 `.`；目录不存在时自动递归创建。
-  - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `ae/testing` 测试依赖、`[sources]` 与 `[tests]` 配置）、`src/main.ae` + `tests/main_test.ae`（默认应用模板）或 `src/lib.ae` + `tests/lib_test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
+  - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `ae/testing` 测试依赖与 `[source]` 配置，省略 `[test]` 直接使用默认 `test/**/*.test.ae`）、`src/main.ae` + `test/main.test.ae`（默认应用模板）或 `src/lib.ae` + `test/lib.test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
   - 显式 `--name` 须严格满足 [项目规范](./project.md) 的 `build.output` 合法字符与非保留设备名约束；省略 `--name` 时由目标目录末段名派生，无法派生合法名时回退为 `app` 或 `lib`。
   - 写盘前执行全量冲突预检：若目标路径为普通文件，或任一待生成文件已存在，立即报 `DRIVER` 错误中止并保证磁盘零改动。
 - **`ae fmt`**：
   - 语法：`ae fmt [paths...] [--check] [--stdin]`。详细格式细则见 [代码格式规范与 `ae fmt`](../guide/format.md)。
-  - 指定 `[paths...]`（一个或多个 `.ae` 文件或目录）时，直接递归格式化其中的 `.ae` 文件（不要求存在 `project.ae.toml`）；省略路径时，读取当前目录 `project.ae.toml`，格式化本项目全部 `[sources]` 与 `[tests]` 中的 `.ae` 文件（跳过 `build/` 与外部依赖）。
+  - 指定 `[paths...]`（一个或多个 `.ae` 文件或目录）时，直接递归格式化其中的 `.ae` 文件（不要求存在 `project.ae.toml`）；省略路径时，读取当前目录 `project.ae.toml`，格式化本项目全部 `[source]` 与 `[test]` 中的 `.ae` 文件（跳过 `build/` 与外部依赖）。
   - `--check` 仅校验不写盘：若有文件未符合标准格式，向 `stdout` 逐行输出需格式化的文件路径并以退出码 `1` 退出；全部合规返回 `0`。
   - `--stdin` 从标准输入读取源码并将格式化结果输出至 `stdout`（不可与路径参数或 `--check` 同时使用）。
   - 遇词法/语法错误时按 `--diag-format` 向 `stderr` 输出 `PARSE` 诊断，绝不覆盖原文件，并以退出码 `1` 退出。
 - **`ae doc`**：
-  - 语法：`ae doc [-p <path>] [--mode <debug|release>] [--target <os>-<arch>-<abi>] [-o <dir>] [--internal] [--check]`。详细规范见 [文档注释规范与 `ae doc`](../guide/doc.md)。
-  - 仅针对入口项目选中 `[sources]` 运行至语义分析（不触发代码生成与链接），将结果以单层扁平 Markdown 输出至 `<build.dir>/doc/`（或 `-o` 指定目录）：根命名空间与项目入口为 `doc.md`，各子命名空间为 `<点分路径>.doc.md`。
+  - 语法：`ae doc [-p <path>] [--mode <debug|release>] [--target <os>-<arch>-<abi>] [--internal] [--check]`。详细规范见 [编写文档注释与使用 `ae doc`](../guide/doc.md)。
+  - 仅针对入口项目选中 `[source]` 运行至语义分析（不触发代码生成与链接），将结果以单层扁平 Markdown 输出至 `[doc].output`（默认项目根目录下 `doc/`）：根命名空间与项目入口为 `doc.md`，各子命名空间为 `<点分路径>.doc.md`。
   - 默认仅导出 `@public` 声明；`--internal` 同时导出 `@internal` 声明与私有字段；`--check` 不写盘，存在错位或悬空 `///` 警告时返回退出码 `1`。
 - **`ae check`**：
   - 执行除代码生成、归档、链接与磁盘写入之外的**全部静态校验**，包括结合入口判定与 `--static` 计算产物文件名并执行入口产物（含 Windows MSVC 导入库 `<output>.lib`）与 `[copy_to_output]` 的冲突检查。
@@ -89,11 +89,10 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 | 选项 | 适用子命令 | 默认值 | 语义说明 |
 | --- | --- | --- | --- |
-| `--lib` | `init` | 关闭 | 生成库项目模板（`src/lib.ae` 与 `tests/lib_test.ae`，无 `@entry`） |
+| `--lib` | `init` | 关闭 | 生成库项目模板（`src/lib.ae` 与 `test/lib.test.ae`，无 `@entry`） |
 | `--name <name>` | `init` | 由目录名派生 | 显式设置生成配置中的 `[project].name` 与 `[build].output` |
 | `--check` | `fmt` / `doc` | 关闭 | 仅校验不写盘（`fmt` 遇未格式化文件返回 `1`；`doc` 遇错位/悬空 `///` 警告返回 `1`） |
 | `--stdin` | `fmt` | 关闭 | 从标准输入读取源码并输出格式化结果至 `stdout` |
-| `-o, --output <dir>` | `doc` | `<build.dir>/doc` | 指定 `ae doc` 生成 Markdown 文档的输出目录 |
 | `--internal` | `doc` | 关闭 | 同时导出 `@internal` 声明与私有字段 |
 | `-p, --project <path>` | `doc` / `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
 | `--mode <debug\|release>` | `doc` / `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
@@ -108,7 +107,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | `--timeout <ms>` | `test` | `0`（不限） | 单个测试子进程超时毫秒数 |
 | `--core-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定核心库 `core` 项目根目录 |
 | `--sysroot-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定目标平台系统库根（`sysroot/`，含各开源目标 CRT 与基础库） |
-| `--repo-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependencies]` 中的 `repo`） |
+| `--repo-dir <path>` | `doc` / `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependency]` 中的 `repo`） |
 | `--diag-format <text\|jsonl>` | 全部 | `text` | 诊断输出格式；`text` 面向终端阅读，`jsonl` 面向自动化工具与 AI 精确解析 |
 | `--color <auto\|always\|never>` | 全部 | `auto` | 仅对 `text` 诊断格式生效；`auto` 时仅在 `stderr` 为交互式终端且未设置非空 `NO_COLOR` 时启用 ANSI 颜色 |
 | `-h, --help` | 全部 | — | 输出对应帮助至 `stdout` 并以退出码 `0` 退出 |
@@ -200,15 +199,15 @@ $AE_HOME/
 `ae build` 严格按以下顺序执行，任一阶段产生 `error` 级诊断即立即中止，不执行后续阶段，也不写入损坏的最终产物：
 
 1. **驱动前置校验**：解析命令行、校验受支持目标三元组、定位 `core` 与 `repo` 根目录。
-2. **项目图加载与规则求值**：调用项目配置层校验入口与 `core` 配置，递归解析有效依赖 DAG 与稳定拓扑序，检查全部入图项目的 `supported_targets`，求值 `[sources]`、`[embeds]`、`[libraries]` 与 `[copy_to_output]`，并检查输入输出隔离与部署映射间冲突。
-3. **源码与嵌入资源加载、语法分析**：将 `core` 与依赖图中全部选中 `.ae` 源文件载入内存并解析为 AST，同时按需读取全部生效 `[embeds]` 原始字节。
+2. **项目图加载与规则求值**：调用项目配置层校验入口与 `core` 配置，递归解析有效依赖 DAG 与稳定拓扑序，检查全部入图项目的 `supported_targets`，求值 `[source]`、`[embed]`、`[library]` 与 `[copy_to_output]`，并检查输入输出隔离与部署映射间冲突。
+3. **源码与嵌入资源加载、语法分析**：将 `core` 与依赖图中全部选中 `.ae` 源文件载入内存并解析为 AST，同时按需读取全部生效 `[embed]` 原始字节。
 4. **语义分析与单态化**：执行全程序语义检查、常量求值、泛型单态化、`@import` 库键与 FFI 边界校验及 `@entry` 判定。
 5. **产物定型与冲突终检**：
    - 结合 `@entry` 存在性与 `--static` 确定入口产物种类（可执行文件 / 动态库 / 静态库）及平台文件名（严格遵循 [项目规范](./project.md) 文件名表）；
    - 检查入口产物名（含 `windows-*-msvc` 动态库保留的导入库名 `<output>.lib`）与最终 `[copy_to_output]` 目标的冲突；`ae check` 至此结束并返回成功。
 6. **代码生成、归档与链接**：
-   - `debug` 模式下的可执行文件与动态库采用分项目发射：为各被依赖项目（含 `core`）在 `deps/` 生成按项目身份隔离的静态库，再发射入口目标文件；
-   - `release` 模式与 `--static` 静态库采用**全程序单模块发射**（直接合并全部可达项目符号于单一 LLVM 模块以支持跨项目内联与全程序 O2 优化，跳过 `deps/` 拆分归档）；
+   - `debug` 模式下的可执行文件与动态库采用分项目发射：为各被依赖项目（含 `core`）在 `dep/` 生成按项目身份隔离的静态库，再发射入口目标文件；
+   - `release` 模式与 `--static` 静态库采用**全程序单模块发射**（直接合并全部可达项目符号于单一 LLVM 模块以支持跨项目内联与全程序 O2 优化，跳过 `dep/` 拆分归档）；
    - 启用 `--emit` 时先行落盘调试产物至 `obj/`；
    - 按第 6 节规则归档或调用链接器生成入口最终产物（先写入临时文件或校验退出码后再落位至 `out/`，避免留下半成品）。
 7. **运行时文件部署**：将最终汇总的 `[copy_to_output]` 映射写入 `out/`。
@@ -221,13 +220,13 @@ $AE_HOME/
 | --- | --- |
 | `out/` | 普通构建入口最终产物与 `[copy_to_output]` 部署文件 |
 | `test/` | 测试构建测试可执行文件与 `[copy_to_output]` 部署文件（`ae test`） |
-| `deps/` | `debug` 分项目构建中被依赖项目（含 `core`）的静态归档库（`release` 与 `--static` 走单模块时不生成） |
+| `dep/` | `debug` 分项目构建中被依赖项目（含 `core`）的静态归档库（`release` 与 `--static` 走单模块时不生成） |
 | `obj/` | 中间目标文件（`.o`/`.obj`）及 `--emit` 调试产物 |
 
-- **`deps/` 确定性命名**：每个被依赖项目的静态库基名由 `<build.output>-<hash16>` 构成，其中 `<hash16>` 为该项目规范化实际根目录 UTF-8 字节串的 64 位稳定哈希（16 位小写十六进制）；在极端哈希碰撞或大小写不敏感文件系统重名时，按项目拓扑顺序依次追加 `-2`、`-3` 确定性消解。
+- **`dep/` 确定性命名**：每个被依赖项目的静态库基名由 `<build.output>-<hash16>` 构成，其中 `<hash16>` 为该项目规范化实际根目录 UTF-8 字节串的 64 位稳定哈希（16 位小写十六进制）；在极端哈希碰撞或大小写不敏感文件系统重名时，按项目拓扑顺序依次追加 `-2`、`-3` 确定性消解。
 - **`--emit` 调试产物路径**：仅输出入口项目的调试产物至 `obj/`，文件名固定为 `obj/<output>.ll`（`ir`）、`obj/<output>.bc`（`bc`）、`obj/<output>.o` / `.obj`（`obj`）、`obj/<output>.s`（`asm`），绝不写入 `out/`，因此永不污染运行目录或与 `[copy_to_output]` 冲突。
 - **Windows MSVC 动态库导入库规则**：在 `windows-*-msvc` 动态库构建中，若入口项目存在至少一个 `@export` 符号，同时在 `out/` 产出 `<output>.dll` 与导入库 `<output>.lib`；若不存在任何 `@export` 符号，仅产出 `<output>.dll`，不生成空 `<output>.lib`（`<output>.lib` 仍按项目规范保留为冲突检查名）。
-- **`[copy_to_output]` 部署保证**：写入前确认每个目标文件的规范化路径与已有父目录实际指向均位于 `out/`（或 `test/`）内部，按需创建子目录并覆盖同名旧文件；不删除运行目录中已有的其他无关文件，绝不自动复制 `[libraries]` 声明的库文件。
+- **`[copy_to_output]` 部署保证**：写入前确认每个目标文件的规范化路径与已有父目录实际指向均位于 `out/`（或 `test/`）内部，按需创建子目录并覆盖同名旧文件；不删除运行目录中已有的其他无关文件，绝不自动复制 `[library]` 声明的库文件。
 
 ---
 
@@ -246,16 +245,16 @@ $AE_HOME/
 
 若所需 sysroot 缺失、开发构建回退工具未找到或链接器返回错误，报告 `LINK` 阶段错误并将关键错误摘要转发至 `stderr`。
 
-### 6.2 严格链接顺序与 `[libraries]` 映射
+### 6.2 严格链接顺序与 `[library]` 映射
 
 链接最终可执行文件或动态库时，输入项严格按以下确定性顺序排列：
 
 1. 按项目规范确定的**拓扑顺序**（依赖方在前、被依赖方在后）逐一遍历全部入图项目（含入口项目、被依赖项目及 `core`）：
-   - 先放入本项目的目标文件或 `deps/` 静态归档库；
-   - 再严格按本项目 `[libraries].select` 生效声明顺序放入该项目的全部外部原生库条目。
+   - 先放入本项目的目标文件或 `dep/` 静态归档库；
+   - 再严格按本项目 `[library].select` 生效声明顺序放入该项目的全部外部原生库条目。
 2. 末尾衔接目标平台必需的基础系统库（如 CRT / `libc` / `kernel32` 等最小集合）。
 
-每条生效 `[libraries]` 项的链接参数映射：
+每条生效 `[library]` 项的链接参数映射：
 
 | 条目形态 | `windows-*-msvc` | `windows-*-gnu` / `linux-*-*` | `macos-*-darwin` |
 | --- | --- | --- | --- |
@@ -283,7 +282,7 @@ $AE_HOME/
 编译器后端（`ae_ir`）直接按目标平台在 LLVM IR 中内嵌生成极简底层运行期符号（无需外部预编译运行时静态库），严守**零隐式堆分配**与**零运行期全局构造函数**（绝不写入 `.init_array`、`.fini_array` 或 `.CRT$XCU`）：
 
 1. **链接边界与导出隔离**：
-   - 可执行文件与动态链接库在入口目标文件中发射 `__ae_trap` 定义（ELF/Mach-O 标记 `hidden`，Windows 不加 `dllexport`），供入口与全部 `deps/` 静态归档库解析，绝不污染动态库对外导出表；
+   - 可执行文件与动态链接库在入口目标文件中发射 `__ae_trap` 定义（ELF/Mach-O 标记 `hidden`，Windows 不加 `dllexport`），供入口与全部 `dep/` 静态归档库解析，绝不污染动态库对外导出表；
    - 静态库产物（`--static`）作为全程序单模块发射，其内部 `__ae_trap` 标记为 `internal` 私有链接，保证自包含且与外部宿主零符号冲突。
 2. **统一 `trap` 终止实现（`debug` 与 `release` 一致）**：
    - 在全部托管操作系统目标（Linux / Windows / macOS）的 `debug` 与 `release` 构建中，均提供：

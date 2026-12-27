@@ -212,7 +212,7 @@ int ae_ir_lld_link(
 ### 3.3 整程序模式与分项目发射模式（`emit_project_id`）
 
 - **`emit_project_id == SEMANTIC_INVALID_ID`（整程序单模块模式）**：将整个 `SemanticProgram` 发射到单个 `LLVMModuleRef`（适用于单元测试与单模块构建），内部非导出符号使用 `LLVMInternalLinkage`。
-- **`emit_project_id != SEMANTIC_INVALID_ID`（分项目归档模式，供 `cli` 为 `deps/` 生成按项目隔离的静态库）**：
+- **`emit_project_id != SEMANTIC_INVALID_ID`（分项目归档模式，供 `cli` 为 `dep/` 生成按项目隔离的静态库）**：
   - 仅对归属 `emit_project_id` 的全局对象与非内建函数生成定义（按 [COMPILER semantic](./semantic.md) 约定，全部单态化泛型实例统一归属入口项目，避免依赖静态归档库之间产生逆拓扑依赖并保证泛型关联 `@static` 对象的单一身份）；跨项目引用的其他项目内部符号与 `@export` 符号仅生成外部声明（`LLVMExternalLinkage` + `LLVMHiddenVisibility`）；
   - 本项目定义且可能被跨项目引用的内部 aelang 符号发射为 `LLVMExternalLinkage` + `LLVMHiddenVisibility`（Windows 下无 `dllexport`）；各模块仅按需为本模块实际引用的 `rodata` 条目发射 `LLVMPrivateLinkage` + `unnamed_addr` + `constant` 常量数组（无跨模块 `rodata` 符号依赖）；
   - `emit_entry_wrapper` 仅当 `emit_project_id` 对应入口项目（或整程序模式）且 `program->has_entry` 时生效。
@@ -373,7 +373,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 - **统一 `trap` 机制（`debug` 与 `release` 行为一致）**：
   - 全部托管操作系统目标（Linux / Windows / macOS）在 **`debug` 与 `release` 模式下均调用** `@__ae_trap(ptr %msg_ptr, usize %msg_len) noreturn cold` 并紧接 `unreachable`；
   - 当 `options->emit_trap_runtime == true` 时，由 `ae_ir` 直接在模块中按目标平台发射 `@__ae_trap` 定义（零堆分配、零全局构造、零外部预编译 `ae_rt`）：
-    - **链接与可见性**：全程序单模块（`emit_project_id == SEMANTIC_INVALID_ID`，如 `STATIC_LIB`）标记为 `internal`；分项目入口模块（`EXE`/`DYLIB`）标记为 `external`（ELF/Mach-O 置 `hidden`，Windows 不加 `dllexport`），即使入口项目自身无 trap 调用也会发射以供 `deps/` 解析；
+    - **链接与可见性**：全程序单模块（`emit_project_id == SEMANTIC_INVALID_ID`，如 `STATIC_LIB`）标记为 `internal`；分项目入口模块（`EXE`/`DYLIB`）标记为 `external`（ELF/Mach-O 置 `hidden`，Windows 不加 `dllexport`），即使入口项目自身无 trap 调用也会发射以供 `dep/` 解析；
     - **Windows 目标**：复用或声明 `dllimport` 的 `GetStdHandle`、`WriteFile`、`GetCurrentProcess`、`TerminateProcess`（`x86` 目标自动使用 `x86_stdcallcc`），写入 `STD_ERROR_HANDLE(-12)` 与 `'\n'` 后调用 `TerminateProcess(..., 134)`；
     - **POSIX 目标（Linux / macOS）**：复用或声明 `write`、`_exit` 及 errno 访问器（Linux `__errno_location` / macOS `__error`），循环写入 `fd=2`（`EINTR == 4` 重试）与 `'\n'` 后调用 `_exit(134)`。
   - 运行期自动检查失败与 `: never` 违约时，按 `<reason> at <fn.qualified_name>@<line>:<col>` 在编译期格式化只读字符串常量（由 `fn.source` + `Span` 精确计算行号与 UTF-8 字节列号，复用 `common` 行列算法，并在模块内去重缓存）传给 `@__ae_trap`；

@@ -349,7 +349,7 @@ bool ae_string_view_find(
 
 ## 9. `source.h`
 
-`SourceManager` 是不透明类型，负责登记并持有文本源码与配置文件的路径、字节缓冲区与行起始偏移索引；调用方通过只读 `const Source *` 访问已登记的源文件。`SourceManager` 会剥离开头单个 UTF-8 BOM 并构建行索引，专用于文本源码与配置文件，不用于须原样保留全部字节的 `[embeds]` 二进制嵌入资源。
+`SourceManager` 是不透明类型，负责登记并持有文本源码与配置文件的路径、字节缓冲区与行起始偏移索引；调用方通过只读 `const Source *` 访问已登记的源文件。`SourceManager` 会剥离开头单个 UTF-8 BOM 并构建行索引，专用于文本源码与配置文件，不用于须原样保留全部字节的 `[embed]` 二进制嵌入资源。
 
 ```c
 #ifndef AE_COMMON_SOURCE_H

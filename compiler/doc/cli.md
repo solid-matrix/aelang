@@ -98,12 +98,12 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 | `DRIVER` | `1` | `CLI_ERROR_INVALID_ARGS` | 缺失/未知子命令、未知选项、缺失选项值、重复选项、非法枚举、`--static` 用于有 `@entry` 项目 |
 | `DRIVER` | `2` | `CLI_ERROR_UNSUPPORTED_TARGET` | `--target` 格式非法或不在 14 组受支持三元组内 |
 | `DRIVER` | `3` | `CLI_ERROR_CORE_NOT_FOUND` | 无法找到含 `project.ae.toml` 的有效 `core` 目录 |
-| `DRIVER` | `4` | `CLI_ERROR_IO_FAILED` | 读取 `.ae` / `[embeds]` 文件、创建输出目录、写入产物或部署文件失败 |
+| `DRIVER` | `4` | `CLI_ERROR_IO_FAILED` | 读取 `.ae` / `[embed]` 文件、创建输出目录、写入产物或部署文件失败 |
 | `DRIVER` | `5` | `CLI_ERROR_NOT_RUNNABLE` | `ae run` 遇到无 `@entry` 库项目，或 `--target` 与当前宿主机不兼容 |
 | `DRIVER` | `6` | `CLI_ERROR_RUN_FAILED` | 启动或等待目标子进程失败 |
 | `DRIVER` | `7` | `CLI_ERROR_CLEAN_FAILED` | `ae clean` 目标校验失败或删除目录失败 |
 | `DRIVER` | `8` | `CLI_ERROR_DEPLOY_CONFLICT` | 入口最终产物（含 Windows MSVC 导入库）与 `[copy_to_output]` 目标冲突，或目标越界逃逸 |
-| `DRIVER` | `9` | `CLI_ERROR_ARTIFACT_NAME_CONFLICT` | `deps/` 依赖静态库或入口产物命名冲突无法消解 |
+| `DRIVER` | `9` | `CLI_ERROR_ARTIFACT_NAME_CONFLICT` | `dep/` 依赖静态库或入口产物命名冲突无法消解 |
 | `DRIVER` | `10` | `CLI_ERROR_INIT_FAILED` | `ae init` 目标路径冲突或初始化失败 |
 | `DRIVER` | `20` | `CLI_WARN_MISPLACED_DOC` | `ae doc` 发现位于非顶层声明位置或行尾的错位 `///` 文档注释（`warning`） |
 | `DRIVER` | `21` | `CLI_WARN_DANGLING_DOC` | `ae doc` 发现未紧邻贴附任何顶层声明的悬空 `///` 文档注释（`warning`） |
@@ -156,7 +156,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
    - 调用 `ae_project_load` 加载入口项目与全部有效依赖 DAG（`ProjectGraph`），再单独调用 `ae_project_load` 加载 `core`（确保 `core` 同样校验 `supported_targets`、`sources` 与输入输出隔离，且强制 `core` 不得声明任何有效依赖，也不得与入口 `output_root` 发生输入输出重叠）。
 2. **源码与嵌入资源加载 + 语法分析**：
    - 使用单个 `SourceManager` 依次载入 `core` 及 `ProjectGraph.projects` 全部选中 `.ae` 文件，逐文件调用 `ae_syntax_parse`；
-   - 同步以二进制模式读取每个项目的全部生效 `[embeds]` 文件原始字节到 `Arena`；
+   - 同步以二进制模式读取每个项目的全部生效 `[embed]` 文件原始字节到 `Arena`；
    - 任一 I/O 或语法阶段出现 `error` 时，汇总渲染全部诊断并立即返回 `1`。
 3. **语义分析与单态化**：
    - 按固定索引映射组装 `SemanticInput`：
@@ -173,11 +173,11 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 5. **IR 发射与依赖归档（`build` / `run`）**：
    - 创建 `<output_root>/<target>/<mode>/{out,deps,obj}`；
    - **当产物为 `EXE` 或 `DYLIB` 且为 `debug` 模式时**（分项目发射）：
-     - **被依赖项目（`core` 及 `project_id = 2..N`）**：逐项目调用 `ae_ir_emit`（`emit_project_id = id`、`artifact` 与入口产物种类一致以保证 ELF/Mach-O 下入口 `@export` 可见性不被降级、`emit_flags = IR_EMIT_OBJECT`、`emit_entry_wrapper = false`、`emit_trap_runtime = false`、`prune_unreachable = true`、`verify_module = !NDEBUG`），目标文件写入 `obj/dep_<id>.<obj_ext>`，归档至 `deps/<dep_lib_name>`（基名 `<build.output>-<hash16>`，冲突时按拓扑序追加 `-2`/`-3`）；
+     - **被依赖项目（`core` 及 `project_id = 2..N`）**：逐项目调用 `ae_ir_emit`（`emit_project_id = id`、`artifact` 与入口产物种类一致以保证 ELF/Mach-O 下入口 `@export` 可见性不被降级、`emit_flags = IR_EMIT_OBJECT`、`emit_entry_wrapper = false`、`emit_trap_runtime = false`、`prune_unreachable = true`、`verify_module = !NDEBUG`），目标文件写入 `obj/dep_<id>.<obj_ext>`，归档至 `dep/<dep_lib_name>`（基名 `<build.output>-<hash16>`，冲突时按拓扑序追加 `-2`/`-3`）；
      - **入口项目（`project_id = 1`）**：调用 `ae_ir_emit`（`emit_project_id = 1`、`artifact` 与产物种类对应、`emit_entry_wrapper = (产物为 EXE)`、`emit_trap_runtime = true`、`emit_flags = IR_EMIT_OBJECT | opts->emit_flags`、`opt_level = IR_OPT_DEFAULT`、`prune_unreachable = true`、`verify_module = !NDEBUG`），将主目标文件写入 `obj/<output>.<obj_ext>`，若指定 `--emit` 则同步写入 `obj/<output>.<ext>`。
    - **当产物为 `STATIC_LIB`（`--static`）或为 `release` 模式时**（全程序单模块发射）：
-     - 跳过 `deps/` 拆分归档，直接以 `emit_project_id = SEMANTIC_INVALID_ID`、`prune_unreachable = true` 发射整程序单模块目标文件至 `obj/<output>.<obj_ext>`（同步落盘 `--emit` 产物）；
-     - 该模式下所有非 `@export` 内部符号（含依赖项目、`core`、泛型单态化实例及 `@__ae_trap` / 测试钩子）均自动保持 `internal` 链接属性，在 `release` 下由 LLVM O2 直接执行跨项目内联与全程序死代码消除，在 `--static` 下确保最终静态库对 C/C++ 与其他 aelang 宿主自包含且零符号冲突；各项目的外部 `[libraries]` 仍严格按原拓扑顺序送入最终链接器。
+     - 跳过 `dep/` 拆分归档，直接以 `emit_project_id = SEMANTIC_INVALID_ID`、`prune_unreachable = true` 发射整程序单模块目标文件至 `obj/<output>.<obj_ext>`（同步落盘 `--emit` 产物）；
+     - 该模式下所有非 `@export` 内部符号（含依赖项目、`core`、泛型单态化实例及 `@__ae_trap` / 测试钩子）均自动保持 `internal` 链接属性，在 `release` 下由 LLVM O2 直接执行跨项目内联与全程序死代码消除，在 `--static` 下确保最终静态库对 C/C++ 与其他 aelang 宿主自包含且零符号冲突；各项目的外部 `[library]` 仍严格按原拓扑顺序送入最终链接器。
 6. **最终归档或链接**：
    - 静态库产物（`STATIC_LIB`）：将 `obj/<output>.<obj_ext>` 归档至 `out/<lib_name>`；
    - 可执行文件（`EXE`）或动态链接库（`DYLIB`）：按第 5 节模板调用系统链接器，先输出至同目录临时名，成功后再原子重命名覆盖目标（失败清理临时文件，防止残留损坏产物）。
@@ -211,7 +211,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 
 ### 5.3 归档与直接 LLD 链接参数模板（`src/cli_link.c`）
 
-以下记 `<ordered_inputs>` 为严格按拓扑序展开的输入序列：对每个入图项目 `p`（入口项目 → 各被依赖项目 → `core`），先放入 `p` 的 `.o`/`.obj` 或 `deps/` 静态库，再按 `select` 声明顺序放入 `p` 生效的 `[libraries]` 映射参数；`<sr>` 表示 `<sysroot_dir>/<target>`。
+以下记 `<ordered_inputs>` 为严格按拓扑序展开的输入序列：对每个入图项目 `p`（入口项目 → 各被依赖项目 → `core`），先放入 `p` 的 `.o`/`.obj` 或 `dep/` 静态库，再按 `select` 声明顺序放入 `p` 生效的 `[library]` 映射参数；`<sr>` 表示 `<sysroot_dir>/<target>`。
 
 1. **静态库归档**：
    - `windows-*-msvc`：`ae_ir_write_archive(..., IR_ARCHIVE_COFF)`（开发回退 `llvm-lib` / `lld-link /lib` / `lib.exe`）；
@@ -284,10 +284,10 @@ compiler/cli/
 | `CLI-FMT-01` | `ae fmt` 单文件/目录递归/无参项目模式、`--check`（未格式化返回 `1`、已格式化返回 `0`）、`--stdin`、幂等性、语法错误不破坏原文件并返回 `PARSE` 诊断 | 输出 100% 符合标准格式，非法语法不修改原文件 |
 | `CLI-DOC-01` | `ae doc` 多命名空间（含 `doc`/`index` 零冲突）、`src/doc.md` 概览与严禁读取 `[project]` 元信息、私有字段隐藏与 `--internal`、`@test` 排除、标题降级（保护代码块内 `#`）、错位/悬空 `///` 告警（`text`/`jsonl`/`--check`）、跨平台条件文档与真实 `core` 冒烟 | 输出严格符合扁平 `doc.md` + `<ns>.doc.md` 布局与可见性规则，无磁盘越界写入 |
 | `CLI-CHECK-01` | `ae check` 验证合法项目、语法/语义错误定位、入口产物名（含 Windows MSVC `.lib`）与 `[copy_to_output]` 冲突终检 | 零目录创建、零文件写入，冲突报 `DRIVER-0008` 并退出 `1` |
-| `CLI-E2E-01` | 端到端 `ae build` + `ae run`：多项目依赖（含 `deps/<output>-<hash16>` 隔离归档）、`[embeds]` 静态嵌入、`[copy_to_output]` 部署、`--emit ir,bc,obj,asm` 落盘 `obj/`、`--mode debug` 与 `--mode release` | 产物与部署文件落位精确，运行原生可执行文件并正确校验输出与退出码 `0` |
+| `CLI-E2E-01` | 端到端 `ae build` + `ae run`：多项目依赖（含 `dep/<output>-<hash16>` 隔离归档）、`[embed]` 静态嵌入、`[copy_to_output]` 部署、`--emit ir,bc,obj,asm` 落盘 `obj/`、`--mode debug` 与 `--mode release` | 产物与部署文件落位精确，运行原生可执行文件并正确校验输出与退出码 `0` |
 | `CLI-E2E-02` | 运行期 `trap` 端到端验证（`debug` 与 `release` 均测）：显式 `trap("msg")` 与自动除零/越界检查触发 `__ae_trap` | 两种模式下均向 `stderr` 输出精确诊断消息（含 `@location`），并以非零退出码立即中止（`ae run` 透传非零退出码） |
 | `CLI-E2E-03` | 库产物构建：无 `@entry` 项目默认构建动态库（Windows `.dll` + 有导出 `.lib` / 无导出无 `.lib`，Linux `.so`，macOS `.dylib`）以及 `--static` 静态库；`ae run` 对库项目与不兼容交叉目标拒绝执行 | 动态库/静态库产出与符号导出隔离正确；`ae run` 返回 `1` 并报 `DRIVER-0005` |
-| `CLI-E2E-04` | 宿主机动态库加载与 `windows_subsystem = "gui"` 链接：`[libraries]` + `[copy_to_output]` 联合构建运行期动态库调用项目；Windows 下 `gui` 子系统可执行文件链接验证 | 无需外部路径变量即可直接运行加载同目录动态库；`gui` 产物链接成功 |
+| `CLI-E2E-04` | 宿主机动态库加载与 `windows_subsystem = "gui"` 链接：`[library]` + `[copy_to_output]` 联合构建运行期动态库调用项目；Windows 下 `gui` 子系统可执行文件链接验证 | 无需外部路径变量即可直接运行加载同目录动态库；`gui` 产物链接成功 |
 | `CLI-E2E-05` | 跨平台无外部编译器交叉编译矩阵：单次调用验证 `linux-x86_64-musl`、`linux-x86_64-gnu`、`windows-x86_64-gnu`、`macos-aarch64-darwin` 产物魔数（ELF / PE / Mach-O）与缺失 sysroot 报 `LINK-0104` | 四大目标均成功生成对应原生可执行文件，缺失 sysroot 明确报 `LINK-0104` |
 | `CLI-TEST-01` | `ae test` 端到端矩阵：普通构建忽略内联 `@test` 与 `when = { test = true }` 依赖、`--list`（含跨目标）、`--filter`、`--nocapture`、`test/` 文件部署、默认批跑遇 `expect`/`assert`/`trap` 精准归因并自动续跑、`@expect_trap`（通过/消息不匹配/未 trap/命中 `assert` 判失败）、`--isolate -j 3`、`--timeout` 死循环强杀与零用例项目 | 全部通过且 `text`/`jsonl` 报告与退出码严格符合测试框架规范 |
 | `CLI-CLEAN-01` | `ae clean` 清理已存在与不存在的 `build.dir`，验证配置非法/目录隔离违背时拒绝删除且不伤及项目外或源码目录 | 合法目录彻底清理并返回 `0`；不存在返回 `0`；非法路径报错并返回 `1` |

@@ -1025,7 +1025,6 @@ int cli_run_doc_emit(
     const SemanticUnitInputSlice *entry_units,
     CliTargetSpec target,
     const CliOptions *opts,
-    const CliEnv *env,
     const CliDiagContext *dctx
 ) {
     DocNamespace **ns_list = NULL;
@@ -1196,16 +1195,15 @@ int cli_run_doc_emit(
         qsort(sub_list, sub_count, sizeof(DocNamespace *), cmp_doc_ns_ptr);
     }
 
-    /* 6. Determine output directory (default: <build.dir>/doc) */
-    char *out_dir = NULL;
-    if (opts->doc_output_dir != NULL && opts->doc_output_dir[0] != '\0') {
-        const char *cwd = (env->cwd != NULL && env->cwd[0] != '\0') ? env->cwd : ".";
-        out_dir = cli_path_normalize_abs(arena, cwd, opts->doc_output_dir);
-    } else {
-        char *bdir_rel = ae_arena_strndup(arena, (const char *)entry_proj->build_dir.data, entry_proj->build_dir.length);
-        char *bdir_abs = cli_path_normalize_abs(arena, entry_root, bdir_rel);
-        out_dir = cli_path_join(arena, bdir_abs, "doc");
-    }
+    /* 6. Determine output directory from [doc].output (default: "doc" under project root) */
+    char *doc_out_rel = (entry_proj->doc_output.length > 0u)
+                            ? ae_arena_strndup(
+                                  arena,
+                                  (const char *)entry_proj->doc_output.data,
+                                  entry_proj->doc_output.length
+                              )
+                            : cli_arena_strdup(arena, "doc");
+    char *out_dir = cli_path_normalize_abs(arena, entry_root, doc_out_rel);
 
     if (cli_file_exists(out_dir) || !cli_mkdir_p(out_dir)) {
         char msg[512];

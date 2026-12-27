@@ -1865,10 +1865,10 @@ division by zero at math::Vector::scale@12:5
 
 `@import("symbol")`、`@import(lib_key, "symbol")` 与 `@export("symbol")` 指定 C 级逻辑符号名。名称须为目标平台可表示的非空字符串字面量，不得包含零字节。工具链根据目标 ABI 和调用约定应用标准符号修饰。
 
-- **绑定外部原生库（双参 `@import(lib_key, "symbol")`）**　`lib_key` 须为单段无泛型实参的标识符，仅按当前项目在本次构建中生效的 `[libraries]` 逻辑库键查找（见[项目规范](./project.md)），不参与普通表达式、类型或依赖键的名称解析。逻辑库键仅在本项目内可见，不从依赖项目传递；引用未声明或当前目标未生效的 `lib_key` 报编译错误。该逻辑库键在 `[libraries]` 中的 `kind` 决定外部符号的链接形态：
+- **绑定外部原生库（双参 `@import(lib_key, "symbol")`）**　`lib_key` 须为单段无泛型实参的标识符，仅按当前项目在本次构建中生效的 `[library]` 逻辑库键查找（见[项目规范](./project.md)），不参与普通表达式、类型或依赖键的名称解析。逻辑库键仅在本项目内可见，不从依赖项目传递；引用未声明或当前目标未生效的 `lib_key` 报编译错误。该逻辑库键在 `[library]` 中的 `kind` 决定外部符号的链接形态：
   - `kind = "static"`：按静态外部符号生成访问（Windows 目标不启用 `dllimport`）；
   - `kind = "dynamic"` 与 `kind = "framework"`：按加载时动态链接导入生成访问（Windows 目标对导入函数与导入数据对象均启用 `dllimport`，经 IAT 间接寻址并保持跨模块函数入口地址一致；Linux 与 macOS 目标生成与位置无关的 GOT/PLT 访问，同时支持完整类型与不完整 `struct` 对象）。
-- **无库键导入（单参 `@import("symbol")`）**　不绑定 `[libraries]` 逻辑库键，按本链接单元内或默认平台运行环境的静态/普通外部符号生成访问（Windows 目标不启用 `dllimport`），适用于同一构建内其他 aelang 项目的 `@export` 符号、工具链保留符号（`__ae_*`）或默认运行环境符号。
+- **无库键导入（单参 `@import("symbol")`）**　不绑定 `[library]` 逻辑库键，按本链接单元内或默认平台运行环境的静态/普通外部符号生成访问（Windows 目标不启用 `dllimport`），适用于同一构建内其他 aelang 项目的 `@export` 符号、工具链保留符号（`__ae_*`）或默认运行环境符号。
 
 同一次构建中，所有 aelang 导出声明共用一个外部符号名称空间。重复导出同一逻辑符号名报编译错误，即使声明种类、命名空间或所属项目不同。`__ae_` 前缀由工具链保留，用户不得导出此前缀的符号，可按目标环境契约导入。
 
@@ -1888,7 +1888,7 @@ division by zero at math::Vector::scale@12:5
 @import("puts")
 func puts(s: &readonly u8) cdecl: i32;
 
-// Windows 系统动态库接口（kernel32 在本项目 [libraries] 中声明）
+// Windows 系统动态库接口（kernel32 在本项目 [library] 中声明）
 @import(kernel32, "GetCurrentProcessId")
 func get_current_process_id() system: u32;
 

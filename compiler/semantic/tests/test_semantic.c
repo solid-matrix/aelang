@@ -1817,7 +1817,7 @@ static void test_semantic_test_annotations(void) {
         TEST_ASSERT_EQUAL_size_t(0u, r.program->tests.count);
     }
 
-    /* 2. Test build collects entry @test from [sources] + [tests] in order, ignores dep @test & @entry */
+    /* 2. Test build collects entry @test from [source] + [test] in order, ignores dep @test & @entry */
     {
         TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec dep_u[1] = {
