@@ -1269,13 +1269,15 @@ func example() {
 | --- | --- | --- |
 | `@public`、`@internal` | 指定公开或项目内部可见性 | 类型声明、顶层及关联绑定、函数、`struct` 与 `union` 字段 |
 | `@entry` | 指定程序入口 | 命名空间级非泛型函数 |
+| `@test` | 声明单元测试函数（普通构建与依赖构建中忽略） | 命名空间级非泛型无参无返回非 `@public` 函数 |
+| `@expect_trap`、`@expect_trap("substr")` | 声明测试预期触发合法 `trap`（可选消息子串） | 仅限同时标注 `@test` 的函数 |
 | `@import("symbol")`、`@import(lib_key, "symbol")`、`@export("symbol")` | 导入或导出外部符号 | 命名空间级非泛型函数及命名空间级 `let` |
 | `@align(N)` | 指定最小整体对齐 | 完整 `struct` 与 `union` 声明 |
 | `@intrinsic` | 声明受信任的内建能力 | 仅限 `core` 中受信任的 `struct`、`let` 与函数声明 |
 
-同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。
+同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。
 
-`@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」和[标准库规范](./aelang-design-std.md)中的「`core`」。
+`@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量；`@expect_trap` 无参时不得带括号，有参时须为单个非空字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口、测试声明及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」、[测试框架规范](./aelang-design-test.md)和[标准库规范](./aelang-design-std.md)中的「`core`」。
 
 ### 存储原语
 

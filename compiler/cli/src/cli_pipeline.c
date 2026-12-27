@@ -297,7 +297,9 @@ static int run_compile_pipeline(
         target = cli_host_target();
     }
 
-    if (opts->command == CLI_CMD_RUN && !cli_target_runnable_on_host(target)) {
+    bool is_test = (opts->command == CLI_CMD_TEST);
+
+    if ((opts->command == CLI_CMD_RUN || (is_test && !opts->test_list)) && !cli_target_runnable_on_host(target)) {
         char msg[256];
         snprintf(msg, sizeof(msg), "cannot run target '%s' on host '%s'", target.triple, cli_host_target().triple);
         cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_NOT_RUNNABLE, msg);
@@ -323,7 +325,7 @@ static int run_compile_pipeline(
     ProjectLoadOptions pl_opts;
     pl_opts.target = target.proj_target;
     pl_opts.mode = opts->mode;
-    pl_opts.kind = PROJECT_BUILD_KIND_NORMAL;
+    pl_opts.kind = is_test ? PROJECT_BUILD_KIND_TEST : PROJECT_BUILD_KIND_NORMAL;
     pl_opts.repo_root = ae_string_view_from_cstr(paths.repo_dir);
 
     ProjectLoadResult entry_plr = ae_project_load(entry_cfg, &pl_opts, sm, arena);
@@ -333,7 +335,9 @@ static int run_compile_pipeline(
     }
     cli_diag_emit_slice(dctx, entry_plr.diagnostics);
 
-    ProjectLoadResult core_plr = ae_project_load(core_cfg, &pl_opts, sm, arena);
+    ProjectLoadOptions core_pl_opts = pl_opts;
+    core_pl_opts.kind = PROJECT_BUILD_KIND_NORMAL;
+    ProjectLoadResult core_plr = ae_project_load(core_cfg, &core_pl_opts, sm, arena);
     if (core_plr.graph == NULL || has_error_diag(core_plr.diagnostics)) {
         cli_diag_emit_slice(dctx, core_plr.diagnostics);
         goto cleanup;
@@ -453,13 +457,19 @@ static int run_compile_pipeline(
             sem_projs[pid].embeds = ae_semantic_embed_input_slice_make(sembs, p->embeds.count);
         }
 
-        /* Sources */
-        if (p->sources.count > 0) {
+        /* Sources (+ entry project [tests] in test builds) */
+        size_t test_file_cnt = (is_test && is_entry_proj) ? p->tests.count : 0u;
+        size_t total_units = p->sources.count + test_file_cnt;
+        if (total_units > 0) {
             SemanticUnitInput *units = (SemanticUnitInput *)ae_arena_calloc(
-                arena, p->sources.count, sizeof(SemanticUnitInput)
+                arena, total_units, sizeof(SemanticUnitInput)
             );
-            for (size_t u = 0; u < p->sources.count; ++u) {
-                char *spath = sv_to_cstr(arena, p->sources.data[u].abs_path);
+            for (size_t u = 0; u < total_units; ++u) {
+                bool is_test_u = (u >= p->sources.count);
+                const ProjectFile *pf = is_test_u
+                                            ? &p->tests.data[u - p->sources.count]
+                                            : &p->sources.data[u];
+                char *spath = sv_to_cstr(arena, pf->abs_path);
                 const Source *src = ae_source_manager_load_file(sm, spath);
                 if (src == NULL) {
                     char msg[512];
@@ -468,17 +478,17 @@ static int run_compile_pipeline(
                     goto cleanup;
                 }
 
-                char *rpath = sv_to_cstr(arena, p->sources.data[u].rel_path);
+                char *rpath = sv_to_cstr(arena, pf->rel_path);
                 char *proj_rel = rpath;
-                if (p->sources.data[u].abs_path.length > p->root_dir.length) {
-                    const char *ap = (const char *)p->sources.data[u].abs_path.data;
+                if (pf->abs_path.length > p->root_dir.length) {
+                    const char *ap = (const char *)pf->abs_path.data;
                     size_t rl = p->root_dir.length;
                     while (rl > 0 && p->root_dir.data[rl - 1u] == '/') --rl;
-                    if (p->sources.data[u].abs_path.length > rl + 1u &&
+                    if (pf->abs_path.length > rl + 1u &&
                         memcmp(ap, p->root_dir.data, rl) == 0 &&
                         ap[rl] == '/') {
                         proj_rel = ae_arena_strndup(
-                            arena, ap + rl + 1u, p->sources.data[u].abs_path.length - (rl + 1u)
+                            arena, ap + rl + 1u, pf->abs_path.length - (rl + 1u)
                         );
                     }
                 }
@@ -503,10 +513,10 @@ static int run_compile_pipeline(
                 }
                 units[u].source = src;
                 units[u].ast = pr.program;
-                units[u].rel_path = p->sources.data[u].rel_path;
-                units[u].is_test_unit = false;
+                units[u].rel_path = pf->rel_path;
+                units[u].is_test_unit = is_test_u;
             }
-            sem_projs[pid].units = ae_semantic_unit_input_slice_make(units, p->sources.count);
+            sem_projs[pid].units = ae_semantic_unit_input_slice_make(units, total_units);
         }
     }
 
@@ -525,7 +535,7 @@ static int run_compile_pipeline(
     sem_opts.mode = (opts->mode == PROJECT_BUILD_MODE_RELEASE)
                         ? SEMANTIC_BUILD_MODE_RELEASE
                         : SEMANTIC_BUILD_MODE_DEBUG;
-    sem_opts.kind = SEMANTIC_BUILD_KIND_NORMAL;
+    sem_opts.kind = is_test ? SEMANTIC_BUILD_KIND_TEST : SEMANTIC_BUILD_KIND_NORMAL;
 
     SemanticAnalyzeResult sem_res = ae_semantic_analyze(&sem_in, &sem_opts, arena);
     if (sem_res.diagnostics.count > 0) {
@@ -536,6 +546,12 @@ static int run_compile_pipeline(
     }
 
     const SemanticProgram *prog = sem_res.program;
+
+    if (is_test && opts->test_list) {
+        cli_test_print_list(prog, opts, env);
+        exit_code = 0;
+        goto cleanup;
+    }
 
     /* 6. Artifact finalization & pre-codegen deployment conflict check */
     if (opts->command == CLI_CMD_RUN && !prog->has_entry) {
@@ -554,12 +570,18 @@ static int run_compile_pipeline(
     }
 
     CliArtifactType art_type = CLI_ARTIFACT_EXE;
-    if (!prog->has_entry) {
+    if (!is_test && !prog->has_entry) {
         art_type = opts->emit_static_lib ? CLI_ARTIFACT_STATIC_LIB : CLI_ARTIFACT_DYLIB;
     }
 
     char *base_output = sv_to_cstr(arena, graph->entry_project->build_output);
-    char *primary_name = cli_format_artifact_name(arena, target.proj_target, art_type, base_output);
+    char *artifact_base = base_output;
+    if (is_test) {
+        size_t tbl = strlen(base_output) + 6u;
+        artifact_base = (char *)ae_arena_calloc(arena, tbl, 1u);
+        snprintf(artifact_base, tbl, "%s_test", base_output);
+    }
+    char *primary_name = cli_format_artifact_name(arena, target.proj_target, art_type, artifact_base);
     char *reserved_implib_name = NULL;
     if (art_type == CLI_ARTIFACT_DYLIB &&
         target.proj_target.os == PROJECT_OS_WINDOWS &&
@@ -609,14 +631,19 @@ static int run_compile_pipeline(
     const char *lib_pre = cli_static_lib_prefix(target.proj_target);
     const char *lib_suf = cli_static_lib_suffix(target.proj_target);
 
-    /* 8. Emit per-project object files & archive dependency static libraries in deps/ */
+    /* 8. Emit object files:
+     *    - STATIC_LIB (--static) and RELEASE builds emit a whole-program single LLVM module
+     *      (unlocking cross-project inlining / Full-LTO-grade O2 optimization & zero deps/ archiving).
+     *    - DEBUG EXE / DYLIB builds emit per-project split objects & archive deps/ static libraries. */
+    bool whole_program_module = (art_type == CLI_ARTIFACT_STATIC_LIB) ||
+                                (opts->mode == PROJECT_BUILD_MODE_RELEASE);
+
     char **proj_artifact_paths = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
     char **used_dep_names = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
     size_t used_dep_cnt = 0;
 
-    /* 8a. Dependency projects (EXE / DYLIB only; STATIC_LIB emits a self-contained whole-program module
-     * so all non-@export internal & core symbols receive internal linkage and never collide across static libs) */
-    if (art_type != CLI_ARTIFACT_STATIC_LIB) {
+    /* 8a. Dependency projects (split-module DEBUG EXE / DYLIB builds only) */
+    if (!whole_program_module) {
         for (size_t pid = 0; pid < total_projs; ++pid) {
             if (pid == (size_t)entry_sem_id) continue;
             const Project *dp = proj_table[pid];
@@ -630,9 +657,14 @@ static int run_compile_pipeline(
             ir_opts.opt_level = IR_OPT_DEFAULT;
             ir_opts.reloc_mode = IR_RELOC_DEFAULT;
             ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+#ifdef NDEBUG
+            ir_opts.verify_module = false;
+#else
             ir_opts.verify_module = true;
+#endif
             ir_opts.emit_entry_wrapper = false;
             ir_opts.emit_trap_runtime = false;
+            ir_opts.prune_unreachable = true;
 
             Arena *ir_arena = ae_arena_create();
             IrEmitResult ir_res = ae_ir_emit(prog, &ir_opts, ir_arena);
@@ -694,13 +726,19 @@ static int run_compile_pipeline(
         ir_opts.artifact = (art_type == CLI_ARTIFACT_EXE)
                                ? IR_ARTIFACT_EXECUTABLE
                                : (art_type == CLI_ARTIFACT_DYLIB ? IR_ARTIFACT_DYNAMIC_LIB : IR_ARTIFACT_STATIC_LIB);
-        ir_opts.emit_project_id = (art_type == CLI_ARTIFACT_STATIC_LIB) ? SEMANTIC_INVALID_ID : entry_sem_id;
+        ir_opts.emit_project_id = whole_program_module ? SEMANTIC_INVALID_ID : entry_sem_id;
         ir_opts.opt_level = IR_OPT_DEFAULT;
         ir_opts.reloc_mode = IR_RELOC_DEFAULT;
         ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+#ifdef NDEBUG
+        ir_opts.verify_module = false;
+#else
         ir_opts.verify_module = true;
-        ir_opts.emit_entry_wrapper = (art_type == CLI_ARTIFACT_EXE);
+#endif
+        ir_opts.emit_entry_wrapper = (!is_test && art_type == CLI_ARTIFACT_EXE);
         ir_opts.emit_trap_runtime = true;
+        ir_opts.emit_test_runner = is_test;
+        ir_opts.prune_unreachable = true;
 
         Arena *ir_arena = ae_arena_create();
         IrEmitResult ir_res = ae_ir_emit(prog, &ir_opts, ir_arena);
@@ -711,7 +749,7 @@ static int run_compile_pipeline(
         }
 
         char obj_name[256];
-        snprintf(obj_name, sizeof(obj_name), "%s%s", base_output, obj_ext);
+        snprintf(obj_name, sizeof(obj_name), "%s%s", artifact_base, obj_ext);
         char *entry_obj_path = cli_path_join(arena, obj_dir, obj_name);
         if (!cli_write_file_bytes(entry_obj_path, ir_res.output.object.data, ir_res.output.object.count)) {
             ae_arena_destroy(ir_arena);
@@ -777,9 +815,11 @@ static int run_compile_pipeline(
         for (size_t step = 0; step < total_projs; ++step) {
             size_t pid = (step < graph->projects.count) ? (step + 1u) : 0u;
             const Project *p = proj_table[pid];
-            linputs[licnt].kind = CLI_LINK_INPUT_FILE;
-            linputs[licnt].value = proj_artifact_paths[pid];
-            licnt += 1u;
+            if (proj_artifact_paths[pid] != NULL) {
+                linputs[licnt].kind = CLI_LINK_INPUT_FILE;
+                linputs[licnt].value = proj_artifact_paths[pid];
+                licnt += 1u;
+            }
 
             for (size_t l = 0; l < p->libraries.count; ++l) {
                 const ProjectLibrary *lib = &p->libraries.data[l];
@@ -821,8 +861,10 @@ static int run_compile_pipeline(
         memset(&lreq, 0, sizeof(lreq));
         lreq.target = target;
         lreq.artifact_type = art_type;
-        lreq.windows_subsystem = graph->entry_project->windows_subsystem;
-        lreq.output_base_name = base_output;
+        lreq.windows_subsystem = is_test
+                                     ? PROJECT_WINDOWS_SUBSYSTEM_CONSOLE
+                                     : graph->entry_project->windows_subsystem;
+        lreq.output_base_name = artifact_base;
         lreq.out_primary_path = out_primary_path;
         lreq.out_implib_path = (reserved_implib_name != NULL) ? cli_path_join(arena, run_dir, reserved_implib_name) : NULL;
         lreq.has_entry_exports = has_entry_exports;
@@ -866,7 +908,13 @@ static int run_compile_pipeline(
         }
     }
 
-    /* 11. If 'ae run', execute built binary in caller's CWD and forward exit code */
+    /* 11. If 'ae test', execute discovered tests via subprocess runner */
+    if (is_test) {
+        exit_code = cli_test_execute(prog, out_primary_path, opts, env, dctx);
+        goto cleanup;
+    }
+
+    /* 12. If 'ae run', execute built binary in caller's CWD and forward exit code */
     if (opts->command == CLI_CMD_RUN) {
         size_t run_argc = 1u + opts->run_arg_count;
         const char **run_argv = (const char **)ae_arena_calloc(arena, run_argc, sizeof(const char *));
@@ -923,6 +971,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env) {
     case CLI_CMD_CHECK:
     case CLI_CMD_BUILD:
     case CLI_CMD_RUN:
+    case CLI_CMD_TEST:
         rc = run_compile_pipeline(arena, &opts, env, &dctx);
         break;
     case CLI_CMD_NONE:

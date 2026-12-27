@@ -56,9 +56,11 @@ typedef struct IrEmitOptions {
     IrOptLevel opt_level;
     IrRelocMode reloc_mode;
     IrCodeModel code_model;
-    bool verify_module;        /* Whether to run LLVMVerifyModule (recommended true) */
+    bool verify_module;        /* Whether to run LLVMVerifyModule (recommended true in debug) */
     bool emit_entry_wrapper;   /* When program->has_entry, emit C ABI main() wrapper */
     bool emit_trap_runtime;    /* Emit target-native @__ae_trap definition inside this module */
+    bool emit_test_runner;     /* Emit test runtime hooks (__ae_test_*) and test dispatcher main() */
+    bool prune_unreachable;    /* Whole-program reachability pruning from @entry/@test/@export roots */
 } IrEmitOptions;
 
 typedef enum IrDiagnosticCode {

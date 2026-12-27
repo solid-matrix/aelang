@@ -67,5 +67,5 @@
 | [语义规范](./aelang-design-semantic.md)     | 核心概念、类型系统、程序合法性、并发模型与执行行为       |
 | [项目规范](./aelang-design-project.md)      | 项目组织、依赖解析与构建输入                             |
 | [工具链](./aelang-design-toolchain.md)      | 检查、构建、运行、诊断与目标平台契约                     |
-| 测试框架                                    | 测试的组织、发现与执行                                   |
+| [测试框架](./aelang-design-test.md)         | 测试的组织、发现与执行                                   |
 | [标准库](./aelang-design-std.md)            | 设计原则、命名规范、核心库 `core` 及官方标准库公开契约   |

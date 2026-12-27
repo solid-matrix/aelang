@@ -42,6 +42,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | `ae check` | 执行目标校验、项目图加载、源码解析、完整语义检查、产物定型及部署/产物冲突校验 | 否 | 否 |
 | `ae build` | 执行完整检查、代码生成、依赖静态归档、最终链接/归档与 `[copy_to_output]` 文件部署 | 是 | 是 |
 | `ae run` | 先执行 `ae build`（要求产出可在当前宿主机运行的可执行文件），再运行产物并透传参数与退出码 | 是 | 是 |
+| `ae test` | 执行测试构建（启用 `[tests]` 与 `when = { test = true }`），发现并经子进程隔离运行入口项目 `@test` 用例 | 是（`--list` 除外） | 是（`--list` 除外） |
 | `ae clean` | 安全删除入口项目 `build.dir` 目录（目录不存在时视为成功空操作） | 否 | 是（仅删除） |
 | `ae version` | 向 `stdout` 输出工具链版本、宿主机默认目标三元组、解析后的 `AE_HOME`、`core`、`sysroot` 与 `repo` 路径 | 否 | 否 |
 | `ae help [subcommand]` | 向 `stdout` 输出总览或指定子命令帮助（等价于 `-h` / `--help`） | 否 | 否 |
@@ -64,7 +65,6 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 以下子命令名称由本规范保留，待对应专项规范定稿后按同一选项与诊断契约挂入：
 
-- `ae test`：执行入口项目的测试构建与测试运行器（对应 [测试框架](./aelang-design-test.md)）。
 - `ae init`：在指定目录生成最小规范项目脚手架。
 - `ae fmt` / `ae doc` / `ae lsp`：源码格式化、文档生成与语言服务器。
 
@@ -78,14 +78,20 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 | 选项 | 适用子命令 | 默认值 | 语义说明 |
 | --- | --- | --- | --- |
-| `-p, --project <path>` | `check` / `build` / `run` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
-| `--mode <debug\|release>` | `check` / `build` / `run` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
-| `--target <os>-<arch>-<abi>` | `check` / `build` / `run` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
+| `-p, --project <path>` | `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
+| `--mode <debug\|release>` | `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
+| `--target <os>-<arch>-<abi>` | `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
 | `--static` | `check` / `build` | 关闭 | 仅对无 `@entry` 入口项目生效：指定产出静态库而非默认动态链接库；用于有 `@entry` 项目时报 `DRIVER` 错误 |
 | `--emit <kind>[,<kind>...]` | `build` | 无 | 额外保留调试产物，取值集合 `{ir, bc, obj, asm}`（逗号分隔，禁止空项与未知项），落盘至 `obj/` |
-| `--core-dir <path>` | `check` / `build` / `run` / `version` | 自动定位 | 显式指定核心库 `core` 项目根目录 |
-| `--sysroot-dir <path>` | `check` / `build` / `run` / `version` | 自动定位 | 显式指定目标平台系统库根（`sysroot/`，含各开源目标 CRT 与基础库） |
-| `--repo-dir <path>` | `check` / `build` / `run` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependencies]` 中的 `repo`） |
+| `--filter <substr>` | `test` | 无 | 仅选择完全限定名包含 `<substr>` 的测试用例 |
+| `--list` | `test` | 关闭 | 仅列出匹配的测试用例而不链接运行 |
+| `--isolate` | `test` | 关闭 | 强制所有普通测试也逐条以独立子进程执行 |
+| `--nocapture` | `test` | 关闭 | 对通过的测试也展示捕获的标准输出与标准错误 |
+| `-j, --jobs <N>` | `test` | `1` | 测试最大并发子进程数（正整数） |
+| `--timeout <ms>` | `test` | `0`（不限） | 单个测试子进程超时毫秒数 |
+| `--core-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定核心库 `core` 项目根目录 |
+| `--sysroot-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定目标平台系统库根（`sysroot/`，含各开源目标 CRT 与基础库） |
+| `--repo-dir <path>` | `check` / `build` / `run` / `test` / `version` | 自动定位 | 显式指定项目仓库根目录（用于解析 `[dependencies]` 中的 `repo`） |
 | `--diag-format <text\|jsonl>` | 全部 | `text` | 诊断输出格式；`text` 面向终端阅读，`jsonl` 面向自动化工具与 AI 精确解析 |
 | `--color <auto\|always\|never>` | 全部 | `auto` | 仅对 `text` 诊断格式生效；`auto` 时仅在 `stderr` 为交互式终端且未设置非空 `NO_COLOR` 时启用 ANSI 颜色 |
 | `-h, --help` | 全部 | — | 输出对应帮助至 `stdout` 并以退出码 `0` 退出 |
@@ -184,9 +190,10 @@ $AE_HOME/
    - 结合 `@entry` 存在性与 `--static` 确定入口产物种类（可执行文件 / 动态库 / 静态库）及平台文件名（严格遵循 [项目规范](./aelang-design-project.md) 文件名表）；
    - 检查入口产物名（含 `windows-*-msvc` 动态库保留的导入库名 `<output>.lib`）与最终 `[copy_to_output]` 目标的冲突；`ae check` 至此结束并返回成功。
 6. **代码生成、归档与链接**：
-   - 发射目标文件（并在启用 `--emit` 时先行落盘调试产物至 `obj/`）；
-   - 为各被依赖项目（含 `core`）在 `deps/` 生成按项目身份隔离的静态库；
-   - 按第 6 节规则归档或调用系统链接器生成入口最终产物（先写入临时文件或校验退出码后再落位至 `out/`，避免留下半成品）。
+   - `debug` 模式下的可执行文件与动态库采用分项目发射：为各被依赖项目（含 `core`）在 `deps/` 生成按项目身份隔离的静态库，再发射入口目标文件；
+   - `release` 模式与 `--static` 静态库采用**全程序单模块发射**（直接合并全部可达项目符号于单一 LLVM 模块以支持跨项目内联与全程序 O2 优化，跳过 `deps/` 拆分归档）；
+   - 启用 `--emit` 时先行落盘调试产物至 `obj/`；
+   - 按第 6 节规则归档或调用链接器生成入口最终产物（先写入临时文件或校验退出码后再落位至 `out/`，避免留下半成品）。
 7. **运行时文件部署**：将最终汇总的 `[copy_to_output]` 映射写入 `out/`。
 
 ### 5.2 输出目录与防冲突命名
@@ -197,7 +204,7 @@ $AE_HOME/
 | --- | --- |
 | `out/` | 普通构建入口最终产物与 `[copy_to_output]` 部署文件 |
 | `test/` | 测试构建测试可执行文件与 `[copy_to_output]` 部署文件（预留给 `ae test`） |
-| `deps/` | 被依赖项目（含 `core`）的静态归档库 |
+| `deps/` | `debug` 分项目构建中被依赖项目（含 `core`）的静态归档库（`release` 与 `--static` 走单模块时不生成） |
 | `obj/` | 中间目标文件（`.o`/`.obj`）及 `--emit` 调试产物 |
 
 - **`deps/` 确定性命名**：每个被依赖项目的静态库基名由 `<build.output>-<hash16>` 构成，其中 `<hash16>` 为该项目规范化实际根目录 UTF-8 字节串的 64 位稳定哈希（16 位小写十六进制）；在极端哈希碰撞或大小写不敏感文件系统重名时，按项目拓扑顺序依次追加 `-2`、`-3` 确定性消解。

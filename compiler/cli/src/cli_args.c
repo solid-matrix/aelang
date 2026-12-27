@@ -7,10 +7,24 @@ static bool parse_subcommand_name(const char *s, CliCommand *out) {
     if (strcmp(s, "check") == 0) { *out = CLI_CMD_CHECK; return true; }
     if (strcmp(s, "build") == 0) { *out = CLI_CMD_BUILD; return true; }
     if (strcmp(s, "run") == 0) { *out = CLI_CMD_RUN; return true; }
+    if (strcmp(s, "test") == 0) { *out = CLI_CMD_TEST; return true; }
     if (strcmp(s, "clean") == 0) { *out = CLI_CMD_CLEAN; return true; }
     if (strcmp(s, "version") == 0) { *out = CLI_CMD_VERSION; return true; }
     if (strcmp(s, "help") == 0) { *out = CLI_CMD_HELP; return true; }
     return false;
+}
+
+static bool parse_u64_decimal(const char *s, uint64_t *out) {
+    if (s == NULL || s[0] == '\0') return false;
+    uint64_t acc = 0;
+    for (const char *p = s; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') return false;
+        uint64_t d = (uint64_t)(*p - '0');
+        if (acc > (UINT64_MAX - d) / 10u) return false;
+        acc = acc * 10u + d;
+    }
+    *out = acc;
+    return true;
 }
 
 static bool parse_emit_list(const char *val, IrEmitFlags *io_flags, char *err_buf, size_t err_buf_sz) {
@@ -95,6 +109,8 @@ bool cli_parse_args(
     out_opts->mode = PROJECT_BUILD_MODE_DEBUG;
     out_opts->diag_format = CLI_DIAG_FORMAT_TEXT;
     out_opts->color_mode = CLI_COLOR_AUTO;
+    out_opts->test_jobs = 1u;
+    out_opts->test_timeout_ms = 0u;
 
     if (argc <= 1) {
         snprintf(err_buf, err_buf_sz, "missing subcommand; run 'ae help' for usage");
@@ -137,6 +153,12 @@ bool cli_parse_args(
     bool seen_diag_fmt = false;
     bool seen_color = false;
     bool seen_help_sub = false;
+    bool seen_filter = false;
+    bool seen_list = false;
+    bool seen_isolate = false;
+    bool seen_nocapture = false;
+    bool seen_jobs = false;
+    bool seen_timeout = false;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -179,7 +201,8 @@ bool cli_parse_args(
         bool missing = false;
 
         if (match_opt_with_value(arg, "--project", "-p", argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_CLEAN) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_CLEAN) {
                 snprintf(err_buf, err_buf_sz, "option '--project' is not valid for this subcommand");
                 return false;
             }
@@ -197,7 +220,7 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--mode", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_TEST) {
                 snprintf(err_buf, err_buf_sz, "option '--mode' is not valid for this subcommand");
                 return false;
             }
@@ -222,7 +245,7 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--target", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_TEST) {
                 snprintf(err_buf, err_buf_sz, "option '--target' is not valid for this subcommand");
                 return false;
             }
@@ -236,6 +259,112 @@ bool cli_parse_args(
             }
             seen_target = true;
             out_opts->target_str = val;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--filter", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--filter' is only valid for 'test'");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--filter' requires a non-empty substring");
+                return false;
+            }
+            if (seen_filter) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--filter'");
+                return false;
+            }
+            seen_filter = true;
+            out_opts->test_filter = val;
+            continue;
+        }
+
+        if (strcmp(arg, "--list") == 0) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--list' is only valid for 'test'");
+                return false;
+            }
+            if (seen_list) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--list'");
+                return false;
+            }
+            seen_list = true;
+            out_opts->test_list = true;
+            continue;
+        }
+
+        if (strcmp(arg, "--isolate") == 0) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--isolate' is only valid for 'test'");
+                return false;
+            }
+            if (seen_isolate) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--isolate'");
+                return false;
+            }
+            seen_isolate = true;
+            out_opts->test_isolate = true;
+            continue;
+        }
+
+        if (strcmp(arg, "--nocapture") == 0) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--nocapture' is only valid for 'test'");
+                return false;
+            }
+            if (seen_nocapture) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--nocapture'");
+                return false;
+            }
+            seen_nocapture = true;
+            out_opts->test_nocapture = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--jobs", "-j", argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--jobs' is only valid for 'test'");
+                return false;
+            }
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--jobs' requires a positive integer");
+                return false;
+            }
+            if (seen_jobs) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--jobs'");
+                return false;
+            }
+            uint64_t jv = 0;
+            if (!parse_u64_decimal(val, &jv) || jv == 0u || jv > 256u) {
+                snprintf(err_buf, err_buf_sz, "invalid --jobs '%s' (expected integer in 1..256)", val);
+                return false;
+            }
+            seen_jobs = true;
+            out_opts->test_jobs = (uint32_t)jv;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--timeout", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--timeout' is only valid for 'test'");
+                return false;
+            }
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--timeout' requires a non-negative millisecond value");
+                return false;
+            }
+            if (seen_timeout) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--timeout'");
+                return false;
+            }
+            uint64_t tv = 0;
+            if (!parse_u64_decimal(val, &tv) || tv > 86400000u) {
+                snprintf(err_buf, err_buf_sz, "invalid --timeout '%s' (expected milliseconds in 0..86400000)", val);
+                return false;
+            }
+            seen_timeout = true;
+            out_opts->test_timeout_ms = tv;
             continue;
         }
 
@@ -269,7 +398,8 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--core-dir", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--core-dir' is not valid for this subcommand");
                 return false;
             }
@@ -287,7 +417,8 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--sysroot-dir", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--sysroot-dir' is not valid for this subcommand");
                 return false;
             }
@@ -305,7 +436,8 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--repo-dir", NULL, argc, argv, &i, &val, &missing)) {
-            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--repo-dir' is not valid for this subcommand");
                 return false;
             }
@@ -427,6 +559,27 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
                 "  -h, --help                      Show this help\n");
         break;
+    case CLI_CMD_TEST:
+        fprintf(out,
+                "Usage: ae test [options]\n\n"
+                "Build and run @test functions in the entry project with subprocess isolation.\n\n"
+                "Options:\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
+                "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --filter <substr>               Only run tests whose qualified name contains <substr>\n"
+                "  --list                          List matched tests without linking or executing\n"
+                "  --isolate                       Run every normal test in its own isolated subprocess\n"
+                "  --nocapture                     Print captured stdout/stderr even for passing tests\n"
+                "  -j, --jobs <N>                  Maximum parallel test subprocesses (default: 1)\n"
+                "  --timeout <ms>                  Per-subprocess timeout in milliseconds (default: 0 = none)\n"
+                "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
+                "  --repo-dir <path>               Override project repository root directory\n"
+                "  --diag-format <text|jsonl>      Output and diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text output (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
     case CLI_CMD_CLEAN:
         fprintf(out,
                 "Usage: ae clean [options]\n\n"
@@ -457,6 +610,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"
+                "  test        Build and run @test functions in the entry project\n"
                 "  clean       Remove the entry project's build directory\n"
                 "  version     Print version, host target, and resolved AE_HOME paths\n"
                 "  help        Show help for ae or a subcommand\n\n"

@@ -200,6 +200,12 @@ SemanticProgram *sema_freeze_program(SemaContext *ctx) {
         );
         prog->functions = ae_semantic_function_slice_make(fcopy, ctx->functions.count);
     }
+    if (ctx->tests.count > 0) {
+        SemanticTestCase *tccopy = (SemanticTestCase *)ae_arena_memdup(
+            ctx->result_arena, ctx->tests.data, ctx->tests.count * sizeof(SemanticTestCase)
+        );
+        prog->tests = ae_semantic_test_case_slice_make(tccopy, ctx->tests.count);
+    }
 
     return prog;
 }

@@ -4,6 +4,7 @@ add_library(ae_cli_core STATIC
     src/cli_diag.c
     src/cli_process.c
     src/cli_link.c
+    src/cli_test.c
     src/cli_pipeline.c
 )
 

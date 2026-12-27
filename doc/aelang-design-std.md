@@ -247,3 +247,28 @@ aelang 标准库坚持**显式所有权、显式分配器、零隐式运行期�
 `os::windows` 仅在 Windows 目标生效，包含两类符号：
 1. **互操作辅助接口**：`WINDOWS_ERROR_DOMAIN`、`error_of_code(code: u32): Error`、`last_error(): Error`、`file_handle(file: &readonly File): &Opaque`（借出底层句柄）、`file_from_handle(handle: &Opaque): File`（移入并接管句柄所有权，须配 `File::close`）。
 2. **Win32 原生 FFI 绑定**：保留微软官方符号名，不适用第 2 章 `snake_case` 规范。
+
+---
+
+## 5. `testing` 测试断言库
+
+官方仓库路径：`repo = "aelang/testing"`（推荐在 `[dependencies]` 中配合 `when = { test = true }` 以 `key = "testing"` 引入）。
+
+`testing` 仅依赖隐式核心库 `core` 与测试构建内嵌的 `__ae_test_abort` / `__ae_test_fail` / `__ae_test_log` 钩子（见[测试框架规范](./aelang-design-test.md)），**零 `os` 依赖、全平台通用**。
+
+### 5.1 失败语义分工
+
+- **`assert_*`（致命断言）**：条件不满足时输出诊断消息并立即调用 `__ae_test_abort`（退出码 `135`）中止当前测试，与业务 `trap`（退出码 `134`）严格区分。
+- **`expect_*`（非致命断言）**：条件不满足时输出诊断消息并调用 `__ae_test_fail` 累加失败计数，继续执行当前测试剩余语句；测试返回后由测试运行器统一判 `FAIL`。
+- 所有断言末尾统一接收 `msg: String`（推荐传 `@location()` 或 `@location("...")`），与 `core::trap(msg)` 保持一致。
+
+### 5.2 公开接口清单
+
+| 分组 | 函数签名 | 说明 |
+| --- | --- | --- |
+| 基础控制 | `fail(msg: String)`<br>`abort(msg: String): never`<br>`log(msg: String)` | 记录非致命失败 / 立即失败中止（退出码 `135`）/ 输出测试调试日志 |
+| 布尔断言 | `assert(cond: bool, msg: String)`<br>`expect(cond: bool, msg: String)` | 校验布尔条件为 `true` |
+| 通用相等 | `assert_eq$[T](actual: T, expected: T, msg: String)` / `expect_eq$[T]`<br>`assert_ne$[T](actual: T, unexpected: T, msg: String)` / `expect_ne$[T]`<br>`assert_ref_eq$[T](actual: &readonly T, expected: &readonly T, msg: String)` / `expect_ref_eq$[T]` | 基于 `require { T::equal }` 或 `require { T::ref_equal }` 比较 |
+| 字符串与切片 | `assert_str_eq(actual: String, expected: String, msg: String)` / `expect_str_eq`<br>`assert_slice_eq$[T](actual: Slice$[T], expected: Slice$[T], msg: String)` / `expect_slice_eq$[T]` | `*_str_eq` 失败时打印 `actual`/`expected` 原文与差异字节位置；`*_slice_eq` 基于 `T::equal`，失败时报告长度差或首个差异下标 |
+| 数值专用 | `assert_i64_eq(actual: i64, expected: i64, msg: String)` / `expect_i64_eq`<br>`assert_u64_eq(actual: u64, expected: u64, msg: String)` / `expect_u64_eq`<br>`assert_near_f64(actual: f64, expected: f64, tol: f64, msg: String)` / `expect_near_f64`<br>`assert_near_f32(actual: f32, expected: f32, tol: f32, msg: String)` / `expect_near_f32` | 整数比较失败时打印实际值与期望值；浮点近似比较正确处理 `NaN`（恒失败）与同号无穷大 |
+| 解包型致命断言 | `assert_ok$[T, E](res: Result$[T, E], msg: String): T`<br>`assert_err$[T, E](res: Result$[T, E], msg: String): E`<br>`assert_status_ok$[E](st: Status$[E], msg: String)`<br>`assert_status_err$[E](st: Status$[E], msg: String): E`<br>`assert_some$[T](opt: Option$[T], msg: String): T`<br>`assert_none$[T](opt: Option$[T], msg: String)` / `expect_none$[T]` | 校验变体状态并直接返回解包载荷（`assert_ok`/`assert_err`/`assert_status_err`/`assert_some`），大幅减少测试内 `match` 样板 |

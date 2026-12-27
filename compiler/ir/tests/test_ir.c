@@ -1623,6 +1623,219 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
 #endif
 }
 
+static void test_ir_test_runner_01_all_targets(void) {
+    const char *src =
+        "@import(\"__ae_test_fail\") func tf(p: &readonly u8, n: usize) cdecl;\n"
+        "@import(\"__ae_test_abort\") func ta(p: &readonly u8, n: usize) cdecl: never;\n"
+        "@import(\"__ae_test_log\") func tl(p: &readonly u8, n: usize) cdecl;\n"
+        "@test func t_ok() { let s: String = \"hi\"; tl(s.data, s.len); }\n"
+        "@test @expect_trap(\"boom\") func t_trap() { trap(\"boom\"); }\n"
+        "@test func t_fail() { let s: String = \"oops\"; tf(s.data, s.len); }\n"
+        "@test func t_abort() { let s: String = \"halt\"; ta(s.data, s.len); }\n";
+
+    SemanticTarget targets[4] = {
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN},
+    };
+    size_t count =
+#ifdef AE_LLVM_HAS_AARCH64
+        4u;
+#else
+        3u;
+#endif
+
+    for (size_t i = 0; i < count; ++i) {
+        SemanticOptions sopts = make_sem_opts(targets[i].os, targets[i].arch, targets[i].abi, SEMANTIC_BUILD_MODE_RELEASE);
+        sopts.kind = SEMANTIC_BUILD_KIND_TEST;
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.artifact = IR_ARTIFACT_EXECUTABLE;
+        ir_opts.emit_project_id = 1u;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+        ir_opts.emit_trap_runtime = true;
+        ir_opts.emit_test_runner = true;
+
+        CompiledIr ci = compile_single_app(src, sopts, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_fail("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_abort("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_log("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@main("));
+        destroy_compiled_ir(&ci);
+    }
+
+    /* Zero-test project also emits hooks + trivial main returning 0 */
+    {
+        SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MUSL, SEMANTIC_BUILD_MODE_DEBUG);
+        sopts.kind = SEMANTIC_BUILD_KIND_TEST;
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.emit_project_id = 1u;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+        ir_opts.emit_trap_runtime = true;
+        ir_opts.emit_test_runner = true;
+
+        CompiledIr ci = compile_single_app("func helper(): i32 { return 1_i32; }\n", sopts, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "define i32 @main("));
+        destroy_compiled_ir(&ci);
+    }
+}
+
+static void test_ir_prune_unreachable_01(void) {
+    /* 1. Normal @entry + @export build: prunes dead functions/globals/rodata, preserves
+     *    transitive calls, function pointers stored in @const vtables, and @export roots */
+    {
+        const char *src =
+            "struct VTable { cb: &func(i32): i32 }\n"
+            "func dead_unused(): i32 { let s: String = \"DEAD_RODATA_MARKER\"; return @itoi(i32, s.len); }\n"
+            "let DEAD_GLOB: &readonly i32 = @const(999_i32);\n"
+            "func alive_direct(x: i32): i32 { return x + 1_i32; }\n"
+            "func alive_via_vtable(x: i32): i32 { return x + 2_i32; }\n"
+            "let ALIVE_VTABLE: &readonly VTable = @const(VTable { cb = alive_via_vtable });\n"
+            "func alive_via_export(): i32 { return 7_i32; }\n"
+            "@export(\"exp_root_fn\") func exp_root_fn() cdecl: i32 { return alive_via_export(); }\n"
+            "@entry func main() {\n"
+            "    let f: &func(i32): i32 = *ALIVE_VTABLE.cb;\n"
+            "    let _a: i32 = alive_direct(f(10_i32));\n"
+            "}\n";
+
+        SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG);
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = true;
+        ir_opts.prune_unreachable = true;
+
+        CompiledIr ci = compile_single_app(src, sopts, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "alive_direct"));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "alive_via_vtable"));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "ALIVE_VTABLE"));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@exp_root_fn("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "alive_via_export"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "dead_unused"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "DEAD_GLOB"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "DEAD_RODATA_MARKER"));
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 2. Test build: prunes uncalled @entry while preserving @test targets and @export;
+     *    unused split core module (emit_project_id = 0) produces an empty valid object */
+    {
+        const char *src =
+            "func only_used_by_entry(): i32 { return 1_i32; }\n"
+            "@entry func main() { let _x: i32 = only_used_by_entry(); }\n"
+            "func used_by_test(): i32 { return 2_i32; }\n"
+            "@test func t_case() { let _y: i32 = used_by_test(); }\n";
+
+        SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG);
+        sopts.kind = SEMANTIC_BUILD_KIND_TEST;
+
+        IrEmitOptions entry_opts = default_ir_opts();
+        entry_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        entry_opts.emit_project_id = 1u;
+        entry_opts.opt_level = IR_OPT_O0;
+        entry_opts.verify_module = true;
+        entry_opts.emit_entry_wrapper = false;
+        entry_opts.emit_trap_runtime = true;
+        entry_opts.emit_test_runner = true;
+        entry_opts.prune_unreachable = true;
+
+        CompiledIr ci = compile_single_app(src, sopts, entry_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "t_case"));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "used_by_test"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "only_used_by_entry"));
+
+        /* Unused split core module (pid=0) has zero reachable local defs -> skip_all_decls fast path */
+        IrEmitOptions core_opts = default_ir_opts();
+        core_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        core_opts.emit_project_id = 0u;
+        core_opts.opt_level = IR_OPT_O2;
+        core_opts.verify_module = true;
+        core_opts.prune_unreachable = true;
+
+        Arena *core_arena = ae_arena_create();
+        IrEmitResult core_res = ae_ir_emit(ci.sem.program, &core_opts, core_arena);
+        TEST_ASSERT_TRUE(core_res.ok);
+        TEST_ASSERT_TRUE(core_res.output.object.count > 0u);
+        TEST_ASSERT_FALSE(sv_contains(core_res.output.llvm_ir, "define "));
+        ae_arena_destroy(core_arena);
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 3. Whole-program single-module symbol merging across projects:
+     *    - duplicate @import of same C function/global across dep & entry merges without '.1' renaming
+     *    - same-build dep @export + entry @import merges onto the defining symbol in single module */
+    {
+        TestUnitSpec dep_units[1] = {{
+            "lib.ae",
+            "@import(\"ext_shared_fn\") func ext_a(x: i32) cdecl: i32;\n"
+            "@import(\"ext_shared_gv\") let EXT_GA: &readonly i32;\n"
+            "@export(\"local_shared_fn\") func local_def(x: i32) cdecl: i32 { return x + 40_i32; }\n"
+            "@export(\"local_shared_gv\") let LOCAL_GDEF: &readonly i32 = @const(2_i32);\n"
+            "@public func call_a(): i32 { return ext_a(*EXT_GA); }\n",
+            false
+        }};
+        TestUnitSpec app_units[1] = {{
+            "main.ae",
+            "@import(\"ext_shared_fn\") func ext_b(x: i32) cdecl: i32;\n"
+            "@import(\"ext_shared_gv\") let EXT_GB: &readonly i32;\n"
+            "@import(\"local_shared_fn\") func local_imp(x: i32) cdecl: i32;\n"
+            "@import(\"local_shared_gv\") let LOCAL_GIMP: &readonly i32;\n"
+            "@entry func main() {\n"
+            "    let _v: i32 = mydep::call_a() + ext_b(*EXT_GB) + local_imp(*LOCAL_GIMP);\n"
+            "}\n",
+            false
+        }};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("mydep"), 1u}};
+        TestProjectSpec projs[3] = {
+            {"core", true, false, NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u},
+            {"dep", false, false, NULL, 0u, NULL, 0u, NULL, 0u, dep_units, 1u},
+            {"app", false, true, app_deps, 1u, NULL, 0u, NULL, 0u, app_units, 1u},
+        };
+        SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE);
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = true;
+        ir_opts.prune_unreachable = true;
+
+        CompiledIr ci = compile_projects(projs, 3u, sopts, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@ext_shared_fn("));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@ext_shared_fn."));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@ext_shared_gv"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@ext_shared_gv."));
+        char line[512];
+        TEST_ASSERT_TRUE(sv_extract_line(ci.ir.output.llvm_ir, "@local_shared_fn(", line, sizeof(line)));
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "define "), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "hidden"), line);
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@local_shared_fn."));
+        TEST_ASSERT_TRUE(sv_extract_line(ci.ir.output.llvm_ir, "@local_shared_gv =", line, sizeof(line)));
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "hidden"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "constant"), line);
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@local_shared_gv."));
+        destroy_compiled_ir(&ci);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -1640,6 +1853,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_intrinsic_01_all_21_intrinsics_and_full_core);
     RUN_TEST(test_ir_perf_01_large_agg_no_fca_blowup);
     RUN_TEST(test_ir_runtime_01_embedded_trap_all_targets);
+    RUN_TEST(test_ir_test_runner_01_all_targets);
+    RUN_TEST(test_ir_prune_unreachable_01);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

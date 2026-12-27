@@ -120,11 +120,12 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
 }
 
 bool ir_declare_globals(IrContext *ctx) {
+    if (ctx->skip_all_decls) return true;
     size_t rcnt = ctx->program->rodata.count;
     if (rcnt > 0) {
         ctx->rodata_globals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, rcnt, sizeof(LLVMValueRef));
-        /* In whole-program mode emit all rodata upfront; in split mode emit lazily on demand */
-        if (!ir_is_split_module(ctx)) {
+        /* Emit rodata eagerly only in non-pruned whole-program mode; otherwise lazily on demand */
+        if (!ir_is_split_module(ctx) && !ctx->options->prune_unreachable) {
             for (size_t i = 0; i < rcnt; ++i) {
                 if (ir_get_rodata_global(ctx, (SemanticRodataId)i) == NULL) return false;
             }
@@ -136,22 +137,51 @@ bool ir_declare_globals(IrContext *ctx) {
     ctx->globals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(LLVMValueRef));
 
     for (size_t i = 0; i < gcnt; ++i) {
+        if (!ir_global_is_reachable(ctx, (SemanticGlobalId)i)) continue;
         const SemanticGlobal *g = &ctx->program->globals.data[i];
         LLVMTypeRef sty = ir_get_llvm_type(ctx, g->storage_type_id);
         if (sty == NULL) {
             ir_emit_error(ctx, IR_ERROR_UNSUPPORTED_CONSTRUCT, g->source, g->span, "missing global storage type");
             return false;
         }
-        char *lname = ir_sv_to_cstr(ctx->scratch_arena, g->link_name);
-        LLVMValueRef gv = LLVMAddGlobal(ctx->module, sty, lname);
-
         bool is_external_decl = (g->storage_kind == SEMANTIC_GLOBAL_EXTERNAL) ||
                                 !ir_project_is_local(ctx, g->project_id);
         const SemanticType *st = &ctx->program->types.data[g->storage_type_id];
+        char *lname = ir_sv_to_cstr(ctx->scratch_arena, g->link_name);
+
+        LLVMValueRef existing = LLVMGetNamedGlobal(ctx->module, lname);
+        if (existing != NULL) {
+            if (is_external_decl) {
+                ctx->globals[i] = existing;
+                continue;
+            }
+            /* Local definition takes precedence over an earlier @import declaration of the same C symbol */
+            LLVMValueRef gv = existing;
+            if (LLVMGlobalGetValueType(existing) != sty) {
+                gv = LLVMAddGlobal(ctx->module, sty, "");
+                LLVMReplaceAllUsesWith(existing, gv);
+                LLVMDeleteGlobal(existing);
+                LLVMSetValueName2(gv, (const char *)g->link_name.data, g->link_name.length);
+                for (size_t k = 0; k < i; ++k) {
+                    if (ctx->globals[k] == existing) ctx->globals[k] = gv;
+                }
+            }
+            if (st->is_complete && st->align > 0u) {
+                LLVMSetAlignment(gv, ir_align_u(st->align));
+            }
+            LLVMSetGlobalConstant(gv, g->storage_kind == SEMANTIC_GLOBAL_STATIC_CONST ? 1 : 0);
+            if (g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL) {
+                LLVMSetThreadLocal(gv, 1);
+            }
+            apply_global_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, true);
+            ctx->globals[i] = gv;
+            continue;
+        }
+
+        LLVMValueRef gv = LLVMAddGlobal(ctx->module, sty, lname);
         if (st->is_complete && st->align > 0u) {
             LLVMSetAlignment(gv, ir_align_u(st->align));
         }
-
         if (g->storage_kind == SEMANTIC_GLOBAL_STATIC_CONST && !is_external_decl) {
             LLVMSetGlobalConstant(gv, 1);
         } else {
@@ -365,8 +395,10 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
 }
 
 bool ir_init_globals(IrContext *ctx) {
+    if (ctx->skip_all_decls) return true;
     size_t gcnt = ctx->program->globals.count;
     for (size_t i = 0; i < gcnt; ++i) {
+        if (!ir_global_is_reachable(ctx, (SemanticGlobalId)i)) continue;
         const SemanticGlobal *g = &ctx->program->globals.data[i];
         if (!g->has_initializer || g->storage_kind == SEMANTIC_GLOBAL_EXTERNAL) continue;
         if (!ir_project_is_local(ctx, g->project_id)) continue;
@@ -400,7 +432,11 @@ bool ir_init_globals(IrContext *ctx) {
             LLVMReplaceAllUsesWith(gv, new_gv);
             LLVMDeleteGlobal(gv);
             LLVMSetValueName2(new_gv, (const char *)g->link_name.data, g->link_name.length);
-            ctx->globals[i] = new_gv;
+            for (size_t k = 0; k < gcnt; ++k) {
+                if (ctx->globals[k] == gv) {
+                    ctx->globals[k] = new_gv;
+                }
+            }
         } else {
             LLVMSetInitializer(gv, init_val);
         }

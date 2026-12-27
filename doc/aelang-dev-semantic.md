@@ -626,6 +626,18 @@ typedef struct SemanticFunction {
 
 AE_SLICE_DECLARE(SemanticFunctionSlice, ae_semantic_function_slice, SemanticFunction);
 
+typedef struct SemanticTestCase {
+    SemanticFunctionId function_id;
+    StringView qualified_name;        /* Deterministic test name (same convention as @function()) */
+    bool expect_trap;
+    bool has_expect_trap_message;
+    StringView expect_trap_message;   /* Unescaped non-empty UTF-8 substring when has_expect_trap_message */
+    const Source *source;
+    Span span;
+} SemanticTestCase;
+
+AE_SLICE_DECLARE(SemanticTestCaseSlice, ae_semantic_test_case_slice, SemanticTestCase);
+
 typedef struct SemanticProgram {
     SemanticTargetLayout target;
     SemanticBuildMode mode;
@@ -638,6 +650,7 @@ typedef struct SemanticProgram {
     SemanticRodataSlice rodata;
     SemanticGlobalSlice globals;
     SemanticFunctionSlice functions;
+    SemanticTestCaseSlice tests; /* Entry-project @test cases when kind == SEMANTIC_BUILD_KIND_TEST; empty otherwise */
 } SemanticProgram;
 ```
 
@@ -658,6 +671,7 @@ typedef enum SemanticDiagnosticCode {
     SEMANTIC_ERROR_CORE_INVALID_DEPENDENCY = 10,
     SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH = 11,
     SEMANTIC_ERROR_UNSUPPORTED_TARGET_ATOMIC = 12,
+    SEMANTIC_ERROR_INVALID_TEST_SIGNATURE = 13,
 
     /* 100..199: Namespaces, name resolution, shadowing, visibility & cross-project API */
     SEMANTIC_ERROR_DUPLICATE_DECLARATION = 100,
@@ -791,7 +805,8 @@ SemanticAnalyzeResult ae_semantic_analyze(
    - 校验 `core` 无外部依赖；按各单元 `rel_path`（生产源码与测试源码共用同一项目命名空间）构建目录命名空间树；
    - 收集所有顶层声明与同文件类型关联声明，检查 `struct`/`union`/`variant` 成员与关联声明重名、`union`/`variant`/`enum` 禁止无定义体 `;`、`struct`/`union`/`variant` 禁止空 `{}`、`enum` 禁止泛型参数；
    - 按 `core` 公开声明层级挂载至其他项目根命名空间（仅挂载含公开后代的子命名空间）；构建各项目扁平根级名称表（本项目根声明 ∪ 根子目录 ∪ 直接依赖键 ∪ `core` 挂载根名），校验同级重名与子命名空间遮蔽；
-   - 校验全部声明注解的名称、实参形态、合法位置、重复与互斥约束，以及 `@intrinsic` 仅限 `core`。
+   - 校验全部声明注解的名称、实参形态、合法位置、重复与互斥约束，以及 `@intrinsic` 仅限 `core`；
+   - 对 `@test` 与 `@expect_trap` / `@expect_trap("...")` 执行声明级注解与签名校验（仅限命名空间级非泛型无参无返回值默认调用约定有体函数，禁止与 `@public` 及 `@entry`/`@import`/`@export`/`@intrinsic` 混用，`@expect_trap` 仅允许附于 `@test` 且带参时须为非空单字符串字面量）；若当前构建为非测试构建或所属项目非入口项目，完成上述声明校验后直接忽略该 `@test` 声明，不登记入命名空间且不检查其函数体。
 2. **Stage 2 — `core` 契约校验与非泛型类型骨架 / 布局**
    - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`Slice$[T]`/`Result$[T, E]` 默认布局与字段/分支、19 个无符号位操作、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 90 项 `@intrinsic` 函数）；
    - 解析所有非泛型类型定义、字段/分支/枚举底层类型、`@align(N)` 与顶层声明签名；
@@ -808,8 +823,9 @@ SemanticAnalyzeResult ae_semantic_analyze(
    - 检查所有非泛型函数体（按自底向上单遍定型、严格禁止遮蔽外层可见普通名、局部 `let` 惰性常量求值、`set`/`defer` 校验、结构化返回完备性与每块首条不可达语句 `SEMANTIC_INFO_UNREACHABLE_CODE`）；
    - 按需实例化所有被实际引用的泛型类型、泛型关联绑定与泛型函数：规范键 `(DeclId, OwnerArgs, FuncArgs)` 去重，检验泛型类型递归实例化实参一致性、实例化资源上限、全部 `require (条件)`、调用点直接所属项目的 `require T::name(...)` 可见性与环检测、C ABI 与目标无锁原子宽度支持；所有单态化泛型函数与泛型关联全局对象的归属 `project_id` 统一设为入口项目 ID（消除静态归档库之间的逆拓扑依赖与重复定义，并保证跨项目泛型关联 `@static` 对象的单一身份）；
    - 产出完全具体化的函数体 Typed HIR（保留复合字面量源码求值序与全部 `op_span`）。
-6. **Stage 6 — 入口判定、符号命名与 `SemanticProgram` 冻结**
+6. **Stage 6 — 入口判定、测试清单收集、符号命名与 `SemanticProgram` 冻结**
    - 仅当 `options->kind == SEMANTIC_BUILD_KIND_NORMAL` 时，在 `is_entry` 项目中校验 `@entry` 的唯一性与合法签名（非泛型、无形参、默认调用约定、有函数体、返回为 `NONE` 或 `NEVER`），填充 `has_entry` 与 `entry_function_id`；测试构建与非入口项目中的 `@entry` 按普通函数处理；
+   - 当 `options->kind == SEMANTIC_BUILD_KIND_TEST` 时，按确定性单元与源码位置顺序收集 `is_entry` 项目全部 `@test` 函数为 `SemanticProgram.tests`（保留 `function_id`、`qualified_name`、`expect_trap` 与解码后的 `expect_trap_message`）；非测试构建下 `tests` 为空切片；
    - 为全部具象全局对象与函数生成确定性 `link_name` 与 `qualified_name`，去重构建 `rodata` 池，并将完整 `SemanticProgram` 冻结写入 `result_arena`。
 
 ---
@@ -861,3 +877,4 @@ SemanticAnalyzeResult ae_semantic_analyze(
 | `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[libraries]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |
 | `SEMANTIC-FFI-02` | 跨项目重复 `@export`（`704`）、`__ae_` 导出禁止（`700`）、同符号 `func`/`let` 冲突与静/动态形态冲突及动态导入本构建 `@export`（`705`）、C ABI 直接数组/递归 `variant`/递归默认调用约定 `&func`（`703`）、入口与测试构建 `@entry` 规则 | 三平台统一精准拦截 |
 | `SEMANTIC-CORE-01` | 载入仓库全部 `core/src/**/*.ae`（`is_core = true, is_entry = true`）执行完整语义分析；另测非 `core` 使用 `@intrinsic`（`9`）、`core` 声明依赖（`10`）、缺失/签名错配内建（`11`）、超目标原子宽度（`12`） | 全量 `core` 零 `ERROR` 通过，全部内建函数携带精确 `SemanticIntrinsicInfo` |
+| `SEMANTIC-TEST-01` | 正常构建与依赖项目中的 `@test` 忽略规则（含依赖测试专用模块且不产生未解析错误）；测试构建收集 `@test`/`@expect_trap`/`@expect_trap("msg")` 确定性元数据；各类非法注解与签名组合（`@public @test`、含参数/返回值/泛型/调用约定、无体、单独 `@expect_trap`、空串参数、重复注解、与 `@entry`/`@export` 互斥） | 合法测试精确产出 `program->tests`；非测试构建与依赖项安全跳过 `@test` 函数体；非法形式精准报 `2`/`3`/`4`/`5`/`13` |

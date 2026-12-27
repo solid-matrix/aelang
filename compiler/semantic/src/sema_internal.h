@@ -61,6 +61,12 @@ typedef struct SemaParsedAnnotations {
     SemaVisibility visibility;
     bool has_visibility;
     bool is_entry;
+    bool is_test;
+    Span test_span;
+    bool expect_trap;
+    bool has_expect_trap_msg;
+    StringView expect_trap_msg;
+    Span expect_trap_span;
     bool is_intrinsic;
     bool is_export;
     bool is_import;
@@ -155,6 +161,7 @@ AE_VECTOR_DECLARE(SemanticTypeVector, sema_type_vec, SemanticType);
 AE_VECTOR_DECLARE(SemanticRodataVector, sema_rodata_vec, SemanticRodata);
 AE_VECTOR_DECLARE(SemanticGlobalVector, sema_global_vec, SemanticGlobal);
 AE_VECTOR_DECLARE(SemanticFunctionVector, sema_func_vec, SemanticFunction);
+AE_VECTOR_DECLARE(SemanticTestCaseVector, sema_test_vec, SemanticTestCase);
 AE_VECTOR_DECLARE(SemanticLocalVector, sema_local_vec, SemanticLocal);
 
 struct SemaAssocDecl {
@@ -482,6 +489,8 @@ typedef struct SemaContext {
     SemanticRodataVector rodata;
     SemanticGlobalVector globals;
     SemanticFunctionVector functions;
+    SemaSymbolPtrVector test_syms;
+    SemanticTestCaseVector tests;
 
     SemaGenericTypeInstVector gtype_insts;
     SemaGenericGlobalInstVector gglobal_insts;

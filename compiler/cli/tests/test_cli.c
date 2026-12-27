@@ -1,3 +1,10 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include "cli_internal.h"
 
 #include <stdio.h>
@@ -73,9 +80,9 @@ static CliRunCapture run_cli(
     env.out_stream = fout;
     env.err_stream = ferr;
 
-    /* Inject AE_SYSROOT_LIB_DIR for build/run tests when fake_home has no sysroot */
+    /* Inject AE_SYSROOT_LIB_DIR for build/run/test commands when fake_home has no sysroot */
     bool need_sysroot = false;
-    if (argc >= 2 && (strcmp(argv[1], "build") == 0 || strcmp(argv[1], "run") == 0)) {
+    if (argc >= 2 && (strcmp(argv[1], "build") == 0 || strcmp(argv[1], "run") == 0 || strcmp(argv[1], "test") == 0)) {
         bool has_explicit = false;
         for (int i = 2; i < argc; ++i) {
             if (strcmp(argv[i], "--") == 0) break;
@@ -1165,18 +1172,287 @@ static void test_cli_clean(void) {
     ae_arena_destroy(a);
 }
 
+/* ========================================================================= */
+/* CLI-TEST-01: Full `ae test` E2E matrix (batch, isolate, traps, timeout)   */
+/* ========================================================================= */
+static void test_cli_e2e_test_framework(void) {
+    Arena *a = ae_arena_create();
+
+    /* 1. Argument validation & cross-target rejection */
+    {
+        const char *a1[] = {"ae", "build", "--filter", "foo"};
+        CliRunCapture c1 = run_cli(a, 4, a1, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c1.rc);
+        assert_contains(c1.err_text, "DRIVER-0001", "--filter rejected on build");
+
+        const char *a2[] = {"ae", "test", "-j", "0"};
+        CliRunCapture c2 = run_cli(a, 4, a2, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c2.rc);
+        assert_contains(c2.err_text, "DRIVER-0001", "-j 0 rejected");
+
+        const char *a3[] = {"ae", "test", "--timeout", "abc"};
+        CliRunCapture c3 = run_cli(a, 4, a3, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c3.rc);
+        assert_contains(c3.err_text, "DRIVER-0001", "non-numeric --timeout rejected");
+
+        const char *a4[] = {"ae", "test", "--target", "macos-aarch64-darwin", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c4 = run_cli(a, 6, a4, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c4.rc);
+        assert_contains(c4.err_text, "DRIVER-0005", "cross-target ae test without --list rejected");
+    }
+
+    char ws[512], repo_dir[512], testing_pkg[512], app_dir[512];
+    make_path(ws, sizeof(ws), g_test_root, "e2e_test_fw");
+    make_path(repo_dir, sizeof(repo_dir), ws, "repo");
+    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "aelang/testing");
+    make_path(app_dir, sizeof(app_dir), ws, "app");
+
+    /* Minimal aelang/testing repo dep using compiler-emitted __ae_test_* hooks */
+    {
+        char cfg[512], src[512];
+        make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
+        make_path(src, sizeof(src), testing_pkg, "src/testing.ae");
+        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@import(\"__ae_test_fail\") func raw_fail(p: &readonly u8, n: usize) cdecl;\n"
+            "@import(\"__ae_test_abort\") func raw_abort(p: &readonly u8, n: usize) cdecl: never;\n"
+            "@import(\"__ae_test_log\") func raw_log(p: &readonly u8, n: usize) cdecl;\n"
+            "@public func assert(cond: bool, msg: String) { if (!cond) { raw_abort(msg.data, msg.len); } }\n"
+            "@public func expect(cond: bool, msg: String) { if (!cond) { raw_fail(msg.data, msg.len); } }\n"
+            "@public func log(msg: String) { raw_log(msg.data, msg.len); }\n"
+        );
+    }
+
+    /* Entry project with @entry, inline @test in src/, [tests], when={test=true} dep & copy_to_output */
+    {
+        char cfg[512], main_ae[512], t_pass[512], t_fail[512], asset[512];
+        make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
+        make_path(main_ae, sizeof(main_ae), app_dir, "src/main.ae");
+        make_path(t_pass, sizeof(t_pass), app_dir, "tests/sub/suite_pass.ae");
+        make_path(t_fail, sizeof(t_fail), app_dir, "tests/suite_fail.ae");
+        make_path(asset, sizeof(asset), app_dir, "fixtures/hello.txt");
+
+        write_text_file(
+            cfg,
+            "[build]\noutput = \"tapp\"\n"
+            "[dependencies]\nselect = [\n"
+            "  { key = \"testing\", repo = \"aelang/testing\", when = { test = true } },\n"
+            "]\n"
+            "[copy_to_output]\nselect = [\n"
+            "  { files = \"fixtures/*\", strip_prefix = \"fixtures\", when = { test = true } },\n"
+            "]\n"
+            "[sources]\ndir = \"src\"\n"
+            "[tests]\ndir = \"tests\"\nselect = [{ files = \"**/*.ae\" }]\n"
+        );
+        write_text_file(asset, "fixture_ok");
+        write_text_file(
+            main_ae,
+            "func add(a: i32, b: i32): i32 { return a + b; }\n"
+            "@entry func main() { let _x: i32 = add(1_i32, 2_i32); }\n"
+            "@test func inline_pass() {\n"
+            "    testing::assert(add(2_i32, 3_i32) == 5_i32, @location());\n"
+            "    testing::log(\"inline_ok_log\");\n"
+            "}\n"
+        );
+        write_text_file(
+            t_pass,
+            "@test func ok_batch_1() {\n"
+            "    testing::expect(add(10_i32, 20_i32) == 30_i32, @location());\n"
+            "}\n"
+            "@test @expect_trap(\"div zero\") func ok_trap_msg() {\n"
+            "    trap(@location(\"div zero\"));\n"
+            "}\n"
+            "@test @expect_trap func ok_trap_any() {\n"
+            "    trap(\"anything\");\n"
+            "}\n"
+        );
+        write_text_file(
+            t_fail,
+            "@test func fail_expect_multi() {\n"
+            "    testing::expect(false, \"first_expect_err\");\n"
+            "    testing::expect(false, \"second_expect_err\");\n"
+            "}\n"
+            "@test func fail_assert_abort() {\n"
+            "    testing::assert(false, \"fatal_assert_err\");\n"
+            "}\n"
+            "@test func fail_unexpected_trap() {\n"
+            "    trap(\"surprise_trap_err\");\n"
+            "}\n"
+            "@test func ok_after_batch_failures() {\n"
+            "    testing::assert(true, @location());\n"
+            "}\n"
+            "@test @expect_trap(\"wanted_sub\") func fail_trap_wrong_msg() {\n"
+            "    trap(\"actual_other_msg\");\n"
+            "}\n"
+            "@test @expect_trap func fail_trap_returned_ok() {\n"
+            "    let _x: i32 = 1_i32;\n"
+            "}\n"
+            "@test @expect_trap func fail_trap_hit_assert() {\n"
+            "    testing::assert(false, \"precondition_failed\");\n"
+            "}\n"
+        );
+
+        /* 2. Normal `ae run` MUST succeed ignoring inline @test and test-only dep */
+        {
+            const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir};
+            CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+        }
+
+        /* 3. Cross-target `ae test --list` works without linking/running */
+        {
+            const char *argv[] = {
+                "ae", "test", "-p", app_dir, "--list", "--target", "macos-aarch64-darwin",
+                "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
+            };
+            CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+            assert_contains(c.out_text, "inline_pass\n", "list inline_pass");
+            assert_contains(c.out_text, "sub::ok_trap_msg [expect_trap(\"div zero\")]\n", "list expect_trap msg");
+            assert_contains(c.out_text, "sub::ok_trap_any [expect_trap]\n", "list expect_trap any");
+        }
+
+        /* 4. Filtered passing subset -> exit 0, --nocapture shows log, fixture deployed in test/ */
+        {
+            const char *argv[] = {
+                "ae", "test", "-p", app_dir, "--filter", "ok_", "--nocapture",
+                "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
+            };
+            CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+            assert_contains(c.out_text, "4 passed; 0 failed", "filtered passing subset count");
+
+            char dep_fixture[512];
+            snprintf(dep_fixture, sizeof(dep_fixture), "%s/build/%s/debug/test/hello.txt", app_dir, cli_host_target().triple);
+            TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(dep_fixture), "test/ copy_to_output deployed");
+        }
+
+        /* 5. Full mixed pass+fail suite in default batch mode: verifies auto-resume + all failure kinds! */
+        {
+            const char *argv[] = {
+                "ae", "test", "-p", app_dir, "--diag-format=jsonl",
+                "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
+            };
+            CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(1, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+            /* 5 pass: inline_pass, sub::ok_batch_1, sub::ok_trap_msg, sub::ok_trap_any, ok_after_batch_failures
+             * 6 fail: fail_expect_multi, fail_assert_abort, fail_unexpected_trap,
+             *         fail_trap_wrong_msg, fail_trap_returned_ok, fail_trap_hit_assert */
+            assert_contains(c.out_text, "\"total\":11,\"passed\":5,\"failed\":6,\"timeout\":0,\"crashed\":0", "jsonl summary");
+            assert_contains(c.out_text, "first_expect_err", "expect #1 recorded");
+            assert_contains(c.out_text, "second_expect_err", "expect #2 also recorded");
+            assert_contains(c.out_text, "fatal_assert_err", "assert stderr attributed");
+            assert_contains(c.out_text, "surprise_trap_err", "unexpected trap stderr attributed");
+            assert_contains(c.out_text, "\"name\":\"ok_after_batch_failures\",\"status\":\"pass\"", "batch auto-resumed");
+            assert_contains(c.out_text, "trap message did not contain 'wanted_sub'", "trap msg mismatch");
+            assert_contains(c.out_text, "expected trap, but test returned normally", "trap returned ok");
+            assert_contains(c.out_text, "test assertion failed (not a trap)", "assert does not satisfy @expect_trap");
+        }
+
+        /* 6. Parallel --isolate -j 3 produces identical pass/fail summary */
+        {
+            const char *argv[] = {
+                "ae", "test", "-p", app_dir, "--isolate", "-j", "3", "--diag-format=jsonl",
+                "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
+            };
+            CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(1, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+            assert_contains(c.out_text, "\"total\":11,\"passed\":5,\"failed\":6,\"timeout\":0,\"crashed\":0", "parallel isolate summary");
+        }
+    }
+
+    /* 7. Timeout enforcement on infinite loop test */
+    {
+        char tdir[512], cfg[512], src[512];
+        make_path(tdir, sizeof(tdir), ws, "timeout_app");
+        make_path(cfg, sizeof(cfg), tdir, "project.ae.toml");
+        make_path(src, sizeof(src), tdir, "src/main.ae");
+        write_text_file(cfg, "[build]\noutput = \"hang\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@test func hang_forever() { let x = @var(0_u64); while (true) { set x = *x + 1_u64; } }\n"
+            "@test func quick_ok() {}\n"
+        );
+        const char *argv[] = {
+            "ae", "test", "-p", tdir, "--isolate", "--timeout", "150", "--diag-format=jsonl",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+        assert_contains(c.out_text, "\"name\":\"hang_forever\",\"status\":\"timeout\"", "hang timed out");
+        assert_contains(c.out_text, "\"name\":\"quick_ok\",\"status\":\"pass\"", "quick_ok still passed");
+        assert_contains(c.out_text, "\"total\":2,\"passed\":1,\"failed\":0,\"timeout\":1,\"crashed\":0", "timeout summary");
+    }
+
+    /* 8. Zero-test project succeeds with 0 tests run */
+    {
+        char zdir[512], cfg[512], src[512];
+        make_path(zdir, sizeof(zdir), ws, "zero_app");
+        make_path(cfg, sizeof(cfg), zdir, "project.ae.toml");
+        make_path(src, sizeof(src), zdir, "src/lib.ae");
+        write_text_file(cfg, "[build]\noutput = \"zapp\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(src, "@public func f(): i32 { return 1_i32; }\n");
+        const char *argv[] = {"ae", "test", "-p", zdir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text[0] ? c.err_text : c.out_text);
+        assert_contains(c.out_text, "0 passed; 0 failed", "zero tests pass");
+    }
+
+    ae_arena_destroy(a);
+}
+
+static bool init_cli_test_root(void) {
+    char raw_root[512];
+#ifdef _WIN32
+    char raw_tmp[512];
+    DWORD n = GetTempPathA((DWORD)sizeof(raw_tmp), raw_tmp);
+    if (n > 0 && n < sizeof(raw_tmp)) {
+        char long_tmp[512];
+        DWORD ln = GetLongPathNameA(raw_tmp, long_tmp, (DWORD)sizeof(long_tmp));
+        const char *base = (ln > 0 && ln < sizeof(long_tmp)) ? long_tmp : raw_tmp;
+        char norm[512];
+        snprintf(norm, sizeof(norm), "%s", base);
+        size_t len = strlen(norm);
+        for (size_t i = 0; i < len; ++i) {
+            if (norm[i] == '\\') norm[i] = '/';
+        }
+        while (len > 1 && norm[len - 1] == '/') norm[--len] = '\0';
+        snprintf(raw_root, sizeof(raw_root), "%s/ae_cli_test_%lu", norm, (unsigned long)GetCurrentProcessId());
+    } else {
+        snprintf(raw_root, sizeof(raw_root), "%s/cli_test_tmp", AE_BUILD_ROOT_DIR);
+    }
+#else
+    const char *base = getenv("TMPDIR");
+    if (base == NULL || base[0] == '\0') base = "/tmp";
+    size_t len = strlen(base);
+    while (len > 1 && base[len - 1] == '/') --len;
+    snprintf(raw_root, sizeof(raw_root), "%.*s/ae_cli_test_%lu", (int)len, base, (unsigned long)getpid());
+#endif
+    (void)cli_remove_dir_recursive(raw_root);
+    if (!cli_mkdir_p(raw_root)) {
+        return false;
+    }
+    Arena *a = ae_arena_create();
+    char *real = cli_path_real(a, raw_root);
+    if (real != NULL && strlen(real) < sizeof(g_test_root)) {
+        snprintf(g_test_root, sizeof(g_test_root), "%s", real);
+    } else {
+        snprintf(g_test_root, sizeof(g_test_root), "%s", raw_root);
+    }
+    ae_arena_destroy(a);
+    return true;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    snprintf(g_test_root, sizeof(g_test_root), "%s/cli_test_tmp", AE_BUILD_ROOT_DIR);
-    snprintf(g_fake_exe, sizeof(g_fake_exe), "%s/bin/ae", AE_BUILD_ROOT_DIR);
-    snprintf(g_fake_home, sizeof(g_fake_home), "%s/fake_home", g_test_root);
-
-    (void)cli_remove_dir_recursive(g_test_root);
-    if (!cli_mkdir_p(g_test_root)) {
-        fprintf(stderr, "Failed to create test root: %s\n", g_test_root);
+    if (!init_cli_test_root()) {
+        fprintf(stderr, "Failed to create test root\n");
         return 1;
     }
+    snprintf(g_fake_exe, sizeof(g_fake_exe), "%s/bin/ae", AE_BUILD_ROOT_DIR);
+    snprintf(g_fake_home, sizeof(g_fake_home), "%s/fake_home", g_test_root);
 
     UNITY_BEGIN();
     RUN_TEST(test_cli_args_parsing_and_validation);
@@ -1188,6 +1464,7 @@ int main(void) {
     RUN_TEST(test_cli_e2e_library_modes_and_not_runnable);
     RUN_TEST(test_cli_e2e_dynamic_library_interop_and_gui);
     RUN_TEST(test_cli_e2e_cross_compile_matrix);
+    RUN_TEST(test_cli_e2e_test_framework);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

@@ -89,9 +89,11 @@ typedef struct IrEmitOptions {
     IrOptLevel opt_level;
     IrRelocMode reloc_mode;
     IrCodeModel code_model;
-    bool verify_module;        /* Whether to run LLVMVerifyModule (recommended true) */
+    bool verify_module;        /* Whether to run LLVMVerifyModule (recommended true in debug) */
     bool emit_entry_wrapper;   /* When program->has_entry, emit C ABI main() wrapper */
     bool emit_trap_runtime;    /* Emit target-native @__ae_trap definition inside this module */
+    bool emit_test_runner;     /* Emit test runtime hooks (__ae_test_*) and test dispatcher main() */
+    bool prune_unreachable;    /* Whole-program reachability pruning from @entry/@test/@export roots */
 } IrEmitOptions;
 
 typedef enum IrDiagnosticCode {
@@ -377,13 +379,17 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
   - 运行期自动检查失败与 `: never` 违约时，按 `<reason> at <fn.qualified_name>@<line>:<col>` 在编译期格式化只读字符串常量（由 `fn.source` + `Span` 精确计算行号与 UTF-8 字节列号，复用 `common` 行列算法，并在模块内去重缓存）传给 `@__ae_trap`；
   - `DEBUG` 模式与 `RELEASE` 模式的运行期检查差异严格限定为：**`DEBUG` 额外检查 `*r`、`set r = v`、`p.field`/`p[i]` 引用投影及间接函数调用的零地址**，`RELEASE` 跳过上述零地址检查；除零、有符号 `MIN / -1`、数组越界、`variant as` 不匹配、`: never` 保护与显式 `trap()` 在两种模式下均必检。
 
-### 7.4 `@entry` 包装函数
+### 7.4 `@entry` 包装函数与测试运行期（`emit_test_runner`）
 
 当 `program->has_entry && options->emit_entry_wrapper` 时，生成 `LLVMExternalLinkage` + `LLVMCCallConv` 的 `define i32 @main(i32 %argc, ptr %argv)`：
 - 若入口函数 `return_kind == SEMANTIC_RETURN_NONE`：调用入口函数后返回 `i32 0`；
 - 若入口函数 `return_kind == SEMANTIC_RETURN_NEVER`：调用入口函数后接意外返回 `trap` + `unreachable`。
 
 用户入口函数本身保持内部/声明原链接属性，允许程序内部正常调用而不触发启动/退出语义。
+
+当 `options->emit_test_runner == true` 时（与 `emit_entry_wrapper` 互斥），复用意同目标原生的 `@__ae_rt_write_raw` / `@__ae_rt_terminate` 底层辅助，在测试入口模块内嵌发射：
+- 三个隐藏链接钩子（ELF/Mach-O `hidden`，Windows 不导出）：`@__ae_test_fail(ptr, usize)`（写 `stderr` + 原子递增内部 `@__ae_test_fail_count`）、`@__ae_test_abort(ptr, usize) noreturn`（写 `stderr` + 退出码 `135` 立即中止）、`@__ae_test_log(ptr, usize)`（写 `stdout`）；
+- 测试函数指针常量表 `@__ae_test_fns`、`@__ae_test_traps` 与极简 C ABI `int main(int argc, char **argv)` 调度入口（支持 `-1 <idx>` 零标记单测模式、`-b <idx...>` 批跑带非缓冲标记模式及无参回退模式）。
 
 ---
 
@@ -415,12 +421,13 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 ### 9.1 流水线步骤
 
 1. 前置校验与一次性 LLVM 目标注册，按表 3.2 构造 `LLVMTargetMachineRef` 与 `LLVMTargetDataRef`；
-2. 构建类型表并逐项校验完整 `struct` 尺寸与字段偏移；
-3. 发射去重 `rodata` 常量数组，前置注册全部 `globals` 与 `functions` 符号声明（含 C ABI 分类与链接/可见性属性）；
-4. 填充全局静态初始化器，降低本模块全部函数体、`@intrinsic` 函数体与可选 `@entry` `main` 包装；
-5. 若 `options->verify_module == true`，执行 `LLVMVerifyModule`（失败报 `IR_ERROR_VERIFICATION_FAILED`）；
-6. 按 `options->opt_level`（`DEFAULT` 按 `DEBUG -> O0`、`RELEASE -> O2`）经 New Pass Manager 执行 `default<O0..O3>`（保持禁止 FMA 收缩与 fast-math）；
-7. 按 `options->emit_flags` 发射 `.ll` / `.bc` / `.o` / `.s` 并拷贝至 `result_arena`，释放全部 LLVM 句柄后返回。
+2. 若 `options->prune_unreachable == true`，基于全程序 `SemanticProgram` 从根集（普通构建取 `@entry` + 全项目 `@export` 函数/全局对象；测试构建取 `program->tests` + 全项目 `@export`）执行 BFS 可达性分析；若当前拆分依赖模块无任何可达本地定义且无运行期包装，直接走空模块快速路径跳过后续声明与 Pass；
+3. 构建类型表并逐项校验完整 `struct` 尺寸与字段偏移；
+4. 按需发射 `rodata`（非裁剪整程序模式提前全量发射，其余按需惰性发射），仅注册可达 `globals` 与 `functions` 符号声明（含 C ABI 分类与链接/可见性属性）；
+5. 填充可达全局静态初始化器，降低本模块可达函数体、`@intrinsic` 函数体与可选 `@entry` / 测试运行期 `main` 包装；
+6. 若 `options->verify_module == true`，执行 `LLVMVerifyModule`（失败报 `IR_ERROR_VERIFICATION_FAILED`）；
+7. 按 `options->opt_level`（`DEFAULT` 按 `DEBUG -> O0`、`RELEASE -> O2`）经 New Pass Manager 执行 `default<O0..O3>`（保持禁止 FMA 收缩与 fast-math）；
+8. 按 `options->emit_flags` 发射 `.ll` / `.bc` / `.o` / `.s` 并拷贝至 `result_arena`，释放全部 LLVM 句柄后返回。
 
 ### 9.2 内部源码组织
 
@@ -460,3 +467,5 @@ compiler/ir/
 | `IR-FFI-01` | `IMPORT_STATIC` vs `IMPORT_DYNAMIC`（Windows `dllimport`）；`EXPORT` 在 `EXECUTABLE`/`STATIC_LIB`/`DYNAMIC_LIB`（入口 vs 依赖项目）下的 `dllexport` / `hidden` / `default` 可见性隔离；`SEMANTIC_GLOBAL_EXTERNAL` 不设 `constant`；`@thread_local` 与零 `.init_array`/`.CRT$XCU` | 精准匹配三平台动态链接与符号隔离契约 |
 | `IR-INTRINSIC-01` | `core::trap`、无符号位操作、`Memory::{unaligned_*,volatile_*,copy_bytes,move_bytes,set_bytes}`、全部 `Atomic` 泛型原子操作（含 `bool`、引用与 `cas`/`cas_weak` 组装 `Result$[T, T]`）、内存/编译器屏障与 `spin_loop`（含 AArch64），含取函数引用 | 零 `switch` 直接发射对应 LLVM 原子/内建指令，全量 `core/src/**/*.ae` 在 `O0`/`O2` 下发射合法 `.ll`/`.bc`/`.o` 且零泄漏 |
 | `IR-RUNTIME-01` | `emit_trap_runtime = true` 覆盖 Windows x64/x86 MSVC（含 `x86_stdcallcc` 与用户 `@import("WriteFile")` 共存）、Linux x64 GNU（`__errno_location`）与 macOS AArch64（`__error`），涵盖单模块 `internal` 与分项目 `hidden`/非导出 | 全平台 `LLVMVerifyModule` 与 `O0`/`O2` 目标码发射通过，零外部 `ae_rt` 依赖且零符号冲突 |
+| `IR-TEST-01` | `emit_test_runner = true` 覆盖 Windows x64/x86、Linux x64、macOS AArch64（含含用例项目与零用例项目） | 全平台 `LLVMVerifyModule` 与 `O0`/`O2` 目标码发射通过，正确发射 `__ae_test_fail`/`__ae_test_abort`/`__ae_test_log` 与调度 `main` |
+| `IR-PRUNE-01` | `prune_unreachable = true` 验证死函数/死全局/死 `rodata` 裁剪、直接调用 + `@const` 函数指针表 + `@export` 保留、测试构建裁剪未调用 `@entry` 及空依赖模块快速路径 | 死符号完全不进入 IR；全部可达链路与 `@export` 完整保留；无可达本地定义的拆分模块发射合法空对象文件 |

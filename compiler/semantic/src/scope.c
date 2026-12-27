@@ -109,6 +109,68 @@ bool sema_parse_annotations(
             }
             out->is_entry = true;
             has_role = true;
+        } else if (sv_eq_lit(name, "test")) {
+            if (target_kind != 2 || is_associated) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (ann->has_argument_list) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (out->is_test) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_ANNOTATION, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (has_role) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            out->is_test = true;
+            out->test_span = span;
+            has_role = true;
+        } else if (sv_eq_lit(name, "expect_trap")) {
+            if (target_kind != 2 || is_associated) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (out->expect_trap) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_ANNOTATION, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (ann->has_argument_list) {
+                if (ann->arguments.count != 1 ||
+                    ann->arguments.data[0]->kind != SYNTAX_KIND_STRING_LITERAL_EXPR) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, project_id, unit_index, source, span);
+                    ok = false;
+                    continue;
+                }
+                const SyntaxStringLiteralExpr *sl = (const SyntaxStringLiteralExpr *)ann->arguments.data[0];
+                StringView decoded = {NULL, 0};
+                if (!sema_decode_string_literal(ctx->result_arena, sl->raw_value, &decoded) ||
+                    decoded.length == 0 || memchr(decoded.data, '\0', decoded.length) != NULL) {
+                    sema_emit_error(
+                        ctx,
+                        SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS,
+                        project_id,
+                        unit_index,
+                        source,
+                        sl->header.span
+                    );
+                    ok = false;
+                    continue;
+                }
+                out->has_expect_trap_msg = true;
+                out->expect_trap_msg = decoded;
+            }
+            out->expect_trap = true;
+            out->expect_trap_span = span;
         } else if (sv_eq_lit(name, "intrinsic")) {
             if (project_id != ctx->core_project_id) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_INTRINSIC_OUTSIDE_CORE, project_id, unit_index, source, span);
@@ -279,6 +341,19 @@ bool sema_parse_annotations(
             sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_ANNOTATION, project_id, unit_index, source, span);
             ok = false;
         }
+    }
+
+    if (out->expect_trap && !out->is_test) {
+        sema_emit_error(
+            ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, project_id, unit_index, source, out->expect_trap_span
+        );
+        ok = false;
+    }
+    if (out->is_test && out->visibility == SEMA_VIS_PUBLIC) {
+        sema_emit_error(
+            ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, out->test_span
+        );
+        ok = false;
     }
 
     return ok;
@@ -887,6 +962,18 @@ void sema_stage1_collect(SemaContext *ctx) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, p, u, unit->source, name_span);
                     ann_ok = false;
                 }
+                if (sk == SEMA_SYM_FUNC && parsed_anns.is_test) {
+                    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
+                    if (is_generic || fd->body == NULL || fd->parameters.count != 0 ||
+                        fd->return_kind != SYNTAX_RETURN_NONE || fd->calling_convention != NULL) {
+                        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_TEST_SIGNATURE, p, u, unit->source, name_span);
+                        ann_ok = false;
+                    }
+                    /* Ignore @test declarations outside entry project test builds */
+                    if (ctx->options->kind != SEMANTIC_BUILD_KIND_TEST || p != ctx->entry_project_id) {
+                        continue;
+                    }
+                }
 
                 /* Check duplicate in same namespace */
                 if (sema_lookup_in_ns(ns, name) != NULL) {
@@ -913,6 +1000,9 @@ void sema_stage1_collect(SemaContext *ctx) {
                 sym->func_id = SEMANTIC_INVALID_ID;
                 sym->assoc_decls = sema_assoc_vec_make(ctx->scratch);
                 sema_sym_vec_push(&ns->symbols, sym);
+                if (sk == SEMA_SYM_FUNC && parsed_anns.is_test) {
+                    sema_sym_vec_push(&ctx->test_syms, sym);
+                }
             }
         }
     }

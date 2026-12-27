@@ -556,6 +556,18 @@ typedef struct SemanticFunction {
 
 AE_SLICE_DECLARE(SemanticFunctionSlice, ae_semantic_function_slice, SemanticFunction);
 
+typedef struct SemanticTestCase {
+    SemanticFunctionId function_id;
+    StringView qualified_name;  /* Project-internal name, e.g. "test_add" or "math::test_dot" */
+    bool expect_trap;           /* true when @expect_trap or @expect_trap("...") is present */
+    bool has_expect_trap_msg;   /* true when @expect_trap("substr") specifies a substring */
+    StringView expect_trap_msg; /* Decoded UTF-8 expected trap substring */
+    const Source *source;
+    Span span;
+} SemanticTestCase;
+
+AE_SLICE_DECLARE(SemanticTestCaseSlice, ae_semantic_test_case_slice, SemanticTestCase);
+
 typedef struct SemanticProgram {
     SemanticTargetLayout target;
     SemanticBuildMode mode;
@@ -568,6 +580,7 @@ typedef struct SemanticProgram {
     SemanticRodataSlice rodata;
     SemanticGlobalSlice globals;
     SemanticFunctionSlice functions;
+    SemanticTestCaseSlice tests; /* Populated in SEMANTIC_BUILD_KIND_TEST for entry project */
 } SemanticProgram;
 
 typedef enum SemanticDiagnosticCode {
@@ -584,6 +597,7 @@ typedef enum SemanticDiagnosticCode {
     SEMANTIC_ERROR_CORE_INVALID_DEPENDENCY = 10,
     SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH = 11,
     SEMANTIC_ERROR_UNSUPPORTED_TARGET_ATOMIC = 12,
+    SEMANTIC_ERROR_INVALID_TEST_SIGNATURE = 13,
 
     /* 100..199: Namespaces, name resolution, shadowing, visibility & cross-project API */
     SEMANTIC_ERROR_DUPLICATE_DECLARATION = 100,

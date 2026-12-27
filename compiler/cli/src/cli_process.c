@@ -3,7 +3,11 @@
 #include <windows.h>
 #else
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -349,6 +353,356 @@ CliProcessResult cli_run_process(
     } else {
         res.exit_code = 1;
     }
+    return res;
+#endif
+}
+
+/* ========================================================================= */
+/* Monotonic clock & separate stdout/stderr capture with timeout (ae test)   */
+/* ========================================================================= */
+uint64_t cli_monotonic_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0u;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+void cli_capture_result_free(CliCaptureResult *res) {
+    if (res == NULL) return;
+    ae_free(res->stdout_data);
+    ae_free(res->stderr_data);
+    res->stdout_data = NULL;
+    res->stdout_len = 0;
+    res->stderr_data = NULL;
+    res->stderr_len = 0;
+}
+
+static void cap_buf_append(char **buf, size_t *len, size_t *cap, const char *data, size_t n) {
+    if (n == 0) return;
+    if (*len + n + 1u > *cap) {
+        size_t nc = (*cap == 0) ? 4096u : (*cap * 2u);
+        while (nc < *len + n + 1u) nc *= 2u;
+        char *nb = (char *)ae_malloc(nc);
+        if (*len > 0) memcpy(nb, *buf, *len);
+        ae_free(*buf);
+        *buf = nb;
+        *cap = nc;
+    }
+    memcpy(*buf + *len, data, n);
+    *len += n;
+    (*buf)[*len] = '\0';
+}
+
+#ifdef _WIN32
+static INIT_ONCE g_win_spawn_lock_once = INIT_ONCE_STATIC_INIT;
+static CRITICAL_SECTION g_win_spawn_cs;
+
+static BOOL CALLBACK init_win_spawn_cs(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    InitializeCriticalSection(&g_win_spawn_cs);
+    return TRUE;
+}
+
+typedef struct WinPipeReaderCtx {
+    HANDLE handle;
+    char *buf;
+    size_t len;
+    size_t cap;
+} WinPipeReaderCtx;
+
+static DWORD WINAPI win_pipe_reader_thread(LPVOID arg) {
+    WinPipeReaderCtx *rc = (WinPipeReaderCtx *)arg;
+    char chunk[4096];
+    DWORD got = 0;
+    while (ReadFile(rc->handle, chunk, sizeof(chunk), &got, NULL) && got > 0) {
+        cap_buf_append(&rc->buf, &rc->len, &rc->cap, chunk, (size_t)got);
+    }
+    return 0;
+}
+#endif
+
+CliCaptureResult cli_run_process_captured(
+    const char *const *argv,
+    size_t argc,
+    const char *cwd,
+    uint64_t timeout_ms
+) {
+    CliCaptureResult res;
+    memset(&res, 0, sizeof(res));
+    if (argv == NULL || argc == 0 || argv[0] == NULL) return res;
+
+    uint64_t t0 = cli_monotonic_ms();
+
+#ifdef _WIN32
+    char *cmd_utf8 = NULL;
+    size_t cmd_len = 0;
+    size_t cmd_cap = 0;
+    for (size_t i = 0; i < argc; ++i) {
+        append_quoted_arg(&cmd_utf8, &cmd_len, &cmd_cap, argv[i] ? argv[i] : "");
+    }
+    wchar_t *wcmd = proc_utf8_to_wide(cmd_utf8);
+    ae_free(cmd_utf8);
+    wchar_t *wcwd = (cwd != NULL && cwd[0] != '\0') ? proc_utf8_to_wide(cwd) : NULL;
+
+    InitOnceExecuteOnce(&g_win_spawn_lock_once, init_win_spawn_cs, NULL, NULL);
+
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE out_r = NULL, out_w = NULL;
+    HANDLE err_r = NULL, err_w = NULL;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    BOOL ok = FALSE;
+
+    /* Serialize pipe creation + CreateProcessW so parallel workers cannot inherit each other's write ends */
+    EnterCriticalSection(&g_win_spawn_cs);
+    if (CreatePipe(&out_r, &out_w, &sa, 0) && CreatePipe(&err_r, &err_w, &sa, 0)) {
+        SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+
+        STARTUPINFOW si;
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = out_w;
+        si.hStdError = err_w;
+
+        ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, wcwd, &si, &pi);
+    }
+    if (out_w != NULL) CloseHandle(out_w);
+    if (err_w != NULL) CloseHandle(err_w);
+    LeaveCriticalSection(&g_win_spawn_cs);
+
+    ae_free(wcmd);
+    ae_free(wcwd);
+
+    if (!ok) {
+        if (out_r != NULL) CloseHandle(out_r);
+        if (err_r != NULL) CloseHandle(err_r);
+        res.duration_ms = cli_monotonic_ms() - t0;
+        return res;
+    }
+
+    res.spawned = true;
+
+    WinPipeReaderCtx out_ctx;
+    WinPipeReaderCtx err_ctx;
+    memset(&out_ctx, 0, sizeof(out_ctx));
+    memset(&err_ctx, 0, sizeof(err_ctx));
+    out_ctx.handle = out_r;
+    err_ctx.handle = err_r;
+
+    HANDLE th_out = CreateThread(NULL, 0, win_pipe_reader_thread, &out_ctx, 0, NULL);
+    HANDLE th_err = CreateThread(NULL, 0, win_pipe_reader_thread, &err_ctx, 0, NULL);
+
+    DWORD wait_ms = (timeout_ms == 0u || timeout_ms >= 0xFFFFFFFEu) ? INFINITE : (DWORD)timeout_ms;
+    DWORD wr = WaitForSingleObject(pi.hProcess, wait_ms);
+    if (wr == WAIT_TIMEOUT) {
+        res.timed_out = true;
+        TerminateProcess(pi.hProcess, 137u);
+        WaitForSingleObject(pi.hProcess, 5000u);
+    }
+
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    if (th_out != NULL) {
+        WaitForSingleObject(th_out, 5000u);
+        CloseHandle(th_out);
+    }
+    if (th_err != NULL) {
+        WaitForSingleObject(th_err, 5000u);
+        CloseHandle(th_err);
+    }
+    CloseHandle(out_r);
+    CloseHandle(err_r);
+
+    res.exit_code = (int)code;
+    res.stdout_data = out_ctx.buf;
+    res.stdout_len = out_ctx.len;
+    res.stderr_data = err_ctx.buf;
+    res.stderr_len = err_ctx.len;
+    res.duration_ms = cli_monotonic_ms() - t0;
+    return res;
+#else
+    int out_pipe[2] = {-1, -1};
+    int err_pipe[2] = {-1, -1};
+    if (pipe(out_pipe) != 0) {
+        res.duration_ms = cli_monotonic_ms() - t0;
+        return res;
+    }
+    if (pipe(err_pipe) != 0) {
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        res.duration_ms = cli_monotonic_ms() - t0;
+        return res;
+    }
+
+    fcntl(out_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(out_pipe[1], F_SETFD, FD_CLOEXEC);
+    fcntl(err_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(err_pipe[1], F_SETFD, FD_CLOEXEC);
+
+    char **cargv = (char **)ae_malloc((argc + 1u) * sizeof(char *));
+    for (size_t i = 0; i < argc; ++i) {
+        const char *s = argv[i] ? argv[i] : "";
+        size_t sl = strlen(s);
+        cargv[i] = (char *)ae_malloc(sl + 1u);
+        memcpy(cargv[i], s, sl + 1u);
+    }
+    cargv[argc] = NULL;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        for (size_t i = 0; i < argc; ++i) ae_free(cargv[i]);
+        ae_free(cargv);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        res.duration_ms = cli_monotonic_ms() - t0;
+        return res;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        if (cwd != NULL && cwd[0] != '\0') {
+            if (chdir(cwd) != 0) _exit(127);
+        }
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        execvp(cargv[0], cargv);
+        _exit(127);
+    }
+
+    for (size_t i = 0; i < argc; ++i) ae_free(cargv[i]);
+    ae_free(cargv);
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+
+    res.spawned = true;
+    int f_out = fcntl(out_pipe[0], F_GETFL, 0);
+    if (f_out >= 0) fcntl(out_pipe[0], F_SETFL, f_out | O_NONBLOCK);
+    int f_err = fcntl(err_pipe[0], F_GETFL, 0);
+    if (f_err >= 0) fcntl(err_pipe[0], F_SETFL, f_err | O_NONBLOCK);
+
+    char *out_buf = NULL, *err_buf = NULL;
+    size_t out_len = 0, out_cap = 0;
+    size_t err_len = 0, err_cap = 0;
+    bool out_open = true;
+    bool err_open = true;
+    char chunk[4096];
+
+    while (out_open || err_open) {
+        int poll_ms = -1;
+        if (timeout_ms > 0u) {
+            uint64_t elapsed = cli_monotonic_ms() - t0;
+            if (elapsed >= timeout_ms) {
+                res.timed_out = true;
+                kill(-pid, SIGKILL);
+                kill(pid, SIGKILL);
+                break;
+            }
+            uint64_t rem = timeout_ms - elapsed;
+            poll_ms = (rem > 60000u) ? 60000 : (int)rem;
+        }
+
+        struct pollfd pfds[2];
+        nfds_t nfds = 0;
+        int out_slot = -1, err_slot = -1;
+        if (out_open) {
+            out_slot = (int)nfds;
+            pfds[nfds].fd = out_pipe[0];
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds += 1u;
+        }
+        if (err_open) {
+            err_slot = (int)nfds;
+            pfds[nfds].fd = err_pipe[0];
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds += 1u;
+        }
+
+        int pr = poll(pfds, nfds, poll_ms);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pr == 0) {
+            continue;
+        }
+
+        if (out_slot >= 0 && (pfds[out_slot].revents & (POLLIN | POLLHUP | POLLERR))) {
+            for (;;) {
+                ssize_t got = read(out_pipe[0], chunk, sizeof(chunk));
+                if (got > 0) {
+                    cap_buf_append(&out_buf, &out_len, &out_cap, chunk, (size_t)got);
+                } else if (got == 0) {
+                    out_open = false;
+                    break;
+                } else {
+                    if (errno == EINTR) continue;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    out_open = false;
+                    break;
+                }
+            }
+        }
+        if (err_slot >= 0 && (pfds[err_slot].revents & (POLLIN | POLLHUP | POLLERR))) {
+            for (;;) {
+                ssize_t got = read(err_pipe[0], chunk, sizeof(chunk));
+                if (got > 0) {
+                    cap_buf_append(&err_buf, &err_len, &err_cap, chunk, (size_t)got);
+                } else if (got == 0) {
+                    err_open = false;
+                    break;
+                } else {
+                    if (errno == EINTR) continue;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    err_open = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    close(out_pipe[0]);
+    close(err_pipe[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        break;
+    }
+    if (WIFEXITED(status)) {
+        res.exit_code = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        res.signaled = true;
+        res.exit_code = 128 + WTERMSIG(status);
+    } else {
+        res.exit_code = 1;
+    }
+    res.stdout_data = out_buf;
+    res.stdout_len = out_len;
+    res.stderr_data = err_buf;
+    res.stderr_len = err_len;
+    res.duration_ms = cli_monotonic_ms() - t0;
     return res;
 #endif
 }

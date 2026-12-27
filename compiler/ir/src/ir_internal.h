@@ -107,6 +107,11 @@ typedef struct IrContext {
     /* Indexed by SemanticFunctionId */
     LLVMValueRef *functions;
 
+    /* Optional whole-program reachability masks (populated iff options->prune_unreachable) */
+    bool *fn_reachable;
+    bool *global_reachable;
+    bool skip_all_decls; /* True when a split module has zero reachable local defs & no runtime hooks */
+
     /* Runtime trap declaration: declare void @__ae_trap(ptr, usize) noreturn cold */
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_fn_ty;
@@ -139,6 +144,8 @@ unsigned ir_align_u(uint64_t align);
 bool ir_is_mem_agg(const IrContext *ctx, SemanticTypeId tid);
 bool ir_is_split_module(const IrContext *ctx);
 bool ir_project_is_local(const IrContext *ctx, uint32_t project_id);
+bool ir_fn_is_reachable(const IrContext *ctx, SemanticFunctionId fid);
+bool ir_global_is_reachable(const IrContext *ctx, SemanticGlobalId gid);
 
 /* ========================================================================= */
 /* ir_types.c                                                                */
@@ -188,5 +195,6 @@ bool ir_declare_functions(IrContext *ctx);
 bool ir_lower_functions(IrContext *ctx);
 bool ir_emit_entry_wrapper(IrContext *ctx);
 bool ir_emit_trap_runtime(IrContext *ctx);
+bool ir_emit_test_runner(IrContext *ctx);
 
 #endif

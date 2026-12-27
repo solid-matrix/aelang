@@ -26,6 +26,7 @@ AE_SLICE_DEFINE(SemanticCompositeItemSlice, ae_semantic_comp_item_slice, Semanti
 AE_SLICE_DEFINE(SemanticStmtPtrSlice, ae_semantic_stmt_ptr_slice, const SemanticStmt *)
 AE_SLICE_DEFINE(SemanticLocalSlice, ae_semantic_local_slice, SemanticLocal)
 AE_SLICE_DEFINE(SemanticFunctionSlice, ae_semantic_function_slice, SemanticFunction)
+AE_SLICE_DEFINE(SemanticTestCaseSlice, ae_semantic_test_case_slice, SemanticTestCase)
 
 /* ========================================================================= */
 /* Internal vector definitions (sema_internal.h)                             */
@@ -38,6 +39,7 @@ AE_VECTOR_DEFINE(SemanticTypeVector, sema_type_vec, SemanticType)
 AE_VECTOR_DEFINE(SemanticRodataVector, sema_rodata_vec, SemanticRodata)
 AE_VECTOR_DEFINE(SemanticGlobalVector, sema_global_vec, SemanticGlobal)
 AE_VECTOR_DEFINE(SemanticFunctionVector, sema_func_vec, SemanticFunction)
+AE_VECTOR_DEFINE(SemanticTestCaseVector, sema_test_vec, SemanticTestCase)
 AE_VECTOR_DEFINE(SemanticLocalVector, sema_local_vec, SemanticLocal)
 AE_VECTOR_DEFINE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry)
 AE_VECTOR_DEFINE(SemaGenericTypeInstVector, sema_gtype_inst_vec, SemaGenericTypeInst)
@@ -485,6 +487,8 @@ SemanticAnalyzeResult ae_semantic_analyze(
     ctx.rodata = sema_rodata_vec_make(scratch);
     ctx.globals = sema_global_vec_make(scratch);
     ctx.functions = sema_func_vec_make(scratch);
+    ctx.test_syms = sema_sym_vec_make(scratch);
+    ctx.tests = sema_test_vec_make(scratch);
     ctx.gtype_insts = sema_gtype_inst_vec_make(scratch);
     ctx.gglobal_insts = sema_gglobal_inst_vec_make(scratch);
     ctx.gfunc_insts = sema_gfunc_inst_vec_make(scratch);

@@ -11,6 +11,8 @@
 #include <direct.h>
 #include <windows.h>
 #else
+#include <dirent.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1517,11 +1519,124 @@ static void test_file_symlink_boundaries(void) {
     assert_load_err("tmp_proj/fsym/proj_sel/project.ae.toml", &opts, PROJECT_ERROR_PATH_ESCAPES_ROOT);
 }
 
+static void remove_tree_safe(const char *path) {
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(path);
+    if (attr == INVALID_FILE_ATTRIBUTES) return;
+    if ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0 && (attr & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        char pat[1024];
+        int n = snprintf(pat, sizeof(pat), "%s/*", path);
+        if (n > 0 && (size_t)n < sizeof(pat)) {
+            WIN32_FIND_DATAA fd;
+            HANDLE h = FindFirstFileA(pat, &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                do {
+                    if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+                    char child[1024];
+                    int cn = snprintf(child, sizeof(child), "%s/%s", path, fd.cFileName);
+                    if (cn > 0 && (size_t)cn < sizeof(child)) {
+                        remove_tree_safe(child);
+                    }
+                } while (FindNextFileA(h, &fd));
+                FindClose(h);
+            }
+        }
+        (void)RemoveDirectoryA(path);
+    } else if ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        (void)RemoveDirectoryA(path);
+    } else {
+        (void)SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+        (void)DeleteFileA(path);
+    }
+#else
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d != NULL) {
+            struct dirent *ent;
+            while ((ent = readdir(d)) != NULL) {
+                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+                char child[1024];
+                int cn = snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
+                if (cn > 0 && (size_t)cn < sizeof(child)) {
+                    remove_tree_safe(child);
+                }
+            }
+            closedir(d);
+        }
+        (void)rmdir(path);
+    } else {
+        (void)unlink(path);
+    }
+#endif
+}
+
+static bool init_native_temp_workdir(char *out_dir, size_t out_cap) {
+#ifdef _WIN32
+    char raw_tmp[512];
+    DWORD n = GetTempPathA((DWORD)sizeof(raw_tmp), raw_tmp);
+    if (n == 0 || n >= sizeof(raw_tmp)) return false;
+    char long_tmp[512];
+    DWORD ln = GetLongPathNameA(raw_tmp, long_tmp, (DWORD)sizeof(long_tmp));
+    const char *base = (ln > 0 && ln < sizeof(long_tmp)) ? long_tmp : raw_tmp;
+    char norm[512];
+    snprintf(norm, sizeof(norm), "%s", base);
+    size_t len = strlen(norm);
+    for (size_t i = 0; i < len; ++i) {
+        if (norm[i] == '\\') norm[i] = '/';
+    }
+    while (len > 1 && norm[len - 1] == '/') norm[--len] = '\0';
+    int wn = snprintf(out_dir, out_cap, "%s/ae_proj_test_%lu", norm, (unsigned long)GetCurrentProcessId());
+    if (wn <= 0 || (size_t)wn >= out_cap) return false;
+#else
+    const char *base = getenv("TMPDIR");
+    if (base == NULL || base[0] == '\0') base = "/tmp";
+    size_t len = strlen(base);
+    while (len > 1 && base[len - 1] == '/') --len;
+    int wn = snprintf(out_dir, out_cap, "%.*s/ae_proj_test_%lu", (int)len, base, (unsigned long)getpid());
+    if (wn <= 0 || (size_t)wn >= out_cap) return false;
+#endif
+    remove_tree_safe(out_dir);
+    make_dirs(out_dir);
+    return true;
+}
+
 int main(int argc, char **argv) {
-    g_exe_path = argv[0];
+    char abs_exe[1024];
+#ifdef _WIN32
+    if (_fullpath(abs_exe, argv[0], sizeof(abs_exe)) != NULL) {
+        g_exe_path = abs_exe;
+    } else {
+        g_exe_path = argv[0];
+    }
+#else
+    if (realpath(argv[0], abs_exe) != NULL) {
+        g_exe_path = abs_exe;
+    } else {
+        g_exe_path = argv[0];
+    }
+#endif
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
         return run_death_case(argv[2]);
     }
+
+    char orig_cwd[1024];
+    bool has_orig_cwd = false;
+    char tmp_workdir[1024];
+    bool has_tmp_workdir = false;
+#ifdef _WIN32
+    has_orig_cwd = (_getcwd(orig_cwd, sizeof(orig_cwd)) != NULL);
+    if (init_native_temp_workdir(tmp_workdir, sizeof(tmp_workdir)) && _chdir(tmp_workdir) == 0) {
+        has_tmp_workdir = true;
+    }
+#else
+    has_orig_cwd = (getcwd(orig_cwd, sizeof(orig_cwd)) != NULL);
+    if (init_native_temp_workdir(tmp_workdir, sizeof(tmp_workdir)) && chdir(tmp_workdir) == 0) {
+        has_tmp_workdir = true;
+    }
+#endif
+
     UNITY_BEGIN();
     RUN_TEST(test_api_and_death);
     RUN_TEST(test_minimal_and_free_metadata);
@@ -1545,5 +1660,17 @@ int main(int argc, char **argv) {
     RUN_TEST(test_libraries);
     RUN_TEST(test_copy_strip_full_and_macos_ci);
     RUN_TEST(test_file_symlink_boundaries);
-    return UNITY_END();
+    int res = UNITY_END();
+
+    if (has_tmp_workdir) {
+        if (has_orig_cwd) {
+#ifdef _WIN32
+            (void)_chdir(orig_cwd);
+#else
+            (void)chdir(orig_cwd);
+#endif
+        }
+        remove_tree_safe(tmp_workdir);
+    }
+    return res;
 }

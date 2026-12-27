@@ -20,6 +20,7 @@ typedef enum CliCommand {
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
+    CLI_CMD_TEST,
     CLI_CMD_CLEAN,
     CLI_CMD_VERSION,
     CLI_CMD_HELP,
@@ -76,6 +77,13 @@ typedef struct CliOptions {
     CliColorMode color_mode;
     const char *const *run_args;
     size_t run_arg_count;
+    /* ae test options */
+    const char *test_filter;
+    bool test_list;
+    bool test_isolate;
+    bool test_nocapture;
+    uint32_t test_jobs;
+    uint64_t test_timeout_ms;
 } CliOptions;
 
 typedef struct CliEnv {
@@ -121,6 +129,18 @@ typedef struct CliProcessResult {
     char *captured_output; /* Arena-allocated combined stdout+stderr when capture=true */
     size_t captured_len;
 } CliProcessResult;
+
+typedef struct CliCaptureResult {
+    bool spawned;
+    bool timed_out;
+    bool signaled;
+    int exit_code;
+    char *stdout_data; /* Heap-allocated (ae_malloc), free via cli_capture_result_free */
+    size_t stdout_len;
+    char *stderr_data; /* Heap-allocated (ae_malloc), free via cli_capture_result_free */
+    size_t stderr_len;
+    uint64_t duration_ms;
+} CliCaptureResult;
 
 typedef enum CliLinkInputKind {
     CLI_LINK_INPUT_FILE = 0,
@@ -225,6 +245,30 @@ CliProcessResult cli_run_process(
     size_t argc,
     const char *cwd,
     bool capture_output
+);
+uint64_t cli_monotonic_ms(void);
+CliCaptureResult cli_run_process_captured(
+    const char *const *argv,
+    size_t argc,
+    const char *cwd,
+    uint64_t timeout_ms
+);
+void cli_capture_result_free(CliCaptureResult *res);
+
+/* ========================================================================= */
+/* cli_test.c                                                                */
+/* ========================================================================= */
+void cli_test_print_list(
+    const SemanticProgram *prog,
+    const CliOptions *opts,
+    const CliEnv *env
+);
+int cli_test_execute(
+    const SemanticProgram *prog,
+    const char *test_exe_path,
+    const CliOptions *opts,
+    const CliEnv *env,
+    const CliDiagContext *dctx
 );
 
 /* ========================================================================= */

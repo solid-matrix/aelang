@@ -155,6 +155,250 @@ bool ir_project_is_local(const IrContext *ctx, uint32_t project_id) {
     return !ir_is_split_module(ctx) || ctx->options->emit_project_id == project_id;
 }
 
+bool ir_fn_is_reachable(const IrContext *ctx, SemanticFunctionId fid) {
+    if (ctx->skip_all_decls) return false;
+    if (ctx->fn_reachable == NULL) return true;
+    return fid < ctx->program->functions.count && ctx->fn_reachable[fid];
+}
+
+bool ir_global_is_reachable(const IrContext *ctx, SemanticGlobalId gid) {
+    if (ctx->skip_all_decls) return false;
+    if (ctx->global_reachable == NULL) return true;
+    return gid < ctx->program->globals.count && ctx->global_reachable[gid];
+}
+
+/* ========================================================================= */
+/* Whole-program reachability analysis (BFS from @entry / @test / @export)   */
+/* ========================================================================= */
+typedef struct IrReachState {
+    const SemanticProgram *prog;
+    bool *fn_vis;
+    bool *glob_vis;
+    SemanticFunctionId *fn_q;
+    size_t fn_q_tail;
+    SemanticGlobalId *glob_q;
+    size_t glob_q_tail;
+} IrReachState;
+
+static void reach_mark_fn(IrReachState *st, SemanticFunctionId fid) {
+    if (fid >= st->prog->functions.count) return;
+    if (!st->fn_vis[fid]) {
+        st->fn_vis[fid] = true;
+        st->fn_q[st->fn_q_tail++] = fid;
+    }
+}
+
+static void reach_mark_glob(IrReachState *st, SemanticGlobalId gid) {
+    if (gid >= st->prog->globals.count) return;
+    if (!st->glob_vis[gid]) {
+        st->glob_vis[gid] = true;
+        st->glob_q[st->glob_q_tail++] = gid;
+    }
+}
+
+static void reach_walk_const(IrReachState *st, const SemanticConstValue *cv) {
+    if (cv == NULL) return;
+    switch (cv->kind) {
+    case SEMANTIC_CONST_GLOBAL_ADDR:
+        reach_mark_glob(st, cv->data.global_addr.global_id);
+        break;
+    case SEMANTIC_CONST_FUNC_ADDR:
+        reach_mark_fn(st, cv->data.func_id);
+        break;
+    case SEMANTIC_CONST_COMPOSITE:
+        for (size_t i = 0; i < cv->data.composite.elements.count; ++i) {
+            reach_walk_const(st, &cv->data.composite.elements.data[i]);
+        }
+        break;
+    case SEMANTIC_CONST_ZERO:
+    case SEMANTIC_CONST_BOOL:
+    case SEMANTIC_CONST_INT:
+    case SEMANTIC_CONST_FLOAT:
+    case SEMANTIC_CONST_NULL_REF:
+    case SEMANTIC_CONST_NUMERIC_ADDR:
+    case SEMANTIC_CONST_RODATA_PTR:
+    case SEMANTIC_CONST_UNION_BYTES:
+        break;
+    }
+}
+
+static void reach_walk_expr(IrReachState *st, const SemanticExpr *e) {
+    if (e == NULL) return;
+    switch (e->kind) {
+    case SEMANTIC_EXPR_CONST:
+        reach_walk_const(st, &e->data.const_val);
+        break;
+    case SEMANTIC_EXPR_LOCAL_REF:
+        break;
+    case SEMANTIC_EXPR_GLOBAL_REF:
+        reach_mark_glob(st, e->data.global_id);
+        break;
+    case SEMANTIC_EXPR_FUNC_REF:
+        reach_mark_fn(st, e->data.func_id);
+        break;
+    case SEMANTIC_EXPR_UNARY:
+        reach_walk_expr(st, e->data.unary.operand);
+        break;
+    case SEMANTIC_EXPR_BINARY:
+        reach_walk_expr(st, e->data.binary.left);
+        reach_walk_expr(st, e->data.binary.right);
+        break;
+    case SEMANTIC_EXPR_FIELD_ACCESS:
+        reach_walk_expr(st, e->data.field_access.base);
+        break;
+    case SEMANTIC_EXPR_INDEX:
+        reach_walk_expr(st, e->data.index_expr.base);
+        reach_walk_expr(st, e->data.index_expr.index);
+        break;
+    case SEMANTIC_EXPR_CALL:
+        reach_walk_expr(st, e->data.call.callee);
+        for (size_t i = 0; i < e->data.call.arguments.count; ++i) {
+            reach_walk_expr(st, e->data.call.arguments.data[i]);
+        }
+        break;
+    case SEMANTIC_EXPR_VARIANT_IS:
+    case SEMANTIC_EXPR_VARIANT_AS:
+        reach_walk_expr(st, e->data.variant_op.base);
+        break;
+    case SEMANTIC_EXPR_COMPOSITE:
+        for (size_t i = 0; i < e->data.composite.items.count; ++i) {
+            reach_walk_expr(st, e->data.composite.items.data[i].value);
+        }
+        break;
+    case SEMANTIC_EXPR_BUILTIN:
+        reach_walk_expr(st, e->data.builtin.operand);
+        reach_walk_expr(st, e->data.builtin.second_operand);
+        break;
+    }
+}
+
+static void reach_walk_stmt(IrReachState *st, const SemanticStmt *s) {
+    if (s == NULL) return;
+    switch (s->kind) {
+    case SEMANTIC_STMT_BLOCK:
+        for (size_t i = 0; i < s->data.block.statements.count; ++i) {
+            reach_walk_stmt(st, s->data.block.statements.data[i]);
+        }
+        break;
+    case SEMANTIC_STMT_LOCAL_INIT:
+        reach_walk_expr(st, s->data.local_init.initializer);
+        break;
+    case SEMANTIC_STMT_SET:
+        reach_walk_expr(st, s->data.set_stmt.lhs);
+        reach_walk_expr(st, s->data.set_stmt.rhs);
+        break;
+    case SEMANTIC_STMT_IF:
+        reach_walk_expr(st, s->data.if_stmt.condition);
+        reach_walk_stmt(st, s->data.if_stmt.then_block);
+        reach_walk_stmt(st, s->data.if_stmt.else_branch);
+        break;
+    case SEMANTIC_STMT_WHILE:
+        reach_walk_expr(st, s->data.while_stmt.condition);
+        reach_walk_stmt(st, s->data.while_stmt.body_block);
+        break;
+    case SEMANTIC_STMT_DEFER:
+        reach_walk_stmt(st, s->data.defer_stmt.statement);
+        break;
+    case SEMANTIC_STMT_RETURN:
+        reach_walk_expr(st, s->data.return_stmt.value);
+        break;
+    case SEMANTIC_STMT_EXPR:
+        reach_walk_expr(st, s->data.expr_stmt.expression);
+        break;
+    case SEMANTIC_STMT_BREAK:
+    case SEMANTIC_STMT_CONTINUE:
+        break;
+    }
+}
+
+static void compute_reachability(IrContext *ctx) {
+    if (!ctx->options->prune_unreachable) return;
+    const SemanticProgram *prog = ctx->program;
+    size_t fcnt = prog->functions.count;
+    size_t gcnt = prog->globals.count;
+
+    IrReachState st;
+    memset(&st, 0, sizeof(st));
+    st.prog = prog;
+    if (fcnt > 0) {
+        st.fn_vis = (bool *)ae_arena_calloc(ctx->scratch_arena, fcnt, sizeof(bool));
+        st.fn_q = (SemanticFunctionId *)ae_arena_calloc(ctx->scratch_arena, fcnt, sizeof(SemanticFunctionId));
+    }
+    if (gcnt > 0) {
+        st.glob_vis = (bool *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(bool));
+        st.glob_q = (SemanticGlobalId *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(SemanticGlobalId));
+    }
+
+    /* Seed roots:
+     *  - Test builds: all entry @test cases
+     *  - Normal builds: @entry (when present)
+     *  - All builds: all @export functions and globals across all projects */
+    if (prog->kind == SEMANTIC_BUILD_KIND_TEST || ctx->options->emit_test_runner) {
+        for (size_t i = 0; i < prog->tests.count; ++i) {
+            reach_mark_fn(&st, prog->tests.data[i].function_id);
+        }
+    }
+    if (prog->has_entry &&
+        (prog->kind == SEMANTIC_BUILD_KIND_NORMAL || ctx->options->emit_entry_wrapper)) {
+        reach_mark_fn(&st, prog->entry_function_id);
+    }
+    for (size_t i = 0; i < fcnt; ++i) {
+        if (prog->functions.data[i].linkage == SEMANTIC_LINKAGE_EXPORT) {
+            reach_mark_fn(&st, (SemanticFunctionId)i);
+        }
+    }
+    for (size_t i = 0; i < gcnt; ++i) {
+        if (prog->globals.data[i].linkage == SEMANTIC_LINKAGE_EXPORT) {
+            reach_mark_glob(&st, (SemanticGlobalId)i);
+        }
+    }
+
+    size_t fn_head = 0u;
+    size_t glob_head = 0u;
+    while (fn_head < st.fn_q_tail || glob_head < st.glob_q_tail) {
+        while (fn_head < st.fn_q_tail) {
+            SemanticFunctionId fid = st.fn_q[fn_head++];
+            const SemanticFunction *fn = &prog->functions.data[fid];
+            if (fn->body != NULL) {
+                reach_walk_stmt(&st, fn->body);
+            }
+        }
+        while (glob_head < st.glob_q_tail) {
+            SemanticGlobalId gid = st.glob_q[glob_head++];
+            const SemanticGlobal *g = &prog->globals.data[gid];
+            if (g->has_initializer && g->storage_kind != SEMANTIC_GLOBAL_EXTERNAL) {
+                reach_walk_const(&st, &g->initializer);
+            }
+        }
+    }
+
+    ctx->fn_reachable = st.fn_vis;
+    ctx->global_reachable = st.glob_vis;
+
+    /* Fast path: split dependency module with zero reachable local definitions and no runtime hooks */
+    if (ir_is_split_module(ctx) &&
+        !ctx->options->emit_entry_wrapper &&
+        !ctx->options->emit_trap_runtime &&
+        !ctx->options->emit_test_runner) {
+        bool has_local_def = false;
+        for (size_t i = 0; !has_local_def && i < fcnt; ++i) {
+            const SemanticFunction *fn = &prog->functions.data[i];
+            if (ctx->fn_reachable[i] && fn->body != NULL && ir_project_is_local(ctx, fn->project_id)) {
+                has_local_def = true;
+            }
+        }
+        for (size_t i = 0; !has_local_def && i < gcnt; ++i) {
+            const SemanticGlobal *g = &prog->globals.data[i];
+            if (ctx->global_reachable[i] && g->has_initializer &&
+                g->storage_kind != SEMANTIC_GLOBAL_EXTERNAL &&
+                ir_project_is_local(ctx, g->project_id)) {
+                has_local_def = true;
+            }
+        }
+        ctx->skip_all_decls = !has_local_def;
+    }
+}
+
 /* ========================================================================= */
 /* Target mapping & options helpers                                          */
 /* ========================================================================= */
@@ -225,6 +469,9 @@ static void validate_inputs_or_abort(
     }
     if ((int)options->reloc_mode < (int)IR_RELOC_DEFAULT ||
         (int)options->reloc_mode > (int)IR_RELOC_PIC) {
+        abort();
+    }
+    if (options->emit_entry_wrapper && options->emit_test_runner) {
         abort();
     }
     if ((int)options->code_model < (int)IR_CODE_MODEL_DEFAULT ||
@@ -390,21 +637,27 @@ IrEmitResult ae_ir_emit(
     ctx.void_ty = LLVMVoidTypeInContext(ctx.llvm_ctx);
     ctx.ptr_ty = LLVMPointerTypeInContext(ctx.llvm_ctx, 0);
 
-    /* 1. Lower types & validate layouts against LLVM DataLayout */
-    if (!ir_lower_types(&ctx) || ctx.has_error) goto cleanup;
+    /* 0. Optional whole-program reachability pruning */
+    compute_reachability(&ctx);
 
-    /* 2. Declare globals (with rodata) & functions (with C ABI signatures & linkage/visibility) */
-    if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
-    if (!ir_declare_functions(&ctx) || ctx.has_error) goto cleanup;
+    /* 1. Lower types & validate layouts against LLVM DataLayout (skip for completely empty pruned split module) */
+    if (!ctx.skip_all_decls) {
+        if (!ir_lower_types(&ctx) || ctx.has_error) goto cleanup;
 
-    /* 3. Lower global initializers, function bodies, @intrinsics, optional @entry & @__ae_trap runtime */
-    if (!ir_init_globals(&ctx) || ctx.has_error) goto cleanup;
-    if (!ir_lower_functions(&ctx) || ctx.has_error) goto cleanup;
+        /* 2. Declare globals (with rodata) & functions (with C ABI signatures & linkage/visibility) */
+        if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
+        if (!ir_declare_functions(&ctx) || ctx.has_error) goto cleanup;
+
+        /* 3. Lower global initializers, function bodies, @intrinsics, optional @entry & @__ae_trap runtime */
+        if (!ir_init_globals(&ctx) || ctx.has_error) goto cleanup;
+        if (!ir_lower_functions(&ctx) || ctx.has_error) goto cleanup;
+    }
     if (!ir_emit_entry_wrapper(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_emit_trap_runtime(&ctx) || ctx.has_error) goto cleanup;
+    if (!ir_emit_test_runner(&ctx) || ctx.has_error) goto cleanup;
 
     /* 4. Verify module before optimization */
-    if (options->verify_module) {
+    if (options->verify_module && !ctx.skip_all_decls) {
         char *vmsg = NULL;
         if (LLVMVerifyModule(ctx.module, LLVMReturnStatusAction, &vmsg) != 0) {
             ir_emit_error(&ctx, IR_ERROR_VERIFICATION_FAILED, NULL, (Span){0, 0},
@@ -417,7 +670,7 @@ IrEmitResult ae_ir_emit(
 
     /* 5. Run New Pass Manager optimization pipeline (zero fast-math / FMA contraction) */
     const char *passes = to_pass_pipeline(eff_opt);
-    if (passes != NULL) {
+    if (passes != NULL && !ctx.skip_all_decls) {
         LLVMPassBuilderOptionsRef pb_opts = LLVMCreatePassBuilderOptions();
         LLVMErrorRef perr = LLVMRunPasses(ctx.module, passes, ctx.target_machine, pb_opts);
         LLVMDisposePassBuilderOptions(pb_opts);

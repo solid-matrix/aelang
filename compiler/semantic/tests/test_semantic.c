@@ -1800,6 +1800,110 @@ static void test_semantic_audit_regressions(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_test_annotations(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+
+    /* 1. Normal build ignores @test bodies (even calling test-only symbols) and collects 0 tests */
+    {
+        const char *src =
+            "@entry func main() {}\n"
+            "@test func inline_t() { nonexistent_testing_dep::assert(true, \"ok\"); }\n"
+            "@test @expect_trap(\"div\") func inline_trap() { nonexistent_testing_dep::boom(); }\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, src, default_opts());
+        assert_ok_res(r, "TEST-SEM normal build ignores @test bodies");
+        TEST_ASSERT_TRUE(r.program->has_entry);
+        TEST_ASSERT_EQUAL_size_t(0u, r.program->tests.count);
+    }
+
+    /* 2. Test build collects entry @test from [sources] + [tests] in order, ignores dep @test & @entry */
+    {
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec dep_u[1] = {
+            {"dep.ae",
+             "@public func add(a: i32, b: i32): i32 { return a + b; }\n"
+             "@test func dep_ignored_test() { dep_only_missing_sym(); }\n",
+             false},
+        };
+        TestUnitSpec app_u[3] = {
+            {"main.ae",
+             "@entry func main() {}\n"
+             "@test func root_ok() { let _x: i32 = dep::add(1_i32, 2_i32); }\n",
+             false},
+            {"math/vec.ae",
+             "@test\n"
+             "@expect_trap\n"
+             "func vec_trap_any() { trap(\"any\"); }\n",
+             false},
+            {"math/vec_test.ae",
+             "@expect_trap(\"division by zero\")\n"
+             "@test\n"
+             "func vec_trap_msg() { trap(\"division by zero\"); }\n",
+             true},
+        };
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1u}};
+        TestProjectSpec projs[3];
+        memset(projs, 0, sizeof(projs));
+        projs[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
+        projs[1] = (TestProjectSpec){"dep", false, false, NULL, 0, NULL, 0, NULL, 0, dep_u, 1};
+        projs[2] = (TestProjectSpec){"app", false, true, app_deps, 1, NULL, 0, NULL, 0, app_u, 3};
+
+        SemanticOptions opts = default_opts();
+        opts.kind = SEMANTIC_BUILD_KIND_TEST;
+        SemanticAnalyzeResult r = run_projects(sm, ast, out, projs, 3, opts);
+        assert_ok_res(r, "TEST-SEM test build collects entry tests only");
+        TEST_ASSERT_FALSE(r.program->has_entry);
+        TEST_ASSERT_EQUAL_size_t(3u, r.program->tests.count);
+
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.program->tests.data[0].qualified_name, AE_STRING_VIEW_LIT("root_ok")));
+        TEST_ASSERT_FALSE(r.program->tests.data[0].expect_trap);
+        TEST_ASSERT_FALSE(r.program->tests.data[0].has_expect_trap_msg);
+
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.program->tests.data[1].qualified_name, AE_STRING_VIEW_LIT("math::vec_trap_any")));
+        TEST_ASSERT_TRUE(r.program->tests.data[1].expect_trap);
+        TEST_ASSERT_FALSE(r.program->tests.data[1].has_expect_trap_msg);
+
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.program->tests.data[2].qualified_name, AE_STRING_VIEW_LIT("math::vec_trap_msg")));
+        TEST_ASSERT_TRUE(r.program->tests.data[2].expect_trap);
+        TEST_ASSERT_TRUE(r.program->tests.data[2].has_expect_trap_msg);
+        TEST_ASSERT_TRUE(ae_string_view_equal(r.program->tests.data[2].expect_trap_msg, AE_STRING_VIEW_LIT("division by zero")));
+    }
+
+    /* 3. Negative checks (enforced in both normal & test builds) */
+    {
+        SemanticOptions topts = default_opts();
+        topts.kind = SEMANTIC_BUILD_KIND_TEST;
+
+        assert_err_res(run_single_app(sm, ast, out, "@test() func t() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, "TEST-SEM @test() rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@expect_trap func t() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, "TEST-SEM @expect_trap without @test rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test @expect_trap() func t() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, "TEST-SEM @expect_trap() empty parens rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test @expect_trap(\"\") func t() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, "TEST-SEM @expect_trap empty string rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@public @test func t() {}\n", topts),
+                       SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "TEST-SEM @public @test rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@entry @test func t() {}\n", topts),
+                       SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "TEST-SEM @entry @test rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test func t(x: i32) {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_TEST_SIGNATURE, "TEST-SEM param rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test func t(): i32 { return 1_i32; }\n", topts),
+                       SEMANTIC_ERROR_INVALID_TEST_SIGNATURE, "TEST-SEM return type rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test func t$[T]() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_TEST_SIGNATURE, "TEST-SEM generic rejected");
+        assert_err_res(run_single_app(sm, ast, out, "@test func t() cdecl {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_TEST_SIGNATURE, "TEST-SEM cdecl rejected");
+        assert_err_res(run_single_app(sm, ast, out, "struct S { x: i32 }\n@test func S::t() {}\n", topts),
+                       SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, "TEST-SEM associated func rejected");
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
@@ -1826,6 +1930,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_ffi_02_conflicts_c_abi_entry);
     RUN_TEST(test_semantic_core_01_full_real_core_and_negative_contracts);
     RUN_TEST(test_semantic_audit_regressions);
+    RUN_TEST(test_semantic_test_annotations);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

@@ -33,6 +33,7 @@ typedef enum CliCommand {
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
+    CLI_CMD_TEST,
     CLI_CMD_CLEAN,
     CLI_CMD_VERSION,
     CLI_CMD_HELP,
@@ -64,6 +65,12 @@ typedef struct CliOptions {
     CliColorMode color_mode;       /* Default AUTO */
     const char *const *run_args;   /* Passthrough args after "--" */
     size_t run_arg_count;
+    const char *test_filter;       /* ae test --filter <substr> */
+    bool test_list;                /* ae test --list */
+    bool test_isolate;             /* ae test --isolate */
+    bool test_nocapture;           /* ae test --nocapture */
+    uint32_t test_jobs;            /* ae test -j/--jobs <N> (default 1) */
+    uint64_t test_timeout_ms;      /* ae test --timeout <ms> (default 0) */
 } CliOptions;
 
 typedef struct CliEnv {
@@ -159,12 +166,12 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
    - 若 `cmd == CLI_CMD_CHECK`：渲染所有非错误诊断（`warning`/`info`）后返回 `0`（零磁盘写入）。
 5. **IR 发射与依赖归档（`build` / `run`）**：
    - 创建 `<output_root>/<target>/<mode>/{out,deps,obj}`；
-   - **当产物为 `EXE` 或 `DYLIB` 时**（分项目发射）：
-     - **被依赖项目（`core` 及 `project_id = 2..N`）**：逐项目调用 `ae_ir_emit`（`emit_project_id = id`、`artifact` 与入口产物种类一致以保证 ELF/Mach-O 下入口 `@export` 可见性不被降级、`emit_flags = IR_EMIT_OBJECT`、`emit_entry_wrapper = false`、`emit_trap_runtime = false`、`verify_module = true`），目标文件写入 `obj/dep_<id>.<obj_ext>`，归档至 `deps/<dep_lib_name>`（基名 `<build.output>-<hash16>`，冲突时按拓扑序追加 `-2`/`-3`）；
-     - **入口项目（`project_id = 1`）**：调用 `ae_ir_emit`（`emit_project_id = 1`、`artifact` 与产物种类对应、`emit_entry_wrapper = (产物为 EXE)`、`emit_trap_runtime = true`、`emit_flags = IR_EMIT_OBJECT | opts->emit_flags`、`opt_level = IR_OPT_DEFAULT`、`verify_module = true`），将主目标文件写入 `obj/<output>.<obj_ext>`，若指定 `--emit` 则同步写入 `obj/<output>.<ext>`。
-   - **当产物为 `STATIC_LIB`（`--static`）时**（全程序自包含单模块发射）：
-     - 跳过 `deps/` 拆分归档，直接以 `emit_project_id = SEMANTIC_INVALID_ID`、`artifact = IR_ARTIFACT_STATIC_LIB`、`emit_entry_wrapper = false`、`emit_trap_runtime = true` 发射单模块目标文件至 `obj/<output>.<obj_ext>`（同步落盘 `--emit` 产物）；
-     - 该模式下所有非 `@export` 内部符号（含依赖项目、`core`、泛型单态化实例及 `@__ae_trap`）均自动保持 `internal` 链接属性，确保最终静态库对 C/C++ 与其他 aelang 宿主均自包含且零符号冲突。
+   - **当产物为 `EXE` 或 `DYLIB` 且为 `debug` 模式时**（分项目发射）：
+     - **被依赖项目（`core` 及 `project_id = 2..N`）**：逐项目调用 `ae_ir_emit`（`emit_project_id = id`、`artifact` 与入口产物种类一致以保证 ELF/Mach-O 下入口 `@export` 可见性不被降级、`emit_flags = IR_EMIT_OBJECT`、`emit_entry_wrapper = false`、`emit_trap_runtime = false`、`prune_unreachable = true`、`verify_module = !NDEBUG`），目标文件写入 `obj/dep_<id>.<obj_ext>`，归档至 `deps/<dep_lib_name>`（基名 `<build.output>-<hash16>`，冲突时按拓扑序追加 `-2`/`-3`）；
+     - **入口项目（`project_id = 1`）**：调用 `ae_ir_emit`（`emit_project_id = 1`、`artifact` 与产物种类对应、`emit_entry_wrapper = (产物为 EXE)`、`emit_trap_runtime = true`、`emit_flags = IR_EMIT_OBJECT | opts->emit_flags`、`opt_level = IR_OPT_DEFAULT`、`prune_unreachable = true`、`verify_module = !NDEBUG`），将主目标文件写入 `obj/<output>.<obj_ext>`，若指定 `--emit` 则同步写入 `obj/<output>.<ext>`。
+   - **当产物为 `STATIC_LIB`（`--static`）或为 `release` 模式时**（全程序单模块发射）：
+     - 跳过 `deps/` 拆分归档，直接以 `emit_project_id = SEMANTIC_INVALID_ID`、`prune_unreachable = true` 发射整程序单模块目标文件至 `obj/<output>.<obj_ext>`（同步落盘 `--emit` 产物）；
+     - 该模式下所有非 `@export` 内部符号（含依赖项目、`core`、泛型单态化实例及 `@__ae_trap` / 测试钩子）均自动保持 `internal` 链接属性，在 `release` 下由 LLVM O2 直接执行跨项目内联与全程序死代码消除，在 `--static` 下确保最终静态库对 C/C++ 与其他 aelang 宿主自包含且零符号冲突；各项目的外部 `[libraries]` 仍严格按原拓扑顺序送入最终链接器。
 6. **最终归档或链接**：
    - 静态库产物（`STATIC_LIB`）：将 `obj/<output>.<obj_ext>` 归档至 `out/<lib_name>`；
    - 可执行文件（`EXE`）或动态链接库（`DYLIB`）：按第 5 节模板调用系统链接器，先输出至同目录临时名，成功后再原子重命名覆盖目标（失败清理临时文件，防止残留损坏产物）。
@@ -247,9 +254,10 @@ compiler/cli/
 │   ├── cli_args.c           # 命令行解析、帮助文本与选项校验
 │   ├── cli_env.c            # AE_HOME / core / repo 与目标平台定位
 │   ├── cli_diag.c           # text / jsonl 诊断渲染与 ANSI 颜色控制
-│   ├── cli_process.c        # 跨平台无 shell 子进程执行与输出捕获
-│   ├── cli_link.c           # 外部归档器 / 链接器发现与三平台命令构造
-│   ├── cli_pipeline.c       # check / build / run / clean / version 端到端编排
+│   ├── cli_process.c        # 跨平台无 shell 子进程执行、独立 stdout/stderr 捕获与超时强杀
+│   ├── cli_link.c           # 内嵌 ArchiveWriter/LLD 与三平台直接链接参数构造
+│   ├── cli_test.c           # ae test 过滤、--list、批跑断点续跑、子进程隔离并行调度与报告渲染
+│   ├── cli_pipeline.c       # check / build / run / test / clean / version 端到端编排
 │   └── main.c               # 极薄入口：填充真实 CliEnv 并转调 ae_cli_run_with_env
 └── tests/
     └── test_cli.c           # Unity 黑盒单元测试与端到端编译/链接/运行验收套件
@@ -270,4 +278,5 @@ compiler/cli/
 | `CLI-E2E-03` | 库产物构建：无 `@entry` 项目默认构建动态库（Windows `.dll` + 有导出 `.lib` / 无导出无 `.lib`，Linux `.so`，macOS `.dylib`）以及 `--static` 静态库；`ae run` 对库项目与不兼容交叉目标拒绝执行 | 动态库/静态库产出与符号导出隔离正确；`ae run` 返回 `1` 并报 `DRIVER-0005` |
 | `CLI-E2E-04` | 宿主机动态库加载与 `windows_subsystem = "gui"` 链接：`[libraries]` + `[copy_to_output]` 联合构建运行期动态库调用项目；Windows 下 `gui` 子系统可执行文件链接验证 | 无需外部路径变量即可直接运行加载同目录动态库；`gui` 产物链接成功 |
 | `CLI-E2E-05` | 跨平台无外部编译器交叉编译矩阵：单次调用验证 `linux-x86_64-musl`、`linux-x86_64-gnu`、`windows-x86_64-gnu`、`macos-aarch64-darwin` 产物魔数（ELF / PE / Mach-O）与缺失 sysroot 报 `LINK-0104` | 四大目标均成功生成对应原生可执行文件，缺失 sysroot 明确报 `LINK-0104` |
+| `CLI-TEST-01` | `ae test` 端到端矩阵：普通构建忽略内联 `@test` 与 `when = { test = true }` 依赖、`--list`（含跨目标）、`--filter`、`--nocapture`、`test/` 文件部署、默认批跑遇 `expect`/`assert`/`trap` 精准归因并自动续跑、`@expect_trap`（通过/消息不匹配/未 trap/命中 `assert` 判失败）、`--isolate -j 3`、`--timeout` 死循环强杀与零用例项目 | 全部通过且 `text`/`jsonl` 报告与退出码严格符合测试框架规范 |
 | `CLI-CLEAN-01` | `ae clean` 清理已存在与不存在的 `build.dir`，验证配置非法/目录隔离违背时拒绝删除且不伤及项目外或源码目录 | 合法目录彻底清理并返回 `0`；不存在返回 `0`；非法路径报错并返回 `1` |

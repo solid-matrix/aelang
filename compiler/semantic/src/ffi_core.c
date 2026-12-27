@@ -1178,6 +1178,22 @@ void sema_stage6_entry_and_freeze(SemaContext *ctx, SemanticProgram *out_prog) {
     ctx->current_stage = 6;
     if (ctx->options->kind == SEMANTIC_BUILD_KIND_NORMAL) {
         collect_entry_in_ns(ctx, ctx->projects[ctx->entry_project_id].root_ns);
+    } else if (ctx->options->kind == SEMANTIC_BUILD_KIND_TEST) {
+        for (size_t i = 0; i < ctx->test_syms.count; ++i) {
+            const SemaSymbol *sym = ctx->test_syms.data[i];
+            if (sym->poisoned || !sym->sig_resolved || sym->func_id == SEMANTIC_INVALID_ID) continue;
+            const SemanticFunction *fn = &ctx->functions.data[sym->func_id];
+            SemanticTestCase tc;
+            memset(&tc, 0, sizeof(tc));
+            tc.function_id = sym->func_id;
+            tc.qualified_name = fn->qualified_name;
+            tc.expect_trap = sym->anns.expect_trap;
+            tc.has_expect_trap_msg = sym->anns.has_expect_trap_msg;
+            tc.expect_trap_msg = sym->anns.expect_trap_msg;
+            tc.source = sym->source;
+            tc.span = sym->span;
+            sema_test_vec_push(&ctx->tests, tc);
+        }
     }
     for (uint32_t p = 0; p < ctx->project_count; ++p) {
         assign_link_names_in_ns(ctx, ctx->projects[p].root_ns);

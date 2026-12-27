@@ -17,6 +17,7 @@ include(CTest)
 option(AE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(AE_ENABLE_ASAN_UBSAN "Enable ASan/UBSan on supported toolchains" OFF)
 option(AE_STATIC_LLVM "Statically link LLVM component libraries into ae" OFF)
+option(AE_USE_LLD "Prefer lld linker on Linux when available" ON)
 
 # Match LLVM static libraries (/MT) on Windows MSVC ABI before configuring vendor/modules.
 if(WIN32 AND AE_STATIC_LLVM AND NOT MINGW)
@@ -68,6 +69,13 @@ else()
         target_link_options(ae_build_options INTERFACE
             -fsanitize=address,undefined
         )
+    endif()
+    if(UNIX AND NOT APPLE AND AE_USE_LLD)
+        find_program(_ae_lld_linker NAMES ld.lld)
+        if(_ae_lld_linker)
+            message(STATUS "ae_compiler: Using lld linker (${_ae_lld_linker})")
+            target_link_options(ae_build_options INTERFACE -fuse-ld=lld)
+        endif()
     endif()
 endif()
 
