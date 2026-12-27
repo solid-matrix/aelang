@@ -1,0 +1,378 @@
+// OS-independent, algorithm-agnostic infallible random generator interface (core::Random).
+//
+// Callback contract:
+// - `fill_fn(ctx, dst)` fills every byte of `dst` with pseudo-random or random bytes.
+// - Suitable for PRNGs (Xoshiro, PCG, SplitMix, ChaCha20) and deterministic test sources;
+//   fallible OS CSPRNG entropy remains in `os::random_bytes`.
+
+@public
+struct Random {
+    @internal ctx_ptr: &Opaque,
+    @internal fill_fn: &func(&Opaque, MutSlice$[u8]),
+}
+
+@internal
+func ref_random_fill$[S](ctx: &Opaque, dst: MutSlice$[u8])
+    require S::fill(&S, MutSlice$[u8])
+{
+    S::fill(@bitcast(&S, ctx), dst);
+}
+
+@internal
+func random_below_u32(r: &Random, bound: u32): u32 {
+    if (bound <= 1_u32) {
+        return 0_u32;
+    }
+    let threshold = (0_u32 - bound) % bound;
+    while (true) {
+        let x = Random::next_u32(r);
+        if (x >= threshold) {
+            return x % bound;
+        }
+    }
+    return 0_u32;
+}
+
+@internal
+func random_below_u64(r: &Random, bound: u64): u64 {
+    if (bound <= 1_u64) {
+        return 0_u64;
+    }
+    let threshold = (0_u64 - bound) % bound;
+    while (true) {
+        let x = Random::next_u64(r);
+        if (x >= threshold) {
+            return x % bound;
+        }
+    }
+    return 0_u64;
+}
+
+@internal
+func random_below_usize(r: &Random, bound: usize): usize {
+    if (bound <= 1u) {
+        return 0u;
+    }
+    let threshold = (0u - bound) % bound;
+    while (true) {
+        let x = Random::next_usize(r);
+        if (x >= threshold) {
+            return x % bound;
+        }
+    }
+    return 0u;
+}
+
+// =========================================================================
+// Construction & raw byte fill
+// =========================================================================
+
+@public
+func Random::of_raw(
+    ctx: &Opaque,
+    fill_fn: &func(&Opaque, MutSlice$[u8])
+): Random {
+    if (fill_fn == @null(&func(&Opaque, MutSlice$[u8]))) {
+        trap(@location("Random::of_raw requires non-null fill_fn"));
+    }
+    return Random{
+        ctx_ptr = ctx,
+        fill_fn = fill_fn,
+    };
+}
+
+@public
+func Random::of_ref$[S](state: &S): Random
+    require S::fill(&S, MutSlice$[u8])
+{
+    return Random{
+        ctx_ptr = @bitcast(&Opaque, state),
+        fill_fn = ref_random_fill$[S],
+    };
+}
+
+@public
+func Random::ctx(r: &readonly Random): &Opaque {
+    return *(r.ctx_ptr);
+}
+
+@public
+func Random::fill(r: &Random, dst: MutSlice$[u8]) {
+    if (dst.len == 0u) {
+        return;
+    }
+    (*(r.fill_fn))(*(r.ctx_ptr), dst);
+}
+
+// =========================================================================
+// Generic & primitive value generation
+// =========================================================================
+
+@public
+func Random::next$[T](r: &Random): T
+    require T::random(&Random): T
+{
+    return T::random(r);
+}
+
+@public
+func Random::next_bool(r: &Random): bool {
+    return (Random::next_u8(r) & 1_u8) != 0_u8;
+}
+
+@public
+func Random::next_u8(r: &Random): u8 {
+    let buffer = @var_uninit([1u]u8);
+    Random::fill(r, MutSlice$[u8]::of_array$[1u](buffer));
+    return *(buffer[0u]);
+}
+
+@public
+func Random::next_u16(r: &Random): u16 {
+    let buffer = @var_uninit([2u]u8);
+    Random::fill(r, MutSlice$[u8]::of_array$[2u](buffer));
+    return Memory::unaligned_load$[u16](buffer[0u]);
+}
+
+@public
+func Random::next_u32(r: &Random): u32 {
+    let buffer = @var_uninit([4u]u8);
+    Random::fill(r, MutSlice$[u8]::of_array$[4u](buffer));
+    return Memory::unaligned_load$[u32](buffer[0u]);
+}
+
+@public
+func Random::next_u64(r: &Random): u64 {
+    let buffer = @var_uninit([8u]u8);
+    Random::fill(r, MutSlice$[u8]::of_array$[8u](buffer));
+    return Memory::unaligned_load$[u64](buffer[0u]);
+}
+
+@public
+func Random::next_usize(r: &Random): usize {
+    let out = @var(0u);
+    Random::fill(r, MutSlice$[u8]{ data = @bitcast(&u8, out), len = @sizeof(usize) });
+    return *out;
+}
+
+@public
+func Random::next_i8(r: &Random): i8 {
+    return @bitcast(i8, Random::next_u8(r));
+}
+
+@public
+func Random::next_i16(r: &Random): i16 {
+    return @bitcast(i16, Random::next_u16(r));
+}
+
+@public
+func Random::next_i32(r: &Random): i32 {
+    return @bitcast(i32, Random::next_u32(r));
+}
+
+@public
+func Random::next_i64(r: &Random): i64 {
+    return @bitcast(i64, Random::next_u64(r));
+}
+
+@public
+func Random::next_isize(r: &Random): isize {
+    return @bitcast(isize, Random::next_usize(r));
+}
+
+@public
+func Random::next_f32(r: &Random): f32 {
+    return @itof(f32, Random::next_u32(r) >> 8u) * (1.0_f32 / 16777216.0_f32);
+}
+
+@public
+func Random::next_f64(r: &Random): f64 {
+    return @itof(f64, Random::next_u64(r) >> 11u) * (1.0_f64 / 9007199254740992.0_f64);
+}
+
+// =========================================================================
+// Unbiased half-open range sampling [min, max)
+// =========================================================================
+
+@public
+func Random::range_u32(r: &Random, min: u32, max: u32): u32 {
+    if (min >= max) {
+        trap(@location("Random::range_u32 requires min < max"));
+    }
+    return min + random_below_u32(r, max - min);
+}
+
+@public
+func Random::range_u64(r: &Random, min: u64, max: u64): u64 {
+    if (min >= max) {
+        trap(@location("Random::range_u64 requires min < max"));
+    }
+    return min + random_below_u64(r, max - min);
+}
+
+@public
+func Random::range_usize(r: &Random, min: usize, max: usize): usize {
+    if (min >= max) {
+        trap(@location("Random::range_usize requires min < max"));
+    }
+    return min + random_below_usize(r, max - min);
+}
+
+@public
+func Random::range_i32(r: &Random, min: i32, max: i32): i32 {
+    if (min >= max) {
+        trap(@location("Random::range_i32 requires min < max"));
+    }
+    let span = @bitcast(u32, max) - @bitcast(u32, min);
+    return @bitcast(i32, @bitcast(u32, min) + random_below_u32(r, span));
+}
+
+@public
+func Random::range_i64(r: &Random, min: i64, max: i64): i64 {
+    if (min >= max) {
+        trap(@location("Random::range_i64 requires min < max"));
+    }
+    let span = @bitcast(u64, max) - @bitcast(u64, min);
+    return @bitcast(i64, @bitcast(u64, min) + random_below_u64(r, span));
+}
+
+@public
+func Random::range_isize(r: &Random, min: isize, max: isize): isize {
+    if (min >= max) {
+        trap(@location("Random::range_isize requires min < max"));
+    }
+    let span = @bitcast(usize, max) - @bitcast(usize, min);
+    return @bitcast(isize, @bitcast(usize, min) + random_below_usize(r, span));
+}
+
+@public
+func Random::range_f32(r: &Random, min: f32, max: f32): f32 {
+    if (!(min < max) || !f32::is_finite(min) || !f32::is_finite(max)) {
+        trap(@location("Random::range_f32 requires finite min < max"));
+    }
+    let t = Random::next_f32(r);
+    let val = min * (1.0_f32 - t) + max * t;
+    if (val >= max) {
+        return min;
+    }
+    return val;
+}
+
+@public
+func Random::range_f64(r: &Random, min: f64, max: f64): f64 {
+    if (!(min < max) || !f64::is_finite(min) || !f64::is_finite(max)) {
+        trap(@location("Random::range_f64 requires finite min < max"));
+    }
+    let t = Random::next_f64(r);
+    let val = min * (1.0_f64 - t) + max * t;
+    if (val >= max) {
+        return min;
+    }
+    return val;
+}
+
+// =========================================================================
+// Unbiased closed range sampling [min, max]
+// =========================================================================
+
+@public
+func Random::range_inclusive_u32(r: &Random, min: u32, max: u32): u32 {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_u32 requires min <= max"));
+    }
+    let diff = max - min;
+    if (diff == u32::MAX) {
+        return Random::next_u32(r);
+    }
+    return min + random_below_u32(r, diff + 1_u32);
+}
+
+@public
+func Random::range_inclusive_u64(r: &Random, min: u64, max: u64): u64 {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_u64 requires min <= max"));
+    }
+    let diff = max - min;
+    if (diff == u64::MAX) {
+        return Random::next_u64(r);
+    }
+    return min + random_below_u64(r, diff + 1_u64);
+}
+
+@public
+func Random::range_inclusive_usize(r: &Random, min: usize, max: usize): usize {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_usize requires min <= max"));
+    }
+    let diff = max - min;
+    if (diff == usize::MAX) {
+        return Random::next_usize(r);
+    }
+    return min + random_below_usize(r, diff + 1u);
+}
+
+@public
+func Random::range_inclusive_i32(r: &Random, min: i32, max: i32): i32 {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_i32 requires min <= max"));
+    }
+    let diff = @bitcast(u32, max) - @bitcast(u32, min);
+    if (diff == u32::MAX) {
+        return Random::next_i32(r);
+    }
+    return @bitcast(i32, @bitcast(u32, min) + random_below_u32(r, diff + 1_u32));
+}
+
+@public
+func Random::range_inclusive_i64(r: &Random, min: i64, max: i64): i64 {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_i64 requires min <= max"));
+    }
+    let diff = @bitcast(u64, max) - @bitcast(u64, min);
+    if (diff == u64::MAX) {
+        return Random::next_i64(r);
+    }
+    return @bitcast(i64, @bitcast(u64, min) + random_below_u64(r, diff + 1_u64));
+}
+
+@public
+func Random::range_inclusive_isize(r: &Random, min: isize, max: isize): isize {
+    if (min > max) {
+        trap(@location("Random::range_inclusive_isize requires min <= max"));
+    }
+    let diff = @bitcast(usize, max) - @bitcast(usize, min);
+    if (diff == usize::MAX) {
+        return Random::next_isize(r);
+    }
+    return @bitcast(isize, @bitcast(usize, min) + random_below_usize(r, diff + 1u));
+}
+
+// =========================================================================
+// Generic slice algorithms
+// =========================================================================
+
+@public
+func Random::shuffle$[T](r: &Random, slice: MutSlice$[T]) {
+    if (slice.len <= 1u) {
+        return;
+    }
+    let i = @var(slice.len - 1u);
+    while (*i > 0u) {
+        let j = random_below_usize(r, *i + 1u);
+        if (j != *i) {
+            let pi = @offset(slice.data, @itoi(isize, *i));
+            let pj = @offset(slice.data, @itoi(isize, j));
+            Memory::swap$[T](pi, pj);
+        }
+        set i = *i - 1u;
+    }
+}
+
+@public
+func Random::choose$[T](r: &Random, slice: Slice$[T]): Option$[&readonly T] {
+    if (slice.len == 0u) {
+        return Option$[&readonly T]::None;
+    }
+    let idx = random_below_usize(r, slice.len);
+    return Option$[&readonly T]::Some{ @offset(slice.data, @itoi(isize, idx)) };
+}

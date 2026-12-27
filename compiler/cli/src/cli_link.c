@@ -1,24 +1,13 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include "cli_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-
-static const char *llvm_triple_for_target(ProjectTarget t) {
-    if (t.os == PROJECT_OS_LINUX) {
-        bool musl = (t.abi == PROJECT_ABI_MUSL);
-        if (t.arch == PROJECT_ARCH_X86) return musl ? "i686-unknown-linux-musl" : "i686-unknown-linux-gnu";
-        if (t.arch == PROJECT_ARCH_AARCH64) return musl ? "aarch64-unknown-linux-musl" : "aarch64-unknown-linux-gnu";
-        return musl ? "x86_64-unknown-linux-musl" : "x86_64-unknown-linux-gnu";
-    }
-    if (t.os == PROJECT_OS_WINDOWS) {
-        bool gnu = (t.abi == PROJECT_ABI_GNU);
-        if (t.arch == PROJECT_ARCH_X86) return gnu ? "i686-w64-windows-gnu" : "i686-pc-windows-msvc";
-        if (t.arch == PROJECT_ARCH_AARCH64) return gnu ? "aarch64-w64-windows-gnu" : "aarch64-pc-windows-msvc";
-        return gnu ? "x86_64-w64-windows-gnu" : "x86_64-pc-windows-msvc";
-    }
-    if (t.arch == PROJECT_ARCH_AARCH64) return "arm64-apple-darwin";
-    return "x86_64-apple-darwin";
-}
 
 const char *cli_obj_extension(ProjectTarget target) {
     if (target.os == PROJECT_OS_WINDOWS && target.abi == PROJECT_ABI_MSVC) {
@@ -72,33 +61,30 @@ char *cli_format_artifact_name(
     }
 
     size_t cap = strlen(prefix) + strlen(base_output) + strlen(suffix) + 1u;
-    char *out = (char *)solid_arena_calloc(arena, cap, 1u);
+    char *out = (char *)ae_arena_calloc(arena, cap, 1u);
     snprintf(out, cap, "%s%s%s", prefix, base_output, suffix);
     return out;
 }
 
-char *cli_find_runtime_lib(
-    Arena *arena,
-    CliTargetSpec target,
-    const CliResolvedPaths *paths
+static void emit_text_failure(
+    const CliDiagContext *dctx,
+    CliDiagnosticCode code,
+    const char *label,
+    const char *detail,
+    size_t detail_len
 ) {
-    const char *rt_name = (target.proj_target.os == PROJECT_OS_WINDOWS &&
-                           target.proj_target.abi == PROJECT_ABI_MSVC)
-                              ? "solid_rt.lib"
-                              : "libsolid_rt.a";
-
-    /* 1. Primary: <solid_home>/lib/<target>/<rt_name> */
-    char *cand = cli_path_join(arena, paths->runtime_dir, rt_name);
-    if (cli_file_exists(cand)) return cand;
-
-    /* 2. Build-tree sibling fallback: <exe_dir>/../lib/<target>/<rt_name> */
-    char *exe_parent = cli_path_dirname(arena, paths->exe_dir);
-    char *alt_lib = cli_path_join(arena, exe_parent, "lib");
-    char *alt_dir = cli_path_join(arena, alt_lib, target.triple);
-    char *alt_cand = cli_path_join(arena, alt_dir, rt_name);
-    if (cli_file_exists(alt_cand)) return alt_cand;
-
-    return NULL;
+    char msg[1024];
+    if (detail != NULL && detail_len > 0u) {
+        size_t trim = detail_len;
+        while (trim > 0u && (detail[trim - 1u] == '\n' || detail[trim - 1u] == '\r' || detail[trim - 1u] == ' ')) {
+            --trim;
+        }
+        if (trim > 768u) trim = 768u;
+        snprintf(msg, sizeof(msg), "%s failed: %.*s", label, (int)trim, detail);
+    } else {
+        snprintf(msg, sizeof(msg), "%s failed", label);
+    }
+    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR, (DiagnosticCode)code, msg);
 }
 
 static void emit_tool_failure(
@@ -111,11 +97,11 @@ static void emit_tool_failure(
     char msg[1024];
     if (!proc->spawned) {
         snprintf(msg, sizeof(msg), "%s failed to spawn tool '%s'", label, tool);
-    } else if (proc->captured_output != NULL && proc->captured_len > 0) {
+    } else if (proc->captured_output != NULL && proc->captured_len > 0u) {
         size_t trim = proc->captured_len;
-        while (trim > 0 && (proc->captured_output[trim - 1] == '\n' ||
-                            proc->captured_output[trim - 1] == '\r' ||
-                            proc->captured_output[trim - 1] == ' ')) {
+        while (trim > 0u && (proc->captured_output[trim - 1u] == '\n' ||
+                             proc->captured_output[trim - 1u] == '\r' ||
+                             proc->captured_output[trim - 1u] == ' ')) {
             --trim;
         }
         if (trim > 768u) trim = 768u;
@@ -128,10 +114,10 @@ static void emit_tool_failure(
 
 static void push_arg(const char ***arr, size_t *cnt, size_t *cap, const char *val) {
     if (*cnt == *cap) {
-        size_t nc = (*cap == 0) ? 32u : (*cap * 2u);
-        const char **na = (const char **)solid_malloc(nc * sizeof(const char *));
-        if (*cnt > 0) memcpy(na, *arr, *cnt * sizeof(const char *));
-        solid_free(*arr);
+        size_t nc = (*cap == 0u) ? 32u : (*cap * 2u);
+        const char **na = (const char **)ae_malloc(nc * sizeof(const char *));
+        if (*cnt > 0u) memcpy(na, *arr, *cnt * sizeof(const char *));
+        ae_free(*arr);
         *arr = na;
         *cap = nc;
     }
@@ -141,13 +127,16 @@ static void push_arg(const char ***arr, size_t *cnt, size_t *cap, const char *va
 static char *fmt_arena(Arena *arena, const char *prefix, const char *body) {
     size_t lp = strlen(prefix);
     size_t lb = strlen(body);
-    char *s = (char *)solid_arena_calloc(arena, lp + lb + 1u, 1u);
+    char *s = (char *)ae_arena_calloc(arena, lp + lb + 1u, 1u);
     memcpy(s, prefix, lp);
     memcpy(s + lp, body, lb);
     s[lp + lb] = '\0';
     return s;
 }
 
+/* ========================================================================= */
+/* Static archiving: in-process LLVM WriteArchive first, external fallback   */
+/* ========================================================================= */
 bool cli_archive_static_lib(
     Arena *arena,
     const CliDiagContext *dctx,
@@ -163,64 +152,83 @@ bool cli_archive_static_lib(
     char *tmp_lib = fmt_arena(arena, out_lib_path, ".tmp");
     cli_remove_file_if_exists(tmp_lib);
 
-    const char **argv = NULL;
-    size_t argc = 0;
-    size_t cap = 0;
-    char *tool = NULL;
-
-    if (is_msvc) {
-        bool is_lld_lib = false;
-        tool = cli_find_executable(arena, "llvm-lib", paths->exe_dir, paths->solid_home);
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "lld-link", paths->exe_dir, paths->solid_home);
-            if (tool != NULL) is_lld_lib = true;
+    if (ae_ir_has_embedded_archive()) {
+        IrArchiveKind ak = IR_ARCHIVE_GNU;
+        if (is_msvc) {
+            ak = IR_ARCHIVE_COFF;
+        } else if (target.proj_target.os == PROJECT_OS_MACOS) {
+            ak = IR_ARCHIVE_DARWIN;
         }
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "lib", paths->exe_dir, paths->solid_home);
-        }
-        if (tool == NULL) {
-            cli_diag_emit_simple(
-                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                CLI_ERROR_TOOL_NOT_FOUND,
-                "no MSVC static archiver found (tried llvm-lib, lld-link, lib)"
-            );
+        char err[512];
+        err[0] = '\0';
+        if (!ae_ir_write_archive(ak, tmp_lib, obj_paths, obj_count, err, sizeof(err))) {
+            cli_remove_file_if_exists(tmp_lib);
+            emit_text_failure(dctx, CLI_ERROR_ARCHIVE_FAILED, "static archiving", err, strlen(err));
             return false;
-        }
-        push_arg(&argv, &argc, &cap, tool);
-        if (is_lld_lib) push_arg(&argv, &argc, &cap, "/lib");
-        push_arg(&argv, &argc, &cap, "/nologo");
-        push_arg(&argv, &argc, &cap, fmt_arena(arena, "/out:", tmp_lib));
-        for (size_t i = 0; i < obj_count; ++i) {
-            push_arg(&argv, &argc, &cap, obj_paths[i]);
         }
     } else {
-        tool = cli_find_executable(arena, "llvm-ar", paths->exe_dir, paths->solid_home);
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "ar", paths->exe_dir, paths->solid_home);
+        const char **argv = NULL;
+        size_t argc = 0u;
+        size_t cap = 0u;
+        char *tool = NULL;
+
+        if (is_msvc) {
+            bool is_lld_lib = false;
+            tool = cli_find_executable(arena, "llvm-lib", paths->exe_dir, paths->ae_home);
+            if (tool == NULL) {
+                tool = cli_find_executable(arena, "lld-link", paths->exe_dir, paths->ae_home);
+                if (tool != NULL) is_lld_lib = true;
+            }
+            if (tool == NULL) {
+                tool = cli_find_executable(arena, "lib", paths->exe_dir, paths->ae_home);
+            }
+            if (tool == NULL) {
+                cli_diag_emit_simple(
+                    dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
+                    CLI_ERROR_TOOL_NOT_FOUND,
+                    "no MSVC static archiver found (tried llvm-lib, lld-link, lib)"
+                );
+                return false;
+            }
+            push_arg(&argv, &argc, &cap, tool);
+            if (is_lld_lib) push_arg(&argv, &argc, &cap, "/lib");
+            push_arg(&argv, &argc, &cap, "/nologo");
+            push_arg(&argv, &argc, &cap, fmt_arena(arena, "/out:", tmp_lib));
+            for (size_t i = 0u; i < obj_count; ++i) {
+                push_arg(&argv, &argc, &cap, obj_paths[i]);
+            }
+        } else {
+            tool = cli_find_executable(arena, "llvm-ar", paths->exe_dir, paths->ae_home);
+            if (tool == NULL) {
+                tool = cli_find_executable(arena, "ar", paths->exe_dir, paths->ae_home);
+            }
+            if (tool == NULL) {
+                cli_diag_emit_simple(
+                    dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
+                    CLI_ERROR_TOOL_NOT_FOUND,
+                    "no static archiver found (tried llvm-ar, ar)"
+                );
+                return false;
+            }
+            push_arg(&argv, &argc, &cap, tool);
+            if (target.proj_target.os == PROJECT_OS_MACOS && strstr(tool, "llvm-ar") != NULL) {
+                push_arg(&argv, &argc, &cap, "--format=darwin");
+            }
+            push_arg(&argv, &argc, &cap, "rcs");
+            push_arg(&argv, &argc, &cap, tmp_lib);
+            for (size_t i = 0u; i < obj_count; ++i) {
+                push_arg(&argv, &argc, &cap, obj_paths[i]);
+            }
         }
-        if (tool == NULL) {
-            cli_diag_emit_simple(
-                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                CLI_ERROR_TOOL_NOT_FOUND,
-                "no static archiver found (tried llvm-ar, ar)"
-            );
+
+        CliProcessResult pr = cli_run_process(arena, argv, argc, NULL, true);
+        ae_free(argv);
+
+        if (!pr.spawned || pr.exit_code != 0) {
+            cli_remove_file_if_exists(tmp_lib);
+            emit_tool_failure(dctx, CLI_ERROR_ARCHIVE_FAILED, "static archiving", tool, &pr);
             return false;
         }
-        push_arg(&argv, &argc, &cap, tool);
-        push_arg(&argv, &argc, &cap, "rcs");
-        push_arg(&argv, &argc, &cap, tmp_lib);
-        for (size_t i = 0; i < obj_count; ++i) {
-            push_arg(&argv, &argc, &cap, obj_paths[i]);
-        }
-    }
-
-    CliProcessResult pr = cli_run_process(arena, argv, argc, NULL, true);
-    solid_free(argv);
-
-    if (!pr.spawned || pr.exit_code != 0) {
-        cli_remove_file_if_exists(tmp_lib);
-        emit_tool_failure(dctx, CLI_ERROR_ARCHIVE_FAILED, "static archiving", tool, &pr);
-        return false;
     }
 
     if (!cli_rename_replace(tmp_lib, out_lib_path)) {
@@ -233,6 +241,201 @@ bool cli_archive_static_lib(
     return true;
 }
 
+/* ========================================================================= */
+/* Native MSVC / Windows SDK library path discovery (zero clang dependency)  */
+/* ========================================================================= */
+#ifdef _WIN32
+static char *find_newest_subdir(Arena *arena, const char *parent_dir, const char *required_prefix) {
+    char *pattern = cli_path_join(arena, parent_dir, "*");
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+
+    char best[260];
+    best[0] = '\0';
+    size_t plen = required_prefix ? strlen(required_prefix) : 0u;
+
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0u) continue;
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        if (plen > 0u && strncmp(fd.cFileName, required_prefix, plen) != 0) continue;
+        if (best[0] == '\0' || strcmp(fd.cFileName, best) > 0) {
+            snprintf(best, sizeof(best), "%s", fd.cFileName);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+
+    if (best[0] == '\0') return NULL;
+    return cli_path_join(arena, parent_dir, best);
+}
+#endif
+
+static void collect_msvc_libpaths(
+    Arena *arena,
+    ProjectArch arch,
+    const char ***argv,
+    size_t *argc,
+    size_t *cap
+) {
+    const char *arch_dir = "x64";
+    if (arch == PROJECT_ARCH_X86) arch_dir = "x86";
+    else if (arch == PROJECT_ARCH_AARCH64) arch_dir = "arm64";
+
+    /* 1. Explicit AE_MSVC_SYSROOT (e.g. xwin layout: crt/lib/<arch>, sdk/lib/ucrt/<arch>, sdk/lib/um/<arch>) */
+    const char *msvc_sysroot = getenv("AE_MSVC_SYSROOT");
+    if (msvc_sysroot != NULL && msvc_sysroot[0] != '\0') {
+        char *crt = cli_path_join(arena, msvc_sysroot, fmt_arena(arena, "crt/lib/", arch_dir));
+        char *ucrt = cli_path_join(arena, msvc_sysroot, fmt_arena(arena, "sdk/lib/ucrt/", arch_dir));
+        char *um = cli_path_join(arena, msvc_sysroot, fmt_arena(arena, "sdk/lib/um/", arch_dir));
+        if (cli_dir_exists(crt)) push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", crt));
+        if (cli_dir_exists(ucrt)) push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", ucrt));
+        if (cli_dir_exists(um)) push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", um));
+        return;
+    }
+
+    /* 2. LIB environment variable (e.g. VS Developer Prompt) */
+    bool found_any = false;
+    const char *env_lib = getenv("LIB");
+    if (env_lib != NULL && env_lib[0] != '\0') {
+        const char *p = env_lib;
+        while (*p != '\0') {
+            const char *semi = strchr(p, ';');
+            size_t len = semi ? (size_t)(semi - p) : strlen(p);
+            if (len > 0u) {
+                char *dir = ae_arena_strndup(arena, p, len);
+                if (cli_dir_exists(dir)) {
+                    push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", dir));
+                    found_any = true;
+                }
+            }
+            if (!semi) break;
+            p = semi + 1;
+        }
+    }
+    if (found_any) return;
+
+#ifdef _WIN32
+    /* 3. Native scan of Visual Studio & Windows Kits 10 installations */
+    static const char *const kVsRoots[] = {
+        "C:/Program Files/Microsoft Visual Studio/18",
+        "C:/Program Files/Microsoft Visual Studio/2022",
+        "C:/Program Files/Microsoft Visual Studio/2019",
+        "C:/Program Files (x86)/Microsoft Visual Studio/2022",
+        "C:/Program Files (x86)/Microsoft Visual Studio/2019",
+    };
+    static const char *const kVsEditions[] = {
+        "Enterprise", "Professional", "Community", "BuildTools", "Preview",
+    };
+
+    bool found_vc = false;
+    for (size_t r = 0u; !found_vc && r < sizeof(kVsRoots) / sizeof(kVsRoots[0]); ++r) {
+        if (!cli_dir_exists(kVsRoots[r])) continue;
+        for (size_t e = 0u; !found_vc && e < sizeof(kVsEditions) / sizeof(kVsEditions[0]); ++e) {
+            char *ed = cli_path_join(arena, kVsRoots[r], kVsEditions[e]);
+            char *msvc_root = cli_path_join(arena, ed, "VC/Tools/MSVC");
+            if (!cli_dir_exists(msvc_root)) continue;
+            char *ver_dir = find_newest_subdir(arena, msvc_root, NULL);
+            if (ver_dir == NULL) continue;
+            char *vc_lib = cli_path_join(arena, ver_dir, fmt_arena(arena, "lib/", arch_dir));
+            if (cli_dir_exists(vc_lib)) {
+                push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", vc_lib));
+                found_vc = true;
+            }
+        }
+    }
+
+    const char *kits_root = "C:/Program Files (x86)/Windows Kits/10/Lib";
+    if (cli_dir_exists(kits_root)) {
+        char *sdk_ver = find_newest_subdir(arena, kits_root, "10.");
+        if (sdk_ver != NULL) {
+            char *ucrt_lib = cli_path_join(arena, sdk_ver, fmt_arena(arena, "ucrt/", arch_dir));
+            char *um_lib = cli_path_join(arena, sdk_ver, fmt_arena(arena, "um/", arch_dir));
+            if (cli_dir_exists(ucrt_lib)) push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", ucrt_lib));
+            if (cli_dir_exists(um_lib)) push_arg(argv, argc, cap, fmt_arena(arena, "/LIBPATH:", um_lib));
+        }
+    }
+#endif
+}
+
+/* ========================================================================= */
+/* Unified LLD runner: in-process embedded LLD first, external lld fallback  */
+/* ========================================================================= */
+static bool invoke_lld(
+    Arena *arena,
+    const CliDiagContext *dctx,
+    const CliResolvedPaths *paths,
+    IrLldFlavor flavor,
+    const char *const *argv,
+    size_t argc
+) {
+    if (ae_ir_has_embedded_lld()) {
+        char *out_text = NULL;
+        size_t out_len = 0u;
+        if (!ae_ir_lld_link(flavor, argv, argc, arena, &out_text, &out_len)) {
+            emit_text_failure(dctx, CLI_ERROR_LINK_FAILED, "linking", out_text, out_len);
+            return false;
+        }
+        return true;
+    }
+
+    /* Dynamic LLVM dev-build fallback: invoke external lld-link / ld.lld / ld64.lld / lld */
+    const char *primary_tool = "ld.lld";
+    const char *flavor_flag = "gnu";
+    switch (flavor) {
+    case IR_LLD_COFF:
+        primary_tool = "lld-link";
+        flavor_flag = "link";
+        break;
+    case IR_LLD_MACHO:
+        primary_tool = "ld64.lld";
+        flavor_flag = "darwin";
+        break;
+    case IR_LLD_MINGW:
+    case IR_LLD_ELF:
+    default:
+        primary_tool = "ld.lld";
+        flavor_flag = "gnu";
+        break;
+    }
+
+    bool use_generic_lld = false;
+    char *tool = cli_find_executable(arena, primary_tool, paths->exe_dir, paths->ae_home);
+    if (tool == NULL) {
+        tool = cli_find_executable(arena, "lld", paths->exe_dir, paths->ae_home);
+        if (tool != NULL) use_generic_lld = true;
+    }
+    if (tool == NULL && flavor == IR_LLD_COFF) {
+        tool = cli_find_executable(arena, "link", paths->exe_dir, paths->ae_home);
+    }
+    if (tool == NULL) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "no native linker found (tried embedded lld, %s, lld)", primary_tool);
+        cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_TOOL_NOT_FOUND, msg);
+        return false;
+    }
+
+    const char **proc_argv = NULL;
+    size_t proc_argc = 0u;
+    size_t proc_cap = 0u;
+    push_arg(&proc_argv, &proc_argc, &proc_cap, tool);
+    if (use_generic_lld) {
+        push_arg(&proc_argv, &proc_argc, &proc_cap, "-flavor");
+        push_arg(&proc_argv, &proc_argc, &proc_cap, flavor_flag);
+    }
+    for (size_t i = 0u; i < argc; ++i) {
+        push_arg(&proc_argv, &proc_argc, &proc_cap, argv[i]);
+    }
+
+    CliProcessResult pr = cli_run_process(arena, proc_argv, proc_argc, NULL, true);
+    ae_free(proc_argv);
+
+    if (!pr.spawned || pr.exit_code != 0) {
+        emit_tool_failure(dctx, CLI_ERROR_LINK_FAILED, "linking", tool, &pr);
+        return false;
+    }
+    return true;
+}
+
 static void push_link_inputs(
     Arena *arena,
     const char ***argv,
@@ -240,17 +443,17 @@ static void push_link_inputs(
     size_t *cap,
     const CliLinkInputItem *inputs,
     size_t count,
-    bool msvc_raw_linker
+    bool msvc_coff
 ) {
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0u; i < count; ++i) {
         if (inputs[i].kind == CLI_LINK_INPUT_FILE) {
             push_arg(argv, argc, cap, inputs[i].value);
         } else if (inputs[i].kind == CLI_LINK_INPUT_FRAMEWORK) {
             push_arg(argv, argc, cap, "-framework");
             push_arg(argv, argc, cap, inputs[i].value);
-        } else if (msvc_raw_linker) {
+        } else if (msvc_coff) {
             size_t sl = strlen(inputs[i].value) + 5u;
-            char *buf = (char *)solid_arena_calloc(arena, sl, 1u);
+            char *buf = (char *)ae_arena_calloc(arena, sl, 1u);
             snprintf(buf, sl, "%s.lib", inputs[i].value);
             push_arg(argv, argc, cap, buf);
         } else {
@@ -259,18 +462,36 @@ static void push_link_inputs(
     }
 }
 
+static bool require_sysroot_file(
+    Arena *arena,
+    const CliDiagContext *dctx,
+    const char *target_sysroot,
+    const char *rel_file,
+    const char *triple
+) {
+    char *full = cli_path_join(arena, target_sysroot, rel_file);
+    if (cli_file_exists(full)) return true;
+    char msg[512];
+    snprintf(
+        msg, sizeof(msg),
+        "sysroot for '%s' is missing '%s' (expected under '%s'; set AE_HOME, pass --sysroot-dir, or run compiler/scripts/build-sysroot.py)",
+        triple, rel_file, target_sysroot
+    );
+    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_SYSROOT_NOT_FOUND, msg);
+    return false;
+}
+
 bool cli_link_artifact(
     Arena *arena,
     const CliDiagContext *dctx,
     const CliLinkRequest *req
 ) {
     ProjectTarget pt = req->target.proj_target;
-    const char *triple = llvm_triple_for_target(pt);
 
     /* Stage link outputs in a sibling staging directory using exact final basenames
      * so COFF DLL import libraries record the exact final DLL name, while preserving atomic swap. */
     char *out_dir = cli_path_dirname(arena, req->out_primary_path);
-    char *stage_dir = cli_path_join(arena, out_dir, ".solid_stage");
+    char *stage_dir = cli_path_join(arena, out_dir, ".ae_stage");
     if (!cli_mkdir_p(stage_dir)) {
         cli_diag_emit_simple(
             dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR,
@@ -292,173 +513,269 @@ bool cli_link_artifact(
         cli_remove_file_if_exists(stage_implib);
     }
 
+    char *target_sysroot = cli_path_join(arena, req->paths->sysroot_dir, req->target.triple);
+
     const char **argv = NULL;
-    size_t argc = 0;
-    size_t cap = 0;
-    char *tool = NULL;
+    size_t argc = 0u;
+    size_t cap = 0u;
+    IrLldFlavor flavor = IR_LLD_ELF;
+    bool ok = false;
 
     if (pt.os == PROJECT_OS_WINDOWS && pt.abi == PROJECT_ABI_MSVC) {
-        char *clang = cli_find_executable(arena, "clang", req->paths->exe_dir, req->paths->solid_home);
-        char *lld = cli_find_executable(arena, "lld-link", req->paths->exe_dir, req->paths->solid_home);
+        flavor = IR_LLD_COFF;
+        const char *machine = "/MACHINE:X64";
+        if (pt.arch == PROJECT_ARCH_X86) machine = "/MACHINE:X86";
+        else if (pt.arch == PROJECT_ARCH_AARCH64) machine = "/MACHINE:ARM64";
 
-        if (clang != NULL) {
-            tool = clang;
-            push_arg(&argv, &argc, &cap, tool);
-            push_arg(&argv, &argc, &cap, fmt_arena(arena, "--target=", triple));
-            if (lld != NULL) {
-                push_arg(&argv, &argc, &cap, "-fuse-ld=lld");
-            }
-            if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
-                push_arg(&argv, &argc, &cap, "-shared");
-            }
-            push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
-            push_arg(&argv, &argc, &cap, req->runtime_lib_path);
-            push_arg(&argv, &argc, &cap, "-lkernel32");
-            push_arg(&argv, &argc, &cap, "-o");
-            push_arg(&argv, &argc, &cap, stage_primary);
+        push_arg(&argv, &argc, &cap, "/NOLOGO");
+        push_arg(&argv, &argc, &cap, machine);
+        collect_msvc_libpaths(arena, pt.arch, &argv, &argc, &cap);
+        push_arg(&argv, &argc, &cap, "/DEFAULTLIB:libcmt");
+        push_arg(&argv, &argc, &cap, "/DEFAULTLIB:oldnames");
+        push_arg(&argv, &argc, &cap, fmt_arena(arena, "/OUT:", stage_primary));
 
-            if (req->artifact_type == CLI_ARTIFACT_EXE) {
-                if (req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI) {
-                    push_arg(&argv, &argc, &cap, "-Wl,/SUBSYSTEM:WINDOWS");
-                    push_arg(&argv, &argc, &cap, "-Wl,/ENTRY:mainCRTStartup");
-                } else {
-                    push_arg(&argv, &argc, &cap, "-Wl,/SUBSYSTEM:CONSOLE");
-                }
-            } else if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
-                if (req->has_entry_exports && stage_implib != NULL) {
-                    push_arg(&argv, &argc, &cap, fmt_arena(arena, "-Wl,/IMPLIB:", stage_implib));
-                } else {
-                    push_arg(&argv, &argc, &cap, "-Wl,/NOIMPLIB");
-                }
+        if (req->artifact_type == CLI_ARTIFACT_EXE) {
+            if (req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI) {
+                push_arg(&argv, &argc, &cap, "/SUBSYSTEM:WINDOWS");
+                push_arg(&argv, &argc, &cap, "/ENTRY:mainCRTStartup");
+            } else {
+                push_arg(&argv, &argc, &cap, "/SUBSYSTEM:CONSOLE");
             }
-        } else {
-            tool = (lld != NULL)
-                       ? lld
-                       : cli_find_executable(arena, "link", req->paths->exe_dir, req->paths->solid_home);
-            if (tool == NULL) {
-                (void)cli_remove_dir_recursive(stage_dir);
-                cli_diag_emit_simple(
-                    dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                    CLI_ERROR_TOOL_NOT_FOUND,
-                    "no Windows MSVC linker found (tried clang, lld-link, link)"
-                );
-                return false;
+        } else if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
+            push_arg(&argv, &argc, &cap, "/DLL");
+            if (req->has_entry_exports && stage_implib != NULL) {
+                push_arg(&argv, &argc, &cap, fmt_arena(arena, "/IMPLIB:", stage_implib));
+            } else {
+                push_arg(&argv, &argc, &cap, "/NOIMPLIB");
             }
-            push_arg(&argv, &argc, &cap, tool);
-            push_arg(&argv, &argc, &cap, "/NOLOGO");
-            push_arg(&argv, &argc, &cap, "/DEFAULTLIB:libcmt");
-            push_arg(&argv, &argc, &cap, "/DEFAULTLIB:oldnames");
-            push_arg(&argv, &argc, &cap, fmt_arena(arena, "/OUT:", stage_primary));
-            if (req->artifact_type == CLI_ARTIFACT_EXE) {
-                if (req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI) {
-                    push_arg(&argv, &argc, &cap, "/SUBSYSTEM:WINDOWS");
-                    push_arg(&argv, &argc, &cap, "/ENTRY:mainCRTStartup");
-                } else {
-                    push_arg(&argv, &argc, &cap, "/SUBSYSTEM:CONSOLE");
-                }
-            } else if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
-                push_arg(&argv, &argc, &cap, "/DLL");
-                if (req->has_entry_exports && stage_implib != NULL) {
-                    push_arg(&argv, &argc, &cap, fmt_arena(arena, "/IMPLIB:", stage_implib));
-                } else {
-                    push_arg(&argv, &argc, &cap, "/NOIMPLIB");
-                }
-            }
-            push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, true);
-            push_arg(&argv, &argc, &cap, req->runtime_lib_path);
-            push_arg(&argv, &argc, &cap, "kernel32.lib");
         }
+
+        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, true);
+        push_arg(&argv, &argc, &cap, "kernel32.lib");
+        ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
     } else if (pt.os == PROJECT_OS_WINDOWS && pt.abi == PROJECT_ABI_GNU) {
-        tool = cli_find_executable(arena, "clang", req->paths->exe_dir, req->paths->solid_home);
-        bool is_clang = (tool != NULL);
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "gcc", req->paths->exe_dir, req->paths->solid_home);
-        }
-        if (tool == NULL) {
+        flavor = IR_LLD_MINGW;
+        const char *crt_entry = (req->artifact_type == CLI_ARTIFACT_DYLIB) ? "dllcrt2.o" : "crt2.o";
+        if (!require_sysroot_file(arena, dctx, target_sysroot, crt_entry, req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libucrtbase.a", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libkernel32.a", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libclang_rt.builtins.a", req->target.triple)) {
+            ae_free(argv);
             (void)cli_remove_dir_recursive(stage_dir);
-            cli_diag_emit_simple(
-                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                CLI_ERROR_TOOL_NOT_FOUND, "no Windows GNU linker found (tried clang, gcc)"
-            );
             return false;
         }
-        push_arg(&argv, &argc, &cap, tool);
-        if (is_clang) push_arg(&argv, &argc, &cap, fmt_arena(arena, "--target=", triple));
+
+        const char *emul = "i386pep";
+        if (pt.arch == PROJECT_ARCH_X86) emul = "i386pe";
+        else if (pt.arch == PROJECT_ARCH_AARCH64) emul = "arm64pe";
+
+        push_arg(&argv, &argc, &cap, "-m");
+        push_arg(&argv, &argc, &cap, emul);
+        push_arg(&argv, &argc, &cap, "-Bdynamic");
+        push_arg(&argv, &argc, &cap, "-L");
+        push_arg(&argv, &argc, &cap, target_sysroot);
+
         if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
-            push_arg(&argv, &argc, &cap, "-shared");
+            push_arg(&argv, &argc, &cap, "--shared");
+        } else {
+            push_arg(&argv, &argc, &cap, "--subsystem");
+            if (req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI) {
+                push_arg(&argv, &argc, &cap, "windows");
+                push_arg(&argv, &argc, &cap, "-e");
+                push_arg(&argv, &argc, &cap, (pt.arch == PROJECT_ARCH_X86) ? "_mainCRTStartup" : "mainCRTStartup");
+            } else {
+                push_arg(&argv, &argc, &cap, "console");
+            }
         }
-        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
-        push_arg(&argv, &argc, &cap, req->runtime_lib_path);
-        push_arg(&argv, &argc, &cap, "-lkernel32");
-        if (req->artifact_type == CLI_ARTIFACT_EXE) {
-            push_arg(&argv, &argc, &cap,
-                     req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI ? "-mwindows" : "-mconsole");
-        }
+
         push_arg(&argv, &argc, &cap, "-o");
         push_arg(&argv, &argc, &cap, stage_primary);
-    } else if (pt.os == PROJECT_OS_LINUX) {
-        tool = cli_find_executable(arena, "clang", req->paths->exe_dir, req->paths->solid_home);
-        bool is_clang = (tool != NULL);
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "cc", req->paths->exe_dir, req->paths->solid_home);
-        }
-        if (tool == NULL) {
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, crt_entry));
+
+        char *crtbegin = cli_path_join(arena, target_sysroot, "crtbegin.o");
+        if (cli_file_exists(crtbegin)) push_arg(&argv, &argc, &cap, crtbegin);
+
+        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
+
+        push_arg(&argv, &argc, &cap, "--start-group");
+        push_arg(&argv, &argc, &cap, "-lmingw32");
+        push_arg(&argv, &argc, &cap, "-lclang_rt.builtins");
+        push_arg(&argv, &argc, &cap, "-lmingwex");
+        push_arg(&argv, &argc, &cap, "-lmoldname");
+        push_arg(&argv, &argc, &cap, "-lucrtbase");
+        push_arg(&argv, &argc, &cap, "-ladvapi32");
+        push_arg(&argv, &argc, &cap, "-lshell32");
+        push_arg(&argv, &argc, &cap, "-luser32");
+        push_arg(&argv, &argc, &cap, "-lkernel32");
+        push_arg(&argv, &argc, &cap, "--end-group");
+
+        char *crtend = cli_path_join(arena, target_sysroot, "crtend.o");
+        if (cli_file_exists(crtend)) push_arg(&argv, &argc, &cap, crtend);
+
+        ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
+    } else if (pt.os == PROJECT_OS_LINUX && pt.abi == PROJECT_ABI_MUSL) {
+        flavor = IR_LLD_ELF;
+        if (!require_sysroot_file(arena, dctx, target_sysroot, "crt1.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "crti.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "crtn.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libc.a", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libclang_rt.builtins.a", req->target.triple)) {
+            ae_free(argv);
             (void)cli_remove_dir_recursive(stage_dir);
-            cli_diag_emit_simple(
-                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                CLI_ERROR_TOOL_NOT_FOUND, "no Linux linker driver found (tried clang, cc)"
-            );
             return false;
         }
-        push_arg(&argv, &argc, &cap, tool);
-        if (is_clang) push_arg(&argv, &argc, &cap, fmt_arena(arena, "--target=", triple));
+
+        const char *emul = "elf_x86_64";
+        if (pt.arch == PROJECT_ARCH_X86) emul = "elf_i386";
+        else if (pt.arch == PROJECT_ARCH_AARCH64) emul = "aarch64linux";
+
+        push_arg(&argv, &argc, &cap, "-m");
+        push_arg(&argv, &argc, &cap, emul);
+        push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
+        push_arg(&argv, &argc, &cap, "-z");
+        push_arg(&argv, &argc, &cap, "noexecstack");
+        push_arg(&argv, &argc, &cap, "-L");
+        push_arg(&argv, &argc, &cap, target_sysroot);
+
         if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
             char soname[256];
-            snprintf(soname, sizeof(soname), "-Wl,-soname,lib%s.so", req->output_base_name);
+            snprintf(soname, sizeof(soname), "lib%s.so", req->output_base_name);
             push_arg(&argv, &argc, &cap, "-shared");
+            push_arg(&argv, &argc, &cap, "-soname");
             push_arg(&argv, &argc, &cap, cli_arena_strdup(arena, soname));
+            push_arg(&argv, &argc, &cap, "-rpath");
+            push_arg(&argv, &argc, &cap, "$ORIGIN");
+        } else {
+            push_arg(&argv, &argc, &cap, "-Bstatic");
         }
-        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
-        push_arg(&argv, &argc, &cap, req->runtime_lib_path);
-        push_arg(&argv, &argc, &cap, "-Wl,-rpath,$ORIGIN");
+
         push_arg(&argv, &argc, &cap, "-o");
         push_arg(&argv, &argc, &cap, stage_primary);
-    } else {
-        /* macOS */
-        tool = cli_find_executable(arena, "clang", req->paths->exe_dir, req->paths->solid_home);
-        bool is_clang = (tool != NULL);
-        if (tool == NULL) {
-            tool = cli_find_executable(arena, "cc", req->paths->exe_dir, req->paths->solid_home);
+
+        if (req->artifact_type == CLI_ARTIFACT_EXE) {
+            push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crt1.o"));
         }
-        if (tool == NULL) {
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crti.o"));
+
+        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
+
+        push_arg(&argv, &argc, &cap, "--start-group");
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libc.a"));
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
+        push_arg(&argv, &argc, &cap, "--end-group");
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crtn.o"));
+
+        ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
+    } else if (pt.os == PROJECT_OS_LINUX && pt.abi == PROJECT_ABI_GNU) {
+        flavor = IR_LLD_ELF;
+        if (!require_sysroot_file(arena, dctx, target_sysroot, "Scrt1.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "crti.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "crtn.o", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libc.so.6", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libclang_rt.builtins.a", req->target.triple)) {
+            ae_free(argv);
             (void)cli_remove_dir_recursive(stage_dir);
-            cli_diag_emit_simple(
-                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_ERROR,
-                CLI_ERROR_TOOL_NOT_FOUND, "no macOS linker driver found (tried clang, cc)"
-            );
             return false;
         }
-        push_arg(&argv, &argc, &cap, tool);
-        if (is_clang) push_arg(&argv, &argc, &cap, fmt_arena(arena, "--target=", triple));
-        if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
-            char iname[256];
-            snprintf(iname, sizeof(iname), "-Wl,-install_name,@rpath/lib%s.dylib", req->output_base_name);
-            push_arg(&argv, &argc, &cap, "-dynamiclib");
-            push_arg(&argv, &argc, &cap, cli_arena_strdup(arena, iname));
+
+        const char *emul = "elf_x86_64";
+        const char *interp = "/lib64/ld-linux-x86-64.so.2";
+        if (pt.arch == PROJECT_ARCH_X86) {
+            emul = "elf_i386";
+            interp = "/lib/ld-linux.so.2";
+        } else if (pt.arch == PROJECT_ARCH_AARCH64) {
+            emul = "aarch64linux";
+            interp = "/lib/ld-linux-aarch64.so.1";
         }
-        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
-        push_arg(&argv, &argc, &cap, req->runtime_lib_path);
-        push_arg(&argv, &argc, &cap, "-Wl,-rpath,@loader_path");
+
+        push_arg(&argv, &argc, &cap, "-m");
+        push_arg(&argv, &argc, &cap, emul);
+        push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
+        push_arg(&argv, &argc, &cap, "-z");
+        push_arg(&argv, &argc, &cap, "noexecstack");
+        push_arg(&argv, &argc, &cap, "-rpath");
+        push_arg(&argv, &argc, &cap, "$ORIGIN");
+        push_arg(&argv, &argc, &cap, "-L");
+        push_arg(&argv, &argc, &cap, target_sysroot);
+
+        if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
+            char soname[256];
+            snprintf(soname, sizeof(soname), "lib%s.so", req->output_base_name);
+            push_arg(&argv, &argc, &cap, "-shared");
+            push_arg(&argv, &argc, &cap, "-soname");
+            push_arg(&argv, &argc, &cap, cli_arena_strdup(arena, soname));
+        } else {
+            push_arg(&argv, &argc, &cap, "-pie");
+            push_arg(&argv, &argc, &cap, "-dynamic-linker");
+            push_arg(&argv, &argc, &cap, interp);
+        }
+
         push_arg(&argv, &argc, &cap, "-o");
         push_arg(&argv, &argc, &cap, stage_primary);
+
+        if (req->artifact_type == CLI_ARTIFACT_EXE) {
+            push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "Scrt1.o"));
+        }
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crti.o"));
+
+        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
+
+        push_arg(&argv, &argc, &cap, "--as-needed");
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libc.so.6"));
+        char *libm_so = cli_path_join(arena, target_sysroot, "libm.so.6");
+        if (cli_file_exists(libm_so)) push_arg(&argv, &argc, &cap, libm_so);
+        push_arg(&argv, &argc, &cap, "--no-as-needed");
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crtn.o"));
+
+        ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
+    } else {
+        /* macOS (Darwin) */
+        flavor = IR_LLD_MACHO;
+        if (!require_sysroot_file(arena, dctx, target_sysroot, "usr/lib/libSystem.tbd", req->target.triple) ||
+            !require_sysroot_file(arena, dctx, target_sysroot, "libclang_rt.builtins.a", req->target.triple)) {
+            ae_free(argv);
+            (void)cli_remove_dir_recursive(stage_dir);
+            return false;
+        }
+
+        bool is_arm64 = (pt.arch == PROJECT_ARCH_AARCH64);
+        push_arg(&argv, &argc, &cap, "-arch");
+        push_arg(&argv, &argc, &cap, is_arm64 ? "arm64" : "x86_64");
+        push_arg(&argv, &argc, &cap, "-platform_version");
+        push_arg(&argv, &argc, &cap, "macos");
+        push_arg(&argv, &argc, &cap, is_arm64 ? "11.0.0" : "10.15.0");
+        push_arg(&argv, &argc, &cap, "14.0.0");
+        push_arg(&argv, &argc, &cap, "-syslibroot");
+        push_arg(&argv, &argc, &cap, target_sysroot);
+        push_arg(&argv, &argc, &cap, "-rpath");
+        push_arg(&argv, &argc, &cap, "@loader_path");
+        if (is_arm64) {
+            push_arg(&argv, &argc, &cap, "-adhoc_codesign");
+        }
+        if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
+            char iname[256];
+            snprintf(iname, sizeof(iname), "@rpath/lib%s.dylib", req->output_base_name);
+            push_arg(&argv, &argc, &cap, "-dylib");
+            push_arg(&argv, &argc, &cap, "-install_name");
+            push_arg(&argv, &argc, &cap, cli_arena_strdup(arena, iname));
+        }
+
+        push_arg(&argv, &argc, &cap, "-o");
+        push_arg(&argv, &argc, &cap, stage_primary);
+
+        push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
+
+        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
+        push_arg(&argv, &argc, &cap, "-lSystem");
+
+        ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
     }
 
-    CliProcessResult pr = cli_run_process(arena, argv, argc, NULL, true);
-    solid_free(argv);
+    ae_free(argv);
 
-    if (!pr.spawned || pr.exit_code != 0) {
+    if (!ok) {
         (void)cli_remove_dir_recursive(stage_dir);
-        emit_tool_failure(dctx, CLI_ERROR_LINK_FAILED, "linking", tool, &pr);
         return false;
     }
 

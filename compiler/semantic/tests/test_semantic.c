@@ -1,9 +1,9 @@
-#include <solid/semantic/semantic.h>
-#include <solid/semantic/semantic.h>
+#include <ae/semantic/semantic.h>
+#include <ae/semantic/semantic.h>
 
-#include <solid/common/memory.h>
-#include <solid/common/source.h>
-#include <solid/syntax/syntax.h>
+#include <ae/common/memory.h>
+#include <ae/common/source.h>
+#include <ae/syntax/syntax.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,9 +29,9 @@ static bool g_real_core_loaded = false;
 
 static void ensure_real_core_loaded(void) {
     if (g_real_core_loaded) return;
-    g_core_sm = solid_source_manager_create();
-    g_core_ast_arena = solid_arena_create();
-    if (!solid_test_load_core_units(SOLID_CORE_LIB_DIR, g_core_sm, g_core_ast_arena, &g_real_core_units)) {
+    g_core_sm = ae_source_manager_create();
+    g_core_ast_arena = ae_arena_create();
+    if (!ae_test_load_core_units(AE_CORE_LIB_DIR, g_core_sm, g_core_ast_arena, &g_real_core_units)) {
         abort();
     }
     g_real_core_loaded = true;
@@ -39,8 +39,8 @@ static void ensure_real_core_loaded(void) {
 
 static void destroy_real_core(void) {
     if (!g_real_core_loaded) return;
-    solid_arena_destroy(g_core_ast_arena);
-    solid_source_manager_destroy(g_core_sm);
+    ae_arena_destroy(g_core_ast_arena);
+    ae_source_manager_destroy(g_core_sm);
     g_core_ast_arena = NULL;
     g_core_sm = NULL;
     g_real_core_loaded = false;
@@ -108,17 +108,17 @@ static SemanticAnalyzeResult run_projects(
     size_t project_count,
     SemanticOptions opts
 ) {
-    SemanticProjectInput *projs = (SemanticProjectInput *)solid_arena_calloc(
+    SemanticProjectInput *projs = (SemanticProjectInput *)ae_arena_calloc(
         ast_arena, project_count, sizeof(SemanticProjectInput)
     );
     for (size_t p = 0; p < project_count; ++p) {
         projs[p].project_id = (uint32_t)p;
-        projs[p].project_key = solid_string_view_from_cstr(specs[p].project_key);
+        projs[p].project_key = ae_string_view_from_cstr(specs[p].project_key);
         projs[p].is_core = specs[p].is_core;
         projs[p].is_entry = specs[p].is_entry;
-        projs[p].dependencies = solid_semantic_proj_dep_slice_make(specs[p].deps, specs[p].dep_count);
-        projs[p].embeds = solid_semantic_embed_input_slice_make(specs[p].embeds, specs[p].embed_count);
-        projs[p].libraries = solid_semantic_lib_input_slice_make(specs[p].libs, specs[p].lib_count);
+        projs[p].dependencies = ae_semantic_proj_dep_slice_make(specs[p].deps, specs[p].dep_count);
+        projs[p].embeds = ae_semantic_embed_input_slice_make(specs[p].embeds, specs[p].embed_count);
+        projs[p].libraries = ae_semantic_lib_input_slice_make(specs[p].libs, specs[p].lib_count);
 
         size_t total_units = 0;
         for (size_t u = 0; u < specs[p].unit_count; ++u) {
@@ -131,7 +131,7 @@ static SemanticAnalyzeResult run_projects(
         }
         SemanticUnitInput *units = NULL;
         if (total_units > 0) {
-            units = (SemanticUnitInput *)solid_arena_calloc(
+            units = (SemanticUnitInput *)ae_arena_calloc(
                 ast_arena, total_units, sizeof(SemanticUnitInput)
             );
         }
@@ -145,11 +145,11 @@ static SemanticAnalyzeResult run_projects(
             }
             char vpath[256];
             snprintf(vpath, sizeof(vpath), "run%zu/%s/%s", g_vpath_seq++, specs[p].project_key, specs[p].units[u].rel_path);
-            const Source *src = solid_source_manager_add_buffer(
-                sm, vpath, solid_string_view_from_cstr(specs[p].units[u].code)
+            const Source *src = ae_source_manager_add_buffer(
+                sm, vpath, ae_string_view_from_cstr(specs[p].units[u].code)
             );
             TEST_ASSERT_NOT_NULL(src);
-            SyntaxParseResult pr = solid_syntax_parse(src, ast_arena);
+            SyntaxParseResult pr = ae_syntax_parse(src, ast_arena);
             if (pr.program == NULL) {
                 char msg[512];
                 snprintf(
@@ -163,16 +163,16 @@ static SemanticAnalyzeResult run_projects(
             }
             units[out_u].source = src;
             units[out_u].ast = pr.program;
-            units[out_u].rel_path = solid_string_view_from_cstr(specs[p].units[u].rel_path);
+            units[out_u].rel_path = ae_string_view_from_cstr(specs[p].units[u].rel_path);
             units[out_u].is_test_unit = specs[p].units[u].is_test_unit;
             out_u += 1;
         }
-        projs[p].units = solid_semantic_unit_input_slice_make(units, total_units);
+        projs[p].units = ae_semantic_unit_input_slice_make(units, total_units);
     }
 
     SemanticInput input;
-    input.projects = solid_semantic_proj_input_slice_make(projs, project_count);
-    return solid_semantic_analyze(&input, &opts, out_arena);
+    input.projects = ae_semantic_proj_input_slice_make(projs, project_count);
+    return ae_semantic_analyze(&input, &opts, out_arena);
 }
 
 static SemanticAnalyzeResult run_single_app(
@@ -182,8 +182,8 @@ static SemanticAnalyzeResult run_single_app(
     const char *app_code,
     SemanticOptions opts
 ) {
-    TestUnitSpec core_units[1] = {{"core.sl", kMinimalCoreSource, false}};
-    TestUnitSpec app_units[1] = {{"main.sl", app_code, false}};
+    TestUnitSpec core_units[1] = {{"core.ae", kMinimalCoreSource, false}};
+    TestUnitSpec app_units[1] = {{"main.ae", app_code, false}};
     TestProjectSpec projs[2];
     memset(projs, 0, sizeof(projs));
     projs[0].project_key = "core";
@@ -246,9 +246,9 @@ static void assert_err_res(SemanticAnalyzeResult r, SemanticDiagnosticCode code,
 }
 
 static const SemanticType *find_type_by_name(const SemanticProgram *prog, const char *name) {
-    StringView target = solid_string_view_from_cstr(name);
+    StringView target = ae_string_view_from_cstr(name);
     for (size_t i = 0; i < prog->types.count; ++i) {
-        if (solid_string_view_equal(prog->types.data[i].debug_name, target)) {
+        if (ae_string_view_equal(prog->types.data[i].debug_name, target)) {
             return &prog->types.data[i];
         }
     }
@@ -256,9 +256,9 @@ static const SemanticType *find_type_by_name(const SemanticProgram *prog, const 
 }
 
 static const SemanticFunction *find_func_by_qname(const SemanticProgram *prog, const char *qname) {
-    StringView target = solid_string_view_from_cstr(qname);
+    StringView target = ae_string_view_from_cstr(qname);
     for (size_t i = 0; i < prog->functions.count; ++i) {
-        if (solid_string_view_equal(prog->functions.data[i].qualified_name, target)) {
+        if (ae_string_view_equal(prog->functions.data[i].qualified_name, target)) {
             return &prog->functions.data[i];
         }
     }
@@ -266,9 +266,9 @@ static const SemanticFunction *find_func_by_qname(const SemanticProgram *prog, c
 }
 
 static const SemanticGlobal *find_global_by_dname(const SemanticProgram *prog, const char *dname) {
-    StringView target = solid_string_view_from_cstr(dname);
+    StringView target = ae_string_view_from_cstr(dname);
     for (size_t i = 0; i < prog->globals.count; ++i) {
-        if (solid_string_view_equal(prog->globals.data[i].debug_name, target)) {
+        if (ae_string_view_equal(prog->globals.data[i].debug_name, target)) {
             return &prog->globals.data[i];
         }
     }
@@ -283,82 +283,82 @@ static int run_death_case(const char *name) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast_arena = solid_arena_create();
-    Arena *out_arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast_arena = ae_arena_create();
+    Arena *out_arena = ae_arena_create();
     SemanticOptions opts = default_opts();
 
-    const Source *csrc = solid_source_manager_add_buffer(sm, "core.sl", SOLID_STRING_VIEW_LIT("struct Dummy;\n"));
-    SyntaxParseResult cpr = solid_syntax_parse(csrc, ast_arena);
-    SemanticUnitInput cunit = {csrc, cpr.program, SOLID_STRING_VIEW_LIT("core.sl"), false};
+    const Source *csrc = ae_source_manager_add_buffer(sm, "core.ae", AE_STRING_VIEW_LIT("struct Dummy;\n"));
+    SyntaxParseResult cpr = ae_syntax_parse(csrc, ast_arena);
+    SemanticUnitInput cunit = {csrc, cpr.program, AE_STRING_VIEW_LIT("core.ae"), false};
 
     SemanticProjectInput p0;
     memset(&p0, 0, sizeof(p0));
     p0.project_id = 0;
-    p0.project_key = SOLID_STRING_VIEW_LIT("core");
+    p0.project_key = AE_STRING_VIEW_LIT("core");
     p0.is_core = true;
     p0.is_entry = true;
-    p0.units = solid_semantic_unit_input_slice_make(&cunit, 1);
+    p0.units = ae_semantic_unit_input_slice_make(&cunit, 1);
 
     SemanticInput valid_in;
-    valid_in.projects = solid_semantic_proj_input_slice_make(&p0, 1);
+    valid_in.projects = ae_semantic_proj_input_slice_make(&p0, 1);
 
     if (strcmp(name, "null_input") == 0) {
-        (void)solid_semantic_analyze(NULL, &opts, out_arena);
+        (void)ae_semantic_analyze(NULL, &opts, out_arena);
     } else if (strcmp(name, "null_options") == 0) {
-        (void)solid_semantic_analyze(&valid_in, NULL, out_arena);
+        (void)ae_semantic_analyze(&valid_in, NULL, out_arena);
     } else if (strcmp(name, "null_arena") == 0) {
-        (void)solid_semantic_analyze(&valid_in, &opts, NULL);
+        (void)ae_semantic_analyze(&valid_in, &opts, NULL);
     } else if (strcmp(name, "empty_projects") == 0) {
         SemanticInput bad = {{NULL, 0}};
-        (void)solid_semantic_analyze(&bad, &opts, out_arena);
+        (void)ae_semantic_analyze(&bad, &opts, out_arena);
     } else if (strcmp(name, "bad_triple") == 0) {
         SemanticOptions bo = make_opts(SEMANTIC_OS_MACOS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL);
-        (void)solid_semantic_analyze(&valid_in, &bo, out_arena);
+        (void)ae_semantic_analyze(&valid_in, &bo, out_arena);
     } else if (strcmp(name, "missing_core") == 0) {
         p0.is_core = false;
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "missing_entry") == 0) {
         p0.is_entry = false;
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "bad_project_id") == 0) {
         p0.project_id = 5;
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "test_unit_normal") == 0) {
         cunit.is_test_unit = true;
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "empty_lib_key") == 0) {
         SemanticLibraryInput bad_lib = {{NULL, 0}, SEMANTIC_LIBRARY_STATIC};
-        p0.libraries = solid_semantic_lib_input_slice_make(&bad_lib, 1);
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        p0.libraries = ae_semantic_lib_input_slice_make(&bad_lib, 1);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "dup_embed_key") == 0) {
         SemanticEmbedInput embs[2] = {
-            {SOLID_STRING_VIEW_LIT("k"), {NULL, 0}},
-            {SOLID_STRING_VIEW_LIT("k"), {NULL, 0}},
+            {AE_STRING_VIEW_LIT("k"), {NULL, 0}},
+            {AE_STRING_VIEW_LIT("k"), {NULL, 0}},
         };
-        p0.embeds = solid_semantic_embed_input_slice_make(embs, 2);
-        (void)solid_semantic_analyze(&valid_in, &opts, out_arena);
+        p0.embeds = ae_semantic_embed_input_slice_make(embs, 2);
+        (void)ae_semantic_analyze(&valid_in, &opts, out_arena);
     } else if (strcmp(name, "dep_cycle") == 0) {
         SemanticProjectInput arr[3];
         memset(arr, 0, sizeof(arr));
         arr[0] = p0;
         arr[0].is_entry = false;
-        SemanticProjectDepInput d1 = {SOLID_STRING_VIEW_LIT("b"), 2};
-        SemanticProjectDepInput d2 = {SOLID_STRING_VIEW_LIT("a"), 1};
+        SemanticProjectDepInput d1 = {AE_STRING_VIEW_LIT("b"), 2};
+        SemanticProjectDepInput d2 = {AE_STRING_VIEW_LIT("a"), 1};
         arr[1].project_id = 1;
-        arr[1].project_key = SOLID_STRING_VIEW_LIT("a");
-        arr[1].dependencies = solid_semantic_proj_dep_slice_make(&d1, 1);
+        arr[1].project_key = AE_STRING_VIEW_LIT("a");
+        arr[1].dependencies = ae_semantic_proj_dep_slice_make(&d1, 1);
         arr[2].project_id = 2;
-        arr[2].project_key = SOLID_STRING_VIEW_LIT("b");
+        arr[2].project_key = AE_STRING_VIEW_LIT("b");
         arr[2].is_entry = true;
-        arr[2].dependencies = solid_semantic_proj_dep_slice_make(&d2, 1);
-        SemanticInput cyc = {solid_semantic_proj_input_slice_make(arr, 3)};
-        (void)solid_semantic_analyze(&cyc, &opts, out_arena);
+        arr[2].dependencies = ae_semantic_proj_dep_slice_make(&d2, 1);
+        SemanticInput cyc = {ae_semantic_proj_input_slice_make(arr, 3)};
+        (void)ae_semantic_analyze(&cyc, &opts, out_arena);
     }
 
-    solid_arena_destroy(out_arena);
-    solid_arena_destroy(ast_arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out_arena);
+    ae_arena_destroy(ast_arena);
+    ae_source_manager_destroy(sm);
     return 0;
 }
 
@@ -396,10 +396,10 @@ static void assert_aborts(const char *case_name) {
 /* 1. SEMANTIC-API-01 & SEMANTIC-API-02                                      */
 /* ========================================================================= */
 static void test_semantic_api_01_header_and_isolation(void) {
-    SemanticAnalyzeResult (*fn)(const SemanticInput *, const SemanticOptions *, Arena *) = solid_semantic_analyze;
+    SemanticAnalyzeResult (*fn)(const SemanticInput *, const SemanticOptions *, Arena *) = ae_semantic_analyze;
     TEST_ASSERT_NOT_NULL(fn);
-    SemanticTypeIdSlice empty = solid_semantic_type_id_slice_make(NULL, 0);
-    TEST_ASSERT_TRUE(solid_semantic_type_id_slice_is_empty(empty));
+    SemanticTypeIdSlice empty = ae_semantic_type_id_slice_make(NULL, 0);
+    TEST_ASSERT_TRUE(ae_semantic_type_id_slice_is_empty(empty));
 }
 
 static void test_semantic_api_02_preconditions_death(void) {
@@ -424,32 +424,32 @@ static void test_semantic_ns_01_namespaces_core_mount_visibility(void) {
     /* Core has a private subns "secret" (NOT mounted) and public subns "pubns" (mounted).
        Dep2 exposes HiddenType; Dep1 returns HiddenType value; App depends ONLY on Dep1:
        App can read public field of HiddenType value, cannot read internal field (103), cannot name HiddenType (102). */
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     TestUnitSpec core_u[3] = {
-        {"core.sl", kMinimalCoreSource, false},
-        {"secret/priv.sl", "let PRIV_CORE: i32 = 1;\n", false},
-        {"pubns/ok.sl", "@public let PUB_CORE: i32 = 7;\n", false},
+        {"core.ae", kMinimalCoreSource, false},
+        {"secret/priv.ae", "let PRIV_CORE: i32 = 1;\n", false},
+        {"pubns/ok.ae", "@public let PUB_CORE: i32 = 7;\n", false},
     };
     TestUnitSpec dep2_u[1] = {
-        {"t.sl", "@public struct HiddenType { @public x: i32, @internal y: i32 }\n@public func make(): HiddenType { return HiddenType{ x = 3, y = 4 }; }\n", false},
+        {"t.ae", "@public struct HiddenType { @public x: i32, @internal y: i32 }\n@public func make(): HiddenType { return HiddenType{ x = 3, y = 4 }; }\n", false},
     };
     TestUnitSpec dep1_u[1] = {
-        {"a.sl", "@public func get(): d2::HiddenType { return d2::make(); }\n@internal func hidden_fn(): i32 { return 1; }\n", false},
+        {"a.ae", "@public func get(): d2::HiddenType { return d2::make(); }\n@internal func hidden_fn(): i32 { return 1; }\n", false},
     };
     TestUnitSpec app_u[2] = {
-        {"math/ops.sl",
+        {"math/ops.ae",
          "let secret: i32 = 99;\n" /* Legal: core::secret has no public descendant so NOT mounted! */
          "func calc(): i32 { let h: i32 = d1::get().x; return h + pubns::PUB_CORE + secret; }\n",
          false},
-        {"math/ops_test.sl",
+        {"math/ops_test.ae",
          "func test_it(): i32 { return calc(); }\n", /* Shares namespace math with production unit */
          true},
     };
-    SemanticProjectDepInput dep1_deps[1] = {{SOLID_STRING_VIEW_LIT("d2"), 1}};
-    SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("d1"), 2}};
+    SemanticProjectDepInput dep1_deps[1] = {{AE_STRING_VIEW_LIT("d2"), 1}};
+    SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("d1"), 2}};
 
     TestProjectSpec projs[4];
     memset(projs, 0, sizeof(projs));
@@ -463,30 +463,30 @@ static void test_semantic_ns_01_namespaces_core_mount_visibility(void) {
     assert_ok_res(r, "NS-01 valid");
 
     /* Negative 1: reading @internal field on non-transitive type -> 103 */
-    TestUnitSpec app_bad_field[1] = {{"main.sl", "func f(): i32 { return d1::get().y; }\n", false}};
+    TestUnitSpec app_bad_field[1] = {{"main.ae", "func f(): i32 { return d1::get().y; }\n", false}};
     projs[3].units = app_bad_field;
     projs[3].unit_count = 1;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "NS-01 internal field");
 
     /* Negative 2: calling @internal func in dep1 -> 103 */
-    TestUnitSpec app_bad_fn[1] = {{"main.sl", "func f(): i32 { return d1::hidden_fn(); }\n", false}};
+    TestUnitSpec app_bad_fn[1] = {{"main.ae", "func f(): i32 { return d1::hidden_fn(); }\n", false}};
     projs[3].units = app_bad_fn;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "NS-01 internal fn");
 
     /* Negative 3: directly naming non-transitive dep2 -> 102 */
-    TestUnitSpec app_bad_nt[1] = {{"main.sl", "func f(): d2::HiddenType { return d1::get(); }\n", false}};
+    TestUnitSpec app_bad_nt[1] = {{"main.ae", "func f(): d2::HiddenType { return d1::get(); }\n", false}};
     projs[3].units = app_bad_nt;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_UNRESOLVED_NAME, "NS-01 non-transitive name");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_ns_02_duplicates_shadowing_public_exposure(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* Duplicate declaration -> 100 */
     assert_err_res(
@@ -514,10 +514,10 @@ static void test_semantic_ns_02_duplicates_shadowing_public_exposure(void) {
 
     /* Subnamespace declaration shadowing root -> 101 */
     {
-        TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec app_u[2] = {
-            {"root.sl", "let Scalar: i32 = 1;\n", false},
-            {"sub/a.sl", "let Scalar: i32 = 2;\n", false},
+            {"root.ae", "let Scalar: i32 = 1;\n", false},
+            {"sub/a.ae", "let Scalar: i32 = 2;\n", false},
         };
         TestProjectSpec projs[2];
         memset(projs, 0, sizeof(projs));
@@ -538,9 +538,9 @@ static void test_semantic_ns_02_duplicates_shadowing_public_exposure(void) {
         SEMANTIC_ERROR_INVALID_VISIBILITY, "NS-02 field wider"
     );
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
@@ -557,9 +557,9 @@ static void test_semantic_type_01_layouts_and_align(void) {
 
     /* linux-x86-gnu: i64 align is 4! */
     {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *ast = solid_arena_create();
-        Arena *out = solid_arena_create();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast = ae_arena_create();
+        Arena *out = ae_arena_create();
         SemanticAnalyzeResult r = run_single_app(
             sm, ast, out, src,
             make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)
@@ -579,16 +579,16 @@ static void test_semantic_type_01_layouts_and_align(void) {
         TEST_ASSERT_NOT_NULL(al);
         TEST_ASSERT_EQUAL_UINT64(64u, al->size);
         TEST_ASSERT_EQUAL_UINT64(64u, al->align);
-        solid_arena_destroy(out);
-        solid_arena_destroy(ast);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(out);
+        ae_arena_destroy(ast);
+        ae_source_manager_destroy(sm);
     }
 
     /* windows-x86-msvc: i64 align is 8! */
     {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *ast = solid_arena_create();
-        Arena *out = solid_arena_create();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast = ae_arena_create();
+        Arena *out = ae_arena_create();
         SemanticAnalyzeResult r = run_single_app(
             sm, ast, out, src,
             make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)
@@ -599,16 +599,16 @@ static void test_semantic_type_01_layouts_and_align(void) {
         TEST_ASSERT_EQUAL_UINT64(16u, m->size);
         TEST_ASSERT_EQUAL_UINT64(8u, m->align);
         TEST_ASSERT_EQUAL_UINT64(8u, m->data.record.fields.data[1].offset);
-        solid_arena_destroy(out);
-        solid_arena_destroy(ast);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(out);
+        ae_arena_destroy(ast);
+        ae_source_manager_destroy(sm);
     }
 
     /* Alignment exceeding COFF 8192 and Mach-O 32768 -> 211; layout overflow -> 212 */
     {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *ast = solid_arena_create();
-        Arena *out = solid_arena_create();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast = ae_arena_create();
+        Arena *out = ae_arena_create();
         assert_err_res(
             run_single_app(sm, ast, out, "@align(16384u) struct Big { a: u8 }\n",
                            make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
@@ -624,16 +624,16 @@ static void test_semantic_type_01_layouts_and_align(void) {
                            make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
             SEMANTIC_ERROR_LAYOUT_SIZE_OVERFLOW, "TYPE-01 x86 size overflow"
         );
-        solid_arena_destroy(out);
-        solid_arena_destroy(ast);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(out);
+        ae_arena_destroy(ast);
+        ae_source_manager_destroy(sm);
     }
 }
 
 static void test_semantic_type_02_aggregates_incomplete_cycles_tags(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* Valid: empty enum + incomplete struct under &MyOpaque inside generic */
     assert_ok_res(
@@ -679,18 +679,18 @@ static void test_semantic_type_02_aggregates_incomplete_cycles_tags(void) {
     /* Parenthesized type argument -> 213 */
     assert_err_res(run_single_app(sm, ast, out, "let N: usize = @sizeof((i32));\n", default_opts()), SEMANTIC_ERROR_PARENTHESIZED_TYPE_ARGUMENT, "TYPE-02 paren type arg");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
 /* 4. SEMANTIC-CONST-01, 02, 03                                              */
 /* ========================================================================= */
 static void test_semantic_const_01_consts_static_init_local_chain(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     const char *good =
         "enum Flags: u8 { B = Flags::A | Flags::C, A = 1u8, C = 2u8 }\n"
@@ -740,15 +740,15 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
         SEMANTIC_ERROR_CONST_EVAL_FAILURE, "CONST-01 null projection"
     );
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_const_02_floats_bitcast_union_zeroed(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     const char *good =
         "struct Padded { a: u8, b: u32 }\n"
@@ -784,31 +784,31 @@ static void test_semantic_const_02_floats_bitcast_union_zeroed(void) {
         SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "CONST-02 B4 bound zeroed padding"
     );
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_const_03_queries_location_embed_rodata(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     static const uint8_t kAsset[3] = {'A', 'B', 'C'};
     SemanticEmbedInput dep_embeds[2] = {
-        {SOLID_STRING_VIEW_LIT("data"), {kAsset, 3}},
-        {SOLID_STRING_VIEW_LIT("empty"), {NULL, 0}},
+        {AE_STRING_VIEW_LIT("data"), {kAsset, 3}},
+        {AE_STRING_VIEW_LIT("empty"), {NULL, 0}},
     };
-    TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+    TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
     TestUnitSpec dep_u[1] = {
-        {"res.sl",
+        {"res.ae",
          "@public func get_res$[T](): Slice$[u8] { return @embed(\"data\"); }\n"
          "@public func get_empty(): Slice$[u8] { return @embed(\"empty\"); }\n"
          "@public func get_loc$[T](): String { return @location(\"hi\"); }\n",
          false},
     };
     TestUnitSpec app_u[1] = {
-        {"main.sl",
+        {"main.ae",
          "let IS_LIN: bool = @target_os(\"linux\") && @target_arch(\"x86_64\") && @target_abi(\"gnu\") && @build_mode(\"debug\");\n"
          "func run(): String {\n"
          "    let s1: Slice$[u8] = dep::get_res$[u8]();\n"
@@ -821,7 +821,7 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
          "}\n",
          false},
     };
-    SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("dep"), 1}};
+    SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1}};
     TestProjectSpec projs[3];
     memset(projs, 0, sizeof(projs));
     projs[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -836,8 +836,8 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
     bool found_loc = false;
     for (size_t i = 0; i < r.program->rodata.count; ++i) {
         StringView b = r.program->rodata.data[i].bytes;
-        if (solid_string_view_equal(b, SOLID_STRING_VIEW_LIT("ABC"))) abc_count += 1;
-        if (solid_string_view_starts_with(b, SOLID_STRING_VIEW_LIT("hi at get_loc@3:"))) found_loc = true;
+        if (ae_string_view_equal(b, AE_STRING_VIEW_LIT("ABC"))) abc_count += 1;
+        if (ae_string_view_starts_with(b, AE_STRING_VIEW_LIT("hi at get_loc@3:"))) found_loc = true;
     }
     TEST_ASSERT_EQUAL_size_t(1u, abc_count);
     TEST_ASSERT_TRUE(found_loc);
@@ -849,18 +849,18 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
     /* @location with non-literal -> 306 */
     assert_err_res(run_single_app(sm, ast, out, "func f(): String { let s: String = \"x\"; return @location(s); }\n", default_opts()), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "CONST-03 non-literal location");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
 /* 5. SEMANTIC-EXPR-01 & SEMANTIC-STMT-01                                    */
 /* ========================================================================= */
 static void test_semantic_expr_01_literals_ops_composite_narrow_set(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     const char *good =
         "struct Pt { x: i32, y: i32 }\n"
@@ -912,15 +912,15 @@ static void test_semantic_expr_01_literals_ops_composite_narrow_set(void) {
     assert_err_res(run_single_app(sm, ast, out, "func f(x: i32) { set x = 1; }\n", default_opts()), SEMANTIC_ERROR_INVALID_SET_TARGET, "EXPR-01 set value");
     assert_err_res(run_single_app(sm, ast, out, "variant V: u8 { A }\nfunc f(v: V): i32 { return v as V::A; }\n", default_opts()), SEMANTIC_ERROR_INVALID_IS_OR_AS, "EXPR-01 as payloadless");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* Unreachable code emits INFO 550 once per block, still returns program != NULL;
        if (false) does NOT emit unreachable; returning local stack address is legal! */
@@ -1005,18 +1005,18 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
         );
     }
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
 /* 6. SEMANTIC-GEN-01 & SEMANTIC-GEN-02                                      */
 /* ========================================================================= */
 static void test_semantic_gen_01_def_check_and_instantiation(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* A5: [N + 1u]u8 vs [1u + N]u8 allowed at def-time, verified at instantiation;
        same-arg recursive generic struct &Node$[T] valid; monomorphized func owned by entry project */
@@ -1055,22 +1055,22 @@ static void test_semantic_gen_01_def_check_and_instantiation(void) {
         SEMANTIC_ERROR_GENERIC_INSTANTIATION_LIMIT, "GEN-01 instantiation limit"
     );
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_gen_02_requires_capabilities_cycles(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* Cross-project A4 test: app defines @internal struct Foo with @internal Foo::eq.
        lib defines @public func check$[T](a: T, b: T): bool require T::eq(T, T): bool.
        Direct call from app -> PASS! */
-    TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+    TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
     TestUnitSpec lib_u[1] = {
-        {"lib.sl",
+        {"lib.ae",
          "@public struct Holder$[T] { v: T }\n"
          "@public func Holder$[T]::same(a: Holder$[T], b: Holder$[T]): bool\n"
          "    require T::eq(T, T): bool\n"
@@ -1081,7 +1081,7 @@ static void test_semantic_gen_02_requires_capabilities_cycles(void) {
          false},
     };
     TestUnitSpec app_u[1] = {
-        {"main.sl",
+        {"main.ae",
          "struct Foo { x: i32 }\n"
          "func Foo::eq(a: Foo, b: Foo): bool { return a.x == b.x; }\n"
          "func run(): bool {\n"
@@ -1092,7 +1092,7 @@ static void test_semantic_gen_02_requires_capabilities_cycles(void) {
          "}\n",
          false},
     };
-    SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("lib"), 1}};
+    SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("lib"), 1}};
     TestProjectSpec projs[3];
     memset(projs, 0, sizeof(projs));
     projs[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -1168,15 +1168,15 @@ static void test_semantic_gen_02_requires_capabilities_cycles(void) {
         SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, "GEN-02 generic arg count mismatch"
     );
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_gen_02_extra_cycle_and_visibility(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* Genuine valid Wrap$[Loop] */
     assert_ok_res(
@@ -1198,14 +1198,14 @@ static void test_semantic_gen_02_extra_cycle_and_visibility(void) {
     );
 
     /* Direct visibility check (A4): dep defines @public struct S with @internal S::eq; app cannot satisfy require T::eq with dep::S -> 103! */
-    TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+    TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
     TestUnitSpec dep_u[1] = {
-        {"d.sl", "@public struct S { x: i32 }\n@internal func S::eq(a: S, b: S): bool { return a.x == b.x; }\n", false},
+        {"d.ae", "@public struct S { x: i32 }\n@internal func S::eq(a: S, b: S): bool { return a.x == b.x; }\n", false},
     };
     TestUnitSpec app_u[1] = {
-        {"m.sl", "func chk$[T](a: T, b: T): bool require T::eq(T, T): bool { return T::eq(a, b); }\nfunc f(): bool { return chk$[dep::S](dep::S{ x = 1 }, dep::S{ x = 1 }); }\n", false},
+        {"m.ae", "func chk$[T](a: T, b: T): bool require T::eq(T, T): bool { return T::eq(a, b); }\nfunc f(): bool { return chk$[dep::S](dep::S{ x = 1 }, dep::S{ x = 1 }); }\n", false},
     };
-    SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("dep"), 1}};
+    SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1}};
     TestProjectSpec projs[3];
     memset(projs, 0, sizeof(projs));
     projs[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -1213,29 +1213,29 @@ static void test_semantic_gen_02_extra_cycle_and_visibility(void) {
     projs[2] = (TestProjectSpec){"app", false, true, app_deps, 1, NULL, 0, NULL, 0, app_u, 1};
     assert_err_res(run_projects(sm, ast, out, projs, 3, default_opts()), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "GEN-02 A4 inaccessible capability");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
 /* 7. SEMANTIC-FFI-01 & SEMANTIC-FFI-02                                      */
 /* ========================================================================= */
 static void test_semantic_ffi_01_imports_exports_libraries(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     SemanticLibraryInput app_libs[2] = {
-        {SOLID_STRING_VIEW_LIT("stlib"), SEMANTIC_LIBRARY_STATIC},
-        {SOLID_STRING_VIEW_LIT("dynlib"), SEMANTIC_LIBRARY_DYNAMIC},
+        {AE_STRING_VIEW_LIT("stlib"), SEMANTIC_LIBRARY_STATIC},
+        {AE_STRING_VIEW_LIT("dynlib"), SEMANTIC_LIBRARY_DYNAMIC},
     };
-    TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+    TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
     TestUnitSpec dep_u[1] = {
-        {"d.sl", "@export(\"dep_exp\") func dep_fn() cdecl {}\n", false},
+        {"d.ae", "@export(\"dep_exp\") func dep_fn() cdecl {}\n", false},
     };
     TestUnitSpec app_u[1] = {
-        {"m.sl",
+        {"m.ae",
          "let dynlib: i32 = 123;\n" /* Does NOT shadow library key in @import(dynlib, ...) */
          "@import(\"c_static\") func c_static() cdecl;\n"
          "@import(stlib, \"lib_static\") func lib_static() cdecl;\n"
@@ -1245,7 +1245,7 @@ static void test_semantic_ffi_01_imports_exports_libraries(void) {
          "let STATIC_FP: &func() cdecl = c_static;\n",
          false},
     };
-    SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("dep"), 1}};
+    SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1}};
     TestProjectSpec projs[3];
     memset(projs, 0, sizeof(projs));
     projs[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -1275,32 +1275,32 @@ static void test_semantic_ffi_01_imports_exports_libraries(void) {
     TEST_ASSERT_TRUE(f_ae->is_entry_project);
 
     /* Unknown library key -> 701 */
-    TestUnitSpec app_bad_lib[1] = {{"m.sl", "@import(nope, \"f\") func f() cdecl;\n", false}};
+    TestUnitSpec app_bad_lib[1] = {{"m.ae", "@import(nope, \"f\") func f() cdecl;\n", false}};
     projs[2].units = app_bad_lib;
     assert_err_res(run_projects(sm, ast, out, projs, 3, default_opts()), SEMANTIC_ERROR_UNKNOWN_LIBRARY_KEY, "FFI-01 unknown lib key");
 
     /* Dynamic import in static initializer -> 303 */
     TestUnitSpec app_dyn_init[1] = {
-        {"m.sl", "@import(dynlib, \"lib_dyn\") func lib_dyn() cdecl;\nlet BAD: &func() cdecl = lib_dyn;\n", false},
+        {"m.ae", "@import(dynlib, \"lib_dyn\") func lib_dyn() cdecl;\nlet BAD: &func() cdecl = lib_dyn;\n", false},
     };
     projs[2].units = app_dyn_init;
     assert_err_res(run_projects(sm, ast, out, projs, 3, default_opts()), SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, "FFI-01 dynamic import in static init");
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_semantic_ffi_02_conflicts_c_abi_entry(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
-    SemanticLibraryInput libs[1] = {{SOLID_STRING_VIEW_LIT("dl"), SEMANTIC_LIBRARY_DYNAMIC}};
-    TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+    SemanticLibraryInput libs[1] = {{AE_STRING_VIEW_LIT("dl"), SEMANTIC_LIBRARY_DYNAMIC}};
+    TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
 
-    /* Reserved __solid_ prefix -> 700 */
-    assert_err_res(run_single_app(sm, ast, out, "@export(\"__solid_x\") func f() cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_EXTERNAL_SYMBOL_NAME, "FFI-02 __solid_");
+    /* Reserved __ae_ prefix -> 700 */
+    assert_err_res(run_single_app(sm, ast, out, "@export(\"__ae_x\") func f() cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_EXTERNAL_SYMBOL_NAME, "FFI-02 __ae_");
 
     /* Duplicate @export -> 704 */
     assert_err_res(
@@ -1316,14 +1316,14 @@ static void test_semantic_ffi_02_conflicts_c_abi_entry(void) {
 
     /* Conflict static vs dynamic and dynamic vs export -> 705 */
     {
-        TestUnitSpec u1[1] = {{"m.sl", "@import(\"s\") func f1() cdecl;\n@import(dl, \"s\") func f2() cdecl;\n", false}};
+        TestUnitSpec u1[1] = {{"m.ae", "@import(\"s\") func f1() cdecl;\n@import(dl, \"s\") func f2() cdecl;\n", false}};
         TestProjectSpec ps[2];
         memset(ps, 0, sizeof(ps));
         ps[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
         ps[1] = (TestProjectSpec){"app", false, true, NULL, 0, NULL, 0, libs, 1, u1, 1};
         assert_err_res(run_projects(sm, ast, out, ps, 2, default_opts()), SEMANTIC_ERROR_CONFLICTING_EXTERNAL_SYMBOL, "FFI-02 static vs dyn");
 
-        TestUnitSpec u2[1] = {{"m.sl", "@export(\"e\") func f1() cdecl {}\n@import(dl, \"e\") func f2() cdecl;\n", false}};
+        TestUnitSpec u2[1] = {{"m.ae", "@export(\"e\") func f1() cdecl {}\n@import(dl, \"e\") func f2() cdecl;\n", false}};
         ps[1].units = u2;
         assert_err_res(run_projects(sm, ast, out, ps, 2, default_opts()), SEMANTIC_ERROR_CONFLICTING_EXTERNAL_SYMBOL, "FFI-02 export vs dyn");
     }
@@ -1353,70 +1353,88 @@ static void test_semantic_ffi_02_conflicts_c_abi_entry(void) {
         TEST_ASSERT_FALSE(rt.program->has_entry);
     }
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 /* ========================================================================= */
-/* 8. SEMANTIC-CORE-01: Full 23-file real core/src corpus + negative tests   */
+/* 8. SEMANTIC-CORE-01: Full 35-file real core/src corpus + negative tests   */
 /* ========================================================================= */
 static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
-    /* 1. Analyze ALL 23 real core/src .sl files on x86_64-linux-gnu AND x86-windows-msvc,
-          plus an app project instantiating Slice/Option/Result/mem::volatile_load/mem::unaligned_load/atomics! */
+    /* 1. Analyze ALL real core/src .ae files on x86_64-linux-gnu AND x86-windows-msvc,
+          plus an app project instantiating Slice/Option/Result/Memory/Atomic/@is_ref! */
     const SemanticOptions target_list[2] = {
         make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL),
         make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE, SEMANTIC_BUILD_KIND_NORMAL),
     };
 
     for (size_t t = 0; t < 2; ++t) {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *ast = solid_arena_create();
-        Arena *out = solid_arena_create();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast = ae_arena_create();
+        Arena *out = ae_arena_create();
 
         SemanticUnitInputSlice core_units = {NULL, 0};
         TEST_ASSERT_TRUE_MESSAGE(
-            solid_test_load_core_units(SOLID_CORE_LIB_DIR, sm, ast, &core_units),
-            "load real core via project.solid.toml"
+            ae_test_load_core_units(AE_CORE_LIB_DIR, sm, ast, &core_units),
+            "load real core via project.ae.toml"
         );
 
         const char *app_code =
+            "let R1: bool = @is_ref(&u32);\n"
+            "let R2: bool = @is_ref(&readonly Opaque);\n"
+            "let R3: bool = @is_ref(&func(u32): u32);\n"
+            "let R4: bool = !@is_ref(u32);\n"
+            "let R5: bool = !@is_ref(String);\n"
+            "func need_ref$[T](x: T): bool require (@is_ref(T)) { return @is_ref(T); }\n"
             "@entry func main() {\n"
             "    let v: &u32 = @var(42u32);\n"
-            "    let a: u32 = u32::atomic_load_acquire(v);\n"
-            "    let b: u32 = mem::volatile_load$[u32](v);\n"
+            "    let a: u32 = Atomic::load_acquire$[u32](v);\n"
+            "    let cas_r: Result$[u32, u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
+            "    let pv: & &u32 = @var(v);\n"
+            "    let loaded_p: &u32 = Atomic::load_relaxed$[&u32](pv);\n"
+            "    let sw_p: &u32 = Atomic::swap_acq_rel$[&u32](pv, loaded_p);\n"
+            "    let cas_p: Result$[&u32, &u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
+            "    let b: u32 = Memory::volatile_load$[u32](v);\n"
             "    let raw: &readonly u8 = @bitcast(&readonly u8, v);\n"
-            "    let c: u32 = mem::unaligned_load$[u32](raw);\n"
-            "    mem::atomic_fence_seq_cst();\n"
+            "    let c: u32 = Memory::unaligned_load$[u32](raw);\n"
+            "    let dst_buf: &[4u]u8 = @var_uninit([4u]u8);\n"
+            "    Memory::copy_bytes(dst_buf[0u], raw, 4u);\n"
+            "    Memory::move_bytes(dst_buf[0u], dst_buf[0u], 4u);\n"
+            "    Memory::set_bytes(dst_buf[0u], 0_u8, 4u);\n"
+            "    Atomic::fence_seq_cst();\n"
+            "    Atomic::spin_loop();\n"
+            "    let ok_ref: bool = need_ref$[&u32](v) && R1 && R2 && R3 && R4 && R5;\n"
             "    let o: Option$[u32] = Option$[u32]::Some{ a + b + c };\n"
             "    let r: Result$[u32, i32] = Result$[u32, i32]::Ok{ u32::count_ones(a) };\n"
             "    let s: String = \"hello\";\n"
-            "    let n: usize = s.length;\n"
+            "    let n: usize = s.len;\n"
             "}\n";
-        const Source *app_src = solid_source_manager_add_buffer(sm, "app/main.sl", solid_string_view_from_cstr(app_code));
-        SyntaxParseResult app_pr = solid_syntax_parse(app_src, ast);
+        const Source *app_src = ae_source_manager_add_buffer(sm, "app/main.ae", ae_string_view_from_cstr(app_code));
+        SyntaxParseResult app_pr = ae_syntax_parse(app_src, ast);
         TEST_ASSERT_NOT_NULL(app_pr.program);
-        SemanticUnitInput app_unit = {app_src, app_pr.program, SOLID_STRING_VIEW_LIT("main.sl"), false};
+        SemanticUnitInput app_unit = {app_src, app_pr.program, AE_STRING_VIEW_LIT("main.ae"), false};
 
         SemanticProjectInput projs[2];
         memset(projs, 0, sizeof(projs));
         projs[0].project_id = 0;
-        projs[0].project_key = SOLID_STRING_VIEW_LIT("core");
+        projs[0].project_key = AE_STRING_VIEW_LIT("core");
         projs[0].is_core = true;
         projs[0].units = core_units;
 
         projs[1].project_id = 1;
-        projs[1].project_key = SOLID_STRING_VIEW_LIT("app");
+        projs[1].project_key = AE_STRING_VIEW_LIT("app");
         projs[1].is_entry = true;
-        projs[1].units = solid_semantic_unit_input_slice_make(&app_unit, 1);
+        projs[1].units = ae_semantic_unit_input_slice_make(&app_unit, 1);
 
-        SemanticInput in = {solid_semantic_proj_input_slice_make(projs, 2)};
-        SemanticAnalyzeResult r = solid_semantic_analyze(&in, &target_list[t], out);
+        SemanticInput in = {ae_semantic_proj_input_slice_make(projs, 2)};
+        SemanticAnalyzeResult r = ae_semantic_analyze(&in, &target_list[t], out);
         assert_ok_res(r, t == 0 ? "CORE-01 real core x86_64" : "CORE-01 real core x86");
 
         /* Verify all @intrinsic functions carry classified SemanticIntrinsicInfo */
         size_t intr_count = 0;
-        bool saw_trap = false, saw_fence = false, saw_vload = false, saw_uload = false, saw_cas = false;
+        bool saw_trap = false, saw_fence = false, saw_spin = false;
+        bool saw_vload = false, saw_uload = false, saw_cas = false, saw_copy = false;
         for (size_t i = 0; i < r.program->functions.count; ++i) {
             const SemanticFunction *fn = &r.program->functions.data[i];
             if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) {
@@ -1424,37 +1442,53 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 TEST_ASSERT_NOT_EQUAL_INT(SEMANTIC_INTRINSIC_NONE, fn->intrinsic.kind);
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_TRAP) saw_trap = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_FENCE) saw_fence = true;
+                if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP) saw_spin = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_VOLATILE_LOAD) saw_vload = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_UNALIGNED_LOAD) saw_uload = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_CAS) saw_cas = true;
+                if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_COPY_BYTES) saw_copy = true;
             }
         }
-        /* 1 trap + 19 unsigned bit-ops + 8 fences + 584 atomics + 2 instantiated (volatile_load, unaligned_load) = 614 */
-        TEST_ASSERT_TRUE(intr_count >= 612u);
+        /* 1 trap + 19 unsigned bit-ops + 3 Memory byte-ops + 8 fences + 1 spin_loop = 32 non-generic + 7 instantiated generic = 39 */
+        TEST_ASSERT_TRUE(intr_count >= 38u);
         TEST_ASSERT_TRUE(saw_trap);
         TEST_ASSERT_TRUE(saw_fence);
+        TEST_ASSERT_TRUE(saw_spin);
         TEST_ASSERT_TRUE(saw_vload);
         TEST_ASSERT_TRUE(saw_uload);
         TEST_ASSERT_TRUE(saw_cas);
+        TEST_ASSERT_TRUE(saw_copy);
 
-        solid_arena_destroy(out);
-        solid_arena_destroy(ast);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(out);
+        ae_arena_destroy(ast);
+        ae_source_manager_destroy(sm);
     }
 
-    /* 2. Negative core contract tests */
+    /* 2. Negative core contract & @is_ref / Atomic require tests */
     {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *ast = solid_arena_create();
-        Arena *out = solid_arena_create();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast = ae_arena_create();
+        Arena *out = ae_arena_create();
 
         /* @intrinsic outside core -> 9 */
         assert_err_res(run_single_app(sm, ast, out, "@intrinsic func bad();\n", default_opts()), SEMANTIC_ERROR_INTRINSIC_OUTSIDE_CORE, "CORE-01 intrinsic outside core");
 
+        /* Atomic::fetch_add_relaxed$[&u32] violates integer-only require -> 604 */
+        assert_err_res(
+            run_single_app(sm, ast, out, "func bad(p: & &u32, v: &u32) { let _x: &u32 = Atomic::fetch_add_relaxed$[&u32](p, v); }\n", default_opts()),
+            SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "CORE-01 atomic fetch_add rejects ref"
+        );
+
+        /* Atomic::load_relaxed$[f32] violates require -> 604 */
+        assert_err_res(
+            run_single_app(sm, ast, out, "func bad(p: &f32): f32 { return Atomic::load_relaxed$[f32](p); }\n", default_opts()),
+            SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "CORE-01 atomic load rejects f32"
+        );
+
         /* core declaring dependency -> 10 */
-        TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
-        TestUnitSpec app_u[1] = {{"main.sl", "func main() {}\n", false}};
-        SemanticProjectDepInput bad_core_dep[1] = {{SOLID_STRING_VIEW_LIT("a"), 1}};
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec app_u[1] = {{"main.ae", "func main() {}\n", false}};
+        SemanticProjectDepInput bad_core_dep[1] = {{AE_STRING_VIEW_LIT("a"), 1}};
         TestProjectSpec ps[2];
         memset(ps, 0, sizeof(ps));
         ps[0] = (TestProjectSpec){"core", true, false, bad_core_dep, 1, NULL, 0, NULL, 0, core_u, 1};
@@ -1463,14 +1497,14 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
 
         /* Tampered core (missing String fields) -> 11 */
         TestUnitSpec bad_core_u[1] = {
-            {"core.sl",
+            {"core.ae",
              "@public @intrinsic struct bool;\n@public @intrinsic let true: bool;\n@public @intrinsic let false: bool;\n"
              "@public @intrinsic struct i8;\n@public @intrinsic struct i16;\n@public @intrinsic struct i32;\n"
              "@public @intrinsic struct i64;\n@public @intrinsic struct isize;\n@public @intrinsic struct u8;\n"
              "@public @intrinsic struct u16;\n@public @intrinsic struct u32;\n@public @intrinsic struct u64;\n"
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
              "@public struct String { wrong: usize }\n"
-             "@public struct Slice$[T] { data: &readonly T, length: usize }\n"
+             "@public struct Slice$[T] { data: &readonly T, len: usize }\n"
              "@public variant Result$[T, E]: u8 { Ok: T, Err: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
@@ -1478,16 +1512,16 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         ps[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, bad_core_u, 1};
         assert_err_res(run_projects(sm, ast, out, ps, 2, default_opts()), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered String");
 
-        /* Tampered core (missing required mem/bit/atomic intrinsics) -> 11 */
+        /* Tampered core (missing required Memory/Atomic/bit intrinsics) -> 11 */
         TestUnitSpec missing_intr_core[1] = {
-            {"core.sl",
+            {"core.ae",
              "@public @intrinsic struct bool;\n@public @intrinsic let true: bool;\n@public @intrinsic let false: bool;\n"
              "@public @intrinsic struct i8;\n@public @intrinsic struct i16;\n@public @intrinsic struct i32;\n"
              "@public @intrinsic struct i64;\n@public @intrinsic struct isize;\n@public @intrinsic struct u8;\n"
              "@public @intrinsic struct u16;\n@public @intrinsic struct u32;\n@public @intrinsic struct u64;\n"
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
-             "@public struct String { data: &readonly u8, length: usize }\n"
-             "@public struct Slice$[T] { data: &readonly T, length: usize }\n"
+             "@public struct String { data: &readonly u8, len: usize }\n"
+             "@public struct Slice$[T] { data: &readonly T, len: usize }\n"
              "@public variant Result$[T, E]: u8 { Ok: T, Err: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
@@ -1495,41 +1529,47 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         ps[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, missing_intr_core, 1};
         assert_err_res(run_projects(sm, ast, out, ps, 2, default_opts()), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 missing required intrinsics");
 
-        /* Tampered core (mem/volatile.sl missing require (@is_scalar(T))) -> 11 */
+        /* Tampered core (memory.ae missing require (@is_scalar(T)) on volatile_load) -> 11 */
         {
             ensure_real_core_loaded();
-            size_t vol_idx = solid_test_find_core_unit(g_real_core_units, "mem/volatile.sl");
-            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, vol_idx);
-            SemanticUnitInput *tampered_units = (SemanticUnitInput *)solid_arena_calloc(
+            size_t mem_idx = ae_test_find_core_unit(g_real_core_units, "memory.ae");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, mem_idx);
+            SemanticUnitInput *tampered_units = (SemanticUnitInput *)ae_arena_calloc(
                 ast, g_real_core_units.count, sizeof(SemanticUnitInput)
             );
             TEST_ASSERT_NOT_NULL(tampered_units);
             for (size_t i = 0; i < g_real_core_units.count; ++i) {
                 tampered_units[i] = g_real_core_units.data[i];
             }
-            const char *bad_vol =
-                "@public @intrinsic func volatile_load$[T](ptr: &readonly T): T;\n"
-                "@public @intrinsic func volatile_store$[T](ptr: &writeonly T, value: T);\n";
-            const Source *bv_src = solid_source_manager_add_buffer(sm, "tampered/mem/volatile.sl", solid_string_view_from_cstr(bad_vol));
-            SyntaxParseResult bv_pr = solid_syntax_parse(bv_src, ast);
-            TEST_ASSERT_NOT_NULL(bv_pr.program);
-            tampered_units[vol_idx] = (SemanticUnitInput){bv_src, bv_pr.program, SOLID_STRING_VIEW_LIT("mem/volatile.sl"), false};
+            const char *bad_mem =
+                "@public struct Memory;\n"
+                "@public @intrinsic func Memory::volatile_load$[T](ptr: &readonly T): T;\n"
+                "@public @intrinsic func Memory::volatile_store$[T](ptr: &writeonly T, value: T);\n"
+                "@public @intrinsic func Memory::unaligned_load$[T](ptr: &readonly u8): T;\n"
+                "@public @intrinsic func Memory::unaligned_store$[T](ptr: &writeonly u8, value: T);\n"
+                "@public @intrinsic func Memory::copy_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);\n"
+                "@public @intrinsic func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);\n"
+                "@public @intrinsic func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);\n";
+            const Source *bm_src = ae_source_manager_add_buffer(sm, "tampered/memory.ae", ae_string_view_from_cstr(bad_mem));
+            SyntaxParseResult bm_pr = ae_syntax_parse(bm_src, ast);
+            TEST_ASSERT_NOT_NULL(bm_pr.program);
+            tampered_units[mem_idx] = (SemanticUnitInput){bm_src, bm_pr.program, AE_STRING_VIEW_LIT("memory.ae"), false};
 
             SemanticProjectInput tproj;
             memset(&tproj, 0, sizeof(tproj));
             tproj.project_id = 0;
-            tproj.project_key = SOLID_STRING_VIEW_LIT("core");
+            tproj.project_key = AE_STRING_VIEW_LIT("core");
             tproj.is_core = true;
             tproj.is_entry = true;
-            tproj.units = solid_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
-            SemanticInput tin = {solid_semantic_proj_input_slice_make(&tproj, 1)};
+            tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
+            SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
-            assert_err_res(solid_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered volatile require");
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered volatile require");
         }
 
-        solid_arena_destroy(out);
-        solid_arena_destroy(ast);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(out);
+        ae_arena_destroy(ast);
+        ae_source_manager_destroy(sm);
     }
 }
 
@@ -1537,9 +1577,9 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
 /* 9. Audit regression suite covering all 10 alignment fixes                 */
 /* ========================================================================= */
 static void test_semantic_audit_regressions(void) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast = solid_arena_create();
-    Arena *out = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
 
     /* IMPL-1: Stage 2 forward references to top-level let, enum, and @offsetof */
     {
@@ -1561,10 +1601,10 @@ static void test_semantic_audit_regressions(void) {
     {
         const char *reloc_field =
             "let MSG: String = \"hello\";\n"
-            "let BUF: [MSG.length]u8 = @zeroed([5u]u8);\n"
+            "let BUF: [MSG.len]u8 = @zeroed([5u]u8);\n"
             "func local_str_len(): usize {\n"
             "    let s: String = \"abc\";\n"
-            "    let n: usize = s.length;\n"
+            "    let n: usize = s.len;\n"
             "    let b: &[n]u8 = @var_uninit([n]u8);\n"
             "    return @sizeof([n]u8);\n"
             "}\n";
@@ -1573,13 +1613,13 @@ static void test_semantic_audit_regressions(void) {
 
     /* IMPL-3: Non-root child subdir does NOT shadow local/generic param; root collision reported once */
     {
-        TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec app_u[2] = {
-            {"geometry/point.sl",
+            {"geometry/point.ae",
              "func ok$[space]() { let x: i32 = 1; }\n"
              "func ok2() { let space: i32 = 2; }\n",
              false},
-            {"geometry/space/ray.sl", "struct Ray { v: i32 }\n", false},
+            {"geometry/space/ray.ae", "struct Ray { v: i32 }\n", false},
         };
         TestProjectSpec ps[2];
         memset(ps, 0, sizeof(ps));
@@ -1588,8 +1628,8 @@ static void test_semantic_audit_regressions(void) {
         assert_ok_res(run_projects(sm, ast, out, ps, 2, default_opts()), "IMPL-3 non-root subdir no shadow");
 
         TestUnitSpec root_dup[2] = {
-            {"main.sl", "let sub: i32 = 1;\n", false},
-            {"sub/a.sl", "let v: i32 = 2;\n", false},
+            {"main.ae", "let sub: i32 = 1;\n", false},
+            {"sub/a.ae", "let v: i32 = 2;\n", false},
         };
         ps[1].units = root_dup;
         SemanticAnalyzeResult rdup = run_projects(sm, ast, out, ps, 2, default_opts());
@@ -1681,21 +1721,21 @@ static void test_semantic_audit_regressions(void) {
 
     /* IMPL-11: Dependency sub-namespace public descendant visibility (accessible @public vs private-only -> 103) */
     {
-        TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec dep_u[2] = {
-            {"sub/pub_mod.sl", "@public struct Item { v: i32 }\n@public let K: i32 = 42;\n@public func get(): i32 { return K; }\n", false},
-            {"hidden/priv_mod.sl", "func secret(): i32 { return 1; }\n", false},
+            {"sub/pub_mod.ae", "@public struct Item { v: i32 }\n@public let K: i32 = 42;\n@public func get(): i32 { return K; }\n", false},
+            {"hidden/priv_mod.ae", "func secret(): i32 { return 1; }\n", false},
         };
         TestUnitSpec app_ok_u[1] = {
-            {"main.sl",
+            {"main.ae",
              "let C: i32 = dep::sub::K;\n"
              "func f(): dep::sub::Item { return dep::sub::Item{ v = dep::sub::get() + C }; }\n",
              false},
         };
         TestUnitSpec app_bad_u[1] = {
-            {"main.sl", "func f(): i32 { return dep::hidden::secret(); }\n", false},
+            {"main.ae", "func f(): i32 { return dep::hidden::secret(); }\n", false},
         };
-        SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("dep"), 1u}};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1u}};
         TestProjectSpec projs_ok[3];
         memset(projs_ok, 0, sizeof(projs_ok));
         projs_ok[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -1715,9 +1755,9 @@ static void test_semantic_audit_regressions(void) {
     /* IMPL-12: Cross-project generic capability forwarding preserves caller-verified visibility,
      * while direct concrete-type visibility still refuses cross-project penetration -> 103 */
     {
-        TestUnitSpec core_u[1] = {{"core.sl", kMinimalCoreSource, false}};
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec dep_u[1] = {
-            {"lib.sl",
+            {"lib.ae",
              "@public struct Secret { @internal v: i32 }\n"
              "func Secret::hack(s: Secret): i32 { return s.v; }\n"
              "func leaf$[S](x: &S): i32 require S::run(&S): i32 { return S::run(x); }\n"
@@ -1727,18 +1767,18 @@ static void test_semantic_audit_regressions(void) {
              false},
         };
         TestUnitSpec app_ok_u[1] = {
-            {"main.sl",
+            {"main.ae",
              "struct LocalSink { v: i32 }\n"
              "func LocalSink::run(s: &LocalSink): i32 { return *(s.v); }\n"
              "func entry(): i32 { let s: &LocalSink = @var(LocalSink{ v = 7 }); return dep::outer$[LocalSink](s); }\n",
              false},
         };
         TestUnitSpec app_bad_u[1] = {
-            {"main.sl",
+            {"main.ae",
              "func bad(s: dep::Secret): i32 { return dep::run_hack$[dep::Secret](s); }\n",
              false},
         };
-        SemanticProjectDepInput app_deps[1] = {{SOLID_STRING_VIEW_LIT("dep"), 1u}};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1u}};
         TestProjectSpec projs_ok[3];
         memset(projs_ok, 0, sizeof(projs_ok));
         projs_ok[0] = (TestProjectSpec){"core", true, false, NULL, 0, NULL, 0, NULL, 0, core_u, 1};
@@ -1755,13 +1795,13 @@ static void test_semantic_audit_regressions(void) {
         );
     }
 
-    solid_arena_destroy(out);
-    solid_arena_destroy(ast);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
 }
 
 int main(int argc, char **argv) {
-    g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_solid_semantic";
+    g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
         return run_death_case(argv[2]);
     }

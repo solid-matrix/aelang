@@ -3,11 +3,11 @@
 #include <string.h>
 
 static bool sv_eq_lit(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static bool sv_starts_with_lit(StringView sv, const char *lit) {
-    return solid_string_view_starts_with(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_starts_with(sv, ae_string_view_from_cstr(lit));
 }
 
 bool sema_parse_call_conv(
@@ -187,7 +187,7 @@ bool sema_parse_annotations(
             StringView decoded = {NULL, 0};
             if (!sema_decode_string_literal(ctx->scratch, sl->raw_value, &decoded) ||
                 decoded.length == 0 || memchr(decoded.data, '\0', decoded.length) != NULL ||
-                sv_starts_with_lit(decoded, "__solid_")) {
+                sv_starts_with_lit(decoded, "__ae_")) {
                 sema_emit_error(
                     ctx,
                     SEMANTIC_ERROR_INVALID_EXTERNAL_SYMBOL_NAME,
@@ -286,7 +286,7 @@ bool sema_parse_annotations(
 
 SemaSymbol *sema_lookup_in_ns(const SemaNamespace *ns, StringView name) {
     for (size_t i = 0; i < ns->symbols.count; ++i) {
-        if (solid_string_view_equal(ns->symbols.data[i]->name, name)) {
+        if (ae_string_view_equal(ns->symbols.data[i]->name, name)) {
             return ns->symbols.data[i];
         }
     }
@@ -295,7 +295,7 @@ SemaSymbol *sema_lookup_in_ns(const SemaNamespace *ns, StringView name) {
 
 SemaNamespace *sema_lookup_child_ns(const SemaNamespace *ns, StringView name) {
     for (size_t i = 0; i < ns->children.count; ++i) {
-        if (solid_string_view_equal(ns->children.data[i]->name, name)) {
+        if (ae_string_view_equal(ns->children.data[i]->name, name)) {
             return ns->children.data[i];
         }
     }
@@ -304,7 +304,7 @@ SemaNamespace *sema_lookup_child_ns(const SemaNamespace *ns, StringView name) {
 
 const SemaRootEntry *sema_lookup_root(const SemaProject *proj, StringView name) {
     for (size_t i = 0; i < proj->root_table.count; ++i) {
-        if (solid_string_view_equal(proj->root_table.data[i].name, name)) {
+        if (ae_string_view_equal(proj->root_table.data[i].name, name)) {
             return &proj->root_table.data[i];
         }
     }
@@ -316,7 +316,7 @@ SemaAssocDecl *sema_find_assoc_decl(const SemaSymbol *type_sym, StringView name)
         return NULL;
     }
     for (size_t i = 0; i < type_sym->assoc_decls.count; ++i) {
-        if (solid_string_view_equal(type_sym->assoc_decls.data[i]->name, name)) {
+        if (ae_string_view_equal(type_sym->assoc_decls.data[i]->name, name)) {
             return type_sym->assoc_decls.data[i];
         }
     }
@@ -356,14 +356,14 @@ bool sema_check_no_shadowing(
     /* 1. Function lexical scopes & generic parameters */
     if (fn_ctx != NULL) {
         for (size_t i = 0; i < fn_ctx->scope_locals.count; ++i) {
-            if (solid_string_view_equal(fn_ctx->scope_locals.data[i].name, name)) {
+            if (ae_string_view_equal(fn_ctx->scope_locals.data[i].name, name)) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, span);
                 return false;
             }
         }
         if (fn_ctx->subst != NULL) {
             for (size_t i = 0; i < fn_ctx->subst->count; ++i) {
-                if (solid_string_view_equal(fn_ctx->subst->param_names[i], name)) {
+                if (ae_string_view_equal(fn_ctx->subst->param_names[i], name)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, span);
                     return false;
                 }
@@ -412,7 +412,7 @@ bool sema_resolve_named_head(
     if (fn_ctx != NULL) {
         for (size_t i = fn_ctx->scope_locals.count; i > 0; --i) {
             SemaLocalEntry *e = &fn_ctx->scope_locals.data[i - 1];
-            if (solid_string_view_equal(e->name, name)) {
+            if (ae_string_view_equal(e->name, name)) {
                 if (out_local != NULL) *out_local = e;
                 return true;
             }
@@ -420,7 +420,7 @@ bool sema_resolve_named_head(
         if (fn_ctx->subst != NULL) {
             for (size_t i = fn_ctx->subst->count; i > 0; --i) {
                 size_t idx = i - 1;
-                if (solid_string_view_equal(fn_ctx->subst->param_names[idx], name)) {
+                if (ae_string_view_equal(fn_ctx->subst->param_names[idx], name)) {
                     const SemaGenericArg *a = &fn_ctx->subst->args[idx];
                     if (a->is_const) {
                         if (out_is_const_param != NULL) *out_is_const_param = true;
@@ -475,7 +475,7 @@ static SemaNamespace *create_namespace(
     SemaNamespace *parent,
     StringView name
 ) {
-    SemaNamespace *ns = (SemaNamespace *)solid_arena_calloc(ctx->scratch, 1, sizeof(SemaNamespace));
+    SemaNamespace *ns = (SemaNamespace *)ae_arena_calloc(ctx->scratch, 1, sizeof(SemaNamespace));
     ns->name = name;
     ns->project_id = project_id;
     ns->parent = parent;
@@ -520,7 +520,7 @@ static SemaNamespace *ensure_unit_namespace(
         while (next < last_slash && rel_path.data[next] != '/') {
             next += 1;
         }
-        StringView seg = solid_string_view_make(rel_path.data + pos, next - pos);
+        StringView seg = ae_string_view_make(rel_path.data + pos, next - pos);
         SemaNamespace *child = sema_lookup_child_ns(cur, seg);
         if (child == NULL) {
             child = create_namespace(ctx, project_id, cur, seg);
@@ -555,7 +555,7 @@ static void check_generic_param_list_stage1(
         }
         for (size_t j = 0; j < i; ++j) {
             const SyntaxGenericParameter *prev = (const SyntaxGenericParameter *)gparams.data[j];
-            if (solid_string_view_equal(gp->name->value, prev->name->value)) {
+            if (ae_string_view_equal(gp->name->value, prev->name->value)) {
                 sema_emit_error(
                     ctx,
                     SEMANTIC_ERROR_DUPLICATE_DECLARATION,
@@ -576,25 +576,25 @@ static bool decl_has_member_name(const SemaSymbol *type_sym, StringView name) {
         const SyntaxStructDecl *d = (const SyntaxStructDecl *)n;
         for (size_t i = 0; i < d->fields.count; ++i) {
             const SyntaxField *f = (const SyntaxField *)d->fields.data[i];
-            if (solid_string_view_equal(f->name->value, name)) return true;
+            if (ae_string_view_equal(f->name->value, name)) return true;
         }
     } else if (n->kind == SYNTAX_KIND_UNION_DECL) {
         const SyntaxUnionDecl *d = (const SyntaxUnionDecl *)n;
         for (size_t i = 0; i < d->fields.count; ++i) {
             const SyntaxField *f = (const SyntaxField *)d->fields.data[i];
-            if (solid_string_view_equal(f->name->value, name)) return true;
+            if (ae_string_view_equal(f->name->value, name)) return true;
         }
     } else if (n->kind == SYNTAX_KIND_VARIANT_DECL) {
         const SyntaxVariantDecl *d = (const SyntaxVariantDecl *)n;
         for (size_t i = 0; i < d->cases.count; ++i) {
             const SyntaxVariantCase *c = (const SyntaxVariantCase *)d->cases.data[i];
-            if (solid_string_view_equal(c->name->value, name)) return true;
+            if (ae_string_view_equal(c->name->value, name)) return true;
         }
     } else if (n->kind == SYNTAX_KIND_ENUM_DECL) {
         const SyntaxEnumDecl *d = (const SyntaxEnumDecl *)n;
         for (size_t i = 0; i < d->members.count; ++i) {
             const SyntaxEnumMember *m = (const SyntaxEnumMember *)d->members.data[i];
-            if (solid_string_view_equal(m->name->value, name)) return true;
+            if (ae_string_view_equal(m->name->value, name)) return true;
         }
     }
     return false;
@@ -699,7 +699,7 @@ static void check_subns_shadowing_recursive(
                     for (size_t og = 0; og < owner_gp.count; ++og) {
                         const SyntaxGenericParameter *ogp =
                             (const SyntaxGenericParameter *)owner_gp.data[og];
-                        if (solid_string_view_equal(gp->name->value, ogp->name->value)) {
+                        if (ae_string_view_equal(gp->name->value, ogp->name->value)) {
                             dup_owner = true;
                             break;
                         }
@@ -745,13 +745,13 @@ static void check_subns_shadowing_recursive(
 void sema_stage1_collect(SemaContext *ctx) {
     ctx->current_stage = 1;
     ctx->project_count = (uint32_t)ctx->input->projects.count;
-    ctx->projects = (SemaProject *)solid_arena_calloc(ctx->scratch, ctx->project_count, sizeof(SemaProject));
+    ctx->projects = (SemaProject *)ae_arena_calloc(ctx->scratch, ctx->project_count, sizeof(SemaProject));
 
     for (uint32_t p = 0; p < ctx->project_count; ++p) {
         const SemanticProjectInput *pi = &ctx->input->projects.data[p];
         ctx->projects[p].project_id = p;
         ctx->projects[p].input = pi;
-        ctx->projects[p].root_ns = create_namespace(ctx, p, NULL, SOLID_STRING_VIEW_LIT(""));
+        ctx->projects[p].root_ns = create_namespace(ctx, p, NULL, AE_STRING_VIEW_LIT(""));
         ctx->projects[p].root_table = sema_root_entry_vec_make(ctx->scratch);
         if (pi->is_core) ctx->core_project_id = p;
         if (pi->is_entry) ctx->entry_project_id = p;
@@ -894,7 +894,7 @@ void sema_stage1_collect(SemaContext *ctx) {
                     continue;
                 }
 
-                SemaSymbol *sym = (SemaSymbol *)solid_arena_calloc(ctx->scratch, 1, sizeof(SemaSymbol));
+                SemaSymbol *sym = (SemaSymbol *)ae_arena_calloc(ctx->scratch, 1, sizeof(SemaSymbol));
                 sym->kind = sk;
                 sym->name = name;
                 sym->visibility = parsed_anns.visibility;
@@ -974,7 +974,7 @@ void sema_stage1_collect(SemaContext *ctx) {
                     for (size_t g = 0; g < owner_gp.count; ++g) {
                         const SyntaxGenericParameter *ogp = (const SyntaxGenericParameter *)owner_gp.data[g];
                         const SyntaxIdentifier *aid = (const SyntaxIdentifier *)assoc->generic_names.data[g];
-                        if (!solid_string_view_equal(ogp->name->value, aid->value)) {
+                        if (!ae_string_view_equal(ogp->name->value, aid->value)) {
                             gp_match = false;
                             break;
                         }
@@ -1005,7 +1005,7 @@ void sema_stage1_collect(SemaContext *ctx) {
                     continue;
                 }
 
-                SemaAssocDecl *ad = (SemaAssocDecl *)solid_arena_calloc(ctx->scratch, 1, sizeof(SemaAssocDecl));
+                SemaAssocDecl *ad = (SemaAssocDecl *)ae_arena_calloc(ctx->scratch, 1, sizeof(SemaAssocDecl));
                 ad->name = name;
                 ad->visibility = parsed_anns.visibility;
                 ad->project_id = p;

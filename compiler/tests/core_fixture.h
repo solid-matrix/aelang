@@ -1,12 +1,12 @@
-#ifndef SOLID_TESTS_CORE_FIXTURE_H
-#define SOLID_TESTS_CORE_FIXTURE_H
+#ifndef AE_TESTS_CORE_FIXTURE_H
+#define AE_TESTS_CORE_FIXTURE_H
 
-#include <solid/common/memory.h>
-#include <solid/common/source.h>
-#include <solid/common/string_view.h>
-#include <solid/project/project.h>
-#include <solid/semantic/semantic.h>
-#include <solid/syntax/syntax.h>
+#include <ae/common/memory.h>
+#include <ae/common/source.h>
+#include <ae/common/string_view.h>
+#include <ae/project/project.h>
+#include <ae/semantic/semantic.h>
+#include <ae/syntax/syntax.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static inline bool solid_test_load_core_units(
+static inline bool ae_test_load_core_units(
     const char *core_dir,
     SourceManager *sm,
     Arena *arena,
@@ -25,7 +25,7 @@ static inline bool solid_test_load_core_units(
     }
 
     char cfg_path[1024];
-    int n = snprintf(cfg_path, sizeof(cfg_path), "%s/project.solid.toml", core_dir);
+    int n = snprintf(cfg_path, sizeof(cfg_path), "%s/project.ae.toml", core_dir);
     if (n <= 0 || (size_t)n >= sizeof(cfg_path)) {
         return false;
     }
@@ -51,9 +51,9 @@ static inline bool solid_test_load_core_units(
 #endif
     pl_opts.mode = PROJECT_BUILD_MODE_DEBUG;
     pl_opts.kind = PROJECT_BUILD_KIND_NORMAL;
-    pl_opts.repo_root = solid_string_view_from_cstr(core_dir);
+    pl_opts.repo_root = ae_string_view_from_cstr(core_dir);
 
-    ProjectLoadResult plr = solid_project_load(cfg_path, &pl_opts, sm, arena);
+    ProjectLoadResult plr = ae_project_load(cfg_path, &pl_opts, sm, arena);
     if (plr.graph == NULL || plr.graph->entry_project == NULL) {
         for (size_t i = 0; i < plr.diagnostics.count; ++i) {
             fprintf(
@@ -74,7 +74,7 @@ static inline bool solid_test_load_core_units(
         return false;
     }
 
-    SemanticUnitInput *units = (SemanticUnitInput *)solid_arena_calloc(
+    SemanticUnitInput *units = (SemanticUnitInput *)ae_arena_calloc(
         arena, files.count, sizeof(SemanticUnitInput)
     );
     if (units == NULL) {
@@ -83,7 +83,7 @@ static inline bool solid_test_load_core_units(
 
     for (size_t i = 0; i < files.count; ++i) {
         StringView abs_sv = files.data[i].abs_path;
-        char *abs_cstr = (char *)solid_arena_calloc(arena, abs_sv.length + 1u, 1u);
+        char *abs_cstr = (char *)ae_arena_calloc(arena, abs_sv.length + 1u, 1u);
         if (abs_cstr == NULL) {
             return false;
         }
@@ -92,11 +92,11 @@ static inline bool solid_test_load_core_units(
         }
         abs_cstr[abs_sv.length] = '\0';
 
-        const Source *src = solid_source_manager_load_file(sm, abs_cstr);
+        const Source *src = ae_source_manager_load_file(sm, abs_cstr);
         if (src == NULL) {
             return false;
         }
-        SyntaxParseResult pr = solid_syntax_parse(src, arena);
+        SyntaxParseResult pr = ae_syntax_parse(src, arena);
         if (pr.program == NULL) {
             return false;
         }
@@ -106,14 +106,14 @@ static inline bool solid_test_load_core_units(
         units[i].is_test_unit = false;
     }
 
-    *out_units = solid_semantic_unit_input_slice_make(units, files.count);
+    *out_units = ae_semantic_unit_input_slice_make(units, files.count);
     return true;
 }
 
-static inline size_t solid_test_find_core_unit(SemanticUnitInputSlice units, const char *rel_path) {
-    StringView target = solid_string_view_from_cstr(rel_path);
+static inline size_t ae_test_find_core_unit(SemanticUnitInputSlice units, const char *rel_path) {
+    StringView target = ae_string_view_from_cstr(rel_path);
     for (size_t i = 0; i < units.count; ++i) {
-        if (solid_string_view_equal(units.data[i].rel_path, target)) {
+        if (ae_string_view_equal(units.data[i].rel_path, target)) {
             return i;
         }
     }

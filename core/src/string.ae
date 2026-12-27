@@ -1,0 +1,414 @@
+@public
+struct String {
+    data: &readonly u8,
+    len: usize,
+}
+
+@public
+let String::MAX_RUNE_BYTES: usize = 4u;
+
+@public
+let String::REPLACEMENT_RUNE: u32 = 0xFFFD_u32;
+
+@internal
+func utf8_is_cont(byte: u8): bool {
+    return (byte & 0xC0_u8) == 0x80_u8;
+}
+
+@internal
+func utf8_valid_second_byte(b0: u8, b1: u8): bool {
+    if (b0 == 0xE0_u8) {
+        return b1 >= 0xA0_u8 && b1 <= 0xBF_u8;
+    }
+    if (b0 == 0xED_u8) {
+        return b1 >= 0x80_u8 && b1 <= 0x9F_u8;
+    }
+    if (b0 == 0xF0_u8) {
+        return b1 >= 0x90_u8 && b1 <= 0xBF_u8;
+    }
+    if (b0 == 0xF4_u8) {
+        return b1 >= 0x80_u8 && b1 <= 0x8F_u8;
+    }
+    return utf8_is_cont(b1);
+}
+
+// =========================================================================
+// Construction, views & byte operations
+// =========================================================================
+
+@public
+func String::empty(): String {
+    return "";
+}
+
+@public
+func String::of_bytes(bytes: Slice$[u8]): String {
+    return String{ data = bytes.data, len = bytes.len };
+}
+
+@public
+func String::of_utf8(bytes: Slice$[u8]): Result$[String, Error] {
+    if (Status$[usize]::is_err(String::validate_utf8(bytes))) {
+        return Result$[String, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+    }
+    return Result$[String, Error]::Ok{ String::of_bytes(bytes) };
+}
+
+@public
+func String::of_cstring(ptr: &readonly u8): String {
+    if (ptr == @null(&readonly u8)) {
+        return String::empty();
+    }
+    let len = @var(0u);
+    while (*@offset(ptr, @itoi(isize, *len)) != 0_u8) {
+        set len = *len + 1u;
+    }
+    if (*len == 0u) {
+        return String::empty();
+    }
+    return String{ data = ptr, len = *len };
+}
+
+@public
+func String::is_empty(s: String): bool {
+    return s.len == 0u;
+}
+
+@public
+func String::as_bytes(s: String): Slice$[u8] {
+    return Slice$[u8]{ data = s.data, len = s.len };
+}
+
+@public
+func String::byte_at(s: String, index: usize): u8 {
+    if (index >= s.len) {
+        trap(@location("string index out of bounds"));
+    }
+    return *@offset(s.data, @itoi(isize, index));
+}
+
+@public
+func String::subslice(s: String, start: usize, count: usize): String {
+    if (start > s.len || count > s.len - start) {
+        trap(@location("string subslice out of bounds"));
+    }
+    if (count == 0u) {
+        return "";
+    }
+    return String{
+        data = @offset(s.data, @itoi(isize, start)),
+        len = count,
+    };
+}
+
+// =========================================================================
+// Comparison, search & hashing
+// =========================================================================
+
+@public
+func String::equal(left: String, right: String): bool {
+    if (left.len != right.len) {
+        return false;
+    }
+    return Memory::equal_bytes(left.data, right.data, left.len);
+}
+
+@public
+func String::compare(left: String, right: String): Ordering {
+    let min_len = usize::min(left.len, right.len);
+    return Ordering::then(
+        Memory::compare_bytes(left.data, right.data, min_len),
+        usize::compare(left.len, right.len)
+    );
+}
+
+@public
+func String::start_with(s: String, prefix: String): bool {
+    if (prefix.len > s.len) {
+        return false;
+    }
+    return String::equal(String::subslice(s, 0u, prefix.len), prefix);
+}
+
+@public
+func String::end_with(s: String, suffix: String): bool {
+    if (suffix.len > s.len) {
+        return false;
+    }
+    return String::equal(String::subslice(s, s.len - suffix.len, suffix.len), suffix);
+}
+
+@public
+func String::index_of_byte(s: String, byte: u8): Option$[usize] {
+    return Memory::find_byte(s.data, s.len, byte);
+}
+
+@public
+func String::index_of(s: String, needle: String): Option$[usize] {
+    if (needle.len == 0u) {
+        return Option$[usize]::Some{ 0u };
+    }
+    if (needle.len > s.len) {
+        return Option$[usize]::None;
+    }
+    let first = String::byte_at(needle, 0u);
+    let limit = s.len - needle.len;
+    let pos = @var(0u);
+    while (*pos <= limit) {
+        let found = Memory::find_byte(
+            @offset(s.data, @itoi(isize, *pos)),
+            limit - *pos + 1u,
+            first
+        );
+        if (found is Option$[usize]::None) {
+            return Option$[usize]::None;
+        }
+        let cand = *pos + (found as Option$[usize]::Some);
+        if (Memory::equal_bytes(@offset(s.data, @itoi(isize, cand)), needle.data, needle.len)) {
+            return Option$[usize]::Some{ cand };
+        }
+        set pos = cand + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@public
+func String::contain(s: String, needle: String): bool {
+    return String::index_of(s, needle) is Option$[usize]::Some;
+}
+
+// =========================================================================
+// UTF-8 validation & Unicode scalar value (rune) codec (RFC 3629)
+// =========================================================================
+
+@public
+func String::is_valid_rune(codepoint: u32): bool {
+    return codepoint <= 0x10_FFFF_u32 && (codepoint < 0xD800_u32 || codepoint > 0xDFFF_u32);
+}
+
+@public
+func String::rune_len(codepoint: u32): usize {
+    if (!String::is_valid_rune(codepoint)) {
+        return 0u;
+    }
+    if (codepoint <= 0x7F_u32) {
+        return 1u;
+    }
+    if (codepoint <= 0x7FF_u32) {
+        return 2u;
+    }
+    if (codepoint <= 0xFFFF_u32) {
+        return 3u;
+    }
+    return 4u;
+}
+
+@public
+func String::is_rune_boundary(s: String, index: usize): bool {
+    if (index == 0u || index == s.len) {
+        return true;
+    }
+    if (index > s.len) {
+        return false;
+    }
+    return !utf8_is_cont(String::byte_at(s, index));
+}
+
+@public
+func String::encode_rune(codepoint: u32, dst: MutSlice$[u8]): Result$[usize, Error] {
+    if (!String::is_valid_rune(codepoint)) {
+        return Result$[usize, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+    }
+    let need = String::rune_len(codepoint);
+    if (dst.len < need) {
+        return Result$[usize, Error]::Err{ Error::make(ErrorKind::BufferTooSmall) };
+    }
+    if (need == 1u) {
+        set dst.data = @itoi(u8, codepoint);
+        return Result$[usize, Error]::Ok{ 1u };
+    }
+    if (need == 2u) {
+        set dst.data = @itoi(u8, 0xC0_u32 | (codepoint >> 6u));
+        set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
+        return Result$[usize, Error]::Ok{ 2u };
+    }
+    if (need == 3u) {
+        set dst.data = @itoi(u8, 0xE0_u32 | (codepoint >> 12u));
+        set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | ((codepoint >> 6u) & 0x3F_u32));
+        set @offset(dst.data, 2i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
+        return Result$[usize, Error]::Ok{ 3u };
+    }
+    set dst.data = @itoi(u8, 0xF0_u32 | (codepoint >> 18u));
+    set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | ((codepoint >> 12u) & 0x3F_u32));
+    set @offset(dst.data, 2i) = @itoi(u8, 0x80_u32 | ((codepoint >> 6u) & 0x3F_u32));
+    set @offset(dst.data, 3i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
+    return Result$[usize, Error]::Ok{ 4u };
+}
+
+@public
+func String::next_rune(s: String, pos: &usize): Result$[u32, Error] {
+    let start = *pos;
+    if (start >= s.len) {
+        return Result$[u32, Error]::Err{ Error::make(ErrorKind::EndOfStream) };
+    }
+    let rem = s.len - start;
+    let b0 = *@offset(s.data, @itoi(isize, start));
+    if (b0 < 0x80_u8) {
+        set pos = start + 1u;
+        return Result$[u32, Error]::Ok{ @itoi(u32, b0) };
+    }
+    if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
+        if (rem < 2u) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        let b1 = *@offset(s.data, @itoi(isize, start + 1u));
+        if (!utf8_is_cont(b1)) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        set pos = start + 2u;
+        let cp = (@itoi(u32, b0 & 0x1F_u8) << 6u) | @itoi(u32, b1 & 0x3F_u8);
+        return Result$[u32, Error]::Ok{ cp };
+    }
+    if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
+        if (rem < 3u) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        let b1 = *@offset(s.data, @itoi(isize, start + 1u));
+        let b2 = *@offset(s.data, @itoi(isize, start + 2u));
+        if (!utf8_valid_second_byte(b0, b1) || !utf8_is_cont(b2)) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        set pos = start + 3u;
+        let cp = (@itoi(u32, b0 & 0x0F_u8) << 12u)
+            | (@itoi(u32, b1 & 0x3F_u8) << 6u)
+            | @itoi(u32, b2 & 0x3F_u8);
+        return Result$[u32, Error]::Ok{ cp };
+    }
+    if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
+        if (rem < 4u) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        let b1 = *@offset(s.data, @itoi(isize, start + 1u));
+        let b2 = *@offset(s.data, @itoi(isize, start + 2u));
+        let b3 = *@offset(s.data, @itoi(isize, start + 3u));
+        if (!utf8_valid_second_byte(b0, b1) || !utf8_is_cont(b2) || !utf8_is_cont(b3)) {
+            return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+        }
+        set pos = start + 4u;
+        let cp = (@itoi(u32, b0 & 0x07_u8) << 18u)
+            | (@itoi(u32, b1 & 0x3F_u8) << 12u)
+            | (@itoi(u32, b2 & 0x3F_u8) << 6u)
+            | @itoi(u32, b3 & 0x3F_u8);
+        return Result$[u32, Error]::Ok{ cp };
+    }
+    return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+}
+
+@public
+func String::prev_rune(s: String, pos: &usize): Result$[u32, Error] {
+    let end = *pos;
+    if (end == 0u) {
+        return Result$[u32, Error]::Err{ Error::make(ErrorKind::EndOfStream) };
+    }
+    if (end > s.len) {
+        return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidInput) };
+    }
+    let start = @var(end - 1u);
+    let steps = @var(0u);
+    while (*start > 0u && *steps < 3u && utf8_is_cont(String::byte_at(s, *start))) {
+        set start = *start - 1u;
+        set steps = *steps + 1u;
+    }
+    let cursor = @var(*start);
+    let prefix = String::subslice(s, 0u, end);
+    let res = String::next_rune(prefix, cursor);
+    if (res is Result$[u32, Error]::Err) {
+        return res;
+    }
+    if (*cursor != end) {
+        return Result$[u32, Error]::Err{ Error::make(ErrorKind::InvalidEncoding) };
+    }
+    set pos = *start;
+    return res;
+}
+
+@public
+func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
+    let start = *pos;
+    if (start >= s.len) {
+        return Option$[u32]::None;
+    }
+    let res = String::next_rune(s, pos);
+    if (res is Result$[u32, Error]::Ok) {
+        return Option$[u32]::Some{ res as Result$[u32, Error]::Ok };
+    }
+    // Advance by maximal valid subpart of the ill-formed subsequence (Unicode §3.9)
+    let rem = s.len - start;
+    let b0 = *@offset(s.data, @itoi(isize, start));
+    let adv = @var(1u);
+    if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
+        if (rem >= 2u && utf8_valid_second_byte(b0, *@offset(s.data, @itoi(isize, start + 1u)))) {
+            set adv = 2u;
+        }
+    } else if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
+        if (rem >= 2u && utf8_valid_second_byte(b0, *@offset(s.data, @itoi(isize, start + 1u)))) {
+            if (rem >= 3u && utf8_is_cont(*@offset(s.data, @itoi(isize, start + 2u)))) {
+                set adv = 3u;
+            } else {
+                set adv = 2u;
+            }
+        }
+    }
+    set pos = start + *adv;
+    return Option$[u32]::Some{ String::REPLACEMENT_RUNE };
+}
+
+@public
+func String::validate_utf8(bytes: Slice$[u8]): Status$[usize] {
+    let s = String::of_bytes(bytes);
+    let pos = @var(0u);
+    while (*pos < s.len) {
+        let res = String::next_rune(s, pos);
+        if (res is Result$[u32, Error]::Err) {
+            return Status$[usize]::Err{ *pos };
+        }
+    }
+    return Status$[usize]::Ok;
+}
+
+@public
+func String::is_valid_utf8(s: String): bool {
+    return Status$[usize]::is_ok(String::validate_utf8(String::as_bytes(s)));
+}
+
+@public
+func String::rune_count(s: String): Result$[usize, Error] {
+    let pos = @var(0u);
+    let count = @var(0u);
+    while (*pos < s.len) {
+        let res = String::next_rune(s, pos);
+        if (res is Result$[u32, Error]::Err) {
+            return Result$[usize, Error]::Err{ res as Result$[u32, Error]::Err };
+        }
+        set count = *count + 1u;
+    }
+    return Result$[usize, Error]::Ok{ *count };
+}
+
+// =========================================================================
+// Hashing & formatting
+// =========================================================================
+
+@public
+func String::hash(h: &Hasher, s: String) {
+    Hasher::write_usize(h, s.len);
+    Hasher::write(h, String::as_bytes(s));
+}
+
+@public
+func String::format(w: &Writer, s: String, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    return Writer::write_string(w, s);
+}

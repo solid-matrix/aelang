@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(solid_compiler
-    VERSION 0.1.1
-    LANGUAGES C
+project(ae_compiler
+    VERSION 0.1.2
+    LANGUAGES C CXX
 )
 
 set(CMAKE_C_STANDARD 17)
@@ -14,50 +14,58 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(CTest)
 
-option(SOLID_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-option(SOLID_ENABLE_ASAN_UBSAN "Enable ASan/UBSan on supported toolchains" OFF)
+option(AE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(AE_ENABLE_ASAN_UBSAN "Enable ASan/UBSan on supported toolchains" OFF)
+option(AE_STATIC_LLVM "Statically link LLVM component libraries into ae" OFF)
 
-add_library(solid_build_options INTERFACE)
+# Match LLVM static libraries (/MT) on Windows MSVC ABI before configuring vendor/modules.
+if(WIN32 AND AE_STATIC_LLVM AND NOT MINGW)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endif()
+
+add_library(ae_build_options INTERFACE)
 
 if(WIN32)
-    target_compile_definitions(solid_build_options INTERFACE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(ae_build_options INTERFACE _CRT_SECURE_NO_WARNINGS)
+elseif(UNIX AND NOT APPLE)
+    target_compile_definitions(ae_build_options INTERFACE _XOPEN_SOURCE=700)
 endif()
 
 if(MSVC)
-    target_compile_options(solid_build_options INTERFACE
+    target_compile_options(ae_build_options INTERFACE
         /W4
         /utf-8
         /Zc:preprocessor
     )
-    if(SOLID_WARNINGS_AS_ERRORS)
-        target_compile_options(solid_build_options INTERFACE /WX)
+    if(AE_WARNINGS_AS_ERRORS)
+        target_compile_options(ae_build_options INTERFACE /WX)
     endif()
-    if(SOLID_ENABLE_ASAN_UBSAN)
-        target_compile_options(solid_build_options INTERFACE /fsanitize=address)
+    if(AE_ENABLE_ASAN_UBSAN)
+        target_compile_options(ae_build_options INTERFACE /fsanitize=address)
     endif()
 else()
-    target_compile_options(solid_build_options INTERFACE
+    target_compile_options(ae_build_options INTERFACE
         -Wall
         -Wextra
         -Wpedantic
         -Wshadow
-        -Wstrict-prototypes
-        -Wmissing-prototypes
+        $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
+        $<$<COMPILE_LANGUAGE:C>:-Wmissing-prototypes>
         -Wformat=2
         -Wundef
         -Wcast-qual
         -Wwrite-strings
         -Wconversion
     )
-    if(SOLID_WARNINGS_AS_ERRORS)
-        target_compile_options(solid_build_options INTERFACE -Werror)
+    if(AE_WARNINGS_AS_ERRORS)
+        target_compile_options(ae_build_options INTERFACE -Werror)
     endif()
-    if(SOLID_ENABLE_ASAN_UBSAN)
-        target_compile_options(solid_build_options INTERFACE
+    if(AE_ENABLE_ASAN_UBSAN)
+        target_compile_options(ae_build_options INTERFACE
             -fsanitize=address,undefined
             -fno-omit-frame-pointer
         )
-        target_link_options(solid_build_options INTERFACE
+        target_link_options(ae_build_options INTERFACE
             -fsanitize=address,undefined
         )
     endif()
@@ -70,7 +78,39 @@ add_subdirectory(project)
 add_subdirectory(syntax)
 add_subdirectory(semantic)
 
+# Determine host target triple (exposed to cli as AE_HOST_TARGET_STR).
+# Windows defaults to the zero-dependency UCRT gnu target; MSVC remains selectable via --target.
+if(WIN32)
+    set(_ae_host_os "windows")
+    set(_ae_host_abi "gnu")
+elseif(APPLE)
+    set(_ae_host_os "macos")
+    set(_ae_host_abi "darwin")
+else()
+    set(_ae_host_os "linux")
+    set(_ae_host_abi "gnu")
+endif()
+
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _ae_proc_lc)
+if(_ae_proc_lc MATCHES "^(amd64|x86_64|x64)$")
+    set(_ae_host_arch "x86_64")
+elseif(_ae_proc_lc MATCHES "^(arm64|aarch64)$")
+    set(_ae_host_arch "aarch64")
+elseif(_ae_proc_lc MATCHES "^(x86|i386|i686)$")
+    set(_ae_host_arch "x86")
+else()
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(_ae_host_arch "x86_64")
+    else()
+        set(_ae_host_arch "x86")
+    endif()
+endif()
+
+set(AE_HOST_OS "${_ae_host_os}" CACHE INTERNAL "Host OS name" FORCE)
+set(AE_HOST_ARCH "${_ae_host_arch}" CACHE INTERNAL "Host CPU arch name" FORCE)
+set(AE_HOST_TARGET "${_ae_host_os}-${_ae_host_arch}-${_ae_host_abi}"
+    CACHE INTERNAL "Host target triple for aelang CLI" FORCE)
+
 # M3 modules
 add_subdirectory(ir)
-add_subdirectory(runtime)
 add_subdirectory(cli)

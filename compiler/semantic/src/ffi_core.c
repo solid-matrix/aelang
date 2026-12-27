@@ -4,11 +4,11 @@
 #include <string.h>
 
 static bool sv_eq_lit(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static bool sv_starts_with_lit(StringView sv, const char *lit) {
-    return solid_string_view_starts_with(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_starts_with(sv, ae_string_view_from_cstr(lit));
 }
 
 static SemanticMemoryOrder parse_mem_order(StringView sv) {
@@ -49,8 +49,8 @@ static bool parse_cas_order_suffix(
         if (suffix.length > len + 1 &&
             memcmp(suffix.data, kOrders[i], len) == 0 &&
             suffix.data[len] == '_') {
-            StringView rest = solid_string_view_make(suffix.data + len + 1, suffix.length - len - 1);
-            SemanticMemoryOrder s = parse_mem_order(solid_string_view_make((const uint8_t *)kOrders[i], len));
+            StringView rest = ae_string_view_make(suffix.data + len + 1, suffix.length - len - 1);
+            SemanticMemoryOrder s = parse_mem_order(ae_string_view_make((const uint8_t *)kOrders[i], len));
             SemanticMemoryOrder f = parse_mem_order(rest);
             if (valid_cas_order_pair(s, f)) {
                 *out_succ = s;
@@ -88,183 +88,201 @@ bool sema_classify_core_intrinsic_func(
         return false;
     }
 
-    /* 2. mem namespace: unaligned_*, volatile_*, atomic_fence_*, compiler_fence_* */
-    if (sv_eq_lit(ns->full_path, "mem") && owner_type_sym == NULL) {
-        if (sv_eq_lit(func_name, "unaligned_load") &&
-            decl->generic_parameters.count == 1 && decl->parameters.count == 1 &&
-            decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_UNALIGNED_LOAD;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "unaligned_store") &&
-            decl->generic_parameters.count == 1 && decl->parameters.count == 2 &&
-            decl->return_kind == SYNTAX_RETURN_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_UNALIGNED_STORE;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "volatile_load") &&
-            decl->generic_parameters.count == 1 && decl->parameters.count == 1 &&
-            decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_VOLATILE_LOAD;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "volatile_store") &&
-            decl->generic_parameters.count == 1 && decl->parameters.count == 2 &&
-            decl->return_kind == SYNTAX_RETURN_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_VOLATILE_STORE;
-            return true;
-        }
-        if (sv_starts_with_lit(func_name, "atomic_fence_") &&
-            decl->generic_parameters.count == 0 && decl->parameters.count == 0 &&
-            decl->return_kind == SYNTAX_RETURN_NONE) {
-            StringView ord_sv = solid_string_view_make(func_name.data + 13, func_name.length - 13);
-            SemanticMemoryOrder ord = parse_mem_order(ord_sv);
-            if (ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_RELEASE ||
-                ord == SEMANTIC_MEMORDER_ACQ_REL || ord == SEMANTIC_MEMORDER_SEQ_CST) {
-                out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FENCE;
-                out_info->success_order = ord;
-                return true;
-            }
-        }
-        if (sv_starts_with_lit(func_name, "compiler_fence_") &&
-            decl->generic_parameters.count == 0 && decl->parameters.count == 0 &&
-            decl->return_kind == SYNTAX_RETURN_NONE) {
-            StringView ord_sv = solid_string_view_make(func_name.data + 15, func_name.length - 15);
-            SemanticMemoryOrder ord = parse_mem_order(ord_sv);
-            if (ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_RELEASE ||
-                ord == SEMANTIC_MEMORDER_ACQ_REL || ord == SEMANTIC_MEMORDER_SEQ_CST) {
-                out_info->kind = SEMANTIC_INTRINSIC_COMPILER_FENCE;
-                out_info->success_order = ord;
-                return true;
-            }
-        }
+    /* 2. Associated intrinsic methods in root namespace */
+    if (ns->full_path.length != 0 || owner_type_sym == NULL) {
         return false;
     }
 
-    /* 3. Associated intrinsic methods on primitive types in root namespace */
-    if (ns->full_path.length != 0 || owner_type_sym == NULL || !owner_type_sym->anns.is_intrinsic ||
-        decl->generic_parameters.count != 0) {
+    /* 2a. Memory::* and Atomic::* (non-intrinsic incomplete structs in core root) */
+    if (!owner_type_sym->anns.is_intrinsic) {
+        if (sv_eq_lit(owner_type_sym->name, "Memory")) {
+            if (sv_eq_lit(func_name, "unaligned_load") &&
+                decl->generic_parameters.count == 1 && decl->parameters.count == 1 &&
+                decl->return_kind == SYNTAX_RETURN_TYPE) {
+                out_info->kind = SEMANTIC_INTRINSIC_UNALIGNED_LOAD;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "unaligned_store") &&
+                decl->generic_parameters.count == 1 && decl->parameters.count == 2 &&
+                decl->return_kind == SYNTAX_RETURN_NONE) {
+                out_info->kind = SEMANTIC_INTRINSIC_UNALIGNED_STORE;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "volatile_load") &&
+                decl->generic_parameters.count == 1 && decl->parameters.count == 1 &&
+                decl->return_kind == SYNTAX_RETURN_TYPE) {
+                out_info->kind = SEMANTIC_INTRINSIC_VOLATILE_LOAD;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "volatile_store") &&
+                decl->generic_parameters.count == 1 && decl->parameters.count == 2 &&
+                decl->return_kind == SYNTAX_RETURN_NONE) {
+                out_info->kind = SEMANTIC_INTRINSIC_VOLATILE_STORE;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "copy_bytes") &&
+                decl->generic_parameters.count == 0 && decl->parameters.count == 3 &&
+                decl->return_kind == SYNTAX_RETURN_NONE) {
+                out_info->kind = SEMANTIC_INTRINSIC_COPY_BYTES;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "move_bytes") &&
+                decl->generic_parameters.count == 0 && decl->parameters.count == 3 &&
+                decl->return_kind == SYNTAX_RETURN_NONE) {
+                out_info->kind = SEMANTIC_INTRINSIC_MOVE_BYTES;
+                return true;
+            }
+            if (sv_eq_lit(func_name, "set_bytes") &&
+                decl->generic_parameters.count == 0 && decl->parameters.count == 3 &&
+                decl->return_kind == SYNTAX_RETURN_NONE) {
+                out_info->kind = SEMANTIC_INTRINSIC_SET_BYTES;
+                return true;
+            }
+            return false;
+        }
+
+        if (sv_eq_lit(owner_type_sym->name, "Atomic")) {
+            if (decl->generic_parameters.count == 0) {
+                if (sv_starts_with_lit(func_name, "fence_") &&
+                    decl->parameters.count == 0 && decl->return_kind == SYNTAX_RETURN_NONE) {
+                    StringView ord_sv = ae_string_view_make(func_name.data + 6, func_name.length - 6);
+                    SemanticMemoryOrder ord = parse_mem_order(ord_sv);
+                    if (ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_RELEASE ||
+                        ord == SEMANTIC_MEMORDER_ACQ_REL || ord == SEMANTIC_MEMORDER_SEQ_CST) {
+                        out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FENCE;
+                        out_info->success_order = ord;
+                        return true;
+                    }
+                }
+                if (sv_starts_with_lit(func_name, "compiler_fence_") &&
+                    decl->parameters.count == 0 && decl->return_kind == SYNTAX_RETURN_NONE) {
+                    StringView ord_sv = ae_string_view_make(func_name.data + 15, func_name.length - 15);
+                    SemanticMemoryOrder ord = parse_mem_order(ord_sv);
+                    if (ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_RELEASE ||
+                        ord == SEMANTIC_MEMORDER_ACQ_REL || ord == SEMANTIC_MEMORDER_SEQ_CST) {
+                        out_info->kind = SEMANTIC_INTRINSIC_COMPILER_FENCE;
+                        out_info->success_order = ord;
+                        return true;
+                    }
+                }
+                if (sv_eq_lit(func_name, "spin_loop") &&
+                    decl->parameters.count == 0 && decl->return_kind == SYNTAX_RETURN_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP;
+                    return true;
+                }
+                return false;
+            }
+
+            if (decl->generic_parameters.count != 1) {
+                return false;
+            }
+            if (sv_starts_with_lit(func_name, "load_") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 5, func_name.length - 5));
+                if (ord == SEMANTIC_MEMORDER_RELAXED || ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_SEQ_CST) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_LOAD;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "store_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_NONE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 6, func_name.length - 6));
+                if (ord == SEMANTIC_MEMORDER_RELAXED || ord == SEMANTIC_MEMORDER_RELEASE || ord == SEMANTIC_MEMORDER_SEQ_CST) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_STORE;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "swap_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 5, func_name.length - 5));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_SWAP;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "fetch_add_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 10, func_name.length - 10));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "fetch_sub_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 10, func_name.length - 10));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "fetch_and_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 10, func_name.length - 10));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "fetch_or_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 9, func_name.length - 9));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "fetch_xor_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder ord = parse_mem_order(ae_string_view_make(func_name.data + 10, func_name.length - 10));
+                if (ord != SEMANTIC_MEMORDER_NONE) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR;
+                    out_info->success_order = ord;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "cas_weak_") && decl->parameters.count == 3 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder succ = SEMANTIC_MEMORDER_NONE, fail = SEMANTIC_MEMORDER_NONE;
+                if (parse_cas_order_suffix(ae_string_view_make(func_name.data + 9, func_name.length - 9), &succ, &fail)) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK;
+                    out_info->success_order = succ;
+                    out_info->failure_order = fail;
+                    return true;
+                }
+            } else if (sv_starts_with_lit(func_name, "cas_") && decl->parameters.count == 3 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+                SemanticMemoryOrder succ = SEMANTIC_MEMORDER_NONE, fail = SEMANTIC_MEMORDER_NONE;
+                if (parse_cas_order_suffix(ae_string_view_make(func_name.data + 4, func_name.length - 4), &succ, &fail)) {
+                    out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_CAS;
+                    out_info->success_order = succ;
+                    out_info->failure_order = fail;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        return false;
+    }
+
+    /* 2b. Unsigned primitive bit operations */
+    if (decl->generic_parameters.count != 0) {
         return false;
     }
     SemanticTypeId otid = owner_type_sym->type_id;
     const SemanticType *ot = sema_get_type(ctx, otid);
-    if (ot == NULL) return false;
-    bool is_unsigned = sema_type_is_unsigned_int(ctx, otid);
-    bool is_int = sema_type_is_integer(ctx, otid);
-    bool is_bool = (ot->kind == SEMANTIC_TYPE_BOOL);
+    if (ot == NULL || !sema_type_is_unsigned_int(ctx, otid)) return false;
 
-    /* Unsigned bit operations */
-    if (is_unsigned) {
-        if (sv_eq_lit(func_name, "count_ones") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_COUNT_ONES;
-            out_info->target_type_id = otid;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "leading_zeros") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_LEADING_ZEROS;
-            out_info->target_type_id = otid;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "trailing_zeros") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_TRAILING_ZEROS;
-            out_info->target_type_id = otid;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "byte_swap") && ot->kind != SEMANTIC_TYPE_U8 &&
-            decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_BYTE_SWAP;
-            out_info->target_type_id = otid;
-            return true;
-        }
+    if (sv_eq_lit(func_name, "count_ones") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_COUNT_ONES;
+        out_info->target_type_id = otid;
+        return true;
     }
-
-    /* Atomic operations on integers and bool */
-    if (!is_int && !is_bool) return false;
-    if (!sv_starts_with_lit(func_name, "atomic_")) return false;
-    StringView tail = solid_string_view_make(func_name.data + 7, func_name.length - 7);
-
-    if (sv_starts_with_lit(tail, "load_") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 5, tail.length - 5));
-        if (ord == SEMANTIC_MEMORDER_RELAXED || ord == SEMANTIC_MEMORDER_ACQUIRE || ord == SEMANTIC_MEMORDER_SEQ_CST) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_LOAD;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "store_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_NONE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 6, tail.length - 6));
-        if (ord == SEMANTIC_MEMORDER_RELAXED || ord == SEMANTIC_MEMORDER_RELEASE || ord == SEMANTIC_MEMORDER_SEQ_CST) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_STORE;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "swap_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 5, tail.length - 5));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_SWAP;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "fetch_add_") && is_int && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 10, tail.length - 10));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "fetch_sub_") && is_int && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 10, tail.length - 10));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "fetch_and_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 10, tail.length - 10));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "fetch_or_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 9, tail.length - 9));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "fetch_xor_") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder ord = parse_mem_order(solid_string_view_make(tail.data + 10, tail.length - 10));
-        if (ord != SEMANTIC_MEMORDER_NONE) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR;
-            out_info->success_order = ord;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "cas_weak_") && decl->parameters.count == 3 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder succ = SEMANTIC_MEMORDER_NONE, fail = SEMANTIC_MEMORDER_NONE;
-        if (parse_cas_order_suffix(solid_string_view_make(tail.data + 9, tail.length - 9), &succ, &fail)) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK;
-            out_info->success_order = succ;
-            out_info->failure_order = fail;
-            out_info->target_type_id = otid;
-            return true;
-        }
-    } else if (sv_starts_with_lit(tail, "cas_") && decl->parameters.count == 3 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        SemanticMemoryOrder succ = SEMANTIC_MEMORDER_NONE, fail = SEMANTIC_MEMORDER_NONE;
-        if (parse_cas_order_suffix(solid_string_view_make(tail.data + 4, tail.length - 4), &succ, &fail)) {
-            out_info->kind = SEMANTIC_INTRINSIC_ATOMIC_CAS;
-            out_info->success_order = succ;
-            out_info->failure_order = fail;
-            out_info->target_type_id = otid;
-            return true;
-        }
+    if (sv_eq_lit(func_name, "leading_zeros") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_LEADING_ZEROS;
+        out_info->target_type_id = otid;
+        return true;
+    }
+    if (sv_eq_lit(func_name, "trailing_zeros") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_TRAILING_ZEROS;
+        out_info->target_type_id = otid;
+        return true;
+    }
+    if (sv_eq_lit(func_name, "byte_swap") && ot->kind != SEMANTIC_TYPE_U8 &&
+        decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_BYTE_SWAP;
+        out_info->target_type_id = otid;
+        return true;
     }
 
     return false;
@@ -290,48 +308,94 @@ static bool verify_non_generic_intrinsic_signature(
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == ctx->core_types.type_u32;
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
+    case SEMANTIC_INTRINSIC_COPY_BYTES:
+    case SEMANTIC_INTRINSIC_MOVE_BYTES:
+        return ps.count == 3 &&
+               ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ctx->core_types.type_u8) &&
+               ps.data[1] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8) &&
+               ps.data[2] == ctx->core_types.type_usize &&
+               rk == SEMANTIC_RETURN_NONE;
+    case SEMANTIC_INTRINSIC_SET_BYTES:
+        return ps.count == 3 &&
+               ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ctx->core_types.type_u8) &&
+               ps.data[1] == ctx->core_types.type_u8 &&
+               ps.data[2] == ctx->core_types.type_usize &&
+               rk == SEMANTIC_RETURN_NONE;
     case SEMANTIC_INTRINSIC_ATOMIC_FENCE:
     case SEMANTIC_INTRINSIC_COMPILER_FENCE:
+    case SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP:
         return ps.count == 0 && rk == SEMANTIC_RETURN_NONE;
-    case SEMANTIC_INTRINSIC_ATOMIC_LOAD:
-        return ps.count == 1 && ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, t) &&
-               rk == SEMANTIC_RETURN_VALUE && rtid == t;
-    case SEMANTIC_INTRINSIC_ATOMIC_STORE:
-        return ps.count == 2 && ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, t) &&
-               ps.data[1] == t && rk == SEMANTIC_RETURN_NONE;
-    case SEMANTIC_INTRINSIC_ATOMIC_SWAP:
-    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD:
-    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB:
-    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND:
-    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR:
-    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR:
-        return ps.count == 2 && ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, t) &&
-               ps.data[1] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
-    case SEMANTIC_INTRINSIC_ATOMIC_CAS:
-    case SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK: {
-        if (ps.count != 3 || ps.data[0] != sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, t) ||
-            ps.data[1] != t || ps.data[2] != t || rk != SEMANTIC_RETURN_VALUE) {
-            return false;
-        }
-        uint32_t gidx = UINT32_MAX;
-        SemaSymbol *rsym = sema_type_origin_sym(ctx, rtid, &gidx);
-        if (rsym == NULL || rsym != ctx->core_result_sym || gidx == UINT32_MAX) return false;
-        const SemaGenericTypeInst *gi = &ctx->gtype_insts.data[gidx];
-        return gi->arg_count == 2 && !gi->args[0].is_const && !gi->args[1].is_const &&
-               gi->args[0].type_id == t && gi->args[1].type_id == t;
-    }
     default:
-        return true;
+        return false;
     }
 }
 
-static bool verify_generic_mem_intrinsic_signature(
+static const SyntaxNode *strip_parens(const SyntaxNode *node) {
+    while (node != NULL && node->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
+        node = ((const SyntaxParenthesizedExpr *)node)->expression;
+    }
+    return node;
+}
+
+static bool match_unary_type_builtin(
     SemaContext *ctx,
     const SemaNamespace *ns,
-    const SemaSymbol *sym,
+    const SemaAssocDecl *ad,
+    const SemaTypeSubst *subst,
+    const SyntaxNode *node,
+    const char *builtin_name,
+    SemanticTypeId tparam
+) {
+    node = strip_parens(node);
+    if (node == NULL || node->kind != SYNTAX_KIND_BUILTIN_EXPR) return false;
+    const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)node;
+    if (!sv_eq_lit(be->name->value, builtin_name) || be->arguments.count != 1) return false;
+    SemanticTypeId arg_tid = sema_resolve_type(
+        ctx, ad->project_id, ad->unit_index, ns, ad->source, be->arguments.data[0], false, subst, NULL
+    );
+    return sema_types_equal(ctx, arg_tid, tparam, true);
+}
+
+static bool match_is_type_prim_mask(
+    SemaContext *ctx,
+    const SemaNamespace *ns,
+    const SemaAssocDecl *ad,
+    const SemaTypeSubst *subst,
+    const SyntaxNode *node,
+    SemanticTypeId tparam,
+    uint32_t expected_mask
+) {
+    node = strip_parens(node);
+    if (node == NULL || node->kind != SYNTAX_KIND_BUILTIN_EXPR) return false;
+    const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)node;
+    if (!sv_eq_lit(be->name->value, "is_type") || be->arguments.count < 2) return false;
+    SemanticTypeId arg0 = sema_resolve_type(
+        ctx, ad->project_id, ad->unit_index, ns, ad->source, be->arguments.data[0], false, subst, NULL
+    );
+    if (!sema_types_equal(ctx, arg0, tparam, true)) return false;
+
+    uint32_t mask = 0u;
+    for (size_t i = 1; i < be->arguments.count; ++i) {
+        SemanticTypeId ti = sema_resolve_type(
+            ctx, ad->project_id, ad->unit_index, ns, ad->source, be->arguments.data[i], false, subst, NULL
+        );
+        if (!sema_tid_is_valid(ti) || sema_tid_is_symbolic(ti)) return false;
+        const SemanticType *t = sema_get_type(ctx, ti);
+        if (t == NULL || t->kind > SEMANTIC_TYPE_USIZE) return false;
+        uint32_t bit = 1u << (uint32_t)t->kind;
+        if ((mask & bit) != 0u) return false;
+        mask |= bit;
+    }
+    return mask == expected_mask;
+}
+
+static bool verify_generic_assoc_intrinsic_signature(
+    SemaContext *ctx,
+    const SemaNamespace *ns,
+    const SemaAssocDecl *ad,
     SemanticIntrinsicKind kind
 ) {
-    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
+    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)ad->ast_decl;
     if (fd->generic_parameters.count != 1) return false;
     const SyntaxGenericParameter *gp = (const SyntaxGenericParameter *)fd->generic_parameters.data[0];
     if (gp->type != NULL) return false; /* Must be type param T, not const param */
@@ -347,131 +411,204 @@ static bool verify_generic_mem_intrinsic_signature(
         .args = &targ,
         .count = 1,
         .expr_ns = ns,
-        .expr_project_id = sym->project_id,
-        .expr_source = sym->source,
+        .expr_project_id = ad->project_id,
+        .expr_source = ad->source,
     };
 
     SemanticTypeId ro_u8 = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
     SemanticTypeId wo_u8 = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ctx->core_types.type_u8);
     SemanticTypeId ro_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, tparam);
     SemanticTypeId wo_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, tparam);
+    SemanticTypeId rw_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, tparam);
 
-    if (kind == SEMANTIC_INTRINSIC_UNALIGNED_LOAD || kind == SEMANTIC_INTRINSIC_VOLATILE_LOAD) {
+    switch (kind) {
+    case SEMANTIC_INTRINSIC_UNALIGNED_LOAD:
+    case SEMANTIC_INTRINSIC_VOLATILE_LOAD:
+    case SEMANTIC_INTRINSIC_ATOMIC_LOAD: {
         if (fd->parameters.count != 1 || fd->return_kind != SYNTAX_RETURN_TYPE) return false;
         const SyntaxCallParameter *p0 = (const SyntaxCallParameter *)fd->parameters.data[0];
-        SemanticTypeId p0_tid = sema_resolve_type(ctx, sym->project_id, sym->unit_index, ns, sym->source, p0->type, false, &subst, NULL);
-        SemanticTypeId ret_tid = sema_resolve_type(ctx, sym->project_id, sym->unit_index, ns, sym->source, fd->return_type, false, &subst, NULL);
+        SemanticTypeId p0_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p0->type, false, &subst, NULL);
+        SemanticTypeId ret_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, &subst, NULL);
         SemanticTypeId exp_p0 = (kind == SEMANTIC_INTRINSIC_UNALIGNED_LOAD) ? ro_u8 : ro_t;
         if (!sema_types_equal(ctx, p0_tid, exp_p0, true) || !sema_types_equal(ctx, ret_tid, tparam, true)) {
             return false;
         }
-    } else if (kind == SEMANTIC_INTRINSIC_UNALIGNED_STORE || kind == SEMANTIC_INTRINSIC_VOLATILE_STORE) {
+        break;
+    }
+    case SEMANTIC_INTRINSIC_UNALIGNED_STORE:
+    case SEMANTIC_INTRINSIC_VOLATILE_STORE:
+    case SEMANTIC_INTRINSIC_ATOMIC_STORE: {
         if (fd->parameters.count != 2 || fd->return_kind != SYNTAX_RETURN_NONE) return false;
         const SyntaxCallParameter *p0 = (const SyntaxCallParameter *)fd->parameters.data[0];
         const SyntaxCallParameter *p1 = (const SyntaxCallParameter *)fd->parameters.data[1];
-        SemanticTypeId p0_tid = sema_resolve_type(ctx, sym->project_id, sym->unit_index, ns, sym->source, p0->type, false, &subst, NULL);
-        SemanticTypeId p1_tid = sema_resolve_type(ctx, sym->project_id, sym->unit_index, ns, sym->source, p1->type, false, &subst, NULL);
+        SemanticTypeId p0_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p0->type, false, &subst, NULL);
+        SemanticTypeId p1_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p1->type, false, &subst, NULL);
         SemanticTypeId exp_p0 = (kind == SEMANTIC_INTRINSIC_UNALIGNED_STORE) ? wo_u8 : wo_t;
         if (!sema_types_equal(ctx, p0_tid, exp_p0, true) || !sema_types_equal(ctx, p1_tid, tparam, true)) {
             return false;
         }
-    } else {
+        break;
+    }
+    case SEMANTIC_INTRINSIC_ATOMIC_SWAP:
+    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD:
+    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB:
+    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND:
+    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR:
+    case SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR: {
+        if (fd->parameters.count != 2 || fd->return_kind != SYNTAX_RETURN_TYPE) return false;
+        const SyntaxCallParameter *p0 = (const SyntaxCallParameter *)fd->parameters.data[0];
+        const SyntaxCallParameter *p1 = (const SyntaxCallParameter *)fd->parameters.data[1];
+        SemanticTypeId p0_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p0->type, false, &subst, NULL);
+        SemanticTypeId p1_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p1->type, false, &subst, NULL);
+        SemanticTypeId ret_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, &subst, NULL);
+        if (!sema_types_equal(ctx, p0_tid, rw_t, true) ||
+            !sema_types_equal(ctx, p1_tid, tparam, true) ||
+            !sema_types_equal(ctx, ret_tid, tparam, true)) {
+            return false;
+        }
+        break;
+    }
+    case SEMANTIC_INTRINSIC_ATOMIC_CAS:
+    case SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK: {
+        if (fd->parameters.count != 3 || fd->return_kind != SYNTAX_RETURN_TYPE || ctx->core_result_sym == NULL) {
+            return false;
+        }
+        const SyntaxCallParameter *p0 = (const SyntaxCallParameter *)fd->parameters.data[0];
+        const SyntaxCallParameter *p1 = (const SyntaxCallParameter *)fd->parameters.data[1];
+        const SyntaxCallParameter *p2 = (const SyntaxCallParameter *)fd->parameters.data[2];
+        SemanticTypeId p0_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p0->type, false, &subst, NULL);
+        SemanticTypeId p1_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p1->type, false, &subst, NULL);
+        SemanticTypeId p2_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p2->type, false, &subst, NULL);
+        SemanticTypeId ret_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, &subst, NULL);
+        SemaGenericArg rargs[2] = {
+            {.is_const = false, .type_id = tparam},
+            {.is_const = false, .type_id = tparam},
+        };
+        SemanticTypeId exp_ret = sema_intern_sym_generic_app(ctx, ctx->core_result_sym, rargs, 2);
+        if (!sema_types_equal(ctx, p0_tid, rw_t, true) ||
+            !sema_types_equal(ctx, p1_tid, tparam, true) ||
+            !sema_types_equal(ctx, p2_tid, tparam, true) ||
+            !sema_types_equal(ctx, ret_tid, exp_ret, true)) {
+            return false;
+        }
+        break;
+    }
+    default:
         return false;
     }
 
+    /* Require clause verification */
     if (kind == SEMANTIC_INTRINSIC_UNALIGNED_LOAD || kind == SEMANTIC_INTRINSIC_UNALIGNED_STORE) {
         return fd->require_clauses.count == 0;
     }
 
-    /* volatile_load / volatile_store MUST declare exact `require (@is_scalar(T))` */
     if (fd->require_clauses.count != 1 || fd->require_clauses.data[0]->kind != SYNTAX_KIND_STATIC_REQUIRE) {
         return false;
     }
-    const SyntaxNode *cond = ((const SyntaxStaticRequire *)fd->require_clauses.data[0])->condition;
-    while (cond != NULL && cond->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
-        cond = ((const SyntaxParenthesizedExpr *)cond)->expression;
+    const SyntaxNode *cond = strip_parens(((const SyntaxStaticRequire *)fd->require_clauses.data[0])->condition);
+    if (cond == NULL) return false;
+
+    if (kind == SEMANTIC_INTRINSIC_VOLATILE_LOAD || kind == SEMANTIC_INTRINSIC_VOLATILE_STORE) {
+        return match_unary_type_builtin(ctx, ns, ad, &subst, cond, "is_scalar", tparam);
     }
-    if (cond == NULL || cond->kind != SYNTAX_KIND_BUILTIN_EXPR) return false;
-    const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)cond;
-    if (!sv_eq_lit(be->name->value, "is_scalar") || be->arguments.count != 1) return false;
-    SemanticTypeId arg_tid = sema_resolve_type(ctx, sym->project_id, sym->unit_index, ns, sym->source, be->arguments.data[0], false, &subst, NULL);
-    return sema_types_equal(ctx, arg_tid, tparam, true);
+
+    const uint32_t kIntMask =
+        (1u << SEMANTIC_TYPE_I8) | (1u << SEMANTIC_TYPE_I16) | (1u << SEMANTIC_TYPE_I32) |
+        (1u << SEMANTIC_TYPE_I64) | (1u << SEMANTIC_TYPE_ISIZE) | (1u << SEMANTIC_TYPE_U8) |
+        (1u << SEMANTIC_TYPE_U16) | (1u << SEMANTIC_TYPE_U32) | (1u << SEMANTIC_TYPE_U64) |
+        (1u << SEMANTIC_TYPE_USIZE);
+    const uint32_t kBoolIntMask = kIntMask | (1u << SEMANTIC_TYPE_BOOL);
+
+    if (kind == SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD || kind == SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB) {
+        return match_is_type_prim_mask(ctx, ns, ad, &subst, cond, tparam, kIntMask);
+    }
+    if (kind == SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND || kind == SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR ||
+        kind == SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR) {
+        return match_is_type_prim_mask(ctx, ns, ad, &subst, cond, tparam, kBoolIntMask);
+    }
+
+    /* load / store / swap / cas / cas_weak: (@is_type(T, bool, i8..usize) || @is_ref(T)) */
+    if (cond->kind != SYNTAX_KIND_BINARY_EXPR) return false;
+    const SyntaxBinaryExpr *bin = (const SyntaxBinaryExpr *)cond;
+    if (bin->op != SYNTAX_OPERATOR_LOGICAL_OR) return false;
+    bool lr = match_is_type_prim_mask(ctx, ns, ad, &subst, bin->left, tparam, kBoolIntMask) &&
+              match_unary_type_builtin(ctx, ns, ad, &subst, bin->right, "is_ref", tparam);
+    bool rl = match_unary_type_builtin(ctx, ns, ad, &subst, bin->left, "is_ref", tparam) &&
+              match_is_type_prim_mask(ctx, ns, ad, &subst, bin->right, tparam, kBoolIntMask);
+    return lr || rl;
 }
 
-static void require_core_mem_intrinsic(
+static void require_core_assoc_intrinsic(
     SemaContext *ctx,
-    const SemaNamespace *mem_ns,
+    const SemaNamespace *ns,
+    const SemaSymbol *owner,
     const char *name,
     bool is_generic,
     SemanticIntrinsicKind expected_kind
 ) {
     uint32_t cp = ctx->core_project_id;
-    SemaSymbol *s = (mem_ns != NULL) ? sema_lookup_in_ns(mem_ns, solid_string_view_from_cstr(name)) : NULL;
-    if (s == NULL || s->kind != SEMA_SYM_FUNC || s->visibility != SEMA_VIS_PUBLIC ||
-        !s->anns.is_intrinsic || s->is_generic != is_generic || s->poisoned) {
-        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
-            s ? s->source : NULL, s ? s->span : (Span){0, 0}, name);
-        return;
-    }
-    if (is_generic) {
-        if (!verify_generic_mem_intrinsic_signature(ctx, mem_ns, s, expected_kind)) {
-            sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, s->source, s->span, name);
-        }
-    } else if (!s->sig_resolved || s->intrinsic.kind != expected_kind) {
-        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, s->source, s->span, name);
-    }
-}
-
-static void require_core_assoc_intrinsic(
-    SemaContext *ctx,
-    const SemaSymbol *owner,
-    const char *name,
-    SemanticIntrinsicKind expected_kind
-) {
-    uint32_t cp = ctx->core_project_id;
-    SemaAssocDecl *ad = (owner != NULL) ? sema_find_assoc_decl(owner, solid_string_view_from_cstr(name)) : NULL;
-    if (ad == NULL || !ad->is_func || ad->is_generic || ad->visibility != SEMA_VIS_PUBLIC ||
-        !ad->anns.is_intrinsic || ad->poisoned || !ad->sig_resolved ||
-        ad->intrinsic.kind != expected_kind) {
+    SemaAssocDecl *ad = (owner != NULL) ? sema_find_assoc_decl(owner, ae_string_view_from_cstr(name)) : NULL;
+    if (ad == NULL || !ad->is_func || ad->is_generic != is_generic || ad->visibility != SEMA_VIS_PUBLIC ||
+        !ad->anns.is_intrinsic || ad->poisoned) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
             ad ? ad->source : (owner ? owner->source : NULL),
             ad ? ad->span : (owner ? owner->span : (Span){0, 0}),
             name);
+        return;
+    }
+    if (is_generic) {
+        SemanticIntrinsicInfo info;
+        if (!sema_classify_core_intrinsic_func(ctx, ns, owner, ad->name, (const SyntaxFuncDecl *)ad->ast_decl, &info) ||
+            info.kind != expected_kind ||
+            !verify_generic_assoc_intrinsic_signature(ctx, ns, ad, expected_kind)) {
+            sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, ad->source, ad->span, name);
+        }
+    } else if (!ad->sig_resolved || ad->intrinsic.kind != expected_kind) {
+        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, ad->source, ad->span, name);
     }
 }
 
-static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaNamespace *core_root) {
-    /* 1. mem namespace: 4 unaligned/volatile + 8 fences */
-    const SemaNamespace *mem_ns = sema_lookup_child_ns(core_root, SOLID_STRING_VIEW_LIT("mem"));
-    require_core_mem_intrinsic(ctx, mem_ns, "unaligned_load", true, SEMANTIC_INTRINSIC_UNALIGNED_LOAD);
-    require_core_mem_intrinsic(ctx, mem_ns, "unaligned_store", true, SEMANTIC_INTRINSIC_UNALIGNED_STORE);
-    require_core_mem_intrinsic(ctx, mem_ns, "volatile_load", true, SEMANTIC_INTRINSIC_VOLATILE_LOAD);
-    require_core_mem_intrinsic(ctx, mem_ns, "volatile_store", true, SEMANTIC_INTRINSIC_VOLATILE_STORE);
+static const SemaSymbol *require_core_incomplete_struct(
+    SemaContext *ctx,
+    const SemaNamespace *core_root,
+    const char *name
+) {
+    uint32_t cp = ctx->core_project_id;
+    SemaSymbol *sym = sema_lookup_in_ns(core_root, ae_string_view_from_cstr(name));
+    if (sym == NULL || sym->kind != SEMA_SYM_TYPE || sym->visibility != SEMA_VIS_PUBLIC ||
+        sym->is_generic || sym->anns.is_intrinsic || sym->anns.has_align ||
+        sym->ast_decl->kind != SYNTAX_KIND_STRUCT_DECL ||
+        ((const SyntaxStructDecl *)sym->ast_decl)->has_body) {
+        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
+            sym ? sym->source : NULL, sym ? sym->span : (Span){0, 0}, name);
+        return NULL;
+    }
+    return sym;
+}
 
+static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaNamespace *core_root) {
+    /* 1. Memory::* (4 generic + 3 raw byte-block) */
+    const SemaSymbol *mem_sym = require_core_incomplete_struct(ctx, core_root, "Memory");
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "unaligned_load", true, SEMANTIC_INTRINSIC_UNALIGNED_LOAD);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "unaligned_store", true, SEMANTIC_INTRINSIC_UNALIGNED_STORE);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "volatile_load", true, SEMANTIC_INTRINSIC_VOLATILE_LOAD);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "volatile_store", true, SEMANTIC_INTRINSIC_VOLATILE_STORE);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "copy_bytes", false, SEMANTIC_INTRINSIC_COPY_BYTES);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "move_bytes", false, SEMANTIC_INTRINSIC_MOVE_BYTES);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "set_bytes", false, SEMANTIC_INTRINSIC_SET_BYTES);
+
+    /* 2. Atomic::* (8 fences + spin_loop + 54 generic atomic ops) */
+    const SemaSymbol *atomic_sym = require_core_incomplete_struct(ctx, core_root, "Atomic");
     static const char *const kFenceOrds[4] = {"acquire", "release", "acq_rel", "seq_cst"};
     for (size_t i = 0; i < 4; ++i) {
         char buf[64];
-        snprintf(buf, sizeof(buf), "atomic_fence_%s", kFenceOrds[i]);
-        require_core_mem_intrinsic(ctx, mem_ns, buf, false, SEMANTIC_INTRINSIC_ATOMIC_FENCE);
+        snprintf(buf, sizeof(buf), "fence_%s", kFenceOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, false, SEMANTIC_INTRINSIC_ATOMIC_FENCE);
         snprintf(buf, sizeof(buf), "compiler_fence_%s", kFenceOrds[i]);
-        require_core_mem_intrinsic(ctx, mem_ns, buf, false, SEMANTIC_INTRINSIC_COMPILER_FENCE);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, false, SEMANTIC_INTRINSIC_COMPILER_FENCE);
     }
+    require_core_assoc_intrinsic(ctx, core_root, atomic_sym, "spin_loop", false, SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP);
 
-    /* 2. 19 unsigned integer bit-ops */
-    static const size_t kUnsignedPrimIdx[5] = {
-        SEMANTIC_TYPE_U8, SEMANTIC_TYPE_U16, SEMANTIC_TYPE_U32, SEMANTIC_TYPE_U64, SEMANTIC_TYPE_USIZE
-    };
-    for (size_t i = 0; i < 5; ++i) {
-        const SemaSymbol *usym = ctx->core_prim_syms[kUnsignedPrimIdx[i]];
-        require_core_assoc_intrinsic(ctx, usym, "count_ones", SEMANTIC_INTRINSIC_COUNT_ONES);
-        require_core_assoc_intrinsic(ctx, usym, "leading_zeros", SEMANTIC_INTRINSIC_LEADING_ZEROS);
-        require_core_assoc_intrinsic(ctx, usym, "trailing_zeros", SEMANTIC_INTRINSIC_TRAILING_ZEROS);
-        if (kUnsignedPrimIdx[i] != SEMANTIC_TYPE_U8) {
-            require_core_assoc_intrinsic(ctx, usym, "byte_swap", SEMANTIC_INTRINSIC_BYTE_SWAP);
-        }
-    }
-
-    /* 3. 584 atomic operations across bool (0) and 10 integers (1..10) */
     static const char *const kLoadOrds[3] = {"relaxed", "acquire", "seq_cst"};
     static const char *const kStoreOrds[3] = {"relaxed", "release", "seq_cst"};
     static const char *const kAllOrds[5] = {"relaxed", "acquire", "release", "acq_rel", "seq_cst"};
@@ -483,37 +620,45 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         "seq_cst_relaxed", "seq_cst_acquire", "seq_cst_seq_cst",
     };
 
-    for (size_t p = 0; p <= 10; ++p) {
-        const SemaSymbol *psym = ctx->core_prim_syms[p];
-        bool is_int = (p != SEMANTIC_TYPE_BOOL);
-        char buf[64];
-        for (size_t i = 0; i < 3; ++i) {
-            snprintf(buf, sizeof(buf), "atomic_load_%s", kLoadOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_LOAD);
-            snprintf(buf, sizeof(buf), "atomic_store_%s", kStoreOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_STORE);
-        }
-        for (size_t i = 0; i < 5; ++i) {
-            snprintf(buf, sizeof(buf), "atomic_swap_%s", kAllOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_SWAP);
-            snprintf(buf, sizeof(buf), "atomic_fetch_and_%s", kAllOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND);
-            snprintf(buf, sizeof(buf), "atomic_fetch_or_%s", kAllOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR);
-            snprintf(buf, sizeof(buf), "atomic_fetch_xor_%s", kAllOrds[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR);
-            if (is_int) {
-                snprintf(buf, sizeof(buf), "atomic_fetch_add_%s", kAllOrds[i]);
-                require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD);
-                snprintf(buf, sizeof(buf), "atomic_fetch_sub_%s", kAllOrds[i]);
-                require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB);
-            }
-        }
-        for (size_t i = 0; i < 9; ++i) {
-            snprintf(buf, sizeof(buf), "atomic_cas_%s", kCasPairs[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_CAS);
-            snprintf(buf, sizeof(buf), "atomic_cas_weak_%s", kCasPairs[i]);
-            require_core_assoc_intrinsic(ctx, psym, buf, SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK);
+    char buf[64];
+    for (size_t i = 0; i < 3; ++i) {
+        snprintf(buf, sizeof(buf), "load_%s", kLoadOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_LOAD);
+        snprintf(buf, sizeof(buf), "store_%s", kStoreOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_STORE);
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        snprintf(buf, sizeof(buf), "swap_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_SWAP);
+        snprintf(buf, sizeof(buf), "fetch_add_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_FETCH_ADD);
+        snprintf(buf, sizeof(buf), "fetch_sub_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_FETCH_SUB);
+        snprintf(buf, sizeof(buf), "fetch_and_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_FETCH_AND);
+        snprintf(buf, sizeof(buf), "fetch_or_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_FETCH_OR);
+        snprintf(buf, sizeof(buf), "fetch_xor_%s", kAllOrds[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_FETCH_XOR);
+    }
+    for (size_t i = 0; i < 9; ++i) {
+        snprintf(buf, sizeof(buf), "cas_%s", kCasPairs[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_CAS);
+        snprintf(buf, sizeof(buf), "cas_weak_%s", kCasPairs[i]);
+        require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK);
+    }
+
+    /* 3. 19 unsigned integer bit-ops */
+    static const size_t kUnsignedPrimIdx[5] = {
+        SEMANTIC_TYPE_U8, SEMANTIC_TYPE_U16, SEMANTIC_TYPE_U32, SEMANTIC_TYPE_U64, SEMANTIC_TYPE_USIZE
+    };
+    for (size_t i = 0; i < 5; ++i) {
+        const SemaSymbol *usym = ctx->core_prim_syms[kUnsignedPrimIdx[i]];
+        require_core_assoc_intrinsic(ctx, core_root, usym, "count_ones", false, SEMANTIC_INTRINSIC_COUNT_ONES);
+        require_core_assoc_intrinsic(ctx, core_root, usym, "leading_zeros", false, SEMANTIC_INTRINSIC_LEADING_ZEROS);
+        require_core_assoc_intrinsic(ctx, core_root, usym, "trailing_zeros", false, SEMANTIC_INTRINSIC_TRAILING_ZEROS);
+        if (kUnsignedPrimIdx[i] != SEMANTIC_TYPE_U8) {
+            require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
     }
 }
@@ -544,11 +689,7 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
                     sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
                 }
             } else if (sym->kind == SEMA_SYM_FUNC && sym->is_generic) {
-                SemanticIntrinsicInfo info;
-                if (!sema_classify_core_intrinsic_func(ctx, ns, NULL, sym->name, (const SyntaxFuncDecl *)sym->ast_decl, &info) ||
-                    !verify_generic_mem_intrinsic_signature(ctx, ns, sym, info.kind)) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
-                }
+                sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
             }
         }
         if (sym->kind == SEMA_SYM_TYPE) {
@@ -559,6 +700,12 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
                     sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
                 } else if (!ad->is_generic && ad->sig_resolved) {
                     if (!verify_non_generic_intrinsic_signature(ctx, &ctx->functions.data[ad->func_id])) {
+                        sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
+                    }
+                } else if (ad->is_generic) {
+                    SemanticIntrinsicInfo info;
+                    if (!sema_classify_core_intrinsic_func(ctx, ns, sym, ad->name, (const SyntaxFuncDecl *)ad->ast_decl, &info) ||
+                        !verify_generic_assoc_intrinsic_signature(ctx, ns, ad, info.kind)) {
                         sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
                     }
                 }
@@ -575,8 +722,8 @@ void sema_verify_core_contract(SemaContext *ctx) {
     SemaNamespace *core_root = ctx->projects[cp].root_ns;
 
     /* Verify true, false */
-    SemaSymbol *sym_true = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("true"));
-    SemaSymbol *sym_false = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("false"));
+    SemaSymbol *sym_true = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("true"));
+    SemaSymbol *sym_false = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("false"));
     if (sym_true == NULL || !sym_true->is_core_bool_const || sym_true->visibility != SEMA_VIS_PUBLIC ||
         sym_false == NULL || !sym_false->is_core_bool_const || sym_false->visibility != SEMA_VIS_PUBLIC) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, NULL, (Span){0, 0}, "missing core true/false intrinsic");
@@ -589,7 +736,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0, NULL, (Span){0, 0}, "missing or invalid core::trap");
     }
 
-    /* Verify String: @public struct String { data: &readonly u8, length: usize } (no @align, no @intrinsic) */
+    /* Verify String: @public struct String { data: &readonly u8, len: usize } (no @align, no @intrinsic) */
     bool string_ok = false;
     if (ctx->core_string_sym != NULL && ctx->core_string_sym->kind == SEMA_SYM_TYPE &&
         ctx->core_string_sym->visibility == SEMA_VIS_PUBLIC && !ctx->core_string_sym->is_generic &&
@@ -601,7 +748,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             sv_eq_lit(st->data.record.fields.data[0].name, "data") &&
             st->data.record.fields.data[0].type_id == ro_u8 &&
             sema_field_visible_from(ctx, ctx->core_types.type_string, 0, UINT32_MAX) &&
-            sv_eq_lit(st->data.record.fields.data[1].name, "length") &&
+            sv_eq_lit(st->data.record.fields.data[1].name, "len") &&
             st->data.record.fields.data[1].type_id == ctx->core_types.type_usize &&
             sema_field_visible_from(ctx, ctx->core_types.type_string, 1, UINT32_MAX)) {
             string_ok = true;
@@ -628,7 +775,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             sv_eq_lit(st->data.record.fields.data[0].name, "data") &&
             st->data.record.fields.data[0].type_id == ro_u8 &&
             sema_field_visible_from(ctx, ctx->core_types.type_u8_slice, 0, UINT32_MAX) &&
-            sv_eq_lit(st->data.record.fields.data[1].name, "length") &&
+            sv_eq_lit(st->data.record.fields.data[1].name, "len") &&
             st->data.record.fields.data[1].type_id == ctx->core_types.type_usize &&
             sema_field_visible_from(ctx, ctx->core_types.type_u8_slice, 1, UINT32_MAX)) {
             slice_ok = true;
@@ -675,7 +822,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             "invalid core::Result$[T, E] layout contract");
     }
 
-    /* Validate every @intrinsic declaration in core & require all 616 trusted intrinsics exist */
+    /* Validate every @intrinsic declaration in core & require all 90 trusted intrinsics exist */
     check_all_core_intrinsics_in_ns(ctx, core_root);
     verify_all_required_core_intrinsics(ctx, core_root);
 }
@@ -867,7 +1014,7 @@ bool sema_check_ffi_decl(
         const SemanticLibraryInputSlice libs = ctx->projects[project_id].input->libraries;
         bool found = false;
         for (size_t i = 0; i < libs.count; ++i) {
-            if (solid_string_view_equal(libs.data[i].key, anns->import_lib_key)) {
+            if (ae_string_view_equal(libs.data[i].key, anns->import_lib_key)) {
                 found = true;
                 linkage = (libs.data[i].kind == SEMANTIC_LIBRARY_STATIC)
                               ? SEMANTIC_LINKAGE_IMPORT_STATIC
@@ -884,7 +1031,7 @@ bool sema_check_ffi_decl(
     /* Cross-project external symbol consistency table */
     SemaExtSym *entry = NULL;
     for (size_t i = 0; i < ctx->ext_syms.count; ++i) {
-        if (solid_string_view_equal(ctx->ext_syms.data[i].name, anns->external_symbol)) {
+        if (ae_string_view_equal(ctx->ext_syms.data[i].name, anns->external_symbol)) {
             entry = &ctx->ext_syms.data[i];
             break;
         }
@@ -985,17 +1132,17 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
         if (sym->kind == SEMA_SYM_LET && sym->is_storage_obj && sym->global_id != SEMANTIC_INVALID_ID) {
             SemanticGlobal *g = &ctx->globals.data[sym->global_id];
             if (sym->anns.is_export || sym->anns.is_import) {
-                g->link_name = solid_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
+                g->link_name = ae_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
             } else {
                 g->link_name = sema_make_internal_link_name(ctx, sym->project_id, ns, NULL, sym->name, NULL, 0);
             }
         } else if (sym->kind == SEMA_SYM_FUNC && !sym->is_generic && sym->sig_resolved) {
             SemanticFunction *fn = &ctx->functions.data[sym->func_id];
             if (sym->anns.is_export || sym->anns.is_import) {
-                fn->link_name = solid_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
+                fn->link_name = ae_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
             } else if (sym->anns.is_intrinsic) {
                 fn->link_name = sema_arena_printf(
-                    ctx->result_arena, "_SL_intrinsic_%u_%.*s",
+                    ctx->result_arena, "_AE_intrinsic_%u_%.*s",
                     fn->id, (int)sym->name.length, sym->name.data
                 );
             } else {
@@ -1012,7 +1159,7 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
                     SemanticFunction *fn = &ctx->functions.data[ad->func_id];
                     if (ad->anns.is_intrinsic) {
                         fn->link_name = sema_arena_printf(
-                            ctx->result_arena, "_SL_intrinsic_%u_%.*s",
+                            ctx->result_arena, "_AE_intrinsic_%u_%.*s",
                             fn->id, (int)ad->name.length, ad->name.data
                         );
                     } else {
@@ -1042,7 +1189,7 @@ void sema_stage6_entry_and_freeze(SemaContext *ctx, SemanticProgram *out_prog) {
         if (fn->link_name.length == 0) {
             if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) {
                 fn->link_name = sema_arena_printf(
-                    ctx->result_arena, "_SL_intrinsic_%u_%.*s",
+                    ctx->result_arena, "_AE_intrinsic_%u_%.*s",
                     fn->id, (int)fi->ast_decl->name->value.length, fi->ast_decl->name->value.data
                 );
             } else {

@@ -18,9 +18,9 @@
 #include <unistd.h>
 #endif
 
-SOLID_VECTOR_DEFINE(StringViewVector, sv_vector, StringView)
+AE_VECTOR_DEFINE(StringViewVector, sv_vector, StringView)
 
-bool solid_project_is_valid_ident(StringView s) {
+bool ae_project_is_valid_ident(StringView s) {
     if (s.length == 0) {
         return false;
     }
@@ -38,39 +38,39 @@ bool solid_project_is_valid_ident(StringView s) {
     return true;
 }
 
-bool solid_project_is_keyword(StringView s) {
+bool ae_project_is_keyword(StringView s) {
     static const StringView kws[] = {
-        SOLID_STRING_VIEW_LIT("func"),
-        SOLID_STRING_VIEW_LIT("struct"),
-        SOLID_STRING_VIEW_LIT("union"),
-        SOLID_STRING_VIEW_LIT("variant"),
-        SOLID_STRING_VIEW_LIT("enum"),
-        SOLID_STRING_VIEW_LIT("let"),
-        SOLID_STRING_VIEW_LIT("if"),
-        SOLID_STRING_VIEW_LIT("else"),
-        SOLID_STRING_VIEW_LIT("while"),
-        SOLID_STRING_VIEW_LIT("break"),
-        SOLID_STRING_VIEW_LIT("continue"),
-        SOLID_STRING_VIEW_LIT("return"),
-        SOLID_STRING_VIEW_LIT("readonly"),
-        SOLID_STRING_VIEW_LIT("writeonly"),
-        SOLID_STRING_VIEW_LIT("noaccess"),
-        SOLID_STRING_VIEW_LIT("set"),
-        SOLID_STRING_VIEW_LIT("defer"),
-        SOLID_STRING_VIEW_LIT("is"),
-        SOLID_STRING_VIEW_LIT("as"),
-        SOLID_STRING_VIEW_LIT("require"),
-        SOLID_STRING_VIEW_LIT("never"),
+        AE_STRING_VIEW_LIT("func"),
+        AE_STRING_VIEW_LIT("struct"),
+        AE_STRING_VIEW_LIT("union"),
+        AE_STRING_VIEW_LIT("variant"),
+        AE_STRING_VIEW_LIT("enum"),
+        AE_STRING_VIEW_LIT("let"),
+        AE_STRING_VIEW_LIT("if"),
+        AE_STRING_VIEW_LIT("else"),
+        AE_STRING_VIEW_LIT("while"),
+        AE_STRING_VIEW_LIT("break"),
+        AE_STRING_VIEW_LIT("continue"),
+        AE_STRING_VIEW_LIT("return"),
+        AE_STRING_VIEW_LIT("readonly"),
+        AE_STRING_VIEW_LIT("writeonly"),
+        AE_STRING_VIEW_LIT("noaccess"),
+        AE_STRING_VIEW_LIT("set"),
+        AE_STRING_VIEW_LIT("defer"),
+        AE_STRING_VIEW_LIT("is"),
+        AE_STRING_VIEW_LIT("as"),
+        AE_STRING_VIEW_LIT("require"),
+        AE_STRING_VIEW_LIT("never"),
     };
     for (size_t i = 0; i < sizeof(kws) / sizeof(kws[0]); ++i) {
-        if (solid_string_view_equal(s, kws[i])) {
+        if (ae_string_view_equal(s, kws[i])) {
             return true;
         }
     }
     return false;
 }
 
-bool solid_project_is_valid_output_name(StringView s) {
+bool ae_project_is_valid_output_name(StringView s) {
     if (s.length == 0 || s.data[0] == '.') {
         return false;
     }
@@ -85,7 +85,7 @@ bool solid_project_is_valid_output_name(StringView s) {
     return true;
 }
 
-bool solid_project_is_valid_system_lib_name(StringView s) {
+bool ae_project_is_valid_system_lib_name(StringView s) {
     if (s.length == 0 || s.data[0] == '.' || s.data[0] == '-') {
         return false;
     }
@@ -104,7 +104,7 @@ static bool is_utf8_cont(uint8_t b) {
     return (b & 0xC0u) == 0x80u;
 }
 
-bool solid_project_is_valid_utf8(const uint8_t *data, size_t len) {
+bool ae_project_is_valid_utf8(const uint8_t *data, size_t len) {
     size_t pos = 0;
     while (pos < len) {
         uint8_t b0 = data[pos];
@@ -149,7 +149,7 @@ static uint8_t ascii_lower(uint8_t c) {
     return (c >= 'A' && c <= 'Z') ? (uint8_t)(c - 'A' + 'a') : c;
 }
 
-bool solid_project_path_equal_ci(StringView a, StringView b) {
+bool ae_project_path_equal_ci(StringView a, StringView b) {
     if (a.length != b.length) {
         return false;
     }
@@ -176,19 +176,19 @@ bool solid_project_path_equal_ci(StringView a, StringView b) {
     return true;
 }
 
-bool solid_project_path_equal_host(StringView a, StringView b) {
+bool ae_project_path_equal_host(StringView a, StringView b) {
 #ifdef _WIN32
-    return solid_project_path_equal_ci(a, b);
+    return ae_project_path_equal_ci(a, b);
 #else
-    return solid_string_view_equal(a, b);
+    return ae_string_view_equal(a, b);
 #endif
 }
 
-int solid_project_sv_cmp(StringView a, StringView b) {
-    return solid_string_view_compare(a, b);
+int ae_project_sv_cmp(StringView a, StringView b) {
+    return ae_string_view_compare(a, b);
 }
 
-bool solid_project_normalize_rel_path(
+bool ae_project_normalize_rel_path(
     Arena *arena,
     StringView raw,
     bool allow_dot,
@@ -243,7 +243,7 @@ bool solid_project_normalize_rel_path(
         if (!allow_dot) {
             return false;
         }
-        *out_norm = SOLID_STRING_VIEW_LIT(".");
+        *out_norm = AE_STRING_VIEW_LIT(".");
         return true;
     }
 
@@ -251,7 +251,7 @@ bool solid_project_normalize_rel_path(
     for (size_t k = 0; k < segs.count; ++k) {
         total += segs.data[k].length + (k + 1 < segs.count ? 1 : 0);
     }
-    char *buf = (char *)solid_arena_malloc(arena, total + 1);
+    char *buf = (char *)ae_arena_malloc(arena, total + 1);
     size_t off = 0;
     for (size_t k = 0; k < segs.count; ++k) {
         memcpy(buf + off, segs.data[k].data, segs.data[k].length);
@@ -265,32 +265,32 @@ bool solid_project_normalize_rel_path(
     return true;
 }
 
-bool solid_project_path_is_within(StringView parent, StringView child) {
-    if (solid_string_view_equal(parent, SOLID_STRING_VIEW_LIT("."))) {
+bool ae_project_path_is_within(StringView parent, StringView child) {
+    if (ae_string_view_equal(parent, AE_STRING_VIEW_LIT("."))) {
         return true;
     }
     if (parent.length > child.length) {
         return false;
     }
     StringView head = {child.data, parent.length};
-    if (!solid_project_path_equal_host(parent, head)) {
+    if (!ae_project_path_equal_host(parent, head)) {
         return false;
     }
     return parent.length == child.length || (parent.length && parent.data[parent.length-1] == '/') || child.data[parent.length] == '/';
 }
 
-bool solid_project_dirs_overlap(StringView dir_a, StringView dir_b) {
-    return solid_project_path_is_within(dir_a, dir_b) || solid_project_path_is_within(dir_b, dir_a);
+bool ae_project_dirs_overlap(StringView dir_a, StringView dir_b) {
+    return ae_project_path_is_within(dir_a, dir_b) || ae_project_path_is_within(dir_b, dir_a);
 }
 
-StringView solid_project_path_join(Arena *arena, StringView base, StringView rel) {
-    if (rel.length == 0 || solid_string_view_equal(rel, SOLID_STRING_VIEW_LIT("."))) {
-        char *dup = solid_arena_strndup(arena, (const char *)base.data, base.length);
+StringView ae_project_path_join(Arena *arena, StringView base, StringView rel) {
+    if (rel.length == 0 || ae_string_view_equal(rel, AE_STRING_VIEW_LIT("."))) {
+        char *dup = ae_arena_strndup(arena, (const char *)base.data, base.length);
         return (StringView){(const uint8_t *)dup, base.length};
     }
     bool need_slash = (base.length > 0 && base.data[base.length - 1] != '/');
     size_t total = base.length + (need_slash ? 1 : 0) + rel.length;
-    char *buf = (char *)solid_arena_malloc(arena, total + 1);
+    char *buf = (char *)ae_arena_malloc(arena, total + 1);
     size_t off = 0;
     if (base.length > 0) {
         memcpy(buf, base.data, base.length);
@@ -305,7 +305,7 @@ StringView solid_project_path_join(Arena *arena, StringView base, StringView rel
     return (StringView){(const uint8_t *)buf, total};
 }
 
-StringView solid_project_path_dirname(StringView path) {
+StringView ae_project_path_dirname(StringView path) {
     size_t i = path.length;
     while (i > 0) {
         --i;
@@ -316,10 +316,10 @@ StringView solid_project_path_dirname(StringView path) {
             return (StringView){path.data, i};
         }
     }
-    return SOLID_STRING_VIEW_LIT(".");
+    return AE_STRING_VIEW_LIT(".");
 }
 
-StringView solid_project_path_basename(StringView path) {
+StringView ae_project_path_basename(StringView path) {
     size_t i = path.length;
     while (i > 0) {
         --i;
@@ -346,7 +346,7 @@ static wchar_t *wide_path(const char *path) {
 static char *utf8_name(Arena *arena, const wchar_t *name) {
     int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, NULL, 0, NULL, NULL);
     if (!n) return NULL;
-    char *buf = solid_arena_malloc(arena, (size_t)n);
+    char *buf = ae_arena_malloc(arena, (size_t)n);
     return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, buf, n, NULL, NULL) ? buf : NULL;
 }
 
@@ -367,7 +367,7 @@ static HANDLE open_path(const char *path) {
 }
 #endif
 
-const Source *solid_project_fs_load_config(Arena *scratch, SourceManager *sm, const char *path) {
+const Source *ae_project_fs_load_config(Arena *scratch, SourceManager *sm, const char *path) {
 #ifdef _WIN32
     /* The CRT's narrow fopen uses the process code page, not necessarily UTF-8. */
     wchar_t *wide = wide_path(path);
@@ -381,20 +381,20 @@ const Source *solid_project_fs_load_config(Arena *scratch, SourceManager *sm, co
     if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= INT_MAX) {
         DWORD length = (DWORD)size.QuadPart;
         DWORD got;
-        uint8_t *data = solid_arena_malloc(scratch, (size_t)length + 1);
+        uint8_t *data = ae_arena_malloc(scratch, (size_t)length + 1);
         if (ReadFile(file, data, length, &got, NULL) && got == length) {
-            source = solid_source_manager_add_buffer(sm, path, (StringView){data, length});
+            source = ae_source_manager_add_buffer(sm, path, (StringView){data, length});
         }
     }
     CloseHandle(file);
     return source;
 #else
     (void)scratch;
-    return solid_source_manager_load_file(sm, path);
+    return ae_source_manager_load_file(sm, path);
 #endif
 }
 
-bool solid_project_fs_file_id(const char *path, ProjectFileId *out) {
+bool ae_project_fs_file_id(const char *path, ProjectFileId *out) {
 #ifdef _WIN32
     HANDLE h = open_path(path);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -421,7 +421,7 @@ static StringView normalize_slashes_and_strip_trailing(Arena *arena, const char 
         raw += 4;
         len -= 4;
     }
-    char *buf = (char *)solid_arena_malloc(arena, len + 1);
+    char *buf = (char *)ae_arena_malloc(arena, len + 1);
     for (size_t i = 0; i < len; ++i) {
         buf[i] = (raw[i] == '\\') ? '/' : raw[i];
     }
@@ -437,7 +437,7 @@ static StringView normalize_slashes_and_strip_trailing(Arena *arena, const char 
 
 #endif
 
-bool solid_project_fs_realpath(Arena *arena, const char *path, StringView *out_real) {
+bool ae_project_fs_realpath(Arena *arena, const char *path, StringView *out_real) {
     if (path == NULL || path[0] == '\0') {
         return false;
     }
@@ -445,7 +445,7 @@ bool solid_project_fs_realpath(Arena *arena, const char *path, StringView *out_r
     HANDLE h = open_path(path);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, FILE_NAME_NORMALIZED);
-    wchar_t *buf = n ? solid_arena_mallocn(arena, n, sizeof(*buf)) : NULL;
+    wchar_t *buf = n ? ae_arena_mallocn(arena, n, sizeof(*buf)) : NULL;
     DWORD got = n ? GetFinalPathNameByHandleW(h, buf, n, FILE_NAME_NORMALIZED) : 0;
     CloseHandle(h);
     if (!got || got >= n) return false;
@@ -463,16 +463,16 @@ bool solid_project_fs_realpath(Arena *arena, const char *path, StringView *out_r
         return false;
     }
     size_t len = strlen(resolved);
-    *out_real = (StringView){(const uint8_t *)solid_arena_strndup(arena, resolved, len), len};
+    *out_real = (StringView){(const uint8_t *)ae_arena_strndup(arena, resolved, len), len};
     return true;
 #endif
 }
 
 /* Resolve the longest existing prefix. A dangling link is not a missing directory. */
-bool solid_project_fs_resolve_parent(Arena *arena, StringView path, StringView *out) {
+bool ae_project_fs_resolve_parent(Arena *arena, StringView path, StringView *out) {
     StringView prefix = path;
     for (;;) {
-        const char *name = solid_arena_strndup(arena, (const char *)prefix.data, prefix.length);
+        const char *name = ae_arena_strndup(arena, (const char *)prefix.data, prefix.length);
 #ifdef _WIN32
         bool exists = attributes(name) != INVALID_FILE_ATTRIBUTES;
         DWORD error = GetLastError();
@@ -483,21 +483,21 @@ bool solid_project_fs_resolve_parent(Arena *arena, StringView path, StringView *
         if (!exists && errno != ENOENT && errno != ENOTDIR) return false;
 #endif
         if (exists) {
-            if (!solid_project_fs_realpath(arena, name, out)) return false;
+            if (!ae_project_fs_realpath(arena, name, out)) return false;
             size_t pos = prefix.length;
             if (pos < path.length && path.data[pos] == '/') ++pos;
             if (pos < path.length) {
-                *out = solid_project_path_join(arena, *out, (StringView){path.data + pos, path.length - pos});
+                *out = ae_project_path_join(arena, *out, (StringView){path.data + pos, path.length - pos});
             }
             return true;
         }
-        StringView parent = solid_project_path_dirname(prefix);
+        StringView parent = ae_project_path_dirname(prefix);
         if (parent.length >= prefix.length) return false;
         prefix = parent;
     }
 }
 
-bool solid_project_fs_is_regular_file(const char *path) {
+bool ae_project_fs_is_regular_file(const char *path) {
     if (path == NULL || path[0] == '\0') {
         return false;
     }
@@ -526,7 +526,7 @@ bool solid_project_fs_is_regular_file(const char *path) {
 #endif
 }
 
-bool solid_project_fs_is_directory(const char *path) {
+bool ae_project_fs_is_directory(const char *path) {
     if (path == NULL || path[0] == '\0') {
         return false;
     }
@@ -558,7 +558,7 @@ bool solid_project_fs_is_directory(const char *path) {
 
 static bool should_skip_dir(StringView dir_abs, const StringView *skip_dirs, size_t skip_dir_count) {
     for (size_t i = 0; i < skip_dir_count; ++i) {
-        if (skip_dirs[i].length > 0 && solid_project_path_equal_host(dir_abs, skip_dirs[i])) {
+        if (skip_dirs[i].length > 0 && ae_project_path_equal_host(dir_abs, skip_dirs[i])) {
             return true;
         }
     }
@@ -574,7 +574,7 @@ static bool collect_files_recursive(
     StringViewVector *out_files
 ) {
 #ifdef _WIN32
-    StringView pattern = solid_project_path_join(arena, cur_abs, SOLID_STRING_VIEW_LIT("*"));
+    StringView pattern = ae_project_path_join(arena, cur_abs, AE_STRING_VIEW_LIT("*"));
     WIN32_FIND_DATAW fd;
     wchar_t *w = wide_path((const char *)pattern.data);
     if (!w) return false;
@@ -590,16 +590,16 @@ static bool collect_files_recursive(
         }
         const char *file_name = utf8_name(arena, fd.cFileName);
         if (!file_name) { ok = false; break; }
-        StringView name = solid_string_view_from_cstr(file_name);
-        StringView child_abs = solid_project_path_join(arena, cur_abs, name);
+        StringView name = ae_string_view_from_cstr(file_name);
+        StringView child_abs = ae_project_path_join(arena, cur_abs, name);
         StringView child_rel = (cur_rel.length == 0)
-                                   ? solid_project_path_join(arena, SOLID_STRING_VIEW_LIT(""), name)
-                                   : solid_project_path_join(arena, cur_rel, name);
+                                   ? ae_project_path_join(arena, AE_STRING_VIEW_LIT(""), name)
+                                   : ae_project_path_join(arena, cur_rel, name);
         bool is_reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
         bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (is_dir && is_reparse) continue;
         if (is_reparse) {
-            if (solid_project_fs_is_regular_file((const char *)child_abs.data)) {
+            if (ae_project_fs_is_regular_file((const char *)child_abs.data)) {
                 sv_vector_push(out_files, child_rel);
             }
         } else if (is_dir) {
@@ -634,12 +634,12 @@ static bool collect_files_recursive(
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
             continue;
         }
-        StringView name = solid_string_view_from_cstr(ent->d_name);
-        if (!solid_project_is_valid_utf8(name.data, name.length)) { ok = false; break; }
-        StringView child_abs = solid_project_path_join(arena, cur_abs, name);
+        StringView name = ae_string_view_from_cstr(ent->d_name);
+        if (!ae_project_is_valid_utf8(name.data, name.length)) { ok = false; break; }
+        StringView child_abs = ae_project_path_join(arena, cur_abs, name);
         StringView child_rel = (cur_rel.length == 0)
-                                   ? solid_project_path_join(arena, SOLID_STRING_VIEW_LIT(""), name)
-                                   : solid_project_path_join(arena, cur_rel, name);
+                                   ? ae_project_path_join(arena, AE_STRING_VIEW_LIT(""), name)
+                                   : ae_project_path_join(arena, cur_rel, name);
         struct stat lst;
         if (lstat((const char *)child_abs.data, &lst) != 0) {
             ok = false;
@@ -670,10 +670,10 @@ static bool collect_files_recursive(
 static int cmp_sv_qsort(const void *a, const void *b) {
     const StringView *sa = (const StringView *)a;
     const StringView *sb = (const StringView *)b;
-    return solid_string_view_compare(*sa, *sb);
+    return ae_string_view_compare(*sa, *sb);
 }
 
-bool solid_project_fs_collect_files(
+bool ae_project_fs_collect_files(
     Arena *arena,
     StringView base_dir,
     const StringView *skip_dirs,
@@ -689,7 +689,7 @@ bool solid_project_fs_collect_files(
     return true;
 }
 
-StringView solid_project_glob_literal_prefix(StringView pattern) {
+StringView ae_project_glob_literal_prefix(StringView pattern) {
     size_t last_literal_end = 0;
     size_t i = 0;
     while (i < pattern.length) {
@@ -714,7 +714,7 @@ StringView solid_project_glob_literal_prefix(StringView pattern) {
     return (StringView){pattern.data, last_literal_end};
 }
 
-bool solid_project_glob_validate(Arena *arena, StringView raw_pattern, bool *out_is_negated, StringView *out_body) {
+bool ae_project_glob_validate(Arena *arena, StringView raw_pattern, bool *out_is_negated, StringView *out_body) {
     *out_is_negated = false;
     if (raw_pattern.length == 0) {
         return false;
@@ -770,7 +770,7 @@ bool solid_project_glob_validate(Arena *arena, StringView raw_pattern, bool *out
         }
     }
 
-    char *copy = solid_arena_strndup(arena, (const char *)body.data, body.length);
+    char *copy = ae_arena_strndup(arena, (const char *)body.data, body.length);
     *out_body = (StringView){(const uint8_t *)copy, body.length};
     return true;
 }
@@ -816,13 +816,13 @@ static StringView next_segment(StringView path, size_t *offset) {
 }
 
 /* Backtrack only to the most recent **. No recursion or segment count limit. */
-bool solid_project_glob_match(StringView pattern, StringView rel_path) {
+bool ae_project_glob_match(StringView pattern, StringView rel_path) {
     size_t pi = 0, si = 0;
     size_t resume = SIZE_MAX, matched = 0;
     while (si < rel_path.length) {
         if (pi < pattern.length) {
             StringView part = next_segment(pattern, &pi);
-            if (solid_string_view_equal(part, SOLID_STRING_VIEW_LIT("**"))) {
+            if (ae_string_view_equal(part, AE_STRING_VIEW_LIT("**"))) {
                 resume = pi;
                 matched = si;
                 continue;

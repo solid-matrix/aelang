@@ -1,0 +1,334 @@
+@public
+@intrinsic
+struct i32;
+
+@public
+let i32::MIN: i32 = -2147483648_i32;
+
+@public
+let i32::MAX: i32 = 2147483647_i32;
+
+@public
+let i32::BITS: u32 = 32_u32;
+
+@public
+func i32::zero(): i32 {
+    return 0_i32;
+}
+
+@public
+func i32::one(): i32 {
+    return 1_i32;
+}
+
+@public
+func i32::negate(value: i32): i32 {
+    return -value;
+}
+
+@public
+func i32::add(left: i32, right: i32): i32 {
+    return left + right;
+}
+
+@public
+func i32::sub(left: i32, right: i32): i32 {
+    return left - right;
+}
+
+@public
+func i32::mul(left: i32, right: i32): i32 {
+    return left * right;
+}
+
+@public
+func i32::div(left: i32, right: i32): i32 {
+    return left / right;
+}
+
+@public
+func i32::rem(left: i32, right: i32): i32 {
+    return left % right;
+}
+
+@public
+func i32::shift_left(left: i32, right: usize): i32 {
+    return left << right;
+}
+
+@public
+func i32::shift_right(left: i32, right: usize): i32 {
+    return left >> right;
+}
+
+@public
+func i32::bit_or(left: i32, right: i32): i32 {
+    return left | right;
+}
+
+@public
+func i32::bit_and(left: i32, right: i32): i32 {
+    return left & right;
+}
+
+@public
+func i32::bit_xor(left: i32, right: i32): i32 {
+    return left ^ right;
+}
+
+@public
+func i32::bit_not(value: i32): i32 {
+    return ~value;
+}
+
+@public
+func i32::equal(left: i32, right: i32): bool {
+    return left == right;
+}
+
+@public
+func i32::compare(left: i32, right: i32): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func i32::min(left: i32, right: i32): i32 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i32::max(left: i32, right: i32): i32 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i32::clamp(value: i32, lo: i32, hi: i32): i32 {
+    if (lo > hi) {
+        trap(@location("i32::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func i32::checked_negate(value: i32): Option$[i32] {
+    if (value == i32::MIN) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ -value };
+}
+
+@public
+func i32::checked_abs(value: i32): Option$[i32] {
+    if (value == i32::MIN) {
+        return Option$[i32]::None;
+    }
+    if (value < 0_i32) {
+        return Option$[i32]::Some{ -value };
+    }
+    return Option$[i32]::Some{ value };
+}
+
+@public
+func i32::checked_add(left: i32, right: i32): Option$[i32] {
+    if (right > 0_i32 && left > i32::MAX - right) {
+        return Option$[i32]::None;
+    }
+    if (right < 0_i32 && left < i32::MIN - right) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ left + right };
+}
+
+@public
+func i32::checked_sub(left: i32, right: i32): Option$[i32] {
+    if (right < 0_i32 && left > i32::MAX + right) {
+        return Option$[i32]::None;
+    }
+    if (right > 0_i32 && left < i32::MIN + right) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ left - right };
+}
+
+@public
+func i32::checked_mul(left: i32, right: i32): Option$[i32] {
+    if (left == 0_i32 || right == 0_i32) {
+        return Option$[i32]::Some{ 0_i32 };
+    }
+    if ((left == i32::MIN && right == -1_i32) || (left == -1_i32 && right == i32::MIN)) {
+        return Option$[i32]::None;
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ prod };
+}
+
+@public
+func i32::checked_div(left: i32, right: i32): Option$[i32] {
+    if (right == 0_i32 || (left == i32::MIN && right == -1_i32)) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ left / right };
+}
+
+@public
+func i32::checked_rem(left: i32, right: i32): Option$[i32] {
+    if (right == 0_i32 || (left == i32::MIN && right == -1_i32)) {
+        return Option$[i32]::None;
+    }
+    return Option$[i32]::Some{ left % right };
+}
+
+@public
+func i32::saturating_negate(value: i32): i32 {
+    if (value == i32::MIN) {
+        return i32::MAX;
+    }
+    return -value;
+}
+
+@public
+func i32::saturating_abs(value: i32): i32 {
+    if (value == i32::MIN) {
+        return i32::MAX;
+    }
+    if (value < 0_i32) {
+        return -value;
+    }
+    return value;
+}
+
+@public
+func i32::unsigned_abs(value: i32): u32 {
+    if (value < 0_i32) {
+        return 0_u32 - @bitcast(u32, value);
+    }
+    return @bitcast(u32, value);
+}
+
+@public
+func i32::saturating_add(left: i32, right: i32): i32 {
+    if (right > 0_i32 && left > i32::MAX - right) {
+        return i32::MAX;
+    }
+    if (right < 0_i32 && left < i32::MIN - right) {
+        return i32::MIN;
+    }
+    return left + right;
+}
+
+@public
+func i32::saturating_sub(left: i32, right: i32): i32 {
+    if (right < 0_i32 && left > i32::MAX + right) {
+        return i32::MAX;
+    }
+    if (right > 0_i32 && left < i32::MIN + right) {
+        return i32::MIN;
+    }
+    return left - right;
+}
+
+@public
+func i32::saturating_mul(left: i32, right: i32): i32 {
+    let checked = i32::checked_mul(left, right);
+    if (checked is Option$[i32]::Some) {
+        return checked as Option$[i32]::Some;
+    }
+    if ((left < 0_i32) == (right < 0_i32)) {
+        return i32::MAX;
+    }
+    return i32::MIN;
+}
+
+@public
+func i32::count_ones(value: i32): u32 {
+    return u32::count_ones(@bitcast(u32, value));
+}
+
+@public
+func i32::leading_zeros(value: i32): u32 {
+    return u32::leading_zeros(@bitcast(u32, value));
+}
+
+@public
+func i32::trailing_zeros(value: i32): u32 {
+    return u32::trailing_zeros(@bitcast(u32, value));
+}
+
+@public
+func i32::byte_swap(value: i32): i32 {
+    return @bitcast(i32, u32::byte_swap(@bitcast(u32, value)));
+}
+
+@public
+func i32::rotate_left(value: i32, shift: usize): i32 {
+    return @bitcast(i32, u32::rotate_left(@bitcast(u32, value), shift));
+}
+
+@public
+func i32::rotate_right(value: i32, shift: usize): i32 {
+    return @bitcast(i32, u32::rotate_right(@bitcast(u32, value), shift));
+}
+
+@public
+func i32::of_le_bytes(bytes: [4u]u8): i32 {
+    return @bitcast(i32, u32::of_le_bytes(bytes));
+}
+
+@public
+func i32::to_le_bytes(value: i32): [4u]u8 {
+    return u32::to_le_bytes(@bitcast(u32, value));
+}
+
+@public
+func i32::of_be_bytes(bytes: [4u]u8): i32 {
+    return @bitcast(i32, u32::of_be_bytes(bytes));
+}
+
+@public
+func i32::to_be_bytes(value: i32): [4u]u8 {
+    return u32::to_be_bytes(@bitcast(u32, value));
+}
+@public
+func i32::hash(h: &Hasher, value: i32) {
+    Hasher::write_u32(h, @bitcast(u32, value));
+}
+
+@public
+func i32::format(w: &Writer, value: i32, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func i32::parse(s: String, spec: String): Result$[i32, Error] {
+    let res = parse_i64_bounded(s, spec, 2147483647_u64, 2147483648_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[i32, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[i32, Error]::Ok{ @itoi(i32, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func i32::random(r: &Random): i32 {
+    return Random::next_i32(r);
+}

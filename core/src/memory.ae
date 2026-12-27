@@ -1,0 +1,214 @@
+@public
+struct Memory;
+
+// =========================================================================
+// Special-semantics memory access (compiler intrinsics)
+// =========================================================================
+
+@public
+@intrinsic
+func Memory::volatile_load$[T](ptr: &readonly T): T
+    require (@is_scalar(T));
+
+@public
+@intrinsic
+func Memory::volatile_store$[T](ptr: &writeonly T, value: T)
+    require (@is_scalar(T));
+
+@public
+@intrinsic
+func Memory::unaligned_load$[T](ptr: &readonly u8): T;
+
+@public
+@intrinsic
+func Memory::unaligned_store$[T](ptr: &writeonly u8, value: T);
+
+// =========================================================================
+// Raw byte-block operations (compiler intrinsics, no-op when len == 0)
+// =========================================================================
+
+@public
+@intrinsic
+func Memory::copy_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
+
+@public
+@intrinsic
+func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
+
+@public
+@intrinsic
+func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);
+
+// =========================================================================
+// Typed element-block operations
+// =========================================================================
+
+@public
+func Memory::copy$[T](dst: &writeonly T, src: &readonly T, count: usize) {
+    if (count == 0u || @sizeof(T) == 0u) {
+        return;
+    }
+    let bytes_opt = usize::checked_mul(count, @sizeof(T));
+    if (bytes_opt is Option$[usize]::None) {
+        trap(@location("Memory::copy byte count overflow"));
+    }
+    Memory::copy_bytes(
+        @bitcast(&writeonly u8, dst),
+        @bitcast(&readonly u8, src),
+        bytes_opt as Option$[usize]::Some
+    );
+}
+
+@public
+func Memory::move$[T](dst: &writeonly T, src: &readonly T, count: usize) {
+    if (count == 0u || @sizeof(T) == 0u) {
+        return;
+    }
+    let bytes_opt = usize::checked_mul(count, @sizeof(T));
+    if (bytes_opt is Option$[usize]::None) {
+        trap(@location("Memory::move byte count overflow"));
+    }
+    Memory::move_bytes(
+        @bitcast(&writeonly u8, dst),
+        @bitcast(&readonly u8, src),
+        bytes_opt as Option$[usize]::Some
+    );
+}
+
+@public
+func Memory::fill$[T](dst: &writeonly T, value: T, count: usize) {
+    if (count == 0u || @sizeof(T) == 0u) {
+        return;
+    }
+    let idx = @var(0u);
+    while (*idx < count) {
+        set @offset(dst, @itoi(isize, *idx)) = value;
+        set idx = *idx + 1u;
+    }
+}
+
+@public
+func Memory::zero_many$[T](dst: &writeonly T, count: usize) {
+    if (count == 0u || @sizeof(T) == 0u) {
+        return;
+    }
+    let bytes_opt = usize::checked_mul(count, @sizeof(T));
+    if (bytes_opt is Option$[usize]::None) {
+        trap(@location("Memory::zero_many byte count overflow"));
+    }
+    Memory::set_bytes(
+        @bitcast(&writeonly u8, dst),
+        0_u8,
+        bytes_opt as Option$[usize]::Some
+    );
+}
+
+// =========================================================================
+// Raw byte comparison & scanning
+// =========================================================================
+
+@public
+func Memory::equal_bytes(left: &readonly u8, right: &readonly u8, len: usize): bool {
+    if (len == 0u || left == right) {
+        return true;
+    }
+    let idx = @var(0u);
+    while (*idx < len) {
+        let offset = @itoi(isize, *idx);
+        if (*@offset(left, offset) != *@offset(right, offset)) {
+            return false;
+        }
+        set idx = *idx + 1u;
+    }
+    return true;
+}
+
+@public
+func Memory::compare_bytes(left: &readonly u8, right: &readonly u8, len: usize): Ordering {
+    if (len == 0u || left == right) {
+        return Ordering::Equal;
+    }
+    let idx = @var(0u);
+    while (*idx < len) {
+        let offset = @itoi(isize, *idx);
+        let a = *@offset(left, offset);
+        let b = *@offset(right, offset);
+        if (a < b) {
+            return Ordering::Less;
+        }
+        if (a > b) {
+            return Ordering::Greater;
+        }
+        set idx = *idx + 1u;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func Memory::find_byte(ptr: &readonly u8, len: usize, needle: u8): Option$[usize] {
+    let idx = @var(0u);
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+// =========================================================================
+// In-place object operations
+// =========================================================================
+
+@public
+func Memory::swap$[T](a: &T, b: &T) {
+    let tmp = *a;
+    set a = *b;
+    set b = tmp;
+}
+
+@public
+func Memory::replace$[T](dst: &T, value: T): T {
+    let old = *dst;
+    set dst = value;
+    return old;
+}
+
+@public
+func Memory::zero$[T](dst: &writeonly T) {
+    set dst = @zeroed(T);
+}
+
+// =========================================================================
+// Address alignment utilities
+// =========================================================================
+
+@public
+func Memory::is_aligned(addr: usize, align: usize): bool {
+    if (!usize::is_power_of_two(align)) {
+        return false;
+    }
+    return (addr & (align - 1u)) == 0u;
+}
+
+@public
+func Memory::align_up(addr: usize, align: usize): Option$[usize] {
+    if (!usize::is_power_of_two(align)) {
+        return Option$[usize]::None;
+    }
+    let mask = align - 1u;
+    let added = usize::checked_add(addr, mask);
+    if (added is Option$[usize]::None) {
+        return Option$[usize]::None;
+    }
+    return Option$[usize]::Some{ (added as Option$[usize]::Some) & ~mask };
+}
+
+@public
+func Memory::align_down(addr: usize, align: usize): Option$[usize] {
+    if (!usize::is_power_of_two(align)) {
+        return Option$[usize]::None;
+    }
+    let mask = align - 1u;
+    return Option$[usize]::Some{ addr & ~mask };
+}

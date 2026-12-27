@@ -1,5 +1,5 @@
-#ifndef SOLID_IR_INTERNAL_H
-#define SOLID_IR_INTERNAL_H
+#ifndef AE_IR_INTERNAL_H
+#define AE_IR_INTERNAL_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,17 +13,17 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
-#include <solid/common/vector.h>
-#include <solid/ir/ir.h>
+#include <ae/common/vector.h>
+#include <ae/ir/ir.h>
 
-SOLID_VECTOR_DECLARE(IrDiagnosticVec, ir_diag_vec, Diagnostic);
+AE_VECTOR_DECLARE(IrDiagnosticVec, ir_diag_vec, Diagnostic);
 
 typedef struct IrStringCacheEntry {
     StringView bytes;
     LLVMValueRef global_ptr;
 } IrStringCacheEntry;
 
-SOLID_VECTOR_DECLARE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry);
+AE_VECTOR_DECLARE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry);
 
 /* ========================================================================= */
 /* Type lowering metadata (per SemanticTypeId)                               */
@@ -107,7 +107,7 @@ typedef struct IrContext {
     /* Indexed by SemanticFunctionId */
     LLVMValueRef *functions;
 
-    /* Runtime trap declaration: declare void @__solid_trap(ptr, usize) noreturn cold */
+    /* Runtime trap declaration: declare void @__ae_trap(ptr, usize) noreturn cold */
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_fn_ty;
 
@@ -187,5 +187,6 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv);
 bool ir_declare_functions(IrContext *ctx);
 bool ir_lower_functions(IrContext *ctx);
 bool ir_emit_entry_wrapper(IrContext *ctx);
+bool ir_emit_trap_runtime(IrContext *ctx);
 
 #endif

@@ -1,4 +1,4 @@
-#include <solid/common/diagnostic.h>
+#include <ae/common/diagnostic.h>
 
-SOLID_SLICE_DEFINE(DiagnosticSlice, solid_diagnostic_slice, Diagnostic)
-SOLID_VECTOR_DEFINE(DiagnosticVector, solid_diagnostic_vector, Diagnostic)
+AE_SLICE_DEFINE(DiagnosticSlice, ae_diagnostic_slice, Diagnostic)
+AE_VECTOR_DEFINE(DiagnosticVector, ae_diagnostic_vector, Diagnostic)

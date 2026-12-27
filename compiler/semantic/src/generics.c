@@ -4,7 +4,7 @@
 #include <string.h>
 
 static bool sv_eq_lit_g(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static bool generic_args_equal(const SemaGenericArg *a, const SemaGenericArg *b, size_t count) {
@@ -130,7 +130,7 @@ static SemanticTypeId resolve_cap_req_sig(
     size_t pcount = cr->parameter_types.count;
     SemanticTypeId *ptids = NULL;
     if (pcount > 0) {
-        ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
         for (size_t i = 0; i < pcount; ++i) {
             ptids[i] = sema_resolve_type(
                 ctx, decl_project_id, decl_unit_index, decl_ns, decl_source,
@@ -176,7 +176,7 @@ static bool check_single_capability(
     for (size_t i = 0; i < ctx->req_check_stack.count; ++i) {
         const SemaReqCheckFrame *f = &ctx->req_check_stack.data[i];
         if (sema_types_equal(ctx, f->target_tid, target_tid, def_mode) &&
-            solid_string_view_equal(f->func_name, func_name) &&
+            ae_string_view_equal(f->func_name, func_name) &&
             sema_types_equal(ctx, f->sig_tid, expected_sig_tid, def_mode)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_REQUIRE_CYCLE, use_project_id, use_unit_index, use_source, use_span);
             return false;
@@ -191,7 +191,7 @@ static bool check_single_capability(
                 for (size_t i = 0; i < caller_ctx->cap_req_count; ++i) {
                     const SemaCapReq *cr = &caller_ctx->cap_reqs[i];
                     if (sema_types_equal(ctx, cr->type_param_tid, target_tid, true) &&
-                        solid_string_view_equal(cr->func_name, func_name) &&
+                        ae_string_view_equal(cr->func_name, func_name) &&
                         sema_types_equal(ctx, cr->sig_tid, expected_sig_tid, true)) {
                         return true;
                     }
@@ -208,7 +208,7 @@ static bool check_single_capability(
         for (size_t i = 0; i < caller_ctx->cap_req_count; ++i) {
             const SemaCapReq *cr = &caller_ctx->cap_reqs[i];
             if (sema_types_equal(ctx, cr->type_param_tid, target_tid, false) &&
-                solid_string_view_equal(cr->func_name, func_name) &&
+                ae_string_view_equal(cr->func_name, func_name) &&
                 sema_types_equal(ctx, cr->sig_tid, expected_sig_tid, false)) {
                 return true;
             }
@@ -245,7 +245,7 @@ static bool check_single_capability(
     const SemaTypeSubst *subst_ptr = NULL;
     if (owner_sym->is_generic) {
         SyntaxNodeSlice ogp = get_type_gparams(owner_sym);
-        StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
+        StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
         for (size_t i = 0; i < ogp.count; ++i) {
             pnames[i] = ((const SyntaxGenericParameter *)ogp.data[i])->name->value;
         }
@@ -275,7 +275,7 @@ static bool check_single_capability(
         size_t pcount = fd->parameters.count;
         SemanticTypeId *ptids = NULL;
         if (pcount > 0) {
-            ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+            ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
             for (size_t i = 0; i < pcount; ++i) {
                 const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[i];
                 ptids[i] = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ad->owner_ns, ad->source, cp->type, false, subst_ptr, NULL);
@@ -367,7 +367,7 @@ bool sema_check_require_clauses(
             SemanticTypeId target_tid = SEMANTIC_INVALID_ID;
             if (subst != NULL) {
                 for (size_t s = 0; s < subst->count; ++s) {
-                    if (solid_string_view_equal(subst->param_names[s], cr->type_name->value) && !subst->args[s].is_const) {
+                    if (ae_string_view_equal(subst->param_names[s], cr->type_name->value) && !subst->args[s].is_const) {
                         target_tid = subst->args[s].type_id;
                         break;
                     }
@@ -442,11 +442,11 @@ SemanticTypeId sema_instantiate_generic_type(
 
     /* 3. Verify static require clauses on generic type (even when used only via reference!) */
     SyntaxNodeSlice gparams = get_type_gparams(template_sym);
-    StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
+    StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
     for (size_t i = 0; i < gparams.count; ++i) {
         pnames[i] = ((const SyntaxGenericParameter *)gparams.data[i])->name->value;
     }
-    SemaGenericArg *copied = (SemaGenericArg *)solid_arena_alloc(ctx->scratch, arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
+    SemaGenericArg *copied = (SemaGenericArg *)ae_arena_alloc(ctx->scratch, arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
     memcpy(copied, args, arg_count * sizeof(SemaGenericArg));
 
     SemaTypeSubst subst = {
@@ -532,11 +532,11 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
 
     SemaSymbol *owner = assoc_decl->owner_type_sym;
     SyntaxNodeSlice ogp = get_type_gparams(owner);
-    StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
+    StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
     for (size_t i = 0; i < ogp.count; ++i) {
         pnames[i] = ((const SyntaxGenericParameter *)ogp.data[i])->name->value;
     }
-    SemaGenericArg *copied = (SemaGenericArg *)solid_arena_alloc(ctx->scratch, owner_arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
+    SemaGenericArg *copied = (SemaGenericArg *)ae_arena_alloc(ctx->scratch, owner_arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
     memcpy(copied, owner_args, owner_arg_count * sizeof(SemaGenericArg));
     SemaTypeSubst subst = {
         .param_names = pnames,
@@ -572,13 +572,13 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
     const SyntaxNode *inner = NULL;
     if (init->kind == SYNTAX_KIND_BUILTIN_EXPR) {
         const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)init;
-        if (solid_string_view_equal(be->name->value, SOLID_STRING_VIEW_LIT("static"))) {
+        if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("static"))) {
             is_storage = true;
             sk = SEMANTIC_GLOBAL_STATIC_MUT;
-        } else if (solid_string_view_equal(be->name->value, SOLID_STRING_VIEW_LIT("const"))) {
+        } else if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("const"))) {
             is_storage = true;
             sk = SEMANTIC_GLOBAL_STATIC_CONST;
-        } else if (solid_string_view_equal(be->name->value, SOLID_STRING_VIEW_LIT("thread_local"))) {
+        } else if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("thread_local"))) {
             is_storage = true;
             sk = SEMANTIC_GLOBAL_THREAD_LOCAL;
         }
@@ -656,7 +656,7 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
     }
     val = sema_eval_copy_value(ctx, val);
     val.type_id = btid;
-    SemaEvalVal *box = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+    SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;
     ctx->gglobal_insts.data[idx].const_val = box;
     ctx->gglobal_insts.data[idx].eval_state = 2;
@@ -686,8 +686,8 @@ SemanticFunctionId sema_instantiate_func(
     SemaGenericArg *combined = NULL;
     StringView *pnames = NULL;
     if (total > 0) {
-        combined = (SemaGenericArg *)solid_arena_alloc(ctx->scratch, total * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
-        pnames = (StringView *)solid_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
+        combined = (SemaGenericArg *)ae_arena_alloc(ctx->scratch, total * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
+        pnames = (StringView *)ae_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
         if (owner_arg_count > 0) {
             SyntaxNodeSlice ogp = get_type_gparams(owner_type_sym);
             for (size_t i = 0; i < owner_arg_count; ++i) {
@@ -744,7 +744,7 @@ SemanticFunctionId sema_instantiate_func(
     size_t pcount = decl->parameters.count;
     SemanticTypeId *ptids = NULL;
     if (pcount > 0) {
-        ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
         for (size_t i = 0; i < pcount; ++i) {
             const SyntaxCallParameter *cp = (const SyntaxCallParameter *)decl->parameters.data[i];
             ptids[i] = sema_resolve_type(ctx, decl_project_id, decl_unit_index, decl_ns, decl_source, cp->type, false, &subst, NULL);
@@ -777,6 +777,9 @@ SemanticFunctionId sema_instantiate_func(
         }
         if (func_arg_count == 1 && !func_args[0].is_const) {
             intr.target_type_id = func_args[0].type_id;
+        }
+        if (!sema_check_target_atomic_use(ctx, use_project_id, use_unit_index, use_source, use_span, &intr)) {
+            return SEMANTIC_INVALID_ID;
         }
     }
 
@@ -829,7 +832,7 @@ void sema_drain_generic_func_worklist(SemaContext *ctx) {
 
         StringView *pnames = NULL;
         if (inst.total_arg_count > 0) {
-            pnames = (StringView *)solid_arena_alloc(
+            pnames = (StringView *)ae_arena_alloc(
                 ctx->scratch, inst.total_arg_count * sizeof(StringView), _Alignof(StringView)
             );
             if (inst.owner_arg_count > 0) {
@@ -856,7 +859,7 @@ void sema_drain_generic_func_worklist(SemaContext *ctx) {
         SemaCapReq *caps = NULL;
         size_t cap_count = 0;
         if (inst.ast_decl->require_clauses.count > 0) {
-            caps = (SemaCapReq *)solid_arena_calloc(
+            caps = (SemaCapReq *)ae_arena_calloc(
                 ctx->scratch, inst.ast_decl->require_clauses.count, sizeof(SemaCapReq)
             );
             for (size_t k = 0; k < inst.ast_decl->require_clauses.count; ++k) {
@@ -865,7 +868,7 @@ void sema_drain_generic_func_worklist(SemaContext *ctx) {
                 const SyntaxCapabilityRequire *cr = (const SyntaxCapabilityRequire *)cl;
                 SemanticTypeId tparam_tid = SEMANTIC_INVALID_ID;
                 for (size_t s = 0; s < subst.count; ++s) {
-                    if (solid_string_view_equal(subst.param_names[s], cr->type_name->value) && !subst.args[s].is_const) {
+                    if (ae_string_view_equal(subst.param_names[s], cr->type_name->value) && !subst.args[s].is_const) {
                         tparam_tid = subst.args[s].type_id;
                         break;
                     }
@@ -907,8 +910,8 @@ static bool build_symbolic_subst_for_gparams(
     SemaTypeSubst *out_subst
 ) {
     size_t total = gparams_a.count + gparams_b.count;
-    StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
-    SemaGenericArg *args = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, total, sizeof(SemaGenericArg));
+    StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
+    SemaGenericArg *args = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, total, sizeof(SemaGenericArg));
     bool ok = true;
 
     for (size_t pass = 0; pass < 2; ++pass) {
@@ -1037,7 +1040,8 @@ static void check_static_require_expr_public_exposure(
                 }
             }
         } else if (sv_eq_lit_g(bn, "sizeof") || sv_eq_lit_g(bn, "alignof") || sv_eq_lit_g(bn, "offsetof") ||
-                   sv_eq_lit_g(bn, "is_scalar") || sv_eq_lit_g(bn, "zeroed") || sv_eq_lit_g(bn, "null")) {
+                   sv_eq_lit_g(bn, "is_scalar") || sv_eq_lit_g(bn, "is_ref") ||
+                   sv_eq_lit_g(bn, "zeroed") || sv_eq_lit_g(bn, "null")) {
             if (be->arguments.count >= 1) {
                 SemanticTypeId tid = sema_resolve_type(ctx, project_id, unit_index, ns, source, be->arguments.data[0], true, subst, NULL);
                 if (sema_tid_is_valid(tid)) {
@@ -1138,7 +1142,7 @@ static void def_check_generic_type(SemaContext *ctx, SemaSymbol *sym) {
             const SyntaxField *f = (const SyntaxField *)fields.data[i];
             for (size_t j = 0; j < i; ++j) {
                 const SyntaxField *prev = (const SyntaxField *)fields.data[j];
-                if (solid_string_view_equal(f->name->value, prev->name->value)) {
+                if (ae_string_view_equal(f->name->value, prev->name->value)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, f->name->header.span);
                     break;
                 }
@@ -1182,7 +1186,7 @@ static void def_check_generic_type(SemaContext *ctx, SemaSymbol *sym) {
             }
             for (size_t j = 0; j < i; ++j) {
                 const SyntaxVariantCase *prev = (const SyntaxVariantCase *)vd->cases.data[j];
-                if (solid_string_view_equal(c->name->value, prev->name->value)) {
+                if (ae_string_view_equal(c->name->value, prev->name->value)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, c->name->header.span);
                     break;
                 }
@@ -1231,7 +1235,7 @@ static void def_check_generic_func(
     SemanticTypeId *ptids = NULL;
     bool sig_ok = true;
     if (pcount > 0) {
-        ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
     }
     for (size_t i = 0; i < pcount; ++i) {
         const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[i];
@@ -1265,7 +1269,7 @@ static void def_check_generic_func(
     SemaCapReq *caps = NULL;
     size_t cap_count = 0;
     if (fd->require_clauses.count > 0) {
-        caps = (SemaCapReq *)solid_arena_calloc(ctx->scratch, fd->require_clauses.count, sizeof(SemaCapReq));
+        caps = (SemaCapReq *)ae_arena_calloc(ctx->scratch, fd->require_clauses.count, sizeof(SemaCapReq));
         for (size_t i = 0; i < fd->require_clauses.count; ++i) {
             const SyntaxNode *cl = fd->require_clauses.data[i];
             if (cl->kind == SYNTAX_KIND_STATIC_REQUIRE) {
@@ -1288,7 +1292,7 @@ static void def_check_generic_func(
                 const SyntaxCapabilityRequire *cr = (const SyntaxCapabilityRequire *)cl;
                 SemanticTypeId tparam_tid = SEMANTIC_INVALID_ID;
                 for (size_t s = 0; s < subst.count; ++s) {
-                    if (solid_string_view_equal(subst.param_names[s], cr->type_name->value) && !subst.args[s].is_const) {
+                    if (ae_string_view_equal(subst.param_names[s], cr->type_name->value) && !subst.args[s].is_const) {
                         tparam_tid = subst.args[s].type_id;
                         break;
                     }
@@ -1301,7 +1305,7 @@ static void def_check_generic_func(
                 bool dup = false;
                 for (size_t k = 0; k < cap_count; ++k) {
                     if (caps[k].type_param_tid == tparam_tid &&
-                        solid_string_view_equal(caps[k].func_name, cr->function_name->value)) {
+                        ae_string_view_equal(caps[k].func_name, cr->function_name->value)) {
                         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_REQUIRE_CLAUSE, project_id, unit_index, source, cr->function_name->header.span);
                         dup = true;
                         break;

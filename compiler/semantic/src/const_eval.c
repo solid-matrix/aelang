@@ -6,7 +6,7 @@
 #include <string.h>
 
 static bool sv_eq_lit(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static uint64_t sign_extend_u64(uint64_t bits, uint64_t width) {
@@ -63,13 +63,13 @@ bool sema_eval_is_direct_zeroed(const SyntaxNode *expr) {
 
 SemanticRodataId sema_intern_rodata(SemaContext *ctx, StringView bytes) {
     for (size_t i = 0; i < ctx->rodata.count; ++i) {
-        if (solid_string_view_equal(ctx->rodata.data[i].bytes, bytes)) {
+        if (ae_string_view_equal(ctx->rodata.data[i].bytes, bytes)) {
             return ctx->rodata.data[i].id;
         }
     }
     SemanticRodata rd;
     rd.id = (SemanticRodataId)ctx->rodata.count;
-    rd.bytes = solid_string_view_clone(ctx->result_arena, bytes);
+    rd.bytes = ae_string_view_clone(ctx->result_arena, bytes);
     sema_rodata_vec_push(&ctx->rodata, rd);
     return rd.id;
 }
@@ -190,7 +190,7 @@ bool sema_parse_float_literal(
         body_end -= 1;
     }
 
-    char *buf = (char *)solid_arena_alloc(ctx->scratch, body_end + 1, 1);
+    char *buf = (char *)ae_arena_alloc(ctx->scratch, body_end + 1, 1);
     size_t out_n = 0;
     bool exact_zero = true;
     bool in_exp = false;
@@ -289,7 +289,7 @@ static SemaEvalVal make_typed_zero_no_padding(SemaContext *ctx, SemanticTypeId t
         size_t n = t->data.record.fields.count;
         r.kind = SEMA_EVAL_STRUCT;
         r.data.seq.count = n;
-        r.data.seq.items = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        r.data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
         for (size_t i = 0; i < n; ++i) {
             r.data.seq.items[i] = make_typed_zero_no_padding(ctx, t->data.record.fields.data[i].type_id);
         }
@@ -299,7 +299,7 @@ static SemaEvalVal make_typed_zero_no_padding(SemaContext *ctx, SemanticTypeId t
         size_t n = (size_t)t->data.array_info.length;
         r.kind = SEMA_EVAL_ARRAY;
         r.data.seq.count = n;
-        r.data.seq.items = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        r.data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
         for (size_t i = 0; i < n; ++i) {
             r.data.seq.items[i] = make_typed_zero_no_padding(ctx, t->data.array_info.element_type_id);
         }
@@ -310,7 +310,7 @@ static SemaEvalVal make_typed_zero_no_padding(SemaContext *ctx, SemanticTypeId t
         r.data.variant.case_index = 0;
         SemanticTypeId ptid = t->data.variant_info.cases.data[0].payload_type_id;
         if (sema_tid_is_valid(ptid)) {
-            SemaEvalVal *p = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+            SemaEvalVal *p = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
             *p = make_typed_zero_no_padding(ctx, ptid);
             r.data.variant.payload = p;
         }
@@ -319,8 +319,8 @@ static SemaEvalVal make_typed_zero_no_padding(SemaContext *ctx, SemanticTypeId t
     case SEMANTIC_TYPE_UNION: {
         r.kind = SEMA_EVAL_UNION;
         r.data.union_val.size = (size_t)t->size;
-        r.data.union_val.bytes = (uint8_t *)solid_arena_calloc(ctx->scratch, (size_t)t->size, 1);
-        r.data.union_val.known_mask = (uint8_t *)solid_arena_alloc(ctx->scratch, (size_t)t->size, 1);
+        r.data.union_val.bytes = (uint8_t *)ae_arena_calloc(ctx->scratch, (size_t)t->size, 1);
+        r.data.union_val.known_mask = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)t->size, 1);
         memset(r.data.union_val.known_mask, 1, (size_t)t->size);
         return r;
     }
@@ -517,7 +517,7 @@ static bool deserialize_bytes_to_eval(
         size_t n = t->data.record.fields.count;
         out_val->kind = SEMA_EVAL_STRUCT;
         out_val->data.seq.count = n;
-        out_val->data.seq.items = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        out_val->data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
         for (size_t i = 0; i < n; ++i) {
             size_t off = (size_t)t->data.record.fields.data[i].offset;
             if (!deserialize_bytes_to_eval(
@@ -535,7 +535,7 @@ static bool deserialize_bytes_to_eval(
         size_t esz = (size_t)et->size;
         out_val->kind = SEMA_EVAL_ARRAY;
         out_val->data.seq.count = n;
-        out_val->data.seq.items = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        out_val->data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
         for (size_t i = 0; i < n; ++i) {
             if (!deserialize_bytes_to_eval(
                     ctx, t->data.array_info.element_type_id,
@@ -559,7 +559,7 @@ static bool deserialize_bytes_to_eval(
         SemanticTypeId ptid = t->data.variant_info.cases.data[tag].payload_type_id;
         if (sema_tid_is_valid(ptid)) {
             size_t poff = (size_t)t->data.variant_info.payload_offset;
-            SemaEvalVal *p = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+            SemaEvalVal *p = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
             if (!deserialize_bytes_to_eval(ctx, ptid, bytes + poff, known + poff, p)) {
                 return false;
             }
@@ -570,8 +570,8 @@ static bool deserialize_bytes_to_eval(
     case SEMANTIC_TYPE_UNION: {
         out_val->kind = SEMA_EVAL_UNION;
         out_val->data.union_val.size = sz;
-        out_val->data.union_val.bytes = (uint8_t *)solid_arena_alloc(ctx->scratch, sz, 1);
-        out_val->data.union_val.known_mask = (uint8_t *)solid_arena_alloc(ctx->scratch, sz, 1);
+        out_val->data.union_val.bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, sz, 1);
+        out_val->data.union_val.known_mask = (uint8_t *)ae_arena_alloc(ctx->scratch, sz, 1);
         memcpy(out_val->data.union_val.bytes, bytes, sz);
         memcpy(out_val->data.union_val.known_mask, known, sz);
         return true;
@@ -638,24 +638,24 @@ SemanticConstValue sema_eval_to_hir_const(SemaContext *ctx, const SemaEvalVal *v
     case SEMA_EVAL_ARRAY: {
         c.kind = SEMANTIC_CONST_COMPOSITE;
         size_t n = v->data.seq.count;
-        SemanticConstValue *elems = (SemanticConstValue *)solid_arena_calloc(
+        SemanticConstValue *elems = (SemanticConstValue *)ae_arena_calloc(
             ctx->result_arena, n, sizeof(SemanticConstValue)
         );
         for (size_t i = 0; i < n; ++i) {
             elems[i] = sema_eval_to_hir_const(ctx, &v->data.seq.items[i]);
         }
-        c.data.composite.elements = solid_semantic_const_slice_make(elems, n);
+        c.data.composite.elements = ae_semantic_const_slice_make(elems, n);
         return c;
     }
     case SEMA_EVAL_VARIANT: {
         c.kind = SEMANTIC_CONST_COMPOSITE;
         c.data.composite.variant_case_index = v->data.variant.case_index;
         if (v->data.variant.payload != NULL) {
-            SemanticConstValue *el = (SemanticConstValue *)solid_arena_alloc(
+            SemanticConstValue *el = (SemanticConstValue *)ae_arena_alloc(
                 ctx->result_arena, sizeof(SemanticConstValue), _Alignof(SemanticConstValue)
             );
             *el = sema_eval_to_hir_const(ctx, v->data.variant.payload);
-            c.data.composite.elements = solid_semantic_const_slice_make(el, 1);
+            c.data.composite.elements = ae_semantic_const_slice_make(el, 1);
         }
         return c;
     }
@@ -663,19 +663,19 @@ SemanticConstValue sema_eval_to_hir_const(SemaContext *ctx, const SemaEvalVal *v
         if (v->data.union_val.has_reloc) {
             c.kind = SEMANTIC_CONST_COMPOSITE;
             c.data.composite.union_field_index = v->data.union_val.reloc_field_index;
-            SemanticConstValue *el = (SemanticConstValue *)solid_arena_alloc(
+            SemanticConstValue *el = (SemanticConstValue *)ae_arena_alloc(
                 ctx->result_arena, sizeof(SemanticConstValue), _Alignof(SemanticConstValue)
             );
             *el = sema_eval_to_hir_const(ctx, v->data.union_val.reloc_field_val);
-            c.data.composite.elements = solid_semantic_const_slice_make(el, 1);
+            c.data.composite.elements = ae_semantic_const_slice_make(el, 1);
         } else {
             c.kind = SEMANTIC_CONST_UNION_BYTES;
             size_t sz = v->data.union_val.size;
-            uint8_t *buf = (uint8_t *)solid_arena_alloc(ctx->result_arena, sz, 1);
+            uint8_t *buf = (uint8_t *)ae_arena_alloc(ctx->result_arena, sz, 1);
             for (size_t i = 0; i < sz; ++i) {
                 buf[i] = v->data.union_val.known_mask[i] ? v->data.union_val.bytes[i] : 0u;
             }
-            c.data.union_bytes = solid_string_view_make(buf, sz);
+            c.data.union_bytes = ae_string_view_make(buf, sz);
         }
         return c;
     }
@@ -694,7 +694,7 @@ static bool eval_enum_member(
 static uint8_t *get_or_create_enum_states(SemaContext *ctx, SemaSymbol *enum_sym) {
     if (enum_sym->enum_member_states == NULL) {
         const SyntaxEnumDecl *ed = (const SyntaxEnumDecl *)enum_sym->ast_decl;
-        enum_sym->enum_member_states = (uint8_t *)solid_arena_calloc(ctx->scratch, ed->members.count + 1, 1);
+        enum_sym->enum_member_states = (uint8_t *)ae_arena_calloc(ctx->scratch, ed->members.count + 1, 1);
         if (enum_sym->eval_state == 2) {
             memset(enum_sym->enum_member_states, 2, ed->members.count);
         }
@@ -798,7 +798,7 @@ static SemaEvalVal make_string_or_slice_const(
     SemanticRodataId rid = sema_intern_rodata(ctx, bytes);
     r.kind = SEMA_EVAL_STRUCT;
     r.data.seq.count = 2;
-    r.data.seq.items = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, 2, sizeof(SemaEvalVal));
+    r.data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, 2, sizeof(SemaEvalVal));
     /* Field 0: data: &readonly u8 */
     r.data.seq.items[0].kind = SEMA_EVAL_ADDR;
     r.data.seq.items[0].type_id = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
@@ -1340,8 +1340,8 @@ static bool eval_expr_impl(
                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
                 return false;
             }
-            uint8_t *bytes = (uint8_t *)solid_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
-            uint8_t *known = (uint8_t *)solid_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
+            uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
+            uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
             if (!serialize_eval_to_bytes(ctx, &base, bytes, known) ||
                 !deserialize_bytes_to_eval(ctx, ftid, bytes, known, out_val)) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
@@ -1553,7 +1553,7 @@ static bool eval_expr_impl(
                     }
                     pv = sema_eval_copy_value(ctx, pv);
                     pv.type_id = ptid;
-                    SemaEvalVal *pbox = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+                    SemaEvalVal *pbox = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
                     *pbox = pv;
                     out_val->kind = SEMA_EVAL_VARIANT;
                     out_val->type_id = vtid;
@@ -1588,8 +1588,8 @@ static bool eval_expr_impl(
                     return false;
                 }
             }
-            bool *seen = (bool *)solid_arena_calloc(ctx->scratch, fc, sizeof(bool));
-            SemaEvalVal *fvals = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, fc, sizeof(SemaEvalVal));
+            bool *seen = (bool *)ae_arena_calloc(ctx->scratch, fc, sizeof(bool));
+            SemaEvalVal *fvals = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, fc, sizeof(SemaEvalVal));
             bool any_dep = false;
             for (size_t i = 0; i < cl->elements.count; ++i) {
                 if (cl->elements.data[i]->kind != SYNTAX_KIND_NAMED_ELEMENT) {
@@ -1674,13 +1674,13 @@ static bool eval_expr_impl(
             if (sema_eval_has_reloc(&fv)) {
                 out_val->data.union_val.has_reloc = true;
                 out_val->data.union_val.reloc_field_index = fidx;
-                SemaEvalVal *fbox = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+                SemaEvalVal *fbox = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
                 *fbox = fv;
                 out_val->data.union_val.reloc_field_val = fbox;
             } else {
                 /* Direct @zeroed(T) in Union{ field = @zeroed(T) } keeps all-zero known bytes for that field per B4! */
-                out_val->data.union_val.bytes = (uint8_t *)solid_arena_calloc(ctx->scratch, (size_t)t->size, 1);
-                out_val->data.union_val.known_mask = (uint8_t *)solid_arena_calloc(ctx->scratch, (size_t)t->size, 1);
+                out_val->data.union_val.bytes = (uint8_t *)ae_arena_calloc(ctx->scratch, (size_t)t->size, 1);
+                out_val->data.union_val.known_mask = (uint8_t *)ae_arena_calloc(ctx->scratch, (size_t)t->size, 1);
                 (void)serialize_eval_to_bytes(ctx, &fv, out_val->data.union_val.bytes, out_val->data.union_val.known_mask);
             }
             return true;
@@ -1693,7 +1693,7 @@ static bool eval_expr_impl(
                 return false;
             }
             SemanticTypeId etid = t->data.array_info.element_type_id;
-            SemaEvalVal *evals = (SemaEvalVal *)solid_arena_calloc(ctx->scratch, len, sizeof(SemaEvalVal));
+            SemaEvalVal *evals = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, len, sizeof(SemaEvalVal));
             bool any_dep = false;
             for (size_t i = 0; i < len; ++i) {
                 if (cl->elements.data[i]->kind == SYNTAX_KIND_NAMED_ELEMENT) {
@@ -1911,6 +1911,24 @@ static bool eval_expr_impl(
             return true;
         }
 
+        if (sv_eq_lit(bname, "is_ref")) {
+            if (be->arguments.count != 1) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                return false;
+            }
+            SemanticTypeId tid = sema_resolve_type(ctx, project_id, unit_index, ns, source, be->arguments.data[0], false, subst, fn_ctx);
+            if (!sema_tid_is_valid(tid)) return false;
+            if (sema_tid_is_symbolic(tid)) {
+                if (out_is_dependent != NULL) *out_is_dependent = true;
+                out_val->type_id = ctx->core_types.type_bool;
+                return true;
+            }
+            out_val->kind = SEMA_EVAL_BOOL;
+            out_val->type_id = ctx->core_types.type_bool;
+            out_val->data.bool_val = sema_type_is_ref(ctx, tid);
+            return true;
+        }
+
         if (sv_eq_lit(bname, "target_os") || sv_eq_lit(bname, "target_arch") ||
             sv_eq_lit(bname, "target_abi") || sv_eq_lit(bname, "build_mode")) {
             if (be->arguments.count != 1 || be->arguments.data[0]->kind != SYNTAX_KIND_STRING_LITERAL_EXPR) {
@@ -1968,7 +1986,7 @@ static bool eval_expr_impl(
                 return false;
             }
             SourceLocation loc = {1, 1};
-            (void)solid_source_get_location(source, expr->span.begin, &loc);
+            (void)ae_source_get_location(source, expr->span.begin, &loc);
             out_val->kind = SEMA_EVAL_INT;
             out_val->type_id = ctx->core_types.type_usize;
             out_val->data.int_bits = sv_eq_lit(bname, "line") ? (uint64_t)loc.line : (uint64_t)loc.column;
@@ -2024,7 +2042,7 @@ static bool eval_expr_impl(
             }
             const SemanticEmbedInputSlice embeds = ctx->projects[project_id].input->embeds;
             for (size_t i = 0; i < embeds.count; ++i) {
-                if (solid_string_view_equal(embeds.data[i].key, key)) {
+                if (ae_string_view_equal(embeds.data[i].key, key)) {
                     *out_val = make_string_or_slice_const(ctx, ctx->core_types.type_u8_slice, embeds.data[i].bytes);
                     return true;
                 }
@@ -2172,8 +2190,8 @@ static bool eval_expr_impl(
                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
                 return false;
             }
-            uint8_t *bytes = (uint8_t *)solid_arena_alloc(ctx->scratch, (size_t)st->size, 1);
-            uint8_t *known = (uint8_t *)solid_arena_alloc(ctx->scratch, (size_t)st->size, 1);
+            uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
+            uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
             if (!serialize_eval_to_bytes(ctx, &src, bytes, known) ||
                 !deserialize_bytes_to_eval(ctx, dst_tid, bytes, known, out_val)) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
@@ -2221,7 +2239,7 @@ static bool eval_expr_impl(
         /* Check direct subst when fn_ctx == NULL */
         if (fn_ctx == NULL && subst != NULL && named->segments.count == 1 && first->generic_arguments.count == 0) {
             for (size_t i = 0; i < subst->count; ++i) {
-                if (solid_string_view_equal(subst->param_names[i], first->identifier->value)) {
+                if (ae_string_view_equal(subst->param_names[i], first->identifier->value)) {
                     if (!subst->args[i].is_const) {
                         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_VALUE_EXPRESSION, project_id, unit_index, source, expr->span);
                         return false;
@@ -2305,7 +2323,7 @@ static bool eval_expr_impl(
                 }
                 lv = sema_eval_copy_value(ctx, lv);
                 lv.type_id = local->type_id;
-                SemaEvalVal *box = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+                SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
                 *box = lv;
                 local->const_val = box;
                 local->const_state = 2;
@@ -2455,7 +2473,7 @@ static bool eval_expr_impl(
                     sema_emit_error(ctx, SEMANTIC_ERROR_UNINSTANTIATED_GENERIC, project_id, unit_index, source, sym_seg->header.span);
                     return false;
                 }
-                SemaGenericArg *fargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, fd->generic_parameters.count, sizeof(SemaGenericArg));
+                SemaGenericArg *fargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, fd->generic_parameters.count, sizeof(SemaGenericArg));
                 bool any_sym = false;
                 if (!sema_resolve_generic_args_list(
                         ctx, project_id, unit_index, ns, source, sym_seg->header.span,
@@ -2502,7 +2520,7 @@ static bool eval_expr_impl(
                     return false;
                 }
                 oarg_count = ogp.count;
-                oargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, oarg_count, sizeof(SemaGenericArg));
+                oargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, oarg_count, sizeof(SemaGenericArg));
                 if (!sema_resolve_generic_args_list(
                         ctx, project_id, unit_index, ns, source, sym_seg->header.span,
                         ogp, sym_seg->generic_arguments, subst, fn_ctx, oargs, &owner_sym
@@ -2533,7 +2551,7 @@ static bool eval_expr_impl(
             /* Enum member */
             if (ot != NULL && ot->kind == SEMANTIC_TYPE_ENUM) {
                 for (size_t m = 0; m < ot->data.enum_info.members.count; ++m) {
-                    if (solid_string_view_equal(ot->data.enum_info.members.data[m].name, mseg->identifier->value)) {
+                    if (ae_string_view_equal(ot->data.enum_info.members.data[m].name, mseg->identifier->value)) {
                         if (mseg->generic_arguments.count > 0) {
                             sema_emit_error(ctx, SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, project_id, unit_index, source, mseg->header.span);
                             return false;
@@ -2654,7 +2672,7 @@ static bool eval_expr_impl(
                         sema_emit_error(ctx, SEMANTIC_ERROR_UNINSTANTIATED_GENERIC, project_id, unit_index, source, mseg->header.span);
                         return false;
                     }
-                    fargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, fcount, sizeof(SemaGenericArg));
+                    fargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, fcount, sizeof(SemaGenericArg));
                     if (!sema_resolve_generic_args_list(
                             ctx, project_id, unit_index, ns, source, mseg->header.span,
                             fd->generic_parameters, mseg->generic_arguments, subst, fn_ctx, fargs, &any_sym
@@ -3015,7 +3033,7 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
     }
     val = sema_eval_copy_value(ctx, val);
     val.type_id = sym->binding_type_id;
-    SemaEvalVal *box = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+    SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;
     sym->const_val = box;
     sym->eval_state = 2;
@@ -3099,7 +3117,7 @@ bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad) {
     }
     val = sema_eval_copy_value(ctx, val);
     val.type_id = ad->binding_type_id;
-    SemaEvalVal *box = (SemaEvalVal *)solid_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+    SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;
     ad->const_val = box;
     ad->eval_state = 2;

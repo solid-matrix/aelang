@@ -1,0 +1,266 @@
+@public
+@intrinsic
+struct u8;
+
+@public
+let u8::MIN: u8 = 0_u8;
+
+@public
+let u8::MAX: u8 = 255_u8;
+
+@public
+let u8::BITS: u32 = 8_u32;
+
+@public
+func u8::zero(): u8 {
+    return 0_u8;
+}
+
+@public
+func u8::one(): u8 {
+    return 1_u8;
+}
+
+@public
+func u8::add(left: u8, right: u8): u8 {
+    return left + right;
+}
+
+@public
+func u8::sub(left: u8, right: u8): u8 {
+    return left - right;
+}
+
+@public
+func u8::mul(left: u8, right: u8): u8 {
+    return left * right;
+}
+
+@public
+func u8::div(left: u8, right: u8): u8 {
+    return left / right;
+}
+
+@public
+func u8::rem(left: u8, right: u8): u8 {
+    return left % right;
+}
+
+@public
+func u8::shift_left(left: u8, right: usize): u8 {
+    return left << right;
+}
+
+@public
+func u8::shift_right(left: u8, right: usize): u8 {
+    return left >> right;
+}
+
+@public
+func u8::bit_or(left: u8, right: u8): u8 {
+    return left | right;
+}
+
+@public
+func u8::bit_and(left: u8, right: u8): u8 {
+    return left & right;
+}
+
+@public
+func u8::bit_xor(left: u8, right: u8): u8 {
+    return left ^ right;
+}
+
+@public
+func u8::bit_not(value: u8): u8 {
+    return ~value;
+}
+
+@public
+func u8::equal(left: u8, right: u8): bool {
+    return left == right;
+}
+
+@public
+func u8::compare(left: u8, right: u8): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func u8::min(left: u8, right: u8): u8 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func u8::max(left: u8, right: u8): u8 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func u8::clamp(value: u8, lo: u8, hi: u8): u8 {
+    if (lo > hi) {
+        trap(@location("u8::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func u8::checked_add(left: u8, right: u8): Option$[u8] {
+    let sum = left + right;
+    if (sum < left) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ sum };
+}
+
+@public
+func u8::checked_sub(left: u8, right: u8): Option$[u8] {
+    if (left < right) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ left - right };
+}
+
+@public
+func u8::checked_mul(left: u8, right: u8): Option$[u8] {
+    if (left == 0_u8 || right == 0_u8) {
+        return Option$[u8]::Some{ 0_u8 };
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ prod };
+}
+
+@public
+func u8::checked_div(left: u8, right: u8): Option$[u8] {
+    if (right == 0_u8) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ left / right };
+}
+
+@public
+func u8::checked_rem(left: u8, right: u8): Option$[u8] {
+    if (right == 0_u8) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ left % right };
+}
+
+@public
+func u8::saturating_add(left: u8, right: u8): u8 {
+    let sum = left + right;
+    if (sum < left) {
+        return u8::MAX;
+    }
+    return sum;
+}
+
+@public
+func u8::saturating_sub(left: u8, right: u8): u8 {
+    if (left < right) {
+        return u8::MIN;
+    }
+    return left - right;
+}
+
+@public
+func u8::saturating_mul(left: u8, right: u8): u8 {
+    let checked = u8::checked_mul(left, right);
+    if (checked is Option$[u8]::None) {
+        return u8::MAX;
+    }
+    return checked as Option$[u8]::Some;
+}
+
+@public
+@intrinsic
+func u8::count_ones(value: u8): u32;
+
+@public
+@intrinsic
+func u8::leading_zeros(value: u8): u32;
+
+@public
+@intrinsic
+func u8::trailing_zeros(value: u8): u32;
+
+@public
+func u8::byte_swap(value: u8): u8 {
+    return value;
+}
+
+@public
+func u8::rotate_left(value: u8, shift: usize): u8 {
+    let bits = @itoi(usize, u8::BITS);
+    let s = shift % bits;
+    return (value << s) | (value >> (bits - s));
+}
+
+@public
+func u8::rotate_right(value: u8, shift: usize): u8 {
+    let bits = @itoi(usize, u8::BITS);
+    let s = shift % bits;
+    return (value >> s) | (value << (bits - s));
+}
+
+@public
+func u8::is_power_of_two(value: u8): bool {
+    return value != 0_u8 && (value & (value - 1_u8)) == 0_u8;
+}
+
+@public
+func u8::next_power_of_two(value: u8): Option$[u8] {
+    if (value <= 1_u8) {
+        return Option$[u8]::Some{ 1_u8 };
+    }
+    let lz = u8::leading_zeros(value - 1_u8);
+    if (lz == 0_u32) {
+        return Option$[u8]::None;
+    }
+    return Option$[u8]::Some{ 1_u8 << @itoi(usize, u8::BITS - lz) };
+}
+
+@public
+func u8::hash(h: &Hasher, value: u8) {
+    Hasher::write_u8(h, value);
+}
+
+@public
+func u8::format(w: &Writer, value: u8, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, @itoi(u64, value), spec);
+}
+
+@public
+func u8::parse(s: String, spec: String): Result$[u8, Error] {
+    let res = parse_u64_bounded(s, spec, @itoi(u64, u8::MAX));
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[u8, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    return Result$[u8, Error]::Ok{ @itoi(u8, res as Result$[u64, Error]::Ok) };
+}
+
+@public
+func u8::random(r: &Random): u8 {
+    return Random::next_u8(r);
+}

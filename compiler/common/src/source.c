@@ -1,4 +1,4 @@
-#include <solid/common/source.h>
+#include <ae/common/source.h>
 
 #include <errno.h>
 #include <stdint.h>
@@ -13,10 +13,10 @@
 #include <sys/stat.h>
 #endif
 
-#include <solid/common/memory.h>
-#include <solid/common/vector.h>
+#include <ae/common/memory.h>
+#include <ae/common/vector.h>
 
-SOLID_VECTOR_DEFINE_STATIC(SourcePtrVector, source_ptr_vector, const Source *)
+AE_VECTOR_DEFINE_STATIC(SourcePtrVector, source_ptr_vector, const Source *)
 
 struct SourceManager {
     Arena *arena;
@@ -73,15 +73,15 @@ static const Source *register_bytes(
         return NULL;
     }
 
-    char *path_copy = solid_arena_strndup(manager->arena, path, path_len);
+    char *path_copy = ae_arena_strndup(manager->arena, path, path_len);
 
-    uint8_t *buf = (uint8_t *)solid_arena_malloc(manager->arena, content_len + 1);
+    uint8_t *buf = (uint8_t *)ae_arena_malloc(manager->arena, content_len + 1);
     if (content_len > 0) {
         memcpy(buf, content_src, content_len);
     }
     buf[content_len] = 0;
 
-    size_t *line_starts = (size_t *)solid_arena_mallocn(
+    size_t *line_starts = (size_t *)ae_arena_mallocn(
         manager->arena, line_count, sizeof(size_t)
     );
     line_starts[0] = 0;
@@ -98,7 +98,7 @@ static const Source *register_bytes(
         }
     }
 
-    Source *source = (Source *)solid_arena_malloc(manager->arena, sizeof(Source));
+    Source *source = (Source *)ae_arena_malloc(manager->arena, sizeof(Source));
     source->path = path_copy;
     source->content.data = buf;
     source->content.length = content_len;
@@ -109,23 +109,23 @@ static const Source *register_bytes(
     return source;
 }
 
-SourceManager *solid_source_manager_create(void) {
-    Arena *arena = solid_arena_create();
-    SourceManager *manager = (SourceManager *)solid_malloc(sizeof(SourceManager));
+SourceManager *ae_source_manager_create(void) {
+    Arena *arena = ae_arena_create();
+    SourceManager *manager = (SourceManager *)ae_malloc(sizeof(SourceManager));
     manager->arena = arena;
     manager->sources = source_ptr_vector_make(arena);
     return manager;
 }
 
-void solid_source_manager_destroy(SourceManager *manager) {
+void ae_source_manager_destroy(SourceManager *manager) {
     if (manager == NULL) {
         return;
     }
-    solid_arena_destroy(manager->arena);
-    solid_free(manager);
+    ae_arena_destroy(manager->arena);
+    ae_free(manager);
 }
 
-const Source *solid_source_manager_find_file(
+const Source *ae_source_manager_find_file(
     const SourceManager *manager,
     const char *path
 ) {
@@ -145,7 +145,7 @@ const Source *solid_source_manager_find_file(
     return NULL;
 }
 
-const Source *solid_source_manager_add_buffer(
+const Source *ae_source_manager_add_buffer(
     SourceManager *manager,
     const char *path,
     StringView content
@@ -158,14 +158,14 @@ const Source *solid_source_manager_add_buffer(
         errno = EINVAL;
         return NULL;
     }
-    if (solid_source_manager_find_file(manager, path) != NULL) {
+    if (ae_source_manager_find_file(manager, path) != NULL) {
         errno = EEXIST;
         return NULL;
     }
     return register_bytes(manager, path, content.data, content.length);
 }
 
-const Source *solid_source_manager_load_file(
+const Source *ae_source_manager_load_file(
     SourceManager *manager,
     const char *path
 ) {
@@ -173,7 +173,7 @@ const Source *solid_source_manager_load_file(
         errno = EINVAL;
         return NULL;
     }
-    if (solid_source_manager_find_file(manager, path) != NULL) {
+    if (ae_source_manager_find_file(manager, path) != NULL) {
         errno = EEXIST;
         return NULL;
     }
@@ -216,7 +216,7 @@ const Source *solid_source_manager_load_file(
         size_t n = fread(chunk, 1, sizeof(chunk), fp);
         if (n > 0) {
             if (n > SIZE_MAX - length) {
-                solid_free(temp);
+                ae_free(temp);
                 (void)fclose(fp);
                 errno = EOVERFLOW;
                 return NULL;
@@ -231,7 +231,7 @@ const Source *solid_source_manager_load_file(
                     }
                     next_cap *= 2;
                 }
-                temp = (uint8_t *)solid_realloc(temp, next_cap);
+                temp = (uint8_t *)ae_realloc(temp, next_cap);
                 capacity = next_cap;
             }
             memcpy(temp + length, chunk, n);
@@ -240,7 +240,7 @@ const Source *solid_source_manager_load_file(
         if (n < sizeof(chunk)) {
             if (ferror(fp)) {
                 int read_errno = errno != 0 ? errno : EIO;
-                solid_free(temp);
+                ae_free(temp);
                 (void)fclose(fp);
                 errno = read_errno;
                 return NULL;
@@ -252,21 +252,21 @@ const Source *solid_source_manager_load_file(
     errno = 0;
     if (fclose(fp) != 0) {
         int close_errno = errno != 0 ? errno : EIO;
-        solid_free(temp);
+        ae_free(temp);
         errno = close_errno;
         return NULL;
     }
 
     const Source *result = register_bytes(manager, path, temp, length);
     int reg_errno = errno;
-    solid_free(temp);
+    ae_free(temp);
     if (result == NULL) {
         errno = reg_errno;
     }
     return result;
 }
 
-bool solid_source_get_location(
+bool ae_source_get_location(
     const Source *source,
     size_t offset,
     SourceLocation *out
@@ -295,7 +295,7 @@ bool solid_source_get_location(
     return true;
 }
 
-Span solid_span_make(size_t begin, size_t end) {
+Span ae_span_make(size_t begin, size_t end) {
     if (begin > end) {
         abort();
     }
@@ -303,7 +303,7 @@ Span solid_span_make(size_t begin, size_t end) {
     return span;
 }
 
-Span solid_span_merge(Span lhs, Span rhs) {
+Span ae_span_merge(Span lhs, Span rhs) {
     if (lhs.begin > lhs.end || rhs.begin > rhs.end) {
         abort();
     }

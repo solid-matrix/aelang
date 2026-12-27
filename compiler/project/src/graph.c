@@ -3,7 +3,7 @@
 static bool path_is_absolute(StringView p) {
 #ifdef _WIN32
     return (p.length >= 3 && p.data[1] == ':' && p.data[2] == '/') ||
-           solid_string_view_starts_with(p, SOLID_STRING_VIEW_LIT("//"));
+           ae_string_view_starts_with(p, AE_STRING_VIEW_LIT("//"));
 #else
     return p.length && p.data[0] == '/';
 #endif
@@ -14,7 +14,7 @@ bool valid_location(StringView p) {
 #ifdef _WIN32
     if (p.data[0] == '/') {
         if (p.length < 5 || p.data[1] != '/' || p.data[2] == '/' || p.data[2] == '?' ||
-            solid_string_view_starts_with(p, SOLID_STRING_VIEW_LIT("//./"))) return false;
+            ae_string_view_starts_with(p, AE_STRING_VIEW_LIT("//./"))) return false;
         const uint8_t *slash = memchr(p.data + 2, '/', p.length - 2);
         if (!slash || slash + 1 == p.data + p.length || slash[1] == '/') return false;
     }
@@ -31,7 +31,7 @@ bool valid_location(StringView p) {
 /* Validate the driver's path without probing an unused repository. */
 bool valid_repo_root(StringView path) {
     if (!valid_location(path) || !path_is_absolute(path) ||
-        !solid_project_is_valid_utf8(path.data, path.length)) return false;
+        !ae_project_is_valid_utf8(path.data, path.length)) return false;
 #ifdef _WIN32
     /* Preserve the drive root or the two leading UNC separators. */
     size_t pos = path.data[0] == '/' ? 2 : 3;
@@ -44,8 +44,8 @@ bool valid_repo_root(StringView path) {
         size_t begin = pos;
         while (pos < path.length && path.data[pos] != '/') ++pos;
         StringView part = {path.data + begin, pos - begin};
-        if (!part.length || solid_string_view_equal(part, SOLID_STRING_VIEW_LIT(".")) ||
-            solid_string_view_equal(part, SOLID_STRING_VIEW_LIT(".."))) return false;
+        if (!part.length || ae_string_view_equal(part, AE_STRING_VIEW_LIT(".")) ||
+            ae_string_view_equal(part, AE_STRING_VIEW_LIT(".."))) return false;
         if (pos < path.length) ++pos;
     }
     return true;
@@ -61,20 +61,20 @@ static bool resolve_location(Arena *scratch, StringView path, StringView *out) {
         if (path.data[i] != '/' || path.data[i + 1] != '.' || path.data[i + 2] != '.') continue;
         if (i + 3 != path.length && path.data[i + 3] != '/') continue;
         StringView part = {path.data + start, i + 1 - start};
-        StringView prefix = solid_project_path_join(scratch, base, part);
+        StringView prefix = ae_project_path_join(scratch, base, part);
         StringView resolved;
-        if (!solid_project_fs_realpath(scratch, (const char *)prefix.data, &resolved) ||
-            !solid_project_fs_is_directory((const char *)resolved.data)) return false;
-        base = solid_project_path_join(scratch, resolved, SOLID_STRING_VIEW_LIT(".."));
+        if (!ae_project_fs_realpath(scratch, (const char *)prefix.data, &resolved) ||
+            !ae_project_fs_is_directory((const char *)resolved.data)) return false;
+        base = ae_project_path_join(scratch, resolved, AE_STRING_VIEW_LIT(".."));
         start = i + 3;
         i += 2;
     }
     if (start) {
         while (start < path.length && path.data[start] == '/') ++start;
-        path = solid_project_path_join(scratch, base, (StringView){path.data + start, path.length - start});
+        path = ae_project_path_join(scratch, base, (StringView){path.data + start, path.length - start});
     }
 #endif
-    return solid_project_fs_realpath(scratch, (const char *)path.data, out);
+    return ae_project_fs_realpath(scratch, (const char *)path.data, out);
 }
 
 static bool dependency_root(Loader *l, const ParsedProject *p, const ParsedDepDecl *dep, StringView *root) {
@@ -82,8 +82,8 @@ static bool dependency_root(Loader *l, const ParsedProject *p, const ParsedDepDe
     if (dep->repo) {
         if (!l->repo.length) {
             StringView raw = dup_sv(l->scratch, l->options->repo_root);
-            if (!solid_project_fs_realpath(l->scratch, (const char *)raw.data, &l->repo) ||
-                !solid_project_fs_is_directory((const char *)l->repo.data)) {
+            if (!ae_project_fs_realpath(l->scratch, (const char *)raw.data, &l->repo) ||
+                !ae_project_fs_is_directory((const char *)l->repo.data)) {
                 l->primary.path = raw;
                 loader_fail(l, PROJECT_ERROR_INVALID_REPO_PATH, p->config_source, (Span){0});
                 return false;
@@ -92,14 +92,14 @@ static bool dependency_root(Loader *l, const ParsedProject *p, const ParsedDepDe
         base = l->repo;
     }
     StringView path = path_is_absolute(dep->raw_path) ? dep->raw_path :
-        solid_project_path_join(l->scratch, base, dep->raw_path);
+        ae_project_path_join(l->scratch, base, dep->raw_path);
     l->primary.path = path;
     if (!resolve_location(l->scratch, path, root) ||
-        !solid_project_fs_is_directory((const char *)root->data)) {
+        !ae_project_fs_is_directory((const char *)root->data)) {
         loader_fail(l, PROJECT_ERROR_DEPENDENCY_NOT_FOUND, p->config_source, (Span){0});
         return false;
     }
-    if (dep->repo && (root->length <= base.length || !solid_project_dirs_overlap(base, *root))) {
+    if (dep->repo && (root->length <= base.length || !ae_project_dirs_overlap(base, *root))) {
         loader_fail(l, PROJECT_ERROR_INVALID_REPO_PATH, p->config_source, (Span){0});
         return false;
     }
@@ -114,15 +114,33 @@ static bool discover(Loader *l) {
         for (size_t j = 0; j < p->deps.count; ++j) {
             const ParsedDepDecl *dep = &p->deps.data[j];
             if (!eval_when(&dep->when, l->options, i == 0)) continue;
+            for (size_t k = 0; k < p->active_deps.count; ++k) {
+                ActiveDepEdge edge = p->active_deps.data[k];
+                if (ae_string_view_equal(edge.key, dep->key)) {
+                    char *field = ae_arena_malloc(l->scratch, 64);
+                    char *rel_field = ae_arena_malloc(l->scratch, 64);
+                    snprintf(field, 64, "dependencies.select[%zu]", dep->rule_index);
+                    snprintf(rel_field, 64, "dependencies.select[%zu]", edge.rule_index);
+                    set_site(l, p->config_source, ae_string_view_from_cstr(field), dep->key);
+                    l->related = (ProjectErrorSite){
+                        l->primary.config_path,
+                        ae_string_view_from_cstr(rel_field),
+                        edge.key,
+                    };
+                    loader_fail(l, PROJECT_ERROR_DUPLICATE_DEPENDENCY_KEY, p->config_source,
+                                line_span_in_source(p->config_source, dep->lineno));
+                    return false;
+                }
+            }
             set_site(l, p->config_source, dep->key, dep->raw_path);
             StringView root;
             if (!dependency_root(l, p, dep, &root)) return false;
-            StringView cfg = solid_project_path_join(l->scratch, root, SOLID_STRING_VIEW_LIT("project.solid.toml"));
+            StringView cfg = ae_project_path_join(l->scratch, root, AE_STRING_VIEW_LIT("project.ae.toml"));
             size_t before = l->loaded.count;
             int target = load_and_parse_project(l, (const char *)cfg.data, false);
             if (target < 0) return false;
             if (before != l->loaded.count) {
-                l->loaded.data[target]->key_path = solid_project_path_join(l->scratch, p->key_path, dep->key);
+                l->loaded.data[target]->key_path = ae_project_path_join(l->scratch, p->key_path, dep->key);
             }
             for (size_t k = 0; k < p->active_deps.count; ++k) {
                 ActiveDepEdge edge = p->active_deps.data[k];
@@ -133,7 +151,7 @@ static bool discover(Loader *l) {
                     return false;
                 }
             }
-            active_dep_vector_push(&p->active_deps, (ActiveDepEdge){dep->key, (size_t)target});
+            active_dep_vector_push(&p->active_deps, (ActiveDepEdge){dep->key, (size_t)target, dep->rule_index});
         }
     }
     return true;
@@ -160,8 +178,8 @@ static bool check_supported_targets(Loader *l, const ParsedProject *p) {
  * vertex and walk n steps backwards to land on a cycle, not a tail. */
 static void report_cycle(Loader *l, const bool *emitted) {
     size_t n = l->loaded.count;
-    size_t *parent = solid_arena_calloc(l->scratch, n, sizeof(*parent));
-    StringView *key = solid_arena_calloc(l->scratch, n, sizeof(*key));
+    size_t *parent = ae_arena_calloc(l->scratch, n, sizeof(*parent));
+    StringView *key = ae_arena_calloc(l->scratch, n, sizeof(*key));
     size_t v = 0;
     for (size_t i = 0; i < n; ++i) {
         if (emitted[i]) continue;
@@ -177,15 +195,15 @@ static void report_cycle(Loader *l, const bool *emitted) {
     const ParsedProject *p = l->loaded.data[parent[v]];
     const ParsedProject *target = l->loaded.data[v];
     set_site(l, p->config_source, key[v], target->root_dir);
-    l->related = (ProjectErrorSite){solid_string_view_from_cstr(target->config_source->path),
-                                    SOLID_STRING_VIEW_LIT("dependencies"), target->root_dir};
+    l->related = (ProjectErrorSite){ae_string_view_from_cstr(target->config_source->path),
+                                    AE_STRING_VIEW_LIT("dependencies"), target->root_dir};
     loader_fail(l, PROJECT_ERROR_DEPENDENCY_CYCLE, p->config_source, (Span){0});
 }
 
 bool resolve_graph(Loader *l, size_t **out_order) {
     if (!discover(l)) return false;
     size_t n = l->loaded.count;
-    size_t *indeg = (size_t *)solid_arena_calloc(l->scratch, n, sizeof(size_t));
+    size_t *indeg = (size_t *)ae_arena_calloc(l->scratch, n, sizeof(size_t));
 
     for (size_t i = 0; i < n; ++i) {
         ParsedProject *p = l->loaded.data[i];
@@ -194,8 +212,8 @@ bool resolve_graph(Loader *l, size_t **out_order) {
         }
     }
 
-    bool *emitted = (bool *)solid_arena_calloc(l->scratch, n, sizeof(bool));
-    size_t *order = (size_t *)solid_arena_mallocn(l->scratch, n, sizeof(size_t));
+    bool *emitted = (bool *)ae_arena_calloc(l->scratch, n, sizeof(bool));
+    size_t *order = (size_t *)ae_arena_mallocn(l->scratch, n, sizeof(size_t));
     size_t out_n = 0;
 
     while (out_n < n) {
@@ -205,7 +223,7 @@ bool resolve_graph(Loader *l, size_t **out_order) {
                 continue;
             }
             if (best == SIZE_MAX ||
-                solid_project_sv_cmp(l->loaded.data[i]->key_path, l->loaded.data[best]->key_path) < 0) {
+                ae_project_sv_cmp(l->loaded.data[i]->key_path, l->loaded.data[best]->key_path) < 0) {
                 best = i;
             }
         }
@@ -224,7 +242,7 @@ bool resolve_graph(Loader *l, size_t **out_order) {
     *out_order = order;
     for (size_t i = 0; i < n; ++i) {
         ParsedProject *p = l->loaded.data[order[i]];
-        set_site(l, p->config_source, SOLID_STRING_VIEW_LIT("build.supported_targets"), (StringView){0});
+        set_site(l, p->config_source, AE_STRING_VIEW_LIT("build.supported_targets"), (StringView){0});
         if (!check_supported_targets(l, p)) return false;
     }
     return true;

@@ -1,5 +1,5 @@
-#include <solid/syntax/syntax.h>
-#include <solid/syntax/syntax.h>
+#include <ae/syntax/syntax.h>
+#include <ae/syntax/syntax.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,12 +29,12 @@ SyntaxParseResult test_parse_bytes(
     size_t len,
     const Source **out_source
 ) {
-    const Source *src = solid_source_manager_add_buffer(sm, path, (StringView){bytes, len});
+    const Source *src = ae_source_manager_add_buffer(sm, path, (StringView){bytes, len});
     TEST_ASSERT_NOT_NULL(src);
     if (out_source != NULL) {
         *out_source = src;
     }
-    return solid_syntax_parse(src, arena);
+    return ae_syntax_parse(src, arena);
 }
 
 SyntaxParseResult test_parse_str(
@@ -48,17 +48,17 @@ SyntaxParseResult test_parse_str(
 }
 
 void test_assert_ok_str(const char *text) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     const Source *src = NULL;
-    SyntaxParseResult r = test_parse_str(sm, arena, "ok.sl", text, &src);
+    SyntaxParseResult r = test_parse_str(sm, arena, "ok.ae", text, &src);
     TEST_ASSERT_NOT_NULL_MESSAGE(r.program, text);
     TEST_ASSERT_NULL(r.diagnostics.data);
     TEST_ASSERT_EQUAL_size_t(0, r.diagnostics.count);
     TEST_ASSERT_EQUAL_size_t(0, r.program->header.span.begin);
     TEST_ASSERT_EQUAL_size_t(src->content.length, r.program->header.span.end);
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 }
 
 void test_assert_err_bytes(
@@ -69,10 +69,10 @@ void test_assert_err_bytes(
     size_t expected_end,
     const char *label
 ) {
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     const Source *src = NULL;
-    SyntaxParseResult r = test_parse_bytes(sm, arena, "err.sl", bytes, len, &src);
+    SyntaxParseResult r = test_parse_bytes(sm, arena, "err.ae", bytes, len, &src);
     TEST_ASSERT_NULL_MESSAGE(r.program, label);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, r.diagnostics.count, label);
     TEST_ASSERT_NOT_NULL_MESSAGE(r.diagnostics.data, label);
@@ -85,8 +85,8 @@ void test_assert_err_bytes(
     TEST_ASSERT_EQUAL_size_t_MESSAGE(expected_end, d.span.end, label);
     TEST_ASSERT_NULL_MESSAGE(d.message.data, label);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(0, d.message.length, label);
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 }
 
 void test_assert_err_str(
@@ -114,7 +114,7 @@ void test_assert_ident(const SyntaxIdentifier *id, const char *expected, const c
     TEST_ASSERT_NOT_NULL_MESSAGE(id, label);
     TEST_ASSERT_EQUAL_INT_MESSAGE(SYNTAX_KIND_IDENTIFIER, id->header.kind, label);
     TEST_ASSERT_TRUE_MESSAGE(
-        solid_string_view_equal(id->value, solid_string_view_from_cstr(expected)),
+        ae_string_view_equal(id->value, ae_string_view_from_cstr(expected)),
         label
     );
 }
@@ -124,27 +124,27 @@ static int run_death_case(const char *name) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
-    Arena *arena = solid_arena_create();
+    Arena *arena = ae_arena_create();
     const uint8_t empty_buf[1] = {0};
     const size_t line0[1] = {0};
-    Source valid_empty = {"empty.sl", {empty_buf, 0}, line0, 1};
+    Source valid_empty = {"empty.ae", {empty_buf, 0}, line0, 1};
 
     if (strcmp(name, "api_003_null_source") == 0) {
-        (void)solid_syntax_parse(NULL, arena);
+        (void)ae_syntax_parse(NULL, arena);
     } else if (strcmp(name, "api_004_null_arena") == 0) {
-        (void)solid_syntax_parse(&valid_empty, NULL);
+        (void)ae_syntax_parse(&valid_empty, NULL);
     } else if (strcmp(name, "api_005_null_content_data") == 0) {
-        Source bad = {"bad.sl", {NULL, 0}, line0, 1};
-        (void)solid_syntax_parse(&bad, arena);
+        Source bad = {"bad.ae", {NULL, 0}, line0, 1};
+        (void)ae_syntax_parse(&bad, arena);
     } else if (strcmp(name, "api_006_null_line_starts") == 0) {
-        Source bad = {"bad.sl", {empty_buf, 0}, NULL, 1};
-        (void)solid_syntax_parse(&bad, arena);
+        Source bad = {"bad.ae", {empty_buf, 0}, NULL, 1};
+        (void)ae_syntax_parse(&bad, arena);
     } else if (strcmp(name, "api_007_zero_line_count") == 0) {
-        Source bad = {"bad.sl", {empty_buf, 0}, line0, 0};
-        (void)solid_syntax_parse(&bad, arena);
+        Source bad = {"bad.ae", {empty_buf, 0}, line0, 0};
+        (void)ae_syntax_parse(&bad, arena);
     }
 
-    solid_arena_destroy(arena);
+    ae_arena_destroy(arena);
     return 0;
 }
 
@@ -185,7 +185,7 @@ static void assert_aborts(const char *case_name) {
 /* API & Lifecycle (12) */
 static void test_api(void) {
     /* SYNTAX-API-001 (header included twice above) & API-002 */
-    SyntaxParseResult (*fn)(const Source *, Arena *) = solid_syntax_parse;
+    SyntaxParseResult (*fn)(const Source *, Arena *) = ae_syntax_parse;
     TEST_ASSERT_NOT_NULL(fn);
 
     /* SYNTAX-API-003..007 */
@@ -197,52 +197,52 @@ static void test_api(void) {
 
     /* SYNTAX-API-008: self-constructed valid empty Source */
     {
-        Arena *arena = solid_arena_create();
+        Arena *arena = ae_arena_create();
         const uint8_t nul[1] = {0};
         const size_t ls[1] = {0};
-        Source custom = {"custom.sl", {nul, 0}, ls, 1};
-        SyntaxParseResult r = solid_syntax_parse(&custom, arena);
+        Source custom = {"custom.ae", {nul, 0}, ls, 1};
+        SyntaxParseResult r = ae_syntax_parse(&custom, arena);
         TEST_ASSERT_NOT_NULL(r.program);
         test_assert_span(r.program->header.span, 0, 0, "API-008");
         TEST_ASSERT_EQUAL_size_t(0, r.program->declarations.count);
         TEST_ASSERT_NULL(r.diagnostics.data);
-        solid_arena_destroy(arena);
+        ae_arena_destroy(arena);
     }
 
     /* SYNTAX-API-009..012 */
     {
-        SourceManager *sm = solid_source_manager_create();
-        Arena *arena = solid_arena_create();
-        int *existing = (int *)solid_arena_malloc(arena, sizeof(int));
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        int *existing = (int *)ae_arena_malloc(arena, sizeof(int));
         *existing = 4242;
 
-        SyntaxParseResult r9 = test_parse_str(sm, arena, "a9.sl", "struct S;", NULL);
+        SyntaxParseResult r9 = test_parse_str(sm, arena, "a9.ae", "struct S;", NULL);
         TEST_ASSERT_NOT_NULL(r9.program);
         TEST_ASSERT_EQUAL_INT(4242, *existing);
 
-        SyntaxParseResult r10a = test_parse_str(sm, arena, "a10a.sl", "let x:T;", NULL);
+        SyntaxParseResult r10a = test_parse_str(sm, arena, "a10a.ae", "let x:T;", NULL);
         const SyntaxNode *saved_ptr = r10a.program->declarations.data[0];
-        SyntaxParseResult r10b = test_parse_str(sm, arena, "a10b.sl", "let y:T;", NULL);
+        SyntaxParseResult r10b = test_parse_str(sm, arena, "a10b.ae", "let y:T;", NULL);
         TEST_ASSERT_EQUAL_PTR(saved_ptr, r10a.program->declarations.data[0]);
         test_assert_ident(((const SyntaxLetDecl *)r10a.program->declarations.data[0])->name, "x", "API-010a");
         test_assert_ident(((const SyntaxLetDecl *)r10b.program->declarations.data[0])->name, "y", "API-010b");
 
         const Source *s11 = NULL;
-        SyntaxParseResult r11 = test_parse_str(sm, arena, "a11.sl", "let x:;", &s11);
+        SyntaxParseResult r11 = test_parse_str(sm, arena, "a11.ae", "let x:;", &s11);
         TEST_ASSERT_NULL(r11.program);
         TEST_ASSERT_EQUAL_UINT16(SYNTAX_ERROR_EXPECTED_TYPE, r11.diagnostics.data[0].code);
         test_assert_span(r11.diagnostics.data[0].span, 6, 6, "API-011");
         TEST_ASSERT_EQUAL_PTR(s11, r11.diagnostics.data[0].source);
 
-        SyntaxParseResult r12a = test_parse_str(sm, arena, "a12a.sl", "return;", NULL);
-        SyntaxParseResult r12b = test_parse_str(sm, arena, "a12b.sl", "", NULL);
+        SyntaxParseResult r12a = test_parse_str(sm, arena, "a12a.ae", "return;", NULL);
+        SyntaxParseResult r12b = test_parse_str(sm, arena, "a12b.ae", "", NULL);
         TEST_ASSERT_NULL(r12a.program);
         TEST_ASSERT_EQUAL_UINT16(SYNTAX_ERROR_EXPECTED_DECLARATION, r12a.diagnostics.data[0].code);
         TEST_ASSERT_NOT_NULL(r12b.program);
         TEST_ASSERT_EQUAL_size_t(0, r12b.program->declarations.count);
 
-        solid_arena_destroy(arena);
-        solid_source_manager_destroy(sm);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
     }
 }
 
@@ -255,62 +255,62 @@ typedef struct ThreadParseArg {
 #ifdef _WIN32
 static DWORD WINAPI thread_parse_worker(LPVOID param) {
     ThreadParseArg *arg = (ThreadParseArg *)param;
-    Arena *arena = solid_arena_create();
-    SyntaxParseResult r = solid_syntax_parse(arg->source, arena);
+    Arena *arena = ae_arena_create();
+    SyntaxParseResult r = ae_syntax_parse(arg->source, arena);
     arg->ok = (r.program != NULL && r.program->declarations.count == 1 &&
                r.diagnostics.count == 0);
-    solid_arena_destroy(arena);
+    ae_arena_destroy(arena);
     return 0;
 }
 #else
 static void *thread_parse_worker(void *param) {
     ThreadParseArg *arg = (ThreadParseArg *)param;
-    Arena *arena = solid_arena_create();
-    SyntaxParseResult r = solid_syntax_parse(arg->source, arena);
+    Arena *arena = ae_arena_create();
+    SyntaxParseResult r = ae_syntax_parse(arg->source, arena);
     arg->ok = (r.program != NULL && r.program->declarations.count == 1 &&
                r.diagnostics.count == 0);
-    solid_arena_destroy(arena);
+    ae_arena_destroy(arena);
     return NULL;
 }
 #endif
 
 /* Stability & Independence (7) */
 static void test_stability(void) {
-    SourceManager *sm = solid_source_manager_create();
+    SourceManager *sm = ae_source_manager_create();
 
     /* STABILITY-001 */
     {
-        const Source *s = solid_source_manager_add_buffer(sm, "st1.sl", SOLID_STRING_VIEW_LIT("let x:T=1;"));
-        Arena *a = solid_arena_create();
-        Arena *b = solid_arena_create();
-        SyntaxParseResult ra = solid_syntax_parse(s, a);
-        SyntaxParseResult rb = solid_syntax_parse(s, b);
+        const Source *s = ae_source_manager_add_buffer(sm, "st1.ae", AE_STRING_VIEW_LIT("let x:T=1;"));
+        Arena *a = ae_arena_create();
+        Arena *b = ae_arena_create();
+        SyntaxParseResult ra = ae_syntax_parse(s, a);
+        SyntaxParseResult rb = ae_syntax_parse(s, b);
         TEST_ASSERT_NOT_NULL(ra.program);
         TEST_ASSERT_NOT_NULL(rb.program);
         TEST_ASSERT_EQUAL_size_t(ra.program->declarations.count, rb.program->declarations.count);
-        solid_arena_destroy(a);
-        solid_arena_destroy(b);
+        ae_arena_destroy(a);
+        ae_arena_destroy(b);
     }
 
     /* STABILITY-002 & 003 */
     {
-        const Source *s2 = solid_source_manager_add_buffer(sm, "st2.sl", SOLID_STRING_VIEW_LIT("let x:T=;"));
-        const Source *s3 = solid_source_manager_add_buffer(sm, "st3.sl", SOLID_STRING_VIEW_LIT("let x:T=;"));
-        Arena *a = solid_arena_create();
-        SyntaxParseResult r2a = solid_syntax_parse(s2, a);
-        SyntaxParseResult r2b = solid_syntax_parse(s2, a);
-        SyntaxParseResult r3 = solid_syntax_parse(s3, a);
+        const Source *s2 = ae_source_manager_add_buffer(sm, "st2.ae", AE_STRING_VIEW_LIT("let x:T=;"));
+        const Source *s3 = ae_source_manager_add_buffer(sm, "st3.ae", AE_STRING_VIEW_LIT("let x:T=;"));
+        Arena *a = ae_arena_create();
+        SyntaxParseResult r2a = ae_syntax_parse(s2, a);
+        SyntaxParseResult r2b = ae_syntax_parse(s2, a);
+        SyntaxParseResult r3 = ae_syntax_parse(s3, a);
         TEST_ASSERT_EQUAL_PTR(s2, r2a.diagnostics.data[0].source);
         TEST_ASSERT_EQUAL_PTR(s2, r2b.diagnostics.data[0].source);
         TEST_ASSERT_EQUAL_PTR(s3, r3.diagnostics.data[0].source);
         TEST_ASSERT_EQUAL_UINT16(600, r2a.diagnostics.data[0].code);
         TEST_ASSERT_EQUAL_UINT16(600, r3.diagnostics.data[0].code);
-        solid_arena_destroy(a);
+        ae_arena_destroy(a);
     }
 
     /* STABILITY-004: concurrent parse of shared read-only Source */
     {
-        const Source *s4 = solid_source_manager_add_buffer(sm, "st4.sl", SOLID_STRING_VIEW_LIT("let x:T;"));
+        const Source *s4 = ae_source_manager_add_buffer(sm, "st4.ae", AE_STRING_VIEW_LIT("let x:T;"));
         ThreadParseArg t1 = {s4, false};
         ThreadParseArg t2 = {s4, false};
 #ifdef _WIN32
@@ -335,24 +335,24 @@ static void test_stability(void) {
 
     /* STABILITY-005 */
     {
-        Arena *a = solid_arena_create();
-        SyntaxParseResult r1 = test_parse_str(sm, a, "st5a.sl", "", NULL);
-        SyntaxParseResult r2 = test_parse_str(sm, a, "st5b.sl", "return;", NULL);
-        SyntaxParseResult r3 = test_parse_str(sm, a, "st5c.sl", "", NULL);
+        Arena *a = ae_arena_create();
+        SyntaxParseResult r1 = test_parse_str(sm, a, "st5a.ae", "", NULL);
+        SyntaxParseResult r2 = test_parse_str(sm, a, "st5b.ae", "return;", NULL);
+        SyntaxParseResult r3 = test_parse_str(sm, a, "st5c.ae", "", NULL);
         TEST_ASSERT_NOT_NULL(r1.program);
         TEST_ASSERT_NULL(r2.program);
         TEST_ASSERT_EQUAL_UINT16(400, r2.diagnostics.data[0].code);
         TEST_ASSERT_NOT_NULL(r3.program);
-        solid_arena_destroy(a);
+        ae_arena_destroy(a);
     }
 
     /* STABILITY-006 */
     {
-        const Source *sa = solid_source_manager_add_buffer(sm, "st6a.sl", SOLID_STRING_VIEW_LIT("let x:T=a+a;"));
-        const Source *sb = solid_source_manager_add_buffer(sm, "st6b.sl", SOLID_STRING_VIEW_LIT("let x:T=a+a;"));
-        Arena *arena = solid_arena_create();
-        SyntaxParseResult ra = solid_syntax_parse(sa, arena);
-        SyntaxParseResult rb = solid_syntax_parse(sb, arena);
+        const Source *sa = ae_source_manager_add_buffer(sm, "st6a.ae", AE_STRING_VIEW_LIT("let x:T=a+a;"));
+        const Source *sb = ae_source_manager_add_buffer(sm, "st6b.ae", AE_STRING_VIEW_LIT("let x:T=a+a;"));
+        Arena *arena = ae_arena_create();
+        SyntaxParseResult ra = ae_syntax_parse(sa, arena);
+        SyntaxParseResult rb = ae_syntax_parse(sb, arena);
         const SyntaxBinaryExpr *ba = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)ra.program->declarations.data[0])->initializer;
         const SyntaxBinaryExpr *bb = (const SyntaxBinaryExpr *)((const SyntaxLetDecl *)rb.program->declarations.data[0])->initializer;
         TEST_ASSERT_NOT_EQUAL(ba->left, ba->right);
@@ -362,25 +362,25 @@ static void test_stability(void) {
         const SyntaxNameSegment *segb = (const SyntaxNameSegment *)nb_l->segments.data[0];
         TEST_ASSERT_EQUAL_PTR(sa->content.data + sega->identifier->header.span.begin, sega->identifier->value.data);
         TEST_ASSERT_EQUAL_PTR(sb->content.data + segb->identifier->header.span.begin, segb->identifier->value.data);
-        solid_arena_destroy(arena);
+        ae_arena_destroy(arena);
     }
 
     /* STABILITY-007 */
     {
-        const Source *sa = solid_source_manager_add_buffer(sm, "st7a.sl", SOLID_STRING_VIEW_LIT("struct S;"));
-        const Source *sb = solid_source_manager_add_buffer(sm, "st7b.sl", SOLID_STRING_VIEW_LIT("struct S;"));
-        Arena *aa = solid_arena_create();
-        Arena *ab = solid_arena_create();
-        (void)solid_syntax_parse(sa, aa);
-        SyntaxParseResult rb = solid_syntax_parse(sb, ab);
-        solid_arena_destroy(aa);
+        const Source *sa = ae_source_manager_add_buffer(sm, "st7a.ae", AE_STRING_VIEW_LIT("struct S;"));
+        const Source *sb = ae_source_manager_add_buffer(sm, "st7b.ae", AE_STRING_VIEW_LIT("struct S;"));
+        Arena *aa = ae_arena_create();
+        Arena *ab = ae_arena_create();
+        (void)ae_syntax_parse(sa, aa);
+        SyntaxParseResult rb = ae_syntax_parse(sb, ab);
+        ae_arena_destroy(aa);
         TEST_ASSERT_NOT_NULL(rb.program);
         TEST_ASSERT_EQUAL_size_t(1, rb.program->declarations.count);
         TEST_ASSERT_EQUAL_UINT8('s', sa->content.data[0]);
-        solid_arena_destroy(ab);
+        ae_arena_destroy(ab);
     }
 
-    solid_source_manager_destroy(sm);
+    ae_source_manager_destroy(sm);
 }
 
 static void test_core_corpus(void) {
@@ -388,24 +388,24 @@ static void test_core_corpus(void) {
 #include "syntax_corpus.inc"
     };
 
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     size_t count = sizeof(core_files) / sizeof(core_files[0]);
 
     for (size_t i = 0; i < count; ++i) {
         const char *path = core_files[i];
-        const Source *src = solid_source_manager_load_file(sm, path);
+        const Source *src = ae_source_manager_load_file(sm, path);
         TEST_ASSERT_NOT_NULL_MESSAGE(src, path);
 
-        SyntaxParseResult r = solid_syntax_parse(src, arena);
+        SyntaxParseResult r = ae_syntax_parse(src, arena);
         TEST_ASSERT_NOT_NULL_MESSAGE(r.program, path);
         TEST_ASSERT_NULL(r.diagnostics.data);
         TEST_ASSERT_EQUAL_size_t(0, r.diagnostics.count);
         test_assert_span(r.program->header.span, 0, src->content.length, path);
     }
 
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 }
 
 int main(int argc, char **argv) {

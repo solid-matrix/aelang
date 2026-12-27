@@ -97,7 +97,7 @@ bool cli_parse_args(
     out_opts->color_mode = CLI_COLOR_AUTO;
 
     if (argc <= 1) {
-        snprintf(err_buf, err_buf_sz, "missing subcommand; run 'solid help' for usage");
+        snprintf(err_buf, err_buf_sz, "missing subcommand; run 'ae help' for usage");
         return false;
     }
 
@@ -122,7 +122,7 @@ bool cli_parse_args(
 
     CliCommand cmd = CLI_CMD_NONE;
     if (!parse_subcommand_name(first, &cmd)) {
-        snprintf(err_buf, err_buf_sz, "unknown subcommand '%s'; run 'solid help' for usage", first);
+        snprintf(err_buf, err_buf_sz, "unknown subcommand '%s'; run 'ae help' for usage", first);
         return false;
     }
     out_opts->command = cmd;
@@ -132,6 +132,7 @@ bool cli_parse_args(
     bool seen_target = false;
     bool seen_static = false;
     bool seen_core = false;
+    bool seen_sysroot = false;
     bool seen_repo = false;
     bool seen_diag_fmt = false;
     bool seen_color = false;
@@ -143,7 +144,7 @@ bool cli_parse_args(
         if (strcmp(arg, "--") == 0) {
             if (cmd != CLI_CMD_RUN) {
                 if (i + 1 < argc) {
-                    snprintf(err_buf, err_buf_sz, "passthrough arguments after '--' are only allowed for 'solid run'");
+                    snprintf(err_buf, err_buf_sz, "passthrough arguments after '--' are only allowed for 'ae run'");
                     return false;
                 }
                 break;
@@ -161,12 +162,12 @@ bool cli_parse_args(
 
         if (cmd == CLI_CMD_HELP && arg[0] != '-') {
             if (seen_help_sub) {
-                snprintf(err_buf, err_buf_sz, "unexpected extra argument '%s' for 'solid help'", arg);
+                snprintf(err_buf, err_buf_sz, "unexpected extra argument '%s' for 'ae help'", arg);
                 return false;
             }
             CliCommand target_cmd = CLI_CMD_NONE;
             if (!parse_subcommand_name(arg, &target_cmd)) {
-                snprintf(err_buf, err_buf_sz, "unknown subcommand '%s' in 'solid help'", arg);
+                snprintf(err_buf, err_buf_sz, "unknown subcommand '%s' in 'ae help'", arg);
                 return false;
             }
             out_opts->help_target = target_cmd;
@@ -285,6 +286,24 @@ bool cli_parse_args(
             continue;
         }
 
+        if (match_opt_with_value(arg, "--sysroot-dir", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
+                snprintf(err_buf, err_buf_sz, "option '--sysroot-dir' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--sysroot-dir' requires a non-empty path");
+                return false;
+            }
+            if (seen_sysroot) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--sysroot-dir'");
+                return false;
+            }
+            seen_sysroot = true;
+            out_opts->sysroot_dir = val;
+            continue;
+        }
+
         if (match_opt_with_value(arg, "--repo-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--repo-dir' is not valid for this subcommand");
@@ -362,14 +381,15 @@ void cli_print_help(FILE *out, CliCommand cmd) {
     switch (cmd) {
     case CLI_CMD_CHECK:
         fprintf(out,
-                "Usage: solid check [options]\n\n"
+                "Usage: ae check [options]\n\n"
                 "Validate project configuration, syntax, semantics, and deployment conflicts without writing outputs.\n\n"
                 "Options:\n"
-                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
                 "  --static                        Check non-entry project as static library\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
@@ -377,15 +397,16 @@ void cli_print_help(FILE *out, CliCommand cmd) {
         break;
     case CLI_CMD_BUILD:
         fprintf(out,
-                "Usage: solid build [options]\n\n"
+                "Usage: ae build [options]\n\n"
                 "Compile, archive/link, and deploy the entry project.\n\n"
                 "Options:\n"
-                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
                 "  --static                        Build non-entry project as static library\n"
                 "  --emit <ir,bc,obj,asm>          Emit extra debug artifacts into obj/\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
@@ -393,13 +414,14 @@ void cli_print_help(FILE *out, CliCommand cmd) {
         break;
     case CLI_CMD_RUN:
         fprintf(out,
-                "Usage: solid run [options] [-- <args>...]\n\n"
+                "Usage: ae run [options] [-- <args>...]\n\n"
                 "Build and run an executable entry project on the host platform.\n\n"
                 "Options:\n"
-                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Host-compatible target triple (default: host)\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
@@ -407,20 +429,21 @@ void cli_print_help(FILE *out, CliCommand cmd) {
         break;
     case CLI_CMD_CLEAN:
         fprintf(out,
-                "Usage: solid clean [options]\n\n"
+                "Usage: ae clean [options]\n\n"
                 "Remove the entry project's build output directory.\n\n"
                 "Options:\n"
-                "  -p, --project <path>            Project directory or project.solid.toml (default: .)\n"
+                "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
                 "  -h, --help                      Show this help\n");
         break;
     case CLI_CMD_VERSION:
         fprintf(out,
-                "Usage: solid version [options]\n\n"
-                "Print toolchain version, default host target, and resolved SOLID_HOME/core/repo paths.\n\n"
+                "Usage: ae version [options]\n\n"
+                "Print toolchain version, default host target, and resolved AE_HOME/core/repo paths.\n\n"
                 "Options:\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  -h, --help                      Show this help\n");
         break;
@@ -428,19 +451,19 @@ void cli_print_help(FILE *out, CliCommand cmd) {
     case CLI_CMD_HELP:
     default:
         fprintf(out,
-                "Usage: solid <subcommand> [options] [-- <args>...]\n\n"
-                "SOLID-LANG Toolchain (" SOLID_VERSION_STRING ")\n\n"
+                "Usage: ae <subcommand> [options] [-- <args>...]\n\n"
+                "aelang Toolchain (" AE_VERSION_STRING ")\n\n"
                 "Subcommands:\n"
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"
                 "  clean       Remove the entry project's build directory\n"
-                "  version     Print version, host target, and resolved SOLID_HOME paths\n"
-                "  help        Show help for solid or a subcommand\n\n"
+                "  version     Print version, host target, and resolved AE_HOME paths\n"
+                "  help        Show help for ae or a subcommand\n\n"
                 "Environment:\n"
-                "  SOLID_HOME  Toolchain root directory (bin/, core/, lib/<target>/, repo/)\n"
+                "  AE_HOME  Toolchain root directory (bin/, core/, sysroot/, repo/)\n"
                 "  NO_COLOR    Disable ANSI colors in text diagnostics when non-empty\n\n"
-                "Run 'solid help <subcommand>' for subcommand options.\n");
+                "Run 'ae help <subcommand>' for subcommand options.\n");
         break;
     }
 }

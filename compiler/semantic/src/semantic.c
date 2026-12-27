@@ -8,48 +8,48 @@
 /* ========================================================================= */
 /* Public slice definitions (semantic.h)                                     */
 /* ========================================================================= */
-SOLID_SLICE_DEFINE(SemanticLibraryInputSlice, solid_semantic_lib_input_slice, SemanticLibraryInput)
-SOLID_SLICE_DEFINE(SemanticEmbedInputSlice, solid_semantic_embed_input_slice, SemanticEmbedInput)
-SOLID_SLICE_DEFINE(SemanticProjectDepInputSlice, solid_semantic_proj_dep_slice, SemanticProjectDepInput)
-SOLID_SLICE_DEFINE(SemanticUnitInputSlice, solid_semantic_unit_input_slice, SemanticUnitInput)
-SOLID_SLICE_DEFINE(SemanticProjectInputSlice, solid_semantic_proj_input_slice, SemanticProjectInput)
-SOLID_SLICE_DEFINE(SemanticTypeIdSlice, solid_semantic_type_id_slice, SemanticTypeId)
-SOLID_SLICE_DEFINE(SemanticFieldLayoutSlice, solid_semantic_field_layout_slice, SemanticFieldLayout)
-SOLID_SLICE_DEFINE(SemanticVariantCaseLayoutSlice, solid_semantic_variant_case_slice, SemanticVariantCaseLayout)
-SOLID_SLICE_DEFINE(SemanticEnumMemberValueSlice, solid_semantic_enum_member_slice, SemanticEnumMemberValue)
-SOLID_SLICE_DEFINE(SemanticTypeSlice, solid_semantic_type_slice, SemanticType)
-SOLID_SLICE_DEFINE(SemanticRodataSlice, solid_semantic_rodata_slice, SemanticRodata)
-SOLID_SLICE_DEFINE(SemanticConstValueSlice, solid_semantic_const_slice, SemanticConstValue)
-SOLID_SLICE_DEFINE(SemanticGlobalSlice, solid_semantic_global_slice, SemanticGlobal)
-SOLID_SLICE_DEFINE(SemanticExprPtrSlice, solid_semantic_expr_ptr_slice, const SemanticExpr *)
-SOLID_SLICE_DEFINE(SemanticCompositeItemSlice, solid_semantic_comp_item_slice, SemanticCompositeItem)
-SOLID_SLICE_DEFINE(SemanticStmtPtrSlice, solid_semantic_stmt_ptr_slice, const SemanticStmt *)
-SOLID_SLICE_DEFINE(SemanticLocalSlice, solid_semantic_local_slice, SemanticLocal)
-SOLID_SLICE_DEFINE(SemanticFunctionSlice, solid_semantic_function_slice, SemanticFunction)
+AE_SLICE_DEFINE(SemanticLibraryInputSlice, ae_semantic_lib_input_slice, SemanticLibraryInput)
+AE_SLICE_DEFINE(SemanticEmbedInputSlice, ae_semantic_embed_input_slice, SemanticEmbedInput)
+AE_SLICE_DEFINE(SemanticProjectDepInputSlice, ae_semantic_proj_dep_slice, SemanticProjectDepInput)
+AE_SLICE_DEFINE(SemanticUnitInputSlice, ae_semantic_unit_input_slice, SemanticUnitInput)
+AE_SLICE_DEFINE(SemanticProjectInputSlice, ae_semantic_proj_input_slice, SemanticProjectInput)
+AE_SLICE_DEFINE(SemanticTypeIdSlice, ae_semantic_type_id_slice, SemanticTypeId)
+AE_SLICE_DEFINE(SemanticFieldLayoutSlice, ae_semantic_field_layout_slice, SemanticFieldLayout)
+AE_SLICE_DEFINE(SemanticVariantCaseLayoutSlice, ae_semantic_variant_case_slice, SemanticVariantCaseLayout)
+AE_SLICE_DEFINE(SemanticEnumMemberValueSlice, ae_semantic_enum_member_slice, SemanticEnumMemberValue)
+AE_SLICE_DEFINE(SemanticTypeSlice, ae_semantic_type_slice, SemanticType)
+AE_SLICE_DEFINE(SemanticRodataSlice, ae_semantic_rodata_slice, SemanticRodata)
+AE_SLICE_DEFINE(SemanticConstValueSlice, ae_semantic_const_slice, SemanticConstValue)
+AE_SLICE_DEFINE(SemanticGlobalSlice, ae_semantic_global_slice, SemanticGlobal)
+AE_SLICE_DEFINE(SemanticExprPtrSlice, ae_semantic_expr_ptr_slice, const SemanticExpr *)
+AE_SLICE_DEFINE(SemanticCompositeItemSlice, ae_semantic_comp_item_slice, SemanticCompositeItem)
+AE_SLICE_DEFINE(SemanticStmtPtrSlice, ae_semantic_stmt_ptr_slice, const SemanticStmt *)
+AE_SLICE_DEFINE(SemanticLocalSlice, ae_semantic_local_slice, SemanticLocal)
+AE_SLICE_DEFINE(SemanticFunctionSlice, ae_semantic_function_slice, SemanticFunction)
 
 /* ========================================================================= */
 /* Internal vector definitions (sema_internal.h)                             */
 /* ========================================================================= */
-SOLID_VECTOR_DEFINE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *)
-SOLID_VECTOR_DEFINE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *)
-SOLID_VECTOR_DEFINE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *)
-SOLID_VECTOR_DEFINE(SemaSymTypeVector, sema_symtype_vec, SemaSymType)
-SOLID_VECTOR_DEFINE(SemanticTypeVector, sema_type_vec, SemanticType)
-SOLID_VECTOR_DEFINE(SemanticRodataVector, sema_rodata_vec, SemanticRodata)
-SOLID_VECTOR_DEFINE(SemanticGlobalVector, sema_global_vec, SemanticGlobal)
-SOLID_VECTOR_DEFINE(SemanticFunctionVector, sema_func_vec, SemanticFunction)
-SOLID_VECTOR_DEFINE(SemanticLocalVector, sema_local_vec, SemanticLocal)
-SOLID_VECTOR_DEFINE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry)
-SOLID_VECTOR_DEFINE(SemaGenericTypeInstVector, sema_gtype_inst_vec, SemaGenericTypeInst)
-SOLID_VECTOR_DEFINE(SemaGenericGlobalInstVector, sema_gglobal_inst_vec, SemaGenericGlobalInst)
-SOLID_VECTOR_DEFINE(SemaGenericFuncInstVector, sema_gfunc_inst_vec, SemaGenericFuncInst)
-SOLID_VECTOR_DEFINE(SemaTypeExpandStack, sema_expand_stack, SemaTypeExpandFrame)
-SOLID_VECTOR_DEFINE(SemaReqCheckStack, sema_req_stack, SemaReqCheckFrame)
-SOLID_VECTOR_DEFINE(SemaExtSymVector, sema_ext_sym_vec, SemaExtSym)
-SOLID_VECTOR_DEFINE(SemaDiagEntryVector, sema_diag_entry_vec, SemaDiagEntry)
-SOLID_VECTOR_DEFINE(SemaLocalEntryVector, sema_local_entry_vec, SemaLocalEntry)
-SOLID_VECTOR_DEFINE(SemaTypeOriginVector, sema_type_origin_vec, SemaTypeOrigin)
-SOLID_VECTOR_DEFINE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck)
+AE_VECTOR_DEFINE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *)
+AE_VECTOR_DEFINE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *)
+AE_VECTOR_DEFINE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *)
+AE_VECTOR_DEFINE(SemaSymTypeVector, sema_symtype_vec, SemaSymType)
+AE_VECTOR_DEFINE(SemanticTypeVector, sema_type_vec, SemanticType)
+AE_VECTOR_DEFINE(SemanticRodataVector, sema_rodata_vec, SemanticRodata)
+AE_VECTOR_DEFINE(SemanticGlobalVector, sema_global_vec, SemanticGlobal)
+AE_VECTOR_DEFINE(SemanticFunctionVector, sema_func_vec, SemanticFunction)
+AE_VECTOR_DEFINE(SemanticLocalVector, sema_local_vec, SemanticLocal)
+AE_VECTOR_DEFINE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry)
+AE_VECTOR_DEFINE(SemaGenericTypeInstVector, sema_gtype_inst_vec, SemaGenericTypeInst)
+AE_VECTOR_DEFINE(SemaGenericGlobalInstVector, sema_gglobal_inst_vec, SemaGenericGlobalInst)
+AE_VECTOR_DEFINE(SemaGenericFuncInstVector, sema_gfunc_inst_vec, SemaGenericFuncInst)
+AE_VECTOR_DEFINE(SemaTypeExpandStack, sema_expand_stack, SemaTypeExpandFrame)
+AE_VECTOR_DEFINE(SemaReqCheckStack, sema_req_stack, SemaReqCheckFrame)
+AE_VECTOR_DEFINE(SemaExtSymVector, sema_ext_sym_vec, SemaExtSym)
+AE_VECTOR_DEFINE(SemaDiagEntryVector, sema_diag_entry_vec, SemaDiagEntry)
+AE_VECTOR_DEFINE(SemaLocalEntryVector, sema_local_entry_vec, SemaLocalEntry)
+AE_VECTOR_DEFINE(SemaTypeOriginVector, sema_type_origin_vec, SemaTypeOrigin)
+AE_VECTOR_DEFINE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck)
 
 /* ========================================================================= */
 /* Diagnostics & formatting helpers                                          */
@@ -82,7 +82,7 @@ void sema_emit_error_msg(
     e.diag.source = source;
     e.diag.span = (source != NULL) ? span : (Span){0, 0};
     if (message != NULL && message[0] != '\0') {
-        e.diag.message = solid_string_view_clone(ctx->result_arena, solid_string_view_from_cstr(message));
+        e.diag.message = ae_string_view_clone(ctx->result_arena, ae_string_view_from_cstr(message));
     }
     e.stage_order = ctx->current_stage;
     e.project_id = project_id;
@@ -124,10 +124,10 @@ StringView sema_arena_printf(Arena *arena, const char *fmt, ...) {
         va_end(ap2);
         return (StringView){NULL, 0};
     }
-    char *buf = (char *)solid_arena_malloc(arena, (size_t)needed + 1u);
+    char *buf = (char *)ae_arena_malloc(arena, (size_t)needed + 1u);
     (void)vsnprintf(buf, (size_t)needed + 1u, fmt, ap2);
     va_end(ap2);
-    return solid_string_view_make((const uint8_t *)buf, (size_t)needed);
+    return ae_string_view_make((const uint8_t *)buf, (size_t)needed);
 }
 
 /* ========================================================================= */
@@ -231,7 +231,7 @@ bool sema_decode_string_literal(
     if (slen == 0) return true;
 
     /* Decoded UTF-8 length never exceeds raw length */
-    uint8_t *buf = (uint8_t *)solid_arena_malloc(arena, slen + 4u);
+    uint8_t *buf = (uint8_t *)ae_arena_malloc(arena, slen + 4u);
     size_t out_len = 0;
     size_t i = 0;
     while (i < slen) {
@@ -252,7 +252,7 @@ bool sema_decode_string_literal(
             buf[out_len++] = s[i++];
         }
     }
-    *out_bytes = solid_string_view_make(buf, out_len);
+    *out_bytes = ae_string_view_make(buf, out_len);
     return true;
 }
 
@@ -301,7 +301,7 @@ bool sema_decode_rune_literal(StringView raw_lit, uint32_t *out_scalar) {
 /* Input contract precondition validation (aborts on violation per §3.1)     */
 /* ========================================================================= */
 static bool is_valid_rel_path(StringView rp) {
-    if (!solid_string_view_is_valid(rp) || rp.length == 0) return false;
+    if (!ae_string_view_is_valid(rp) || rp.length == 0) return false;
     if (rp.data[0] == '/' || rp.data[rp.length - 1] == '/') return false;
     size_t seg_start = 0;
     for (size_t i = 0; i <= rp.length; ++i) {
@@ -360,12 +360,12 @@ static void validate_inputs_or_abort(
     for (size_t i = 0; i < pcount; ++i) {
         const SemanticProjectInput *p = &input->projects.data[i];
         if (p->project_id != (uint32_t)i) abort();
-        if (!solid_string_view_is_valid(p->project_key) || p->project_key.length == 0) abort();
+        if (!ae_string_view_is_valid(p->project_key) || p->project_key.length == 0) abort();
         for (size_t c = 0; c < p->project_key.length; ++c) {
             if (p->project_key.data[c] < 0x20u || p->project_key.data[c] > 0x7Eu) abort();
         }
         for (size_t j = 0; j < i; ++j) {
-            if (solid_string_view_equal(p->project_key, input->projects.data[j].project_key)) abort();
+            if (ae_string_view_equal(p->project_key, input->projects.data[j].project_key)) abort();
         }
         if (p->is_core) {
             core_count += 1;
@@ -379,34 +379,34 @@ static void validate_inputs_or_abort(
         if (p->dependencies.count > 0 && p->dependencies.data == NULL) abort();
         for (size_t d = 0; d < p->dependencies.count; ++d) {
             const SemanticProjectDepInput *dep = &p->dependencies.data[d];
-            if (!solid_string_view_is_valid(dep->dep_key) || dep->dep_key.length == 0) abort();
+            if (!ae_string_view_is_valid(dep->dep_key) || dep->dep_key.length == 0) abort();
             if (dep->target_project_id >= pcount || dep->target_project_id == (uint32_t)i) abort();
             for (size_t prev = 0; prev < d; ++prev) {
-                if (solid_string_view_equal(dep->dep_key, p->dependencies.data[prev].dep_key)) abort();
+                if (ae_string_view_equal(dep->dep_key, p->dependencies.data[prev].dep_key)) abort();
             }
         }
 
         if (p->embeds.count > 0 && p->embeds.data == NULL) abort();
         for (size_t e = 0; e < p->embeds.count; ++e) {
             const SemanticEmbedInput *emb = &p->embeds.data[e];
-            if (!solid_string_view_is_valid(emb->key) || emb->key.length == 0) abort();
-            if (!solid_string_view_is_valid(emb->bytes)) abort();
+            if (!ae_string_view_is_valid(emb->key) || emb->key.length == 0) abort();
+            if (!ae_string_view_is_valid(emb->bytes)) abort();
             for (size_t prev = 0; prev < e; ++prev) {
-                if (solid_string_view_equal(emb->key, p->embeds.data[prev].key)) abort();
+                if (ae_string_view_equal(emb->key, p->embeds.data[prev].key)) abort();
             }
         }
 
         if (p->libraries.count > 0 && p->libraries.data == NULL) abort();
         for (size_t l = 0; l < p->libraries.count; ++l) {
             const SemanticLibraryInput *lib = &p->libraries.data[l];
-            if (!solid_string_view_is_valid(lib->key) || lib->key.length == 0) abort();
+            if (!ae_string_view_is_valid(lib->key) || lib->key.length == 0) abort();
             if (lib->kind != SEMANTIC_LIBRARY_STATIC &&
                 lib->kind != SEMANTIC_LIBRARY_DYNAMIC &&
                 lib->kind != SEMANTIC_LIBRARY_FRAMEWORK) {
                 abort();
             }
             for (size_t prev = 0; prev < l; ++prev) {
-                if (solid_string_view_equal(lib->key, p->libraries.data[prev].key)) abort();
+                if (ae_string_view_equal(lib->key, p->libraries.data[prev].key)) abort();
             }
         }
 
@@ -424,7 +424,7 @@ static void validate_inputs_or_abort(
     if (core_count != 1 || entry_count != 1) abort();
 
     /* Check project dependency graph is acyclic */
-    uint8_t *color = (uint8_t *)solid_calloc(pcount, sizeof(uint8_t));
+    uint8_t *color = (uint8_t *)ae_calloc(pcount, sizeof(uint8_t));
     bool cycle = false;
     for (uint32_t i = 0; i < (uint32_t)pcount; ++i) {
         if (color[i] == 0 && has_dep_cycle_dfs(input, i, color)) {
@@ -432,14 +432,14 @@ static void validate_inputs_or_abort(
             break;
         }
     }
-    solid_free(color);
+    ae_free(color);
     if (cycle) abort();
 }
 
 /* ========================================================================= */
 /* Public entry point                                                        */
 /* ========================================================================= */
-SemanticAnalyzeResult solid_semantic_analyze(
+SemanticAnalyzeResult ae_semantic_analyze(
     const SemanticInput *input,
     const SemanticOptions *options,
     Arena *result_arena
@@ -449,7 +449,7 @@ SemanticAnalyzeResult solid_semantic_analyze(
     uint32_t entry_id = 0;
     validate_inputs_or_abort(input, options, result_arena, &layout, &core_id, &entry_id);
 
-    Arena *scratch = solid_arena_create();
+    Arena *scratch = ae_arena_create();
     SemaContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.input = input;
@@ -513,11 +513,11 @@ SemanticAnalyzeResult solid_semantic_analyze(
     SemanticAnalyzeResult res;
     memset(&res, 0, sizeof(res));
     if (ctx.diagnostics.count > 0) {
-        Diagnostic *darr = (Diagnostic *)solid_arena_mallocn(result_arena, ctx.diagnostics.count, sizeof(Diagnostic));
+        Diagnostic *darr = (Diagnostic *)ae_arena_mallocn(result_arena, ctx.diagnostics.count, sizeof(Diagnostic));
         for (size_t i = 0; i < ctx.diagnostics.count; ++i) {
             darr[i] = ctx.diagnostics.data[i].diag;
         }
-        res.diagnostics = solid_diagnostic_slice_make(darr, ctx.diagnostics.count);
+        res.diagnostics = ae_diagnostic_slice_make(darr, ctx.diagnostics.count);
     }
     if (ctx.error_count == 0) {
         res.program = sema_freeze_program(&ctx);
@@ -525,6 +525,6 @@ SemanticAnalyzeResult solid_semantic_analyze(
         res.program = NULL;
     }
 
-    solid_arena_destroy(scratch);
+    ae_arena_destroy(scratch);
     return res;
 }

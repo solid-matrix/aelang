@@ -35,7 +35,7 @@ StringView sema_make_qualified_name(
             (int)decl_name.length, (const char *)decl_name.data
         );
     }
-    return solid_string_view_clone(arena, decl_name);
+    return ae_string_view_clone(arena, decl_name);
 }
 
 static size_t append_str(char *buf, size_t cap, size_t pos, const char *s, size_t len) {
@@ -78,7 +78,7 @@ StringView sema_make_internal_link_name(
 
     for (int pass = 0; pass < 2; ++pass) {
         size_t pos = 0;
-        pos = append_str(buf, cap, pos, "_SL", 3);
+        pos = append_str(buf, cap, pos, "_AE", 3);
         pos = append_mangled_part(buf, cap, pos, pkey);
         if (ns != NULL && ns->full_path.length > 0) {
             pos = append_str(buf, cap, pos, "_N", 2);
@@ -106,13 +106,13 @@ StringView sema_make_internal_link_name(
         if (pass == 0) {
             if (pos < cap) {
                 buf[pos] = '\0';
-                return solid_string_view_clone(ctx->result_arena, solid_string_view_make((const uint8_t *)buf, pos));
+                return ae_string_view_clone(ctx->result_arena, ae_string_view_make((const uint8_t *)buf, pos));
             }
             cap = pos + 1;
-            buf = (char *)solid_arena_malloc(ctx->result_arena, cap);
+            buf = (char *)ae_arena_malloc(ctx->result_arena, cap);
         } else {
             buf[pos] = '\0';
-            return solid_string_view_make((const uint8_t *)buf, pos);
+            return ae_string_view_make((const uint8_t *)buf, pos);
         }
     }
     return (StringView){NULL, 0};
@@ -128,7 +128,7 @@ StringView sema_format_location_string(
 ) {
     SourceLocation loc = {1, 1};
     if (source != NULL) {
-        (void)solid_source_get_location(source, span.begin, &loc);
+        (void)ae_source_get_location(source, span.begin, &loc);
     }
     if (has_prefix) {
         return sema_arena_printf(
@@ -166,7 +166,7 @@ void sema_sort_diagnostics(SemaDiagEntryVector *diags) {
 }
 
 SemanticProgram *sema_freeze_program(SemaContext *ctx) {
-    SemanticProgram *prog = (SemanticProgram *)solid_arena_calloc(ctx->result_arena, 1, sizeof(SemanticProgram));
+    SemanticProgram *prog = (SemanticProgram *)ae_arena_calloc(ctx->result_arena, 1, sizeof(SemanticProgram));
     prog->target = ctx->target;
     prog->mode = ctx->options->mode;
     prog->kind = ctx->options->kind;
@@ -177,28 +177,28 @@ SemanticProgram *sema_freeze_program(SemaContext *ctx) {
 
     /* Copy top-level vectors into result_arena (all inner slices/strings/exprs/stmts are already in result_arena) */
     if (ctx->types.count > 0) {
-        SemanticType *tcopy = (SemanticType *)solid_arena_memdup(
+        SemanticType *tcopy = (SemanticType *)ae_arena_memdup(
             ctx->result_arena, ctx->types.data, ctx->types.count * sizeof(SemanticType)
         );
-        prog->types = solid_semantic_type_slice_make(tcopy, ctx->types.count);
+        prog->types = ae_semantic_type_slice_make(tcopy, ctx->types.count);
     }
     if (ctx->rodata.count > 0) {
-        SemanticRodata *rcopy = (SemanticRodata *)solid_arena_memdup(
+        SemanticRodata *rcopy = (SemanticRodata *)ae_arena_memdup(
             ctx->result_arena, ctx->rodata.data, ctx->rodata.count * sizeof(SemanticRodata)
         );
-        prog->rodata = solid_semantic_rodata_slice_make(rcopy, ctx->rodata.count);
+        prog->rodata = ae_semantic_rodata_slice_make(rcopy, ctx->rodata.count);
     }
     if (ctx->globals.count > 0) {
-        SemanticGlobal *gcopy = (SemanticGlobal *)solid_arena_memdup(
+        SemanticGlobal *gcopy = (SemanticGlobal *)ae_arena_memdup(
             ctx->result_arena, ctx->globals.data, ctx->globals.count * sizeof(SemanticGlobal)
         );
-        prog->globals = solid_semantic_global_slice_make(gcopy, ctx->globals.count);
+        prog->globals = ae_semantic_global_slice_make(gcopy, ctx->globals.count);
     }
     if (ctx->functions.count > 0) {
-        SemanticFunction *fcopy = (SemanticFunction *)solid_arena_memdup(
+        SemanticFunction *fcopy = (SemanticFunction *)ae_arena_memdup(
             ctx->result_arena, ctx->functions.data, ctx->functions.count * sizeof(SemanticFunction)
         );
-        prog->functions = solid_semantic_function_slice_make(fcopy, ctx->functions.count);
+        prog->functions = ae_semantic_function_slice_make(fcopy, ctx->functions.count);
     }
 
     return prog;

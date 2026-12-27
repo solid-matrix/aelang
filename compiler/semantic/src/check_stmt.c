@@ -3,7 +3,7 @@
 #include <string.h>
 
 static bool sv_eq_lit(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static SemanticStmt *alloc_stmt(
@@ -13,7 +13,7 @@ static SemanticStmt *alloc_stmt(
     Span span
 ) {
     if (fn_ctx->is_def_check) return NULL;
-    SemanticStmt *s = (SemanticStmt *)solid_arena_calloc(ctx->result_arena, 1, sizeof(SemanticStmt));
+    SemanticStmt *s = (SemanticStmt *)ae_arena_calloc(ctx->result_arena, 1, sizeof(SemanticStmt));
     s->kind = kind;
     s->span = span;
     return s;
@@ -65,7 +65,7 @@ static SemanticLocalId push_local(
         SemanticLocal hl;
         memset(&hl, 0, sizeof(hl));
         hl.id = lid;
-        hl.name = solid_string_view_clone(fn_ctx->hir_locals.arena, name);
+        hl.name = ae_string_view_clone(fn_ctx->hir_locals.arena, name);
         hl.type_id = type_id;
         hl.is_parameter = is_parameter;
         hl.is_stack_storage = is_stack_storage;
@@ -419,7 +419,7 @@ static const SemanticStmt *check_block_impl(
     const SemanticStmt **stmts = NULL;
     size_t out_count = 0;
     if (!fn_ctx->is_def_check && count > 0) {
-        stmts = (const SemanticStmt **)solid_arena_calloc(ctx->result_arena, count, sizeof(const SemanticStmt *));
+        stmts = (const SemanticStmt **)ae_arena_calloc(ctx->result_arena, count, sizeof(const SemanticStmt *));
     }
 
     bool saved_outer_unreach = fn_ctx->in_unreachable_region;
@@ -454,7 +454,7 @@ static const SemanticStmt *check_block_impl(
     *out_has_normal_succ = reachable;
     if (fn_ctx->is_def_check) return NULL;
     SemanticStmt *blk = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_BLOCK, block->header.span);
-    blk->data.block.statements = solid_semantic_stmt_ptr_slice_make(stmts, out_count);
+    blk->data.block.statements = ae_semantic_stmt_ptr_slice_make(stmts, out_count);
     return blk;
 }
 
@@ -551,12 +551,12 @@ void sema_check_func_body(
 
     if (!is_def_check && fid != SEMANTIC_INVALID_ID) {
         SemanticFunction *fn = &ctx->functions.data[fid];
-        fn->locals = solid_semantic_local_slice_make(fn_ctx.hir_locals.data, fn_ctx.hir_locals.count);
+        fn->locals = ae_semantic_local_slice_make(fn_ctx.hir_locals.data, fn_ctx.hir_locals.count);
         fn->body = body_hir;
         /* Closing '}' span for `: never` fallthrough trap location */
         Span bspan = decl->body->header.span;
         if (bspan.end > bspan.begin) {
-            fn->body_end_span = solid_span_make(bspan.end - 1u, bspan.end);
+            fn->body_end_span = ae_span_make(bspan.end - 1u, bspan.end);
         } else {
             fn->body_end_span = bspan;
         }

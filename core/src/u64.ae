@@ -1,0 +1,312 @@
+@public
+@intrinsic
+struct u64;
+
+@public
+let u64::MIN: u64 = 0_u64;
+
+@public
+let u64::MAX: u64 = 18446744073709551615_u64;
+
+@public
+let u64::BITS: u32 = 64_u32;
+
+@public
+func u64::zero(): u64 {
+    return 0_u64;
+}
+
+@public
+func u64::one(): u64 {
+    return 1_u64;
+}
+
+@public
+func u64::add(left: u64, right: u64): u64 {
+    return left + right;
+}
+
+@public
+func u64::sub(left: u64, right: u64): u64 {
+    return left - right;
+}
+
+@public
+func u64::mul(left: u64, right: u64): u64 {
+    return left * right;
+}
+
+@public
+func u64::div(left: u64, right: u64): u64 {
+    return left / right;
+}
+
+@public
+func u64::rem(left: u64, right: u64): u64 {
+    return left % right;
+}
+
+@public
+func u64::shift_left(left: u64, right: usize): u64 {
+    return left << right;
+}
+
+@public
+func u64::shift_right(left: u64, right: usize): u64 {
+    return left >> right;
+}
+
+@public
+func u64::bit_or(left: u64, right: u64): u64 {
+    return left | right;
+}
+
+@public
+func u64::bit_and(left: u64, right: u64): u64 {
+    return left & right;
+}
+
+@public
+func u64::bit_xor(left: u64, right: u64): u64 {
+    return left ^ right;
+}
+
+@public
+func u64::bit_not(value: u64): u64 {
+    return ~value;
+}
+
+@public
+func u64::equal(left: u64, right: u64): bool {
+    return left == right;
+}
+
+@public
+func u64::compare(left: u64, right: u64): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func u64::min(left: u64, right: u64): u64 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func u64::max(left: u64, right: u64): u64 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func u64::clamp(value: u64, lo: u64, hi: u64): u64 {
+    if (lo > hi) {
+        trap(@location("u64::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func u64::checked_add(left: u64, right: u64): Option$[u64] {
+    let sum = left + right;
+    if (sum < left) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ sum };
+}
+
+@public
+func u64::checked_sub(left: u64, right: u64): Option$[u64] {
+    if (left < right) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ left - right };
+}
+
+@public
+func u64::checked_mul(left: u64, right: u64): Option$[u64] {
+    if (left == 0_u64 || right == 0_u64) {
+        return Option$[u64]::Some{ 0_u64 };
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ prod };
+}
+
+@public
+func u64::checked_div(left: u64, right: u64): Option$[u64] {
+    if (right == 0_u64) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ left / right };
+}
+
+@public
+func u64::checked_rem(left: u64, right: u64): Option$[u64] {
+    if (right == 0_u64) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ left % right };
+}
+
+@public
+func u64::saturating_add(left: u64, right: u64): u64 {
+    let sum = left + right;
+    if (sum < left) {
+        return u64::MAX;
+    }
+    return sum;
+}
+
+@public
+func u64::saturating_sub(left: u64, right: u64): u64 {
+    if (left < right) {
+        return u64::MIN;
+    }
+    return left - right;
+}
+
+@public
+func u64::saturating_mul(left: u64, right: u64): u64 {
+    let checked = u64::checked_mul(left, right);
+    if (checked is Option$[u64]::None) {
+        return u64::MAX;
+    }
+    return checked as Option$[u64]::Some;
+}
+
+@public
+@intrinsic
+func u64::count_ones(value: u64): u32;
+
+@public
+@intrinsic
+func u64::leading_zeros(value: u64): u32;
+
+@public
+@intrinsic
+func u64::trailing_zeros(value: u64): u32;
+
+@public
+@intrinsic
+func u64::byte_swap(value: u64): u64;
+
+@public
+func u64::rotate_left(value: u64, shift: usize): u64 {
+    let bits = @itoi(usize, u64::BITS);
+    let s = shift % bits;
+    return (value << s) | (value >> (bits - s));
+}
+
+@public
+func u64::rotate_right(value: u64, shift: usize): u64 {
+    let bits = @itoi(usize, u64::BITS);
+    let s = shift % bits;
+    return (value >> s) | (value << (bits - s));
+}
+
+@public
+func u64::is_power_of_two(value: u64): bool {
+    return value != 0_u64 && (value & (value - 1_u64)) == 0_u64;
+}
+
+@public
+func u64::next_power_of_two(value: u64): Option$[u64] {
+    if (value <= 1_u64) {
+        return Option$[u64]::Some{ 1_u64 };
+    }
+    let lz = u64::leading_zeros(value - 1_u64);
+    if (lz == 0_u32) {
+        return Option$[u64]::None;
+    }
+    return Option$[u64]::Some{ 1_u64 << @itoi(usize, u64::BITS - lz) };
+}
+
+@public
+func u64::of_le_bytes(bytes: [8u]u8): u64 {
+    return @itoi(u64, bytes[0u])
+        | (@itoi(u64, bytes[1u]) << 8u)
+        | (@itoi(u64, bytes[2u]) << 16u)
+        | (@itoi(u64, bytes[3u]) << 24u)
+        | (@itoi(u64, bytes[4u]) << 32u)
+        | (@itoi(u64, bytes[5u]) << 40u)
+        | (@itoi(u64, bytes[6u]) << 48u)
+        | (@itoi(u64, bytes[7u]) << 56u);
+}
+
+@public
+func u64::to_le_bytes(value: u64): [8u]u8 {
+    return [8u]u8{
+        @itoi(u8, value),
+        @itoi(u8, value >> 8u),
+        @itoi(u8, value >> 16u),
+        @itoi(u8, value >> 24u),
+        @itoi(u8, value >> 32u),
+        @itoi(u8, value >> 40u),
+        @itoi(u8, value >> 48u),
+        @itoi(u8, value >> 56u),
+    };
+}
+
+@public
+func u64::of_be_bytes(bytes: [8u]u8): u64 {
+    return (@itoi(u64, bytes[0u]) << 56u)
+        | (@itoi(u64, bytes[1u]) << 48u)
+        | (@itoi(u64, bytes[2u]) << 40u)
+        | (@itoi(u64, bytes[3u]) << 32u)
+        | (@itoi(u64, bytes[4u]) << 24u)
+        | (@itoi(u64, bytes[5u]) << 16u)
+        | (@itoi(u64, bytes[6u]) << 8u)
+        | @itoi(u64, bytes[7u]);
+}
+
+@public
+func u64::to_be_bytes(value: u64): [8u]u8 {
+    return [8u]u8{
+        @itoi(u8, value >> 56u),
+        @itoi(u8, value >> 48u),
+        @itoi(u8, value >> 40u),
+        @itoi(u8, value >> 32u),
+        @itoi(u8, value >> 24u),
+        @itoi(u8, value >> 16u),
+        @itoi(u8, value >> 8u),
+        @itoi(u8, value),
+    };
+}
+@public
+func u64::hash(h: &Hasher, value: u64) {
+    Hasher::write_u64(h, value);
+}
+
+@public
+func u64::format(w: &Writer, value: u64, spec: String): Status$[Error] {
+    return fmt_u64_core(w, false, value, spec);
+}
+
+@public
+func u64::parse(s: String, spec: String): Result$[u64, Error] {
+    return parse_u64_bounded(s, spec, u64::MAX);
+}
+
+@public
+func u64::random(r: &Random): u64 {
+    return Random::next_u64(r);
+}

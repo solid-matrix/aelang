@@ -17,9 +17,9 @@ static wchar_t *proc_utf8_to_wide(const char *s) {
     if (s == NULL) return NULL;
     int need = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
     if (need <= 0) return NULL;
-    wchar_t *buf = (wchar_t *)solid_malloc((size_t)need * sizeof(wchar_t));
+    wchar_t *buf = (wchar_t *)ae_malloc((size_t)need * sizeof(wchar_t));
     if (MultiByteToWideChar(CP_UTF8, 0, s, -1, buf, need) <= 0) {
-        solid_free(buf);
+        ae_free(buf);
         return NULL;
     }
     return buf;
@@ -50,9 +50,9 @@ static void append_quoted_arg(char **buf, size_t *len, size_t *cap, const char *
     if (*len + worst + 2u > *cap) {
         size_t ncap = (*cap == 0) ? 256u : (*cap * 2u);
         while (ncap < *len + worst + 2u) ncap *= 2u;
-        char *nb = (char *)solid_malloc(ncap);
+        char *nb = (char *)ae_malloc(ncap);
         if (*len > 0) memcpy(nb, *buf, *len);
-        solid_free(*buf);
+        ae_free(*buf);
         *buf = nb;
         *cap = ncap;
     }
@@ -94,7 +94,7 @@ static char *probe_tool_in_dir(Arena *arena, const char *dir, const char *name) 
     char *cand = cli_path_join(arena, dir, name);
     if (!has_exe_ext(name)) {
         size_t clen = strlen(cand);
-        char *with_exe = (char *)solid_arena_calloc(arena, clen + 5u, 1u);
+        char *with_exe = (char *)ae_arena_calloc(arena, clen + 5u, 1u);
         memcpy(with_exe, cand, clen);
         memcpy(with_exe + clen, ".exe", 5u);
         if (cli_file_exists(with_exe)) return with_exe;
@@ -112,17 +112,17 @@ char *cli_find_executable(
     Arena *arena,
     const char *name,
     const char *exe_dir,
-    const char *solid_home
+    const char *ae_home
 ) {
     if (name == NULL || name[0] == '\0') return NULL;
 
-    /* 1. Next to solid executable */
+    /* 1. Next to ae executable */
     char *hit = probe_tool_in_dir(arena, exe_dir, name);
     if (hit != NULL) return hit;
 
-    /* 2. <solid_home>/bin */
-    if (solid_home != NULL && solid_home[0] != '\0') {
-        char *sh_bin = cli_path_join(arena, solid_home, "bin");
+    /* 2. <ae_home>/bin */
+    if (ae_home != NULL && ae_home[0] != '\0') {
+        char *sh_bin = cli_path_join(arena, ae_home, "bin");
         hit = probe_tool_in_dir(arena, sh_bin, name);
         if (hit != NULL) return hit;
     }
@@ -148,7 +148,7 @@ char *cli_find_executable(
                 seg_l -= 2;
             }
             if (seg_l > 0) {
-                char *dir = solid_arena_strndup(arena, seg_s, seg_l);
+                char *dir = ae_arena_strndup(arena, seg_s, seg_l);
                 hit = probe_tool_in_dir(arena, dir, name);
                 if (hit != NULL) return hit;
             }
@@ -180,7 +180,7 @@ CliProcessResult cli_run_process(
         append_quoted_arg(&cmd_utf8, &cmd_len, &cmd_cap, argv[i] ? argv[i] : "");
     }
     wchar_t *wcmd = proc_utf8_to_wide(cmd_utf8);
-    solid_free(cmd_utf8);
+    ae_free(cmd_utf8);
     wchar_t *wcwd = (cwd != NULL && cwd[0] != '\0') ? proc_utf8_to_wide(cwd) : NULL;
 
     SECURITY_ATTRIBUTES sa;
@@ -196,8 +196,8 @@ CliProcessResult cli_run_process(
 
     if (capture_output) {
         if (!CreatePipe(&pipe_r, &pipe_w, &sa, 0)) {
-            solid_free(wcmd);
-            solid_free(wcwd);
+            ae_free(wcmd);
+            ae_free(wcwd);
             return res;
         }
         SetHandleInformation(pipe_r, HANDLE_FLAG_INHERIT, 0);
@@ -215,8 +215,8 @@ CliProcessResult cli_run_process(
         capture_output ? TRUE : TRUE,
         flags, NULL, wcwd, &si, &pi
     );
-    solid_free(wcmd);
-    solid_free(wcwd);
+    ae_free(wcmd);
+    ae_free(wcwd);
 
     if (capture_output) {
         CloseHandle(pipe_w);
@@ -238,9 +238,9 @@ CliProcessResult cli_run_process(
             if (cap_len + (size_t)got + 1u > cap_alloc) {
                 size_t na = (cap_alloc == 0) ? 4096u : (cap_alloc * 2u);
                 while (na < cap_len + (size_t)got + 1u) na *= 2u;
-                char *nb = (char *)solid_malloc(na);
+                char *nb = (char *)ae_malloc(na);
                 if (cap_len > 0) memcpy(nb, cap_buf, cap_len);
-                solid_free(cap_buf);
+                ae_free(cap_buf);
                 cap_buf = nb;
                 cap_alloc = na;
             }
@@ -249,10 +249,10 @@ CliProcessResult cli_run_process(
         }
         CloseHandle(pipe_r);
         if (cap_len > 0) {
-            res.captured_output = solid_arena_strndup(arena, cap_buf, cap_len);
+            res.captured_output = ae_arena_strndup(arena, cap_buf, cap_len);
             res.captured_len = cap_len;
         }
-        solid_free(cap_buf);
+        ae_free(cap_buf);
     }
 
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -268,19 +268,19 @@ CliProcessResult cli_run_process(
         if (pipe(pipefd) != 0) return res;
     }
 
-    char **cargv = (char **)solid_malloc((argc + 1u) * sizeof(char *));
+    char **cargv = (char **)ae_malloc((argc + 1u) * sizeof(char *));
     for (size_t i = 0; i < argc; ++i) {
         const char *s = argv[i] ? argv[i] : "";
         size_t sl = strlen(s);
-        cargv[i] = (char *)solid_malloc(sl + 1u);
+        cargv[i] = (char *)ae_malloc(sl + 1u);
         memcpy(cargv[i], s, sl + 1u);
     }
     cargv[argc] = NULL;
 
     pid_t pid = fork();
     if (pid < 0) {
-        for (size_t i = 0; i < argc; ++i) solid_free(cargv[i]);
-        solid_free(cargv);
+        for (size_t i = 0; i < argc; ++i) ae_free(cargv[i]);
+        ae_free(cargv);
         if (capture_output) {
             close(pipefd[0]);
             close(pipefd[1]);
@@ -301,8 +301,8 @@ CliProcessResult cli_run_process(
         _exit(127);
     }
 
-    for (size_t i = 0; i < argc; ++i) solid_free(cargv[i]);
-    solid_free(cargv);
+    for (size_t i = 0; i < argc; ++i) ae_free(cargv[i]);
+    ae_free(cargv);
 
     res.spawned = true;
     if (capture_output) {
@@ -321,9 +321,9 @@ CliProcessResult cli_run_process(
             if (cap_len + (size_t)got + 1u > cap_alloc) {
                 size_t na = (cap_alloc == 0) ? 4096u : (cap_alloc * 2u);
                 while (na < cap_len + (size_t)got + 1u) na *= 2u;
-                char *nb = (char *)solid_malloc(na);
+                char *nb = (char *)ae_malloc(na);
                 if (cap_len > 0) memcpy(nb, cap_buf, cap_len);
-                solid_free(cap_buf);
+                ae_free(cap_buf);
                 cap_buf = nb;
                 cap_alloc = na;
             }
@@ -332,10 +332,10 @@ CliProcessResult cli_run_process(
         }
         close(pipefd[0]);
         if (cap_len > 0) {
-            res.captured_output = solid_arena_strndup(arena, cap_buf, cap_len);
+            res.captured_output = ae_arena_strndup(arena, cap_buf, cap_len);
             res.captured_len = cap_len;
         }
-        solid_free(cap_buf);
+        ae_free(cap_buf);
     }
 
     int status = 0;

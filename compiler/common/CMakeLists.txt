@@ -1,32 +1,32 @@
-add_library(solid_common STATIC
+add_library(ae_common STATIC
     src/memory.c
     src/string_view.c
     src/source.c
     src/diagnostic.c
 )
 
-target_include_directories(solid_common
+target_include_directories(ae_common
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
-target_link_libraries(solid_common
+target_link_libraries(ae_common
     PRIVATE
-        solid_mimalloc
-        solid_build_options
+        ae_mimalloc
+        ae_build_options
 )
 
 if(BUILD_TESTING)
-    add_executable(test_solid_common
+    add_executable(test_ae_common
         tests/test_common.c
     )
-    target_link_libraries(test_solid_common
+    target_link_libraries(test_ae_common
         PRIVATE
-            solid_common
-            solid_unity
-            solid_build_options
+            ae_common
+            ae_unity
+            ae_build_options
     )
-    add_test(NAME solid_common_unit COMMAND test_solid_common)
+    add_test(NAME ae_common_unit COMMAND test_ae_common)
 endif()

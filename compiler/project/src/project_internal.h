@@ -1,14 +1,14 @@
-#ifndef SOLID_PROJECT_INTERNAL_H
-#define SOLID_PROJECT_INTERNAL_H
+#ifndef AE_PROJECT_INTERNAL_H
+#define AE_PROJECT_INTERNAL_H
 
-#include <solid/project/project.h>
+#include <ae/project/project.h>
 
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <solid/common/vector.h>
+#include <ae/common/vector.h>
 
 #include "fs_glob.h"
 
@@ -19,7 +19,7 @@ typedef struct GlobItem {
     StringView body;
 } GlobItem;
 
-SOLID_VECTOR_DECLARE(GlobItemVector, glob_item_vector, GlobItem);
+AE_VECTOR_DECLARE(GlobItemVector, glob_item_vector, GlobItem);
 
 typedef struct ParsedWhen {
     bool present;
@@ -43,7 +43,7 @@ typedef struct ParsedSelectRule {
     int32_t lineno;
 } ParsedSelectRule;
 
-SOLID_VECTOR_DECLARE(SelectRuleVector, select_rule_vector, ParsedSelectRule);
+AE_VECTOR_DECLARE(SelectRuleVector, select_rule_vector, ParsedSelectRule);
 
 typedef struct ParsedLibraryRule {
     StringView key;
@@ -56,7 +56,7 @@ typedef struct ParsedLibraryRule {
     int32_t kind_lineno;
 } ParsedLibraryRule;
 
-SOLID_VECTOR_DECLARE(LibraryRuleVector, lib_rule_vector, ParsedLibraryRule);
+AE_VECTOR_DECLARE(LibraryRuleVector, lib_rule_vector, ParsedLibraryRule);
 
 typedef struct TargetPattern {
     uint32_t os_mask;
@@ -64,16 +64,18 @@ typedef struct TargetPattern {
     uint32_t abi_mask;
 } TargetPattern;
 
-SOLID_VECTOR_DECLARE(TargetPatternVector, target_pat_vector, TargetPattern);
+AE_VECTOR_DECLARE(TargetPatternVector, target_pat_vector, TargetPattern);
 
 typedef struct ParsedDepDecl {
     StringView key;
     StringView raw_path;
     ParsedWhen when;
     bool repo;
+    size_t rule_index;
+    int32_t lineno;
 } ParsedDepDecl;
 
-SOLID_VECTOR_DECLARE(DepDeclVector, dep_decl_vector, ParsedDepDecl);
+AE_VECTOR_DECLARE(DepDeclVector, dep_decl_vector, ParsedDepDecl);
 
 typedef struct ParsedEmbedDecl {
     StringView key;
@@ -82,14 +84,15 @@ typedef struct ParsedEmbedDecl {
     int32_t lineno;
 } ParsedEmbedDecl;
 
-SOLID_VECTOR_DECLARE(EmbedDeclVector, embed_decl_vector, ParsedEmbedDecl);
+AE_VECTOR_DECLARE(EmbedDeclVector, embed_decl_vector, ParsedEmbedDecl);
 
 typedef struct ActiveDepEdge {
     StringView key;
     size_t target_idx;
+    size_t rule_index;
 } ActiveDepEdge;
 
-SOLID_VECTOR_DECLARE(ActiveDepEdgeVector, active_dep_vector, ActiveDepEdge);
+AE_VECTOR_DECLARE(ActiveDepEdgeVector, active_dep_vector, ActiveDepEdge);
 
 typedef struct ParsedProject {
     const Source *config_source;
@@ -116,19 +119,19 @@ typedef struct ParsedProject {
     ActiveDepEdgeVector active_deps;
 } ParsedProject;
 
-SOLID_VECTOR_DECLARE(ParsedProjectPtrVector, parsed_proj_vector, ParsedProject *);
+AE_VECTOR_DECLARE(ParsedProjectPtrVector, parsed_proj_vector, ParsedProject *);
 
-SOLID_VECTOR_DECLARE(ProjectDependencyVector, proj_dep_vector, ProjectDependency);
+AE_VECTOR_DECLARE(ProjectDependencyVector, proj_dep_vector, ProjectDependency);
 
-SOLID_VECTOR_DECLARE(ProjectEmbedVector, proj_embed_vector, ProjectEmbed);
+AE_VECTOR_DECLARE(ProjectEmbedVector, proj_embed_vector, ProjectEmbed);
 
-SOLID_VECTOR_DECLARE(ProjectFileVector, proj_file_vector, ProjectFile);
+AE_VECTOR_DECLARE(ProjectFileVector, proj_file_vector, ProjectFile);
 
-SOLID_VECTOR_DECLARE(ProjectLibraryVector, proj_lib_vector, ProjectLibrary);
+AE_VECTOR_DECLARE(ProjectLibraryVector, proj_lib_vector, ProjectLibrary);
 
-SOLID_VECTOR_DECLARE(ProjectCopyMappingVector, proj_copy_vector, ProjectCopyMapping);
+AE_VECTOR_DECLARE(ProjectCopyMappingVector, proj_copy_vector, ProjectCopyMapping);
 
-SOLID_VECTOR_DECLARE(ProjectPtrVector, proj_ptr_vector, const Project *);
+AE_VECTOR_DECLARE(ProjectPtrVector, proj_ptr_vector, const Project *);
 
 typedef struct InternalCopyItem {
     StringView src_rel;
@@ -137,7 +140,7 @@ typedef struct InternalCopyItem {
     size_t rule_index;
 } InternalCopyItem;
 
-SOLID_VECTOR_DECLARE(InternalCopyVector, internal_copy_vector, InternalCopyItem);
+AE_VECTOR_DECLARE(InternalCopyVector, internal_copy_vector, InternalCopyItem);
 
 typedef struct Loader {
     const ProjectLoadOptions *options;

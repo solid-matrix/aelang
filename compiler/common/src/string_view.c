@@ -1,15 +1,15 @@
-#include <solid/common/string_view.h>
+#include <ae/common/string_view.h>
 
 #include <stdlib.h>
 #include <string.h>
 
 static void require_valid_view(StringView view) {
-    if (!solid_string_view_is_valid(view)) {
+    if (!ae_string_view_is_valid(view)) {
         abort();
     }
 }
 
-StringView solid_string_view_from_cstr(const char *cstr) {
+StringView ae_string_view_from_cstr(const char *cstr) {
     if (cstr == NULL) {
         abort();
     }
@@ -20,16 +20,16 @@ StringView solid_string_view_from_cstr(const char *cstr) {
     return view;
 }
 
-bool solid_string_view_is_valid(StringView view) {
+bool ae_string_view_is_valid(StringView view) {
     return view.length == 0 || view.data != NULL;
 }
 
-bool solid_string_view_is_empty(StringView view) {
+bool ae_string_view_is_empty(StringView view) {
     require_valid_view(view);
     return view.length == 0;
 }
 
-bool solid_string_view_subview(
+bool ae_string_view_subview(
     StringView view,
     size_t offset,
     size_t length,
@@ -52,7 +52,7 @@ bool solid_string_view_subview(
     return true;
 }
 
-bool solid_string_view_equal(StringView lhs, StringView rhs) {
+bool ae_string_view_equal(StringView lhs, StringView rhs) {
     require_valid_view(lhs);
     require_valid_view(rhs);
     if (lhs.length != rhs.length) {
@@ -64,7 +64,7 @@ bool solid_string_view_equal(StringView lhs, StringView rhs) {
     return memcmp(lhs.data, rhs.data, lhs.length) == 0;
 }
 
-int solid_string_view_compare(StringView lhs, StringView rhs) {
+int ae_string_view_compare(StringView lhs, StringView rhs) {
     require_valid_view(lhs);
     require_valid_view(rhs);
     size_t min_len = lhs.length < rhs.length ? lhs.length : rhs.length;
@@ -83,7 +83,7 @@ int solid_string_view_compare(StringView lhs, StringView rhs) {
     return 0;
 }
 
-bool solid_string_view_starts_with(StringView view, StringView prefix) {
+bool ae_string_view_starts_with(StringView view, StringView prefix) {
     require_valid_view(view);
     require_valid_view(prefix);
     if (prefix.length > view.length) {
@@ -95,7 +95,7 @@ bool solid_string_view_starts_with(StringView view, StringView prefix) {
     return memcmp(view.data, prefix.data, prefix.length) == 0;
 }
 
-bool solid_string_view_ends_with(StringView view, StringView suffix) {
+bool ae_string_view_ends_with(StringView view, StringView suffix) {
     require_valid_view(view);
     require_valid_view(suffix);
     if (suffix.length > view.length) {
@@ -111,7 +111,7 @@ bool solid_string_view_ends_with(StringView view, StringView suffix) {
            ) == 0;
 }
 
-bool solid_string_view_find(
+bool ae_string_view_find(
     StringView view,
     StringView needle,
     size_t *out_offset

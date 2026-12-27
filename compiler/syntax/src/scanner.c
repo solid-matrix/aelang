@@ -775,13 +775,13 @@ static Token scan_string(Scanner *s) {
     return make_error(SYNTAX_ERROR_UNTERMINATED_STRING, start, s->pos);
 }
 
-void solid_scanner_init(Scanner *scanner, const Source *source) {
+void ae_scanner_init(Scanner *scanner, const Source *source) {
     scanner->data = source->content.data;
     scanner->length = source->content.length;
     scanner->pos = 0;
 }
 
-Token solid_scanner_next(Scanner *s) {
+Token ae_scanner_next(Scanner *s) {
     Token trivia_err = {0};
     if (!skip_trivia(s, &trivia_err)) {
         return trivia_err;
@@ -901,11 +901,11 @@ Token solid_scanner_next(Scanner *s) {
     }
 }
 
-Token solid_scanner_peek_at(const Scanner *scanner, size_t lookahead_index) {
+Token ae_scanner_peek_at(const Scanner *scanner, size_t lookahead_index) {
     Scanner copy = *scanner;
     Token tok = make_token(TOKEN_EOF, copy.length, copy.length);
     for (size_t i = 0; i <= lookahead_index; ++i) {
-        tok = solid_scanner_next(&copy);
+        tok = ae_scanner_next(&copy);
         if (tok.kind == TOKEN_EOF || tok.kind == TOKEN_ERROR) {
             break;
         }

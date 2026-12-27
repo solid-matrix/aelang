@@ -1,0 +1,223 @@
+// Concrete, zero-vtable, 64-bit streaming hasher (core::Hasher, backed by SipHash-1-3).
+//
+// Design invariants:
+// - 48-byte trivially copyable value struct (zero pointers, zero heap allocation).
+// - Suitable for in-memory hash tables (`HashMap`, `HashSet`) with both deterministic
+//   (`Hasher::make`) and HashDoS-resistant 128-bit keyed (`Hasher::make_with_key` /
+//   `Hasher::make_with_random`) modes.
+// - Output values are an internal implementation detail and must NOT be relied upon as a
+//   stable cross-version or wire-format digest (use dedicated crypto/checksum libraries
+//   streaming via `core::Writer` for SHA-256, BLAKE3, CRC32, etc.).
+// - `Hasher::finish` takes `&readonly Hasher` and does not mutate state.
+
+@internal let SIPHASH_INIT_V0: u64 = 0x736F_6D65_7073_6575_u64;
+@internal let SIPHASH_INIT_V1: u64 = 0x646F_7261_6E64_6F6D_u64;
+@internal let SIPHASH_INIT_V2: u64 = 0x6C79_6765_6E65_7261_u64;
+@internal let SIPHASH_INIT_V3: u64 = 0x7465_6462_7974_6573_u64;
+
+@public
+struct Hasher {
+    @internal v0: u64,
+    @internal v1: u64,
+    @internal v2: u64,
+    @internal v3: u64,
+    @internal tail: u64,
+    @internal total_len: u64,
+}
+
+@internal
+func siphash_round(v0: &u64, v1: &u64, v2: &u64, v3: &u64) {
+    set v0 = *v0 + *v1;
+    set v1 = u64::rotate_left(*v1, 13u);
+    set v1 = *v1 ^ *v0;
+    set v0 = u64::rotate_left(*v0, 32u);
+
+    set v2 = *v2 + *v3;
+    set v3 = u64::rotate_left(*v3, 16u);
+    set v3 = *v3 ^ *v2;
+
+    set v0 = *v0 + *v3;
+    set v3 = u64::rotate_left(*v3, 21u);
+    set v3 = *v3 ^ *v0;
+
+    set v2 = *v2 + *v1;
+    set v1 = u64::rotate_left(*v1, 17u);
+    set v1 = *v1 ^ *v2;
+    set v2 = u64::rotate_left(*v2, 32u);
+}
+
+@internal
+func siphash_compress(v0: &u64, v1: &u64, v2: &u64, v3: &u64, m: u64) {
+    set v3 = *v3 ^ m;
+    siphash_round(v0, v1, v2, v3);
+    set v0 = *v0 ^ m;
+}
+
+@internal
+func siphash_load_le_u64(p: &readonly u8): u64 {
+    return @itoi(u64, *@offset(p, 0i))
+        | (@itoi(u64, *@offset(p, 1i)) << 8u)
+        | (@itoi(u64, *@offset(p, 2i)) << 16u)
+        | (@itoi(u64, *@offset(p, 3i)) << 24u)
+        | (@itoi(u64, *@offset(p, 4i)) << 32u)
+        | (@itoi(u64, *@offset(p, 5i)) << 40u)
+        | (@itoi(u64, *@offset(p, 6i)) << 48u)
+        | (@itoi(u64, *@offset(p, 7i)) << 56u);
+}
+
+// =========================================================================
+// Construction
+// =========================================================================
+
+@public
+func Hasher::make_with_key(k0: u64, k1: u64): Hasher {
+    return Hasher{
+        v0 = SIPHASH_INIT_V0 ^ k0,
+        v1 = SIPHASH_INIT_V1 ^ k1,
+        v2 = SIPHASH_INIT_V2 ^ k0,
+        v3 = SIPHASH_INIT_V3 ^ k1,
+        tail = 0_u64,
+        total_len = 0_u64,
+    };
+}
+
+@public
+func Hasher::make(): Hasher {
+    return Hasher::make_with_key(0_u64, 0_u64);
+}
+
+@public
+func Hasher::make_with_random(r: &Random): Hasher {
+    return Hasher::make_with_key(Random::next_u64(r), Random::next_u64(r));
+}
+
+// =========================================================================
+// Streaming write & finalize
+// =========================================================================
+
+@public
+func Hasher::write(h: &Hasher, bytes: Slice$[u8]) {
+    if (bytes.len == 0u) {
+        return;
+    }
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    let tail = @var(*(h.tail));
+    let total_len = *(h.total_len);
+    let tail_len = @var(@itoi(usize, total_len & 7_u64));
+    let idx = @var(0u);
+
+    while (*tail_len > 0u && *idx < bytes.len) {
+        let b = *@offset(bytes.data, @itoi(isize, *idx));
+        set tail = *tail | (@itoi(u64, b) << (*tail_len * 8u));
+        set idx = *idx + 1u;
+        set tail_len = *tail_len + 1u;
+        if (*tail_len == 8u) {
+            siphash_compress(v0, v1, v2, v3, *tail);
+            set tail = 0_u64;
+            set tail_len = 0u;
+        }
+    }
+
+    while (bytes.len - *idx >= 8u) {
+        let p = @offset(bytes.data, @itoi(isize, *idx));
+        let m = siphash_load_le_u64(p);
+        siphash_compress(v0, v1, v2, v3, m);
+        set idx = *idx + 8u;
+    }
+
+    while (*idx < bytes.len) {
+        let b = *@offset(bytes.data, @itoi(isize, *idx));
+        set tail = *tail | (@itoi(u64, b) << (*tail_len * 8u));
+        set idx = *idx + 1u;
+        set tail_len = *tail_len + 1u;
+    }
+
+    set h.v0 = *v0;
+    set h.v1 = *v1;
+    set h.v2 = *v2;
+    set h.v3 = *v3;
+    set h.tail = *tail;
+    set h.total_len = total_len + @itoi(u64, bytes.len);
+}
+
+@public
+func Hasher::write_u8(h: &Hasher, value: u8) {
+    let tmp = @var(value);
+    Hasher::write(h, Slice$[u8]{ data = tmp, len = 1u });
+}
+
+@public
+func Hasher::write_u16(h: &Hasher, value: u16) {
+    let tmp = @var(value);
+    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 2u });
+}
+
+@public
+func Hasher::write_u32(h: &Hasher, value: u32) {
+    let tmp = @var(value);
+    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 4u });
+}
+
+@public
+func Hasher::write_u64(h: &Hasher, value: u64) {
+    let tmp = @var(value);
+    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 8u });
+}
+
+@public
+func Hasher::write_usize(h: &Hasher, value: usize) {
+    let tmp = @var(value);
+    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = @sizeof(usize) });
+}
+
+@public
+func Hasher::hash$[T](h: &Hasher, value: T)
+    require T::hash(&Hasher, T)
+{
+    T::hash(h, value);
+}
+
+@public
+func Hasher::finish(h: &readonly Hasher): u64 {
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    let b = *(h.tail) | ((*(h.total_len) & 0xFF_u64) << 56u);
+    siphash_compress(v0, v1, v2, v3, b);
+    set v2 = *v2 ^ 0xFF_u64;
+    siphash_round(v0, v1, v2, v3);
+    siphash_round(v0, v1, v2, v3);
+    siphash_round(v0, v1, v2, v3);
+    return *v0 ^ *v1 ^ *v2 ^ *v3;
+}
+
+// =========================================================================
+// One-shot generic hashing
+// =========================================================================
+
+@public
+func Hasher::hash_with$[T](base: Hasher, value: T): u64
+    require T::hash(&Hasher, T)
+{
+    let h = @var(base);
+    T::hash(h, value);
+    return Hasher::finish(h);
+}
+
+@public
+func Hasher::hash_one$[T](value: T): u64
+    require T::hash(&Hasher, T)
+{
+    return Hasher::hash_with$[T](Hasher::make(), value);
+}
+
+@public
+func Hasher::hash_with_key$[T](k0: u64, k1: u64, value: T): u64
+    require T::hash(&Hasher, T)
+{
+    return Hasher::hash_with$[T](Hasher::make_with_key(k0, k1), value);
+}

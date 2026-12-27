@@ -1,19 +1,19 @@
-#ifndef SOLID_SEMANTIC_INTERNAL_H
-#define SOLID_SEMANTIC_INTERNAL_H
+#ifndef AE_SEMANTIC_INTERNAL_H
+#define AE_SEMANTIC_INTERNAL_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include <solid/common/vector.h>
-#include <solid/semantic/semantic.h>
+#include <ae/common/vector.h>
+#include <ae/semantic/semantic.h>
 
-static inline void *solid_arena_alloc(Arena *arena, size_t size, size_t align) {
+static inline void *ae_arena_alloc(Arena *arena, size_t size, size_t align) {
     (void)align;
-    return solid_arena_malloc(arena, size == 0 ? 1u : size);
+    return ae_arena_malloc(arena, size == 0 ? 1u : size);
 }
 
-static inline StringView solid_string_view_make(const uint8_t *data, size_t length) {
+static inline StringView ae_string_view_make(const uint8_t *data, size_t length) {
     if (length == 0 || data == NULL) {
         StringView empty = {NULL, 0};
         return empty;
@@ -22,12 +22,12 @@ static inline StringView solid_string_view_make(const uint8_t *data, size_t leng
     return sv;
 }
 
-static inline StringView solid_string_view_clone(Arena *arena, StringView sv) {
+static inline StringView ae_string_view_clone(Arena *arena, StringView sv) {
     if (sv.length == 0 || sv.data == NULL) {
         StringView empty = {NULL, 0};
         return empty;
     }
-    uint8_t *copy = (uint8_t *)solid_arena_memdup(arena, sv.data, sv.length);
+    uint8_t *copy = (uint8_t *)ae_arena_memdup(arena, sv.data, sv.length);
     StringView out = {copy, sv.length};
     return out;
 }
@@ -147,15 +147,15 @@ typedef enum SemaSymbolKind {
     SEMA_SYM_FUNC,
 } SemaSymbolKind;
 
-SOLID_VECTOR_DECLARE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *);
-SOLID_VECTOR_DECLARE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *);
-SOLID_VECTOR_DECLARE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *);
-SOLID_VECTOR_DECLARE(SemaSymTypeVector, sema_symtype_vec, SemaSymType);
-SOLID_VECTOR_DECLARE(SemanticTypeVector, sema_type_vec, SemanticType);
-SOLID_VECTOR_DECLARE(SemanticRodataVector, sema_rodata_vec, SemanticRodata);
-SOLID_VECTOR_DECLARE(SemanticGlobalVector, sema_global_vec, SemanticGlobal);
-SOLID_VECTOR_DECLARE(SemanticFunctionVector, sema_func_vec, SemanticFunction);
-SOLID_VECTOR_DECLARE(SemanticLocalVector, sema_local_vec, SemanticLocal);
+AE_VECTOR_DECLARE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *);
+AE_VECTOR_DECLARE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *);
+AE_VECTOR_DECLARE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *);
+AE_VECTOR_DECLARE(SemaSymTypeVector, sema_symtype_vec, SemaSymType);
+AE_VECTOR_DECLARE(SemanticTypeVector, sema_type_vec, SemanticType);
+AE_VECTOR_DECLARE(SemanticRodataVector, sema_rodata_vec, SemanticRodata);
+AE_VECTOR_DECLARE(SemanticGlobalVector, sema_global_vec, SemanticGlobal);
+AE_VECTOR_DECLARE(SemanticFunctionVector, sema_func_vec, SemanticFunction);
+AE_VECTOR_DECLARE(SemanticLocalVector, sema_local_vec, SemanticLocal);
 
 struct SemaAssocDecl {
     StringView name;
@@ -255,7 +255,7 @@ typedef struct SemaRootEntry {
     SemaNamespace *ns;
 } SemaRootEntry;
 
-SOLID_VECTOR_DECLARE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry);
+AE_VECTOR_DECLARE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry);
 
 typedef struct SemaProject {
     uint32_t project_id;
@@ -394,13 +394,13 @@ typedef struct SemaDiagEntry {
     uint32_t seq;
 } SemaDiagEntry;
 
-SOLID_VECTOR_DECLARE(SemaGenericTypeInstVector, sema_gtype_inst_vec, SemaGenericTypeInst);
-SOLID_VECTOR_DECLARE(SemaGenericGlobalInstVector, sema_gglobal_inst_vec, SemaGenericGlobalInst);
-SOLID_VECTOR_DECLARE(SemaGenericFuncInstVector, sema_gfunc_inst_vec, SemaGenericFuncInst);
-SOLID_VECTOR_DECLARE(SemaTypeExpandStack, sema_expand_stack, SemaTypeExpandFrame);
-SOLID_VECTOR_DECLARE(SemaReqCheckStack, sema_req_stack, SemaReqCheckFrame);
-SOLID_VECTOR_DECLARE(SemaExtSymVector, sema_ext_sym_vec, SemaExtSym);
-SOLID_VECTOR_DECLARE(SemaDiagEntryVector, sema_diag_entry_vec, SemaDiagEntry);
+AE_VECTOR_DECLARE(SemaGenericTypeInstVector, sema_gtype_inst_vec, SemaGenericTypeInst);
+AE_VECTOR_DECLARE(SemaGenericGlobalInstVector, sema_gglobal_inst_vec, SemaGenericGlobalInst);
+AE_VECTOR_DECLARE(SemaGenericFuncInstVector, sema_gfunc_inst_vec, SemaGenericFuncInst);
+AE_VECTOR_DECLARE(SemaTypeExpandStack, sema_expand_stack, SemaTypeExpandFrame);
+AE_VECTOR_DECLARE(SemaReqCheckStack, sema_req_stack, SemaReqCheckFrame);
+AE_VECTOR_DECLARE(SemaExtSymVector, sema_ext_sym_vec, SemaExtSym);
+AE_VECTOR_DECLARE(SemaDiagEntryVector, sema_diag_entry_vec, SemaDiagEntry);
 
 typedef struct SemaLocalEntry {
     StringView name;
@@ -416,7 +416,7 @@ typedef struct SemaLocalEntry {
     Span span;
 } SemaLocalEntry;
 
-SOLID_VECTOR_DECLARE(SemaLocalEntryVector, sema_local_entry_vec, SemaLocalEntry);
+AE_VECTOR_DECLARE(SemaLocalEntryVector, sema_local_entry_vec, SemaLocalEntry);
 
 struct SemaFnCtx {
     uint32_t project_id;
@@ -447,7 +447,7 @@ typedef struct SemaTypeOrigin {
     uint32_t generic_inst_index; /* UINT32_MAX if non-generic */
 } SemaTypeOrigin;
 
-SOLID_VECTOR_DECLARE(SemaTypeOriginVector, sema_type_origin_vec, SemaTypeOrigin);
+AE_VECTOR_DECLARE(SemaTypeOriginVector, sema_type_origin_vec, SemaTypeOrigin);
 
 typedef struct SemaPendingCAbiCheck {
     SemanticTypeId func_tid;
@@ -457,7 +457,7 @@ typedef struct SemaPendingCAbiCheck {
     Span span;
 } SemaPendingCAbiCheck;
 
-SOLID_VECTOR_DECLARE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck);
+AE_VECTOR_DECLARE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck);
 
 typedef struct SemaContext {
     const SemanticInput *input;
@@ -625,6 +625,7 @@ bool sema_type_is_signed_int(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_type_is_unsigned_int(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_type_is_float(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_type_is_scalar(const SemaContext *ctx, SemanticTypeId tid);
+bool sema_type_is_ref(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_type_is_complete(const SemaContext *ctx, SemanticTypeId tid);
 uint64_t sema_type_int_bit_width(const SemaContext *ctx, SemanticTypeId tid);
 uint64_t sema_type_int_mask(const SemaContext *ctx, SemanticTypeId tid);

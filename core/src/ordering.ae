@@ -1,0 +1,105 @@
+// Closed three-way total-order comparison result (core::Ordering).
+
+@public
+variant Ordering: u8 {
+    Less,
+    Equal,
+    Greater,
+}
+
+@public
+func Ordering::is_less(o: Ordering): bool {
+    return o is Ordering::Less;
+}
+
+@public
+func Ordering::is_equal(o: Ordering): bool {
+    return o is Ordering::Equal;
+}
+
+@public
+func Ordering::is_greater(o: Ordering): bool {
+    return o is Ordering::Greater;
+}
+
+@public
+func Ordering::is_less_or_equal(o: Ordering): bool {
+    return !(o is Ordering::Greater);
+}
+
+@public
+func Ordering::is_greater_or_equal(o: Ordering): bool {
+    return !(o is Ordering::Less);
+}
+
+@public
+func Ordering::reverse(o: Ordering): Ordering {
+    if (o is Ordering::Less) {
+        return Ordering::Greater;
+    }
+    if (o is Ordering::Greater) {
+        return Ordering::Less;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func Ordering::then(a: Ordering, b: Ordering): Ordering {
+    if (a is Ordering::Equal) {
+        return b;
+    }
+    return a;
+}
+
+@public
+func Ordering::equal(left: Ordering, right: Ordering): bool {
+    if (left is Ordering::Less) {
+        return right is Ordering::Less;
+    }
+    if (left is Ordering::Equal) {
+        return right is Ordering::Equal;
+    }
+    return right is Ordering::Greater;
+}
+
+@public
+func Ordering::compare(left: Ordering, right: Ordering): Ordering {
+    if (left is Ordering::Less) {
+        if (right is Ordering::Less) {
+            return Ordering::Equal;
+        }
+        return Ordering::Less;
+    }
+    if (left is Ordering::Greater) {
+        if (right is Ordering::Greater) {
+            return Ordering::Equal;
+        }
+        return Ordering::Greater;
+    }
+    return Ordering::reverse(right);
+}
+
+@public
+func Ordering::hash(h: &Hasher, o: Ordering) {
+    if (o is Ordering::Less) {
+        Hasher::write_u8(h, 0_u8);
+    } else if (o is Ordering::Equal) {
+        Hasher::write_u8(h, 1_u8);
+    } else {
+        Hasher::write_u8(h, 2_u8);
+    }
+}
+
+@public
+func Ordering::format(w: &Writer, o: Ordering, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    if (o is Ordering::Less) {
+        return Writer::write_string(w, "Less");
+    }
+    if (o is Ordering::Equal) {
+        return Writer::write_string(w, "Equal");
+    }
+    return Writer::write_string(w, "Greater");
+}

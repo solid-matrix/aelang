@@ -411,11 +411,11 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     if (ctx->abi_sigs[func_tid] != NULL) return ctx->abi_sigs[func_tid];
 
     const SemanticType *ft = &ctx->program->types.data[func_tid];
-    IrAbiFnSig *sig = (IrAbiFnSig *)solid_arena_calloc(ctx->scratch_arena, 1, sizeof(IrAbiFnSig));
+    IrAbiFnSig *sig = (IrAbiFnSig *)ae_arena_calloc(ctx->scratch_arena, 1, sizeof(IrAbiFnSig));
     size_t pcount = ft->data.func_info.parameter_types.count;
     sig->param_count = pcount;
     if (pcount > 0) {
-        sig->params = (IrAbiArgInfo *)solid_arena_calloc(ctx->scratch_arena, pcount, sizeof(IrAbiArgInfo));
+        sig->params = (IrAbiArgInfo *)ae_arena_calloc(ctx->scratch_arena, pcount, sizeof(IrAbiArgInfo));
     }
 
     SemanticCallConv cc = ft->data.func_info.call_conv;
@@ -429,7 +429,7 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     }
 
     if (cc == SEMANTIC_CALL_CONV_DEFAULT) {
-        /* Internal SOLID calling convention: direct pass/return for scalars and small aggregates (<= 16B);
+        /* Internal aelang calling convention: direct pass/return for scalars and small aggregates (<= 16B);
          * indirect pointer / sret for large aggregates (> 16B) to avoid LLVM FCA scalarization blowup. */
         if (ft->data.func_info.return_kind == SEMANTIC_RETURN_VALUE) {
             SemanticTypeId rtid = ft->data.func_info.return_type_id;
@@ -477,7 +477,7 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     size_t llvm_pcnt = pcount + (sig->has_sret ? 1u : 0u);
     LLVMTypeRef *llvm_ptys = NULL;
     if (llvm_pcnt > 0) {
-        llvm_ptys = (LLVMTypeRef *)solid_arena_calloc(ctx->scratch_arena, llvm_pcnt, sizeof(LLVMTypeRef));
+        llvm_ptys = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, llvm_pcnt, sizeof(LLVMTypeRef));
         size_t out_i = 0;
         if (sig->has_sret) {
             llvm_ptys[out_i++] = ctx->ptr_ty;

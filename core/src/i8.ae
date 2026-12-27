@@ -1,0 +1,315 @@
+@public
+@intrinsic
+struct i8;
+
+@public
+let i8::MIN: i8 = -128_i8;
+
+@public
+let i8::MAX: i8 = 127_i8;
+
+@public
+let i8::BITS: u32 = 8_u32;
+
+@public
+func i8::zero(): i8 {
+    return 0_i8;
+}
+
+@public
+func i8::one(): i8 {
+    return 1_i8;
+}
+
+@public
+func i8::negate(value: i8): i8 {
+    return -value;
+}
+
+@public
+func i8::add(left: i8, right: i8): i8 {
+    return left + right;
+}
+
+@public
+func i8::sub(left: i8, right: i8): i8 {
+    return left - right;
+}
+
+@public
+func i8::mul(left: i8, right: i8): i8 {
+    return left * right;
+}
+
+@public
+func i8::div(left: i8, right: i8): i8 {
+    return left / right;
+}
+
+@public
+func i8::rem(left: i8, right: i8): i8 {
+    return left % right;
+}
+
+@public
+func i8::shift_left(left: i8, right: usize): i8 {
+    return left << right;
+}
+
+@public
+func i8::shift_right(left: i8, right: usize): i8 {
+    return left >> right;
+}
+
+@public
+func i8::bit_or(left: i8, right: i8): i8 {
+    return left | right;
+}
+
+@public
+func i8::bit_and(left: i8, right: i8): i8 {
+    return left & right;
+}
+
+@public
+func i8::bit_xor(left: i8, right: i8): i8 {
+    return left ^ right;
+}
+
+@public
+func i8::bit_not(value: i8): i8 {
+    return ~value;
+}
+
+@public
+func i8::equal(left: i8, right: i8): bool {
+    return left == right;
+}
+
+@public
+func i8::compare(left: i8, right: i8): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func i8::min(left: i8, right: i8): i8 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i8::max(left: i8, right: i8): i8 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i8::clamp(value: i8, lo: i8, hi: i8): i8 {
+    if (lo > hi) {
+        trap(@location("i8::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func i8::checked_negate(value: i8): Option$[i8] {
+    if (value == i8::MIN) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ -value };
+}
+
+@public
+func i8::checked_abs(value: i8): Option$[i8] {
+    if (value == i8::MIN) {
+        return Option$[i8]::None;
+    }
+    if (value < 0_i8) {
+        return Option$[i8]::Some{ -value };
+    }
+    return Option$[i8]::Some{ value };
+}
+
+@public
+func i8::checked_add(left: i8, right: i8): Option$[i8] {
+    if (right > 0_i8 && left > i8::MAX - right) {
+        return Option$[i8]::None;
+    }
+    if (right < 0_i8 && left < i8::MIN - right) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ left + right };
+}
+
+@public
+func i8::checked_sub(left: i8, right: i8): Option$[i8] {
+    if (right < 0_i8 && left > i8::MAX + right) {
+        return Option$[i8]::None;
+    }
+    if (right > 0_i8 && left < i8::MIN + right) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ left - right };
+}
+
+@public
+func i8::checked_mul(left: i8, right: i8): Option$[i8] {
+    if (left == 0_i8 || right == 0_i8) {
+        return Option$[i8]::Some{ 0_i8 };
+    }
+    if ((left == i8::MIN && right == -1_i8) || (left == -1_i8 && right == i8::MIN)) {
+        return Option$[i8]::None;
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ prod };
+}
+
+@public
+func i8::checked_div(left: i8, right: i8): Option$[i8] {
+    if (right == 0_i8 || (left == i8::MIN && right == -1_i8)) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ left / right };
+}
+
+@public
+func i8::checked_rem(left: i8, right: i8): Option$[i8] {
+    if (right == 0_i8 || (left == i8::MIN && right == -1_i8)) {
+        return Option$[i8]::None;
+    }
+    return Option$[i8]::Some{ left % right };
+}
+
+@public
+func i8::saturating_negate(value: i8): i8 {
+    if (value == i8::MIN) {
+        return i8::MAX;
+    }
+    return -value;
+}
+
+@public
+func i8::saturating_abs(value: i8): i8 {
+    if (value == i8::MIN) {
+        return i8::MAX;
+    }
+    if (value < 0_i8) {
+        return -value;
+    }
+    return value;
+}
+
+@public
+func i8::unsigned_abs(value: i8): u8 {
+    if (value < 0_i8) {
+        return 0_u8 - @bitcast(u8, value);
+    }
+    return @bitcast(u8, value);
+}
+
+@public
+func i8::saturating_add(left: i8, right: i8): i8 {
+    if (right > 0_i8 && left > i8::MAX - right) {
+        return i8::MAX;
+    }
+    if (right < 0_i8 && left < i8::MIN - right) {
+        return i8::MIN;
+    }
+    return left + right;
+}
+
+@public
+func i8::saturating_sub(left: i8, right: i8): i8 {
+    if (right < 0_i8 && left > i8::MAX + right) {
+        return i8::MAX;
+    }
+    if (right > 0_i8 && left < i8::MIN + right) {
+        return i8::MIN;
+    }
+    return left - right;
+}
+
+@public
+func i8::saturating_mul(left: i8, right: i8): i8 {
+    let checked = i8::checked_mul(left, right);
+    if (checked is Option$[i8]::Some) {
+        return checked as Option$[i8]::Some;
+    }
+    if ((left < 0_i8) == (right < 0_i8)) {
+        return i8::MAX;
+    }
+    return i8::MIN;
+}
+
+@public
+func i8::count_ones(value: i8): u32 {
+    return u8::count_ones(@bitcast(u8, value));
+}
+
+@public
+func i8::leading_zeros(value: i8): u32 {
+    return u8::leading_zeros(@bitcast(u8, value));
+}
+
+@public
+func i8::trailing_zeros(value: i8): u32 {
+    return u8::trailing_zeros(@bitcast(u8, value));
+}
+
+@public
+func i8::byte_swap(value: i8): i8 {
+    return @bitcast(i8, u8::byte_swap(@bitcast(u8, value)));
+}
+
+@public
+func i8::rotate_left(value: i8, shift: usize): i8 {
+    return @bitcast(i8, u8::rotate_left(@bitcast(u8, value), shift));
+}
+
+@public
+func i8::rotate_right(value: i8, shift: usize): i8 {
+    return @bitcast(i8, u8::rotate_right(@bitcast(u8, value), shift));
+}
+
+@public
+func i8::hash(h: &Hasher, value: i8) {
+    Hasher::write_u8(h, @bitcast(u8, value));
+}
+
+@public
+func i8::format(w: &Writer, value: i8, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func i8::parse(s: String, spec: String): Result$[i8, Error] {
+    let res = parse_i64_bounded(s, spec, 127_u64, 128_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[i8, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[i8, Error]::Ok{ @itoi(i8, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func i8::random(r: &Random): i8 {
+    return Random::next_i8(r);
+}

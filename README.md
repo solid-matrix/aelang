@@ -1,32 +1,35 @@
-# SOLID-LANG
+# The Aequus Programming Language
 
-SOLID-LANG 是一门面向系统软件、基础设施、编译器、工具链和高性能核心库的系统级编程语言。
+**The Aequus Programming Language**（简称 **`aelang`**，源自拉丁语 *aequus*——平坦、一致、均衡）是一门面向系统软件、基础设施、编译器、工具链和高性能核心库的系统级编程语言。
 
-SOLID-LANG 的设计目标是让程序员直接控制数据表示、内存访问和资源使用，让审查者能从局部源码及其直接引用的接口判断关键操作的行为、成本与责任。语言设计兼顾 AI 生成代码、编译器静态检查以及人与 AI 共同审查的开发流程。
+aelang 的设计目标是让程序员直接控制数据表示、内存访问和资源使用，让审查者能从局部源码及其直接引用的接口判断关键操作的行为、成本与责任。语言设计兼顾 AI 生成代码、编译器静态检查以及人与 AI 共同审查的开发流程。
 
-本仓库包含语言规范、编译器和核心库。编译器使用 C17 实现，通过 LLVM C API 生成和优化中间表示并发射目标代码。核心库 `core` 使用 SOLID-LANG 编写，随编译器一起发布。
+本仓库包含语言规范、自包含编译器工具链 `ae`、核心库 `core` 以及开源目标 `sysroot`（Git Submodule）。编译器主体使用 C17 实现，通过 LLVM C API 生成和优化中间表示并发射目标代码；静态发布构建内嵌裁剪版 LLVM 与 LLD 链接器，配合随附 `sysroot` 支持零外部编译器/链接器依赖的跨平台交叉编译（Windows / Linux / macOS）。核心库 `core` 使用 aelang 编写，随编译器一起发布。
 
 ## 文档入口
 
-- [语言设计总览](doc/SOLID-LANG%20设计总览.md) — 语言定位、设计原则、取舍依据及各专项规范的索引。
-- [编译器设计总览](doc/COMPILER%20overview.md) — 编译流程、模块职责与依赖关系、构建组织及质量要求。
+- [语言设计总览](doc/aelang-design.md) — 语言定位、设计原则、取舍依据及各专项规范的索引。
+- [编译器设计总览](doc/aelang-dev.md) — 编译流程、模块职责与依赖关系、构建组织及质量要求。
 
 ## 目录结构
 
 ```text
-solid-lang/
+aelang/
 ├── compiler/                编译器工程
 │   ├── common/              内存管理、源码管理、诊断与基础容器
 │   ├── project/             项目配置、依赖解析与文件选择
 │   ├── syntax/              词法分析、语法分析与抽象语法树（AST）
 │   ├── semantic/            名称解析、类型检查、编译期求值与泛型实例化
-│   ├── ir/                  LLVM IR 生成、优化与目标代码发射
-│   ├── vendor/              第三方依赖
+│   ├── ir/                  LLVM IR 生成、优化、目标码发射与内嵌归档/LLD 桥接
+│   ├── cli/                 统一命令行工具 `ae`、构建管线编排、链接调度与诊断渲染
+│   ├── scripts/             极简静态 LLVM+LLD 与开源 sysroot 可复现构建脚本
+│   ├── vendor/              第三方依赖（Git Submodule：mimalloc / tomlc17 / unity）
 │   ├── CMakeLists.txt       编译器构建入口
-│   └── CMakePresets.json    构建预设
+│   └── CMakePresets.json    分平台构建预设（debug / release / release-static / asan）
 ├── core/                    核心库
-│   ├── src/                 基础类型操作、字符串、切片与内存操作等
-│   └── project.solid.toml   核心库项目配置
+│   ├── src/                 基础类型、切片、字符串、内存、原子、容器与 I/O 契约等
+│   └── project.ae.toml      核心库项目配置
+├── sysroot/                 11 组开源目标系统库与 CRT（Git Submodule：aelang-sysroot）
 ├── doc/                     语言规范与编译器工程文档
 └── README.md                项目首页
 ```

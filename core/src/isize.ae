@@ -1,0 +1,316 @@
+@public
+@intrinsic
+struct isize;
+
+@public
+let isize::MAX: isize = @itoi(isize, (~0u) >> 1u);
+
+@public
+let isize::MIN: isize = ~isize::MAX;
+
+@public
+let isize::BITS: u32 = @itoi(u32, @sizeof(isize) * 8u);
+
+@public
+func isize::zero(): isize {
+    return 0i;
+}
+
+@public
+func isize::one(): isize {
+    return 1i;
+}
+
+@public
+func isize::negate(value: isize): isize {
+    return -value;
+}
+
+@public
+func isize::add(left: isize, right: isize): isize {
+    return left + right;
+}
+
+@public
+func isize::sub(left: isize, right: isize): isize {
+    return left - right;
+}
+
+@public
+func isize::mul(left: isize, right: isize): isize {
+    return left * right;
+}
+
+@public
+func isize::div(left: isize, right: isize): isize {
+    return left / right;
+}
+
+@public
+func isize::rem(left: isize, right: isize): isize {
+    return left % right;
+}
+
+@public
+func isize::shift_left(left: isize, right: usize): isize {
+    return left << right;
+}
+
+@public
+func isize::shift_right(left: isize, right: usize): isize {
+    return left >> right;
+}
+
+@public
+func isize::bit_or(left: isize, right: isize): isize {
+    return left | right;
+}
+
+@public
+func isize::bit_and(left: isize, right: isize): isize {
+    return left & right;
+}
+
+@public
+func isize::bit_xor(left: isize, right: isize): isize {
+    return left ^ right;
+}
+
+@public
+func isize::bit_not(value: isize): isize {
+    return ~value;
+}
+
+@public
+func isize::equal(left: isize, right: isize): bool {
+    return left == right;
+}
+
+@public
+func isize::compare(left: isize, right: isize): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func isize::min(left: isize, right: isize): isize {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func isize::max(left: isize, right: isize): isize {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func isize::clamp(value: isize, lo: isize, hi: isize): isize {
+    if (lo > hi) {
+        trap(@location("isize::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func isize::checked_negate(value: isize): Option$[isize] {
+    if (value == isize::MIN) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ -value };
+}
+
+@public
+func isize::checked_abs(value: isize): Option$[isize] {
+    if (value == isize::MIN) {
+        return Option$[isize]::None;
+    }
+    if (value < 0i) {
+        return Option$[isize]::Some{ -value };
+    }
+    return Option$[isize]::Some{ value };
+}
+
+@public
+func isize::checked_add(left: isize, right: isize): Option$[isize] {
+    if (right > 0i && left > isize::MAX - right) {
+        return Option$[isize]::None;
+    }
+    if (right < 0i && left < isize::MIN - right) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ left + right };
+}
+
+@public
+func isize::checked_sub(left: isize, right: isize): Option$[isize] {
+    if (right < 0i && left > isize::MAX + right) {
+        return Option$[isize]::None;
+    }
+    if (right > 0i && left < isize::MIN + right) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ left - right };
+}
+
+@public
+func isize::checked_mul(left: isize, right: isize): Option$[isize] {
+    if (left == 0i || right == 0i) {
+        return Option$[isize]::Some{ 0i };
+    }
+    if ((left == isize::MIN && right == -1i) || (left == -1i && right == isize::MIN)) {
+        return Option$[isize]::None;
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ prod };
+}
+
+@public
+func isize::checked_div(left: isize, right: isize): Option$[isize] {
+    if (right == 0i || (left == isize::MIN && right == -1i)) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ left / right };
+}
+
+@public
+func isize::checked_rem(left: isize, right: isize): Option$[isize] {
+    if (right == 0i || (left == isize::MIN && right == -1i)) {
+        return Option$[isize]::None;
+    }
+    return Option$[isize]::Some{ left % right };
+}
+
+@public
+func isize::saturating_negate(value: isize): isize {
+    if (value == isize::MIN) {
+        return isize::MAX;
+    }
+    return -value;
+}
+
+@public
+func isize::saturating_abs(value: isize): isize {
+    if (value == isize::MIN) {
+        return isize::MAX;
+    }
+    if (value < 0i) {
+        return -value;
+    }
+    return value;
+}
+
+@public
+func isize::unsigned_abs(value: isize): usize {
+    if (value < 0i) {
+        return 0u - @bitcast(usize, value);
+    }
+    return @bitcast(usize, value);
+}
+
+@public
+func isize::saturating_add(left: isize, right: isize): isize {
+    if (right > 0i && left > isize::MAX - right) {
+        return isize::MAX;
+    }
+    if (right < 0i && left < isize::MIN - right) {
+        return isize::MIN;
+    }
+    return left + right;
+}
+
+@public
+func isize::saturating_sub(left: isize, right: isize): isize {
+    if (right < 0i && left > isize::MAX + right) {
+        return isize::MAX;
+    }
+    if (right > 0i && left < isize::MIN + right) {
+        return isize::MIN;
+    }
+    return left - right;
+}
+
+@public
+func isize::saturating_mul(left: isize, right: isize): isize {
+    let checked = isize::checked_mul(left, right);
+    if (checked is Option$[isize]::Some) {
+        return checked as Option$[isize]::Some;
+    }
+    if ((left < 0i) == (right < 0i)) {
+        return isize::MAX;
+    }
+    return isize::MIN;
+}
+
+@public
+func isize::count_ones(value: isize): u32 {
+    return usize::count_ones(@bitcast(usize, value));
+}
+
+@public
+func isize::leading_zeros(value: isize): u32 {
+    return usize::leading_zeros(@bitcast(usize, value));
+}
+
+@public
+func isize::trailing_zeros(value: isize): u32 {
+    return usize::trailing_zeros(@bitcast(usize, value));
+}
+
+@public
+func isize::byte_swap(value: isize): isize {
+    return @bitcast(isize, usize::byte_swap(@bitcast(usize, value)));
+}
+
+@public
+func isize::rotate_left(value: isize, shift: usize): isize {
+    return @bitcast(isize, usize::rotate_left(@bitcast(usize, value), shift));
+}
+
+@public
+func isize::rotate_right(value: isize, shift: usize): isize {
+    return @bitcast(isize, usize::rotate_right(@bitcast(usize, value), shift));
+}
+
+@public
+func isize::hash(h: &Hasher, value: isize) {
+    Hasher::write_usize(h, @bitcast(usize, value));
+}
+
+@public
+func isize::format(w: &Writer, value: isize, spec: String): Status$[Error] {
+    return fmt_i64_core(w, @itoi(i64, value), spec);
+}
+
+@public
+func isize::parse(s: String, spec: String): Result$[isize, Error] {
+    let max_pos = @itoi(u64, isize::MAX);
+    let res = parse_i64_bounded(s, spec, max_pos, max_pos + 1_u64);
+    if (res is Result$[i64, Error]::Err) {
+        return Result$[isize, Error]::Err{ res as Result$[i64, Error]::Err };
+    }
+    return Result$[isize, Error]::Ok{ @itoi(isize, res as Result$[i64, Error]::Ok) };
+}
+
+@public
+func isize::random(r: &Random): isize {
+    return Random::next_isize(r);
+}

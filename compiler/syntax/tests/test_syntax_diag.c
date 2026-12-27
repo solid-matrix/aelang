@@ -86,7 +86,7 @@ static void test_all_diag_codes(void) {
         const char *prefix = "let x: T = ";
         size_t prefix_len = strlen(prefix);
         size_t total = prefix_len + depth + 1 + depth + 1;
-        char *buf = (char *)solid_malloc(total + 1);
+        char *buf = (char *)ae_malloc(total + 1);
         memcpy(buf, prefix, prefix_len);
         memset(buf + prefix_len, '(', depth);
         buf[prefix_len + depth] = '0';
@@ -94,15 +94,15 @@ static void test_all_diag_codes(void) {
         buf[prefix_len + 2 * depth + 1] = ';';
         buf[total] = '\0';
 
-        SourceManager *sm = solid_source_manager_create();
-        Arena *arena = solid_arena_create();
-        SyntaxParseResult r = test_parse_str(sm, arena, "deep.sl", buf, NULL);
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        SyntaxParseResult r = test_parse_str(sm, arena, "deep.ae", buf, NULL);
         TEST_ASSERT_NULL(r.program);
         TEST_ASSERT_EQUAL_size_t(1, r.diagnostics.count);
         TEST_ASSERT_EQUAL_UINT16(SYNTAX_ERROR_NESTING_TOO_DEEP, r.diagnostics.data[0].code);
-        solid_arena_destroy(arena);
-        solid_source_manager_destroy(sm);
-        solid_free(buf);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+        ae_free(buf);
     }
 }
 

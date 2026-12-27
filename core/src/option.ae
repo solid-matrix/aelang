@@ -1,0 +1,86 @@
+@public
+variant Option$[T]: u8 {
+    None,
+    Some: T,
+}
+
+@public
+func Option$[T]::is_some(opt: Option$[T]): bool {
+    return opt is Option$[T]::Some;
+}
+
+@public
+func Option$[T]::is_none(opt: Option$[T]): bool {
+    return opt is Option$[T]::None;
+}
+
+@public
+func Option$[T]::unwrap(opt: Option$[T]): T {
+    return opt as Option$[T]::Some;
+}
+
+@public
+func Option$[T]::unwrap_or(opt: Option$[T], fallback: T): T {
+    if (opt is Option$[T]::Some) {
+        return opt as Option$[T]::Some;
+    }
+    return fallback;
+}
+
+@public
+func Option$[T]::equal(left: Option$[T], right: Option$[T]): bool
+    require T::equal(T, T): bool
+{
+    if (left is Option$[T]::None) {
+        return right is Option$[T]::None;
+    }
+    if (right is Option$[T]::None) {
+        return false;
+    }
+    return T::equal(left as Option$[T]::Some, right as Option$[T]::Some);
+}
+
+@public
+func Option$[T]::compare(left: Option$[T], right: Option$[T]): Ordering
+    require T::compare(T, T): Ordering
+{
+    if (left is Option$[T]::None) {
+        if (right is Option$[T]::None) {
+            return Ordering::Equal;
+        }
+        return Ordering::Less;
+    }
+    if (right is Option$[T]::None) {
+        return Ordering::Greater;
+    }
+    return T::compare(left as Option$[T]::Some, right as Option$[T]::Some);
+}
+
+@public
+func Option$[T]::hash(h: &Hasher, opt: Option$[T])
+    require T::hash(&Hasher, T)
+{
+    if (opt is Option$[T]::None) {
+        Hasher::write_u8(h, 0_u8);
+        return;
+    }
+    Hasher::write_u8(h, 1_u8);
+    T::hash(h, opt as Option$[T]::Some);
+}
+
+@public
+func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Error]
+    require T::format(&Writer, T, String): Status$[Error]
+{
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    if (opt is Option$[T]::None) {
+        return Writer::write_string(w, "None");
+    }
+    let st1 = Writer::write_string(w, "Some(");
+    if (Status$[Error]::is_err(st1)) { return st1; }
+    let st2 = T::format(w, opt as Option$[T]::Some, "");
+    if (Status$[Error]::is_err(st2)) { return st2; }
+    return Writer::write_byte(w, 41_u8); // ')'
+}

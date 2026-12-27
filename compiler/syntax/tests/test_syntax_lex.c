@@ -11,7 +11,7 @@ static void assert_direct_err_bytes(
     size_t expected_end,
     const char *label
 ) {
-    Arena *arena = solid_arena_create();
+    Arena *arena = ae_arena_create();
     uint8_t buf[64];
     TEST_ASSERT_TRUE(len < sizeof(buf));
     if (len > 0) {
@@ -19,8 +19,8 @@ static void assert_direct_err_bytes(
     }
     buf[len] = 0;
     const size_t ls[1] = {0};
-    Source src = {"direct.sl", {buf, len}, ls, 1};
-    SyntaxParseResult r = solid_syntax_parse(&src, arena);
+    Source src = {"direct.ae", {buf, len}, ls, 1};
+    SyntaxParseResult r = ae_syntax_parse(&src, arena);
     TEST_ASSERT_NULL_MESSAGE(r.program, label);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, r.diagnostics.count, label);
     Diagnostic d = r.diagnostics.data[0];
@@ -29,7 +29,7 @@ static void assert_direct_err_bytes(
     TEST_ASSERT_EQUAL_PTR_MESSAGE(&src, d.source, label);
     TEST_ASSERT_EQUAL_UINT16_MESSAGE((DiagnosticCode)expected_code, d.code, label);
     test_assert_span(d.span, expected_begin, expected_end, label);
-    solid_arena_destroy(arena);
+    ae_arena_destroy(arena);
 }
 
 /* Source Bytes & Encoding (13) */
@@ -60,14 +60,14 @@ static void test_source_bytes(void) {
     assert_direct_err_bytes(s12, sizeof(s12), SYNTAX_ERROR_EMBEDDED_NUL, 9, 10, "SOURCE-012");
 
     /* SOURCE-013: BOM stripped by common SourceManager */
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
-    SyntaxParseResult r = test_parse_bytes(sm, arena, "bom.sl", s13, sizeof(s13), NULL);
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    SyntaxParseResult r = test_parse_bytes(sm, arena, "bom.ae", s13, sizeof(s13), NULL);
     TEST_ASSERT_NOT_NULL(r.program);
     test_assert_span(r.program->header.span, 0, 8, "SOURCE-013 prog");
     test_assert_span(r.program->declarations.data[0]->span, 0, 8, "SOURCE-013 decl");
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 }
 
 /* Lexical Boundaries (24) */
@@ -95,19 +95,19 @@ static void test_lex(void) {
         {"let true:T;", "true"},
         {"let false:T;", "false"},
     };
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     for (size_t i = 0; i < sizeof(ok_cases) / sizeof(ok_cases[0]); ++i) {
         char path[32];
-        snprintf(path, sizeof(path), "lex_%zu.sl", i);
+        snprintf(path, sizeof(path), "lex_%zu.ae", i);
         SyntaxParseResult r = test_parse_str(sm, arena, path, ok_cases[i].input, NULL);
         TEST_ASSERT_NOT_NULL_MESSAGE(r.program, ok_cases[i].input);
         TEST_ASSERT_EQUAL_size_t(1, r.program->declarations.count);
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
         test_assert_ident(d->name, ok_cases[i].name, ok_cases[i].input);
     }
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 
     test_assert_err_str("let if:T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
     test_assert_err_str("let \xE4\xB8\xAD:T;", SYNTAX_ERROR_INVALID_CHARACTER, 4, 7);
@@ -146,13 +146,13 @@ static void test_numbers(void) {
         {"1e1_0", SYNTAX_KIND_FLOAT_LITERAL_EXPR},
         {"1.2_3_f32", SYNTAX_KIND_FLOAT_LITERAL_EXPR},
     };
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     for (size_t i = 0; i < sizeof(ok_nums) / sizeof(ok_nums[0]); ++i) {
         char code[128];
         char path[32];
         snprintf(code, sizeof(code), "let x: T = %s;", ok_nums[i].lit);
-        snprintf(path, sizeof(path), "num_%zu.sl", i);
+        snprintf(path, sizeof(path), "num_%zu.ae", i);
         SyntaxParseResult r = test_parse_str(sm, arena, path, code, NULL);
         TEST_ASSERT_NOT_NULL_MESSAGE(r.program, code);
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
@@ -161,12 +161,12 @@ static void test_numbers(void) {
                              ? ((const SyntaxIntegerLiteralExpr *)d->initializer)->raw_value
                              : ((const SyntaxFloatLiteralExpr *)d->initializer)->raw_value;
         TEST_ASSERT_TRUE_MESSAGE(
-            solid_string_view_equal(raw, solid_string_view_from_cstr(ok_nums[i].lit)),
+            ae_string_view_equal(raw, ae_string_view_from_cstr(ok_nums[i].lit)),
             code
         );
     }
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 
     test_assert_err_str("let x:T=01;", SYNTAX_ERROR_LEADING_ZERO, 8, 10);
     test_assert_err_str("let x:T=0x;", SYNTAX_ERROR_MISSING_DIGITS, 8, 10);
@@ -199,13 +199,13 @@ static void test_literals(void) {
         {"\"\\u{0}\"", SYNTAX_KIND_STRING_LITERAL_EXPR},
         {"\"\\\"\"", SYNTAX_KIND_STRING_LITERAL_EXPR},
     };
-    SourceManager *sm = solid_source_manager_create();
-    Arena *arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
     for (size_t i = 0; i < sizeof(ok_lits) / sizeof(ok_lits[0]); ++i) {
         char code[128];
         char path[32];
         snprintf(code, sizeof(code), "let x: T = %s;", ok_lits[i].lit);
-        snprintf(path, sizeof(path), "lit_%zu.sl", i);
+        snprintf(path, sizeof(path), "lit_%zu.ae", i);
         SyntaxParseResult r = test_parse_str(sm, arena, path, code, NULL);
         TEST_ASSERT_NOT_NULL_MESSAGE(r.program, code);
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
@@ -214,12 +214,12 @@ static void test_literals(void) {
                              ? ((const SyntaxRuneLiteralExpr *)d->initializer)->raw_value
                              : ((const SyntaxStringLiteralExpr *)d->initializer)->raw_value;
         TEST_ASSERT_TRUE_MESSAGE(
-            solid_string_view_equal(raw, solid_string_view_from_cstr(ok_lits[i].lit)),
+            ae_string_view_equal(raw, ae_string_view_from_cstr(ok_lits[i].lit)),
             code
         );
     }
-    solid_arena_destroy(arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
 
     test_assert_err_str("let x:T='ab';", SYNTAX_ERROR_MULTIPLE_RUNE_VALUES, 8, 12);
     test_assert_err_str("let x:T='';", SYNTAX_ERROR_EMPTY_RUNE, 8, 10);

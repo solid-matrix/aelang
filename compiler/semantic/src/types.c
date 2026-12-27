@@ -108,6 +108,12 @@ bool sema_type_is_scalar(const SemaContext *ctx, SemanticTypeId tid) {
     }
 }
 
+bool sema_type_is_ref(const SemaContext *ctx, SemanticTypeId tid) {
+    const SemanticType *t = sema_get_type(ctx, tid);
+    if (t == NULL) return false;
+    return t->kind == SEMANTIC_TYPE_REFERENCE || t->kind == SEMANTIC_TYPE_FUNCTION;
+}
+
 bool sema_type_is_complete(const SemaContext *ctx, SemanticTypeId tid) {
     if (!sema_tid_is_valid(tid)) return false;
     if (sema_tid_is_symbolic(tid)) {
@@ -401,7 +407,7 @@ SemanticTypeId sema_intern_sym_generic_app(
 ) {
     SemaGenericArg *copied = NULL;
     if (arg_count > 0) {
-        copied = (SemaGenericArg *)solid_arena_alloc(ctx->scratch, arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
+        copied = (SemaGenericArg *)ae_arena_alloc(ctx->scratch, arg_count * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
         memcpy(copied, args, arg_count * sizeof(SemaGenericArg));
     }
     SemaSymType st;
@@ -594,7 +600,7 @@ SemanticTypeId sema_intern_func(
     if (any_sym) {
         SemanticTypeId *cp = NULL;
         if (param_count > 0) {
-            cp = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, param_count * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+            cp = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, param_count * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
             memcpy(cp, params, param_count * sizeof(SemanticTypeId));
         }
         SemaSymType st;
@@ -631,8 +637,8 @@ SemanticTypeId sema_intern_func(
 
     SemanticTypeIdSlice pslice = {NULL, 0};
     if (param_count > 0) {
-        SemanticTypeIdSlice tmp = solid_semantic_type_id_slice_make(params, param_count);
-        pslice = solid_semantic_type_id_slice_clone(ctx->result_arena, tmp);
+        SemanticTypeIdSlice tmp = ae_semantic_type_id_slice_make(params, param_count);
+        pslice = ae_semantic_type_id_slice_clone(ctx->result_arena, tmp);
     }
     SemanticType t;
     memset(&t, 0, sizeof(t));
@@ -645,7 +651,7 @@ SemanticTypeId sema_intern_func(
     t.data.func_info.call_conv = cc;
     t.data.func_info.return_kind = ret_kind;
     t.data.func_info.return_type_id = ret_tid;
-    t.debug_name = SOLID_STRING_VIEW_LIT("&func(...)");
+    t.debug_name = AE_STRING_VIEW_LIT("&func(...)");
     sema_type_vec_push(&ctx->types, t);
     return t.id;
 }
@@ -673,7 +679,7 @@ static SemaSymbol *resolve_type_named_symbol(
     /* Check subst directly when fn_ctx is NULL */
     if (fn_ctx == NULL && subst != NULL) {
         for (size_t i = 0; i < subst->count; ++i) {
-            if (solid_string_view_equal(subst->param_names[i], first->identifier->value)) {
+            if (ae_string_view_equal(subst->param_names[i], first->identifier->value)) {
                 if (subst->args[i].is_const) {
                     is_const_param = true;
                 } else {
@@ -828,7 +834,7 @@ SemanticTypeId sema_resolve_type(
         SemanticTypeId *ptids = NULL;
         size_t pcount = ft->parameter_types.count;
         if (pcount > 0) {
-            ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+            ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
             for (size_t i = 0; i < pcount; ++i) {
                 ptids[i] = sema_resolve_type(
                     ctx, project_id, unit_index, ns, source, ft->parameter_types.data[i], false, subst, fn_ctx
@@ -896,7 +902,7 @@ SemanticTypeId sema_resolve_type(
             sema_emit_error(ctx, SEMANTIC_ERROR_UNINSTANTIATED_GENERIC, project_id, unit_index, source, last->header.span);
             return SEMANTIC_INVALID_ID;
         }
-        SemaGenericArg *args = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, gparams.count, sizeof(SemaGenericArg));
+        SemaGenericArg *args = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, gparams.count, sizeof(SemaGenericArg));
         bool any_sym = false;
         if (!sema_resolve_generic_args_list(
                 ctx, project_id, unit_index, ns, source, last->header.span,
@@ -997,10 +1003,10 @@ static bool compute_record_or_variant_layout(
             return true;
         }
         size_t n = sd->fields.count;
-        SemanticFieldLayout *fl = (SemanticFieldLayout *)solid_arena_calloc(ctx->result_arena, n, sizeof(SemanticFieldLayout));
+        SemanticFieldLayout *fl = (SemanticFieldLayout *)ae_arena_calloc(ctx->result_arena, n, sizeof(SemanticFieldLayout));
         SemaVisibility *fvis = NULL;
         if (subst == NULL && sym->field_vis == NULL && n > 0) {
-            fvis = (SemaVisibility *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaVisibility));
+            fvis = (SemaVisibility *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaVisibility));
             sym->field_vis = fvis;
             sym->field_vis_count = n;
         }
@@ -1011,7 +1017,7 @@ static bool compute_record_or_variant_layout(
         for (size_t i = 0; i < n; ++i) {
             const SyntaxField *f = (const SyntaxField *)sd->fields.data[i];
             for (size_t j = 0; j < i; ++j) {
-                if (solid_string_view_equal(f->name->value, fl[j].name)) {
+                if (ae_string_view_equal(f->name->value, fl[j].name)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, f->name->header.span);
                     return false;
                 }
@@ -1037,7 +1043,7 @@ static bool compute_record_or_variant_layout(
             }
             const SemanticType *ft = sema_get_type(ctx, ftid);
             offset = align_up_u64(offset, ft->align, &overflow);
-            fl[i].name = solid_string_view_clone(ctx->result_arena, f->name->value);
+            fl[i].name = ae_string_view_clone(ctx->result_arena, f->name->value);
             fl[i].type_id = ftid;
             fl[i].offset = offset;
             if (offset > ctx->target.max_type_size || ft->size > ctx->target.max_type_size - offset) {
@@ -1061,7 +1067,7 @@ static bool compute_record_or_variant_layout(
         t->size = final_size;
         t->align = max_align;
         t->is_complete = true;
-        t->data.record.fields = solid_semantic_field_layout_slice_make(fl, n);
+        t->data.record.fields = ae_semantic_field_layout_slice_make(fl, n);
         return true;
     }
 
@@ -1069,10 +1075,10 @@ static bool compute_record_or_variant_layout(
         const SyntaxUnionDecl *ud = (const SyntaxUnionDecl *)decl;
         if (!ud->has_body || ud->fields.count == 0) return false;
         size_t n = ud->fields.count;
-        SemanticFieldLayout *fl = (SemanticFieldLayout *)solid_arena_calloc(ctx->result_arena, n, sizeof(SemanticFieldLayout));
+        SemanticFieldLayout *fl = (SemanticFieldLayout *)ae_arena_calloc(ctx->result_arena, n, sizeof(SemanticFieldLayout));
         SemaVisibility *fvis = NULL;
         if (subst == NULL && sym->field_vis == NULL && n > 0) {
-            fvis = (SemaVisibility *)solid_arena_calloc(ctx->scratch, n, sizeof(SemaVisibility));
+            fvis = (SemaVisibility *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaVisibility));
             sym->field_vis = fvis;
             sym->field_vis_count = n;
         }
@@ -1081,7 +1087,7 @@ static bool compute_record_or_variant_layout(
         for (size_t i = 0; i < n; ++i) {
             const SyntaxField *f = (const SyntaxField *)ud->fields.data[i];
             for (size_t j = 0; j < i; ++j) {
-                if (solid_string_view_equal(f->name->value, fl[j].name)) {
+                if (ae_string_view_equal(f->name->value, fl[j].name)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, f->name->header.span);
                     return false;
                 }
@@ -1106,7 +1112,7 @@ static bool compute_record_or_variant_layout(
                 return false;
             }
             const SemanticType *ft = sema_get_type(ctx, ftid);
-            fl[i].name = solid_string_view_clone(ctx->result_arena, f->name->value);
+            fl[i].name = ae_string_view_clone(ctx->result_arena, f->name->value);
             fl[i].type_id = ftid;
             fl[i].offset = 0;
             if (ft->size > max_size) max_size = ft->size;
@@ -1127,7 +1133,7 @@ static bool compute_record_or_variant_layout(
         t->size = final_size;
         t->align = max_align;
         t->is_complete = true;
-        t->data.record.fields = solid_semantic_field_layout_slice_make(fl, n);
+        t->data.record.fields = ae_semantic_field_layout_slice_make(fl, n);
         return true;
     }
 
@@ -1151,7 +1157,7 @@ static bool compute_record_or_variant_layout(
             return false;
         }
         size_t n = vd->cases.count;
-        SemanticVariantCaseLayout *cl = (SemanticVariantCaseLayout *)solid_arena_calloc(
+        SemanticVariantCaseLayout *cl = (SemanticVariantCaseLayout *)ae_arena_calloc(
             ctx->result_arena, n, sizeof(SemanticVariantCaseLayout)
         );
         uint64_t payload_align = 1;
@@ -1166,12 +1172,12 @@ static bool compute_record_or_variant_layout(
                 );
             }
             for (size_t j = 0; j < i; ++j) {
-                if (solid_string_view_equal(c->name->value, cl[j].name)) {
+                if (ae_string_view_equal(c->name->value, cl[j].name)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, c->name->header.span);
                     return false;
                 }
             }
-            cl[i].name = solid_string_view_clone(ctx->result_arena, c->name->value);
+            cl[i].name = ae_string_view_clone(ctx->result_arena, c->name->value);
             cl[i].tag_value = (uint64_t)i;
             cl[i].payload_type_id = SEMANTIC_INVALID_ID;
             if (c->payload_type != NULL) {
@@ -1207,7 +1213,7 @@ static bool compute_record_or_variant_layout(
         t->is_complete = true;
         t->data.variant_info.tag_type_id = tag_tid;
         t->data.variant_info.payload_offset = payload_offset;
-        t->data.variant_info.cases = solid_semantic_variant_case_slice_make(cl, n);
+        t->data.variant_info.cases = ae_semantic_variant_case_slice_make(cl, n);
         return true;
     }
 
@@ -1226,7 +1232,7 @@ static bool compute_record_or_variant_layout(
         size_t n = ed->members.count;
         SemanticEnumMemberValue *mv = NULL;
         if (n > 0) {
-            mv = (SemanticEnumMemberValue *)solid_arena_calloc(ctx->result_arena, n, sizeof(SemanticEnumMemberValue));
+            mv = (SemanticEnumMemberValue *)ae_arena_calloc(ctx->result_arena, n, sizeof(SemanticEnumMemberValue));
         }
         for (size_t i = 0; i < n; ++i) {
             const SyntaxEnumMember *m = (const SyntaxEnumMember *)ed->members.data[i];
@@ -1238,7 +1244,7 @@ static bool compute_record_or_variant_layout(
                 );
             }
             for (size_t j = 0; j < i; ++j) {
-                if (solid_string_view_equal(m->name->value, mv[j].name)) {
+                if (ae_string_view_equal(m->name->value, mv[j].name)) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MEMBER_NAME, sym->project_id, sym->unit_index, sym->source, m->name->header.span);
                     return false;
                 }
@@ -1247,7 +1253,7 @@ static bool compute_record_or_variant_layout(
                 sema_emit_error(ctx, SEMANTIC_ERROR_MISSING_ENUM_VALUE, sym->project_id, sym->unit_index, sym->source, m->name->header.span);
                 return false;
             }
-            mv[i].name = solid_string_view_clone(ctx->result_arena, m->name->value);
+            mv[i].name = ae_string_view_clone(ctx->result_arena, m->name->value);
             mv[i].raw_bits = 0;
         }
         SemanticType *t = &ctx->types.data[tid];
@@ -1255,7 +1261,7 @@ static bool compute_record_or_variant_layout(
         t->align = ut->align;
         t->is_complete = true;
         t->data.enum_info.underlying_type_id = utid;
-        t->data.enum_info.members = solid_semantic_enum_member_slice_make(mv, n);
+        t->data.enum_info.members = ae_semantic_enum_member_slice_make(mv, n);
         return true;
     }
 
@@ -1304,7 +1310,7 @@ bool sema_compute_generic_inst_layout(
     else if (sym->ast_decl->kind == SYNTAX_KIND_UNION_DECL) gparams = ((const SyntaxUnionDecl *)sym->ast_decl)->generic_parameters;
     else if (sym->ast_decl->kind == SYNTAX_KIND_VARIANT_DECL) gparams = ((const SyntaxVariantDecl *)sym->ast_decl)->generic_parameters;
 
-    StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
+    StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
     for (size_t i = 0; i < gparams.count; ++i) {
         pnames[i] = ((const SyntaxGenericParameter *)gparams.data[i])->name->value;
     }
@@ -1418,8 +1424,8 @@ bool sema_field_visible_from(
     SemaVisibility v = sym->visibility;
     for (size_t i = 0; i < f->annotations.count; ++i) {
         const SyntaxAnnotation *ann = (const SyntaxAnnotation *)f->annotations.data[i];
-        if (solid_string_view_equal(ann->name->value, SOLID_STRING_VIEW_LIT("internal"))) v = SEMA_VIS_INTERNAL;
-        else if (solid_string_view_equal(ann->name->value, SOLID_STRING_VIEW_LIT("public"))) v = SEMA_VIS_PUBLIC;
+        if (ae_string_view_equal(ann->name->value, AE_STRING_VIEW_LIT("internal"))) v = SEMA_VIS_INTERNAL;
+        else if (ae_string_view_equal(ann->name->value, AE_STRING_VIEW_LIT("public"))) v = SEMA_VIS_PUBLIC;
     }
     return v == SEMA_VIS_PUBLIC;
 }
@@ -1452,7 +1458,7 @@ bool sema_lookup_record_field(
         } else {
             return false;
         }
-        StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
+        StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, gparams.count * sizeof(StringView), _Alignof(StringView));
         for (size_t g = 0; g < gparams.count; ++g) {
             pnames[g] = ((const SyntaxGenericParameter *)gparams.data[g])->name->value;
         }
@@ -1466,7 +1472,7 @@ bool sema_lookup_record_field(
         };
         for (size_t i = 0; i < fields.count; ++i) {
             const SyntaxField *f = (const SyntaxField *)fields.data[i];
-            if (solid_string_view_equal(f->name->value, field_name)) {
+            if (ae_string_view_equal(f->name->value, field_name)) {
                 if (out_index != NULL) *out_index = (uint32_t)i;
                 if (out_field_tid != NULL) {
                     *out_field_tid = sema_resolve_type(
@@ -1491,7 +1497,7 @@ bool sema_lookup_record_field(
     SemaSymbol *sym = sema_type_origin_sym(ctx, tid, NULL);
     for (size_t i = 0; i < t->data.record.fields.count; ++i) {
         const SemanticFieldLayout *fl = &t->data.record.fields.data[i];
-        if (solid_string_view_equal(fl->name, field_name)) {
+        if (ae_string_view_equal(fl->name, field_name)) {
             if (out_index != NULL) *out_index = (uint32_t)i;
             if (out_field_tid != NULL) *out_field_tid = fl->type_id;
             if (out_owner_project_id != NULL) *out_owner_project_id = sym != NULL ? sym->project_id : 0;
@@ -1519,7 +1525,7 @@ bool sema_lookup_variant_case(
         if (sym->ast_decl->kind != SYNTAX_KIND_VARIANT_DECL) return false;
         const SyntaxVariantDecl *vd = (const SyntaxVariantDecl *)sym->ast_decl;
         if (!vd->has_body) return false;
-        StringView *pnames = (StringView *)solid_arena_alloc(
+        StringView *pnames = (StringView *)ae_arena_alloc(
             ctx->scratch, vd->generic_parameters.count * sizeof(StringView), _Alignof(StringView)
         );
         for (size_t g = 0; g < vd->generic_parameters.count; ++g) {
@@ -1535,7 +1541,7 @@ bool sema_lookup_variant_case(
         };
         for (size_t i = 0; i < vd->cases.count; ++i) {
             const SyntaxVariantCase *c = (const SyntaxVariantCase *)vd->cases.data[i];
-            if (solid_string_view_equal(c->name->value, case_name)) {
+            if (ae_string_view_equal(c->name->value, case_name)) {
                 if (out_index != NULL) *out_index = (uint32_t)i;
                 if (out_tag_val != NULL) *out_tag_val = (uint64_t)i;
                 if (out_payload_tid != NULL) {
@@ -1558,7 +1564,7 @@ bool sema_lookup_variant_case(
     if (t == NULL || t->kind != SEMANTIC_TYPE_VARIANT || !t->is_complete) return false;
     for (size_t i = 0; i < t->data.variant_info.cases.count; ++i) {
         const SemanticVariantCaseLayout *cl = &t->data.variant_info.cases.data[i];
-        if (solid_string_view_equal(cl->name, case_name)) {
+        if (ae_string_view_equal(cl->name, case_name)) {
             if (out_index != NULL) *out_index = (uint32_t)i;
             if (out_payload_tid != NULL) *out_payload_tid = cl->payload_type_id;
             if (out_tag_val != NULL) *out_tag_val = cl->tag_value;
@@ -1595,7 +1601,7 @@ static void register_primitives_from_core(SemaContext *ctx) {
 
     SemaNamespace *core_root = ctx->projects[ctx->core_project_id].root_ns;
     for (size_t i = 0; i < 13; ++i) {
-        SemaSymbol *sym = sema_lookup_in_ns(core_root, solid_string_view_from_cstr(kPrims[i].name));
+        SemaSymbol *sym = sema_lookup_in_ns(core_root, ae_string_view_from_cstr(kPrims[i].name));
         if (sym == NULL || sym->kind != SEMA_SYM_TYPE ||
             sym->ast_decl->kind != SYNTAX_KIND_STRUCT_DECL ||
             sym->visibility != SEMA_VIS_PUBLIC || !sym->anns.is_intrinsic ||
@@ -1616,7 +1622,7 @@ static void register_primitives_from_core(SemaContext *ctx) {
         memset(&t, 0, sizeof(t));
         t.id = (SemanticTypeId)ctx->types.count;
         t.kind = kPrims[i].kind;
-        t.debug_name = solid_string_view_from_cstr(kPrims[i].name);
+        t.debug_name = ae_string_view_from_cstr(kPrims[i].name);
         t.is_complete = true;
         t.is_intrinsic = true;
         switch (t.kind) {
@@ -1681,12 +1687,12 @@ static void register_primitives_from_core(SemaContext *ctx) {
     ctx->core_types.type_u8_slice = SEMANTIC_INVALID_ID;
 
     /* Mark core's true/false let bindings */
-    SemaSymbol *sym_true = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("true"));
+    SemaSymbol *sym_true = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("true"));
     if (sym_true != NULL && sym_true->kind == SEMA_SYM_LET && sym_true->anns.is_intrinsic) {
         sym_true->is_core_bool_const = true;
         sym_true->core_bool_value = true;
     }
-    SemaSymbol *sym_false = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("false"));
+    SemaSymbol *sym_false = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("false"));
     if (sym_false != NULL && sym_false->kind == SEMA_SYM_LET && sym_false->anns.is_intrinsic) {
         sym_false->is_core_bool_const = true;
         sym_false->core_bool_value = false;
@@ -1784,7 +1790,7 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
             SemanticTypeId *ptids = NULL;
             bool sig_ok = true;
             if (pcount > 0) {
-                ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+                ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
                 for (size_t k = 0; k < pcount; ++k) {
                     const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
                     ptids[k] = sema_resolve_type(
@@ -1881,7 +1887,7 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
                     SemanticTypeId *ptids = NULL;
                     bool sig_ok = true;
                     if (pcount > 0) {
-                        ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+                        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
                         for (size_t k = 0; k < pcount; ++k) {
                             const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
                             ptids[k] = sema_resolve_type(
@@ -1972,10 +1978,10 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
 
     /* 2. Locate core special library symbols */
     SemaNamespace *core_root = ctx->projects[ctx->core_project_id].root_ns;
-    ctx->core_string_sym = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("String"));
-    ctx->core_slice_sym = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("Slice"));
-    ctx->core_result_sym = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("Result"));
-    ctx->core_trap_sym = sema_lookup_in_ns(core_root, SOLID_STRING_VIEW_LIT("trap"));
+    ctx->core_string_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("String"));
+    ctx->core_slice_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Slice"));
+    ctx->core_result_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Result"));
+    ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
 
     /* 3. Pre-allocate concrete TypeIds for all non-generic nominal types */
     for (uint32_t p = 0; p < ctx->project_count; ++p) {

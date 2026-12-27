@@ -1,0 +1,243 @@
+@public
+@intrinsic
+struct f32;
+
+@public
+let f32::NAN: f32 = @bitcast(f32, 0x7FC0_0000_u32);
+
+@public
+let f32::INF: f32 = @bitcast(f32, 0x7F80_0000_u32);
+
+@public
+let f32::NEG_INF: f32 = @bitcast(f32, 0xFF80_0000_u32);
+
+@public
+let f32::MIN: f32 = @bitcast(f32, 0xFF7F_FFFF_u32);
+
+@public
+let f32::MAX: f32 = @bitcast(f32, 0x7F7F_FFFF_u32);
+
+@public
+let f32::BITS: u32 = 32_u32;
+
+@public
+let f32::EPSILON: f32 = @bitcast(f32, 0x3400_0000_u32);
+
+@public
+let f32::MIN_POSITIVE: f32 = @bitcast(f32, 0x0080_0000_u32);
+
+@public
+func f32::zero(): f32 {
+    return 0.0_f32;
+}
+
+@public
+func f32::one(): f32 {
+    return 1.0_f32;
+}
+
+@public
+func f32::negate(value: f32): f32 {
+    return -value;
+}
+
+@public
+func f32::abs(value: f32): f32 {
+    return @bitcast(f32, @bitcast(u32, value) & 0x7FFF_FFFF_u32);
+}
+
+@public
+func f32::copysign(mag: f32, sign: f32): f32 {
+    return @bitcast(f32, (@bitcast(u32, mag) & 0x7FFF_FFFF_u32) | (@bitcast(u32, sign) & 0x8000_0000_u32));
+}
+
+@public
+func f32::add(left: f32, right: f32): f32 {
+    return left + right;
+}
+
+@public
+func f32::sub(left: f32, right: f32): f32 {
+    return left - right;
+}
+
+@public
+func f32::mul(left: f32, right: f32): f32 {
+    return left * right;
+}
+
+@public
+func f32::div(left: f32, right: f32): f32 {
+    return left / right;
+}
+
+@public
+func f32::is_nan(value: f32): bool {
+    return value != value;
+}
+
+@public
+func f32::is_infinite(value: f32): bool {
+    return value == f32::INF || value == f32::NEG_INF;
+}
+
+@public
+func f32::is_finite(value: f32): bool {
+    return !f32::is_nan(value) && !f32::is_infinite(value);
+}
+
+@public
+func f32::is_subnormal(value: f32): bool {
+    let bits = @bitcast(u32, value) & 0x7FFF_FFFF_u32;
+    return bits != 0_u32 && bits < 0x0080_0000_u32;
+}
+
+@public
+func f32::is_normal(value: f32): bool {
+    let exp = @bitcast(u32, value) & 0x7F80_0000_u32;
+    return exp != 0_u32 && exp != 0x7F80_0000_u32;
+}
+
+@public
+func f32::is_sign_positive(value: f32): bool {
+    return (@bitcast(u32, value) & 0x8000_0000_u32) == 0_u32;
+}
+
+@public
+func f32::is_sign_negative(value: f32): bool {
+    return (@bitcast(u32, value) & 0x8000_0000_u32) != 0_u32;
+}
+
+@public
+func f32::equal(left: f32, right: f32): bool {
+    return left == right;
+}
+
+@public
+func f32::partial_compare(left: f32, right: f32): Option$[Ordering] {
+    if (left < right) {
+        return Option$[Ordering]::Some{ Ordering::Less };
+    }
+    if (left > right) {
+        return Option$[Ordering]::Some{ Ordering::Greater };
+    }
+    if (left == right) {
+        return Option$[Ordering]::Some{ Ordering::Equal };
+    }
+    return Option$[Ordering]::None;
+}
+
+@public
+func f32::total_compare(left: f32, right: f32): Ordering {
+    let lb = @bitcast(i32, left);
+    let rb = @bitcast(i32, right);
+    let lk = lb ^ @bitcast(i32, @bitcast(u32, lb >> 31u) >> 1u);
+    let rk = rb ^ @bitcast(i32, @bitcast(u32, rb >> 31u) >> 1u);
+    return i32::compare(lk, rk);
+}
+
+@public
+func f32::min(left: f32, right: f32): f32 {
+    if (f32::is_nan(left)) {
+        return right;
+    }
+    if (f32::is_nan(right)) {
+        return left;
+    }
+    if (left < right) {
+        return left;
+    }
+    if (right < left) {
+        return right;
+    }
+    if (f32::is_sign_negative(left)) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func f32::max(left: f32, right: f32): f32 {
+    if (f32::is_nan(left)) {
+        return right;
+    }
+    if (f32::is_nan(right)) {
+        return left;
+    }
+    if (left > right) {
+        return left;
+    }
+    if (right > left) {
+        return right;
+    }
+    if (f32::is_sign_positive(left)) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func f32::clamp(value: f32, lo: f32, hi: f32): f32 {
+    if (!(lo <= hi)) {
+        trap(@location("f32::clamp requires non-NaN lo <= hi"));
+    }
+    if (f32::is_nan(value)) {
+        return value;
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func f32::to_bits(value: f32): u32 {
+    return @bitcast(u32, value);
+}
+
+@public
+func f32::of_bits(bits: u32): f32 {
+    return @bitcast(f32, bits);
+}
+
+@public
+func f32::of_le_bytes(bytes: [4u]u8): f32 {
+    return @bitcast(f32, u32::of_le_bytes(bytes));
+}
+
+@public
+func f32::to_le_bytes(value: f32): [4u]u8 {
+    return u32::to_le_bytes(@bitcast(u32, value));
+}
+
+@public
+func f32::of_be_bytes(bytes: [4u]u8): f32 {
+    return @bitcast(f32, u32::of_be_bytes(bytes));
+}
+
+@public
+func f32::to_be_bytes(value: f32): [4u]u8 {
+    return u32::to_be_bytes(@bitcast(u32, value));
+}
+
+@public
+func f32::format(w: &Writer, value: f32, spec: String): Status$[Error] {
+    return fmt_float_core(w, @ftof(f64, value), 7u, 7_i32, spec);
+}
+
+@public
+func f32::parse(s: String, spec: String): Result$[f32, Error] {
+    let res = parse_f64_core(s, spec);
+    if (res is Result$[f64, Error]::Err) {
+        return Result$[f32, Error]::Err{ res as Result$[f64, Error]::Err };
+    }
+    return Result$[f32, Error]::Ok{ @ftof(f32, res as Result$[f64, Error]::Ok) };
+}
+
+@public
+func f32::random(r: &Random): f32 {
+    return Random::next_f32(r);
+}

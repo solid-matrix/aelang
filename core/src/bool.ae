@@ -1,0 +1,71 @@
+@public
+@intrinsic
+struct bool;
+
+@public
+@intrinsic
+let true: bool;
+
+@public
+@intrinsic
+let false: bool;
+
+@public
+func bool::not(value: bool): bool {
+    return !value;
+}
+
+@public
+func bool::equal(left: bool, right: bool): bool {
+    return left == right;
+}
+
+@public
+func bool::compare(left: bool, right: bool): Ordering {
+    if (left == right) {
+        return Ordering::Equal;
+    }
+    if (right) {
+        return Ordering::Less;
+    }
+    return Ordering::Greater;
+}
+
+@public
+func bool::hash(h: &Hasher, value: bool) {
+    if (value) {
+        Hasher::write_u8(h, 1_u8);
+    } else {
+        Hasher::write_u8(h, 0_u8);
+    }
+}
+
+@public
+func bool::format(w: &Writer, value: bool, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    if (value) {
+        return Writer::write_string(w, "true");
+    }
+    return Writer::write_string(w, "false");
+}
+
+@public
+func bool::parse(s: String, spec: String): Result$[bool, Error] {
+    if (spec.len != 0u) {
+        return Result$[bool, Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    if (String::equal(s, "true")) {
+        return Result$[bool, Error]::Ok{ true };
+    }
+    if (String::equal(s, "false")) {
+        return Result$[bool, Error]::Ok{ false };
+    }
+    return Result$[bool, Error]::Err{ Error::make(ErrorKind::InvalidInput) };
+}
+
+@public
+func bool::random(r: &Random): bool {
+    return Random::next_bool(r);
+}

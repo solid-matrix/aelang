@@ -1,0 +1,340 @@
+@public
+struct Atomic;
+
+// =========================================================================
+// Memory & compiler fences
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::fence_acquire();
+
+@public
+@intrinsic
+func Atomic::fence_release();
+
+@public
+@intrinsic
+func Atomic::fence_acq_rel();
+
+@public
+@intrinsic
+func Atomic::fence_seq_cst();
+
+@public
+@intrinsic
+func Atomic::compiler_fence_acquire();
+
+@public
+@intrinsic
+func Atomic::compiler_fence_release();
+
+@public
+@intrinsic
+func Atomic::compiler_fence_acq_rel();
+
+@public
+@intrinsic
+func Atomic::compiler_fence_seq_cst();
+
+@public
+@intrinsic
+func Atomic::spin_loop();
+
+// =========================================================================
+// Load (bool + integers + references)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::load_relaxed$[T](ptr: &readonly T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::load_acquire$[T](ptr: &readonly T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::load_seq_cst$[T](ptr: &readonly T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+// =========================================================================
+// Store (bool + integers + references)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::store_relaxed$[T](ptr: &writeonly T, value: T)
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::store_release$[T](ptr: &writeonly T, value: T)
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::store_seq_cst$[T](ptr: &writeonly T, value: T)
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+// =========================================================================
+// Swap (bool + integers + references)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::swap_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::swap_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::swap_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::swap_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::swap_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+// =========================================================================
+// Fetch arithmetic (integers only)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::fetch_add_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_add_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_add_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_add_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_add_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_sub_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_sub_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_sub_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_sub_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_sub_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+// =========================================================================
+// Fetch bitwise / logical (bool + integers)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::fetch_and_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_and_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_and_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_and_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_and_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_or_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_or_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_or_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_or_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_or_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_xor_relaxed$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_xor_acquire$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_xor_release$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_xor_acq_rel$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+@public
+@intrinsic
+func Atomic::fetch_xor_seq_cst$[T](ptr: &T, value: T): T
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize));
+
+// =========================================================================
+// Compare-and-swap (strong, bool + integers + references)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::cas_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_acquire_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_release_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+// =========================================================================
+// Compare-and-swap (weak, bool + integers + references)
+// =========================================================================
+
+@public
+@intrinsic
+func Atomic::cas_weak_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_acquire_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_release_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
+
+@public
+@intrinsic
+func Atomic::cas_weak_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): Result$[T, T]
+    require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));

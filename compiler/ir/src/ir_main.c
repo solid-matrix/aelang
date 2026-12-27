@@ -11,22 +11,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-SOLID_SLICE_DEFINE(IrByteSlice, solid_ir_byte_slice, uint8_t)
-SOLID_VECTOR_DEFINE(IrDiagnosticVec, ir_diag_vec, Diagnostic)
-SOLID_VECTOR_DEFINE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry)
+AE_SLICE_DEFINE(IrByteSlice, ae_ir_byte_slice, uint8_t)
+AE_VECTOR_DEFINE(IrDiagnosticVec, ir_diag_vec, Diagnostic)
+AE_VECTOR_DEFINE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry)
 
 /* ========================================================================= */
 /* One-time process-level LLVM target registration                           */
 /* ========================================================================= */
 static void init_llvm_targets_impl(void) {
-#ifdef SOLID_LLVM_HAS_X86
+#ifdef AE_LLVM_HAS_X86
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86Target();
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmPrinter();
     LLVMInitializeX86AsmParser();
 #endif
-#ifdef SOLID_LLVM_HAS_AARCH64
+#ifdef AE_LLVM_HAS_AARCH64
     LLVMInitializeAArch64TargetInfo();
     LLVMInitializeAArch64Target();
     LLVMInitializeAArch64TargetMC();
@@ -73,7 +73,7 @@ void ir_emit_error(
     d.span = source != NULL ? span : (Span){0, 0};
     if (detail != NULL && detail[0] != '\0') {
         size_t len = strlen(detail);
-        char *copy = solid_arena_strndup(ctx->result_arena, detail, len);
+        char *copy = ae_arena_strndup(ctx->result_arena, detail, len);
         d.message = (StringView){(const uint8_t *)copy, len};
     }
     ir_diag_vec_push(&ctx->diagnostics, d);
@@ -82,9 +82,9 @@ void ir_emit_error(
 
 char *ir_sv_to_cstr(Arena *arena, StringView sv) {
     if (sv.length == 0 || sv.data == NULL) {
-        return solid_arena_strndup(arena, "", 0);
+        return ae_arena_strndup(arena, "", 0);
     }
-    return solid_arena_strndup(arena, (const char *)sv.data, sv.length);
+    return ae_arena_strndup(arena, (const char *)sv.data, sv.length);
 }
 
 bool ir_type_is_signed_int(SemanticTypeKind kind) {
@@ -214,7 +214,7 @@ static void validate_inputs_or_abort(
     if (program == NULL || options == NULL || result_arena == NULL) abort();
     const IrEmitFlags valid_mask = IR_EMIT_LLVM_IR | IR_EMIT_BITCODE | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
     if (options->emit_flags == 0 || (options->emit_flags & ~valid_mask) != 0) abort();
-    if (!solid_string_view_is_valid(options->module_name)) abort();
+    if (!ae_string_view_is_valid(options->module_name)) abort();
     if ((int)options->artifact < (int)IR_ARTIFACT_EXECUTABLE ||
         (int)options->artifact > (int)IR_ARTIFACT_DYNAMIC_LIB) {
         abort();
@@ -291,30 +291,30 @@ static StringView dup_cstr_to_sv(Arena *arena, const char *s) {
     if (s == NULL) return (StringView){NULL, 0};
     size_t len = strlen(s);
     if (len == 0) return (StringView){NULL, 0};
-    char *copy = solid_arena_strndup(arena, s, len);
+    char *copy = ae_arena_strndup(arena, s, len);
     return (StringView){(const uint8_t *)copy, len};
 }
 
 static IrByteSlice dup_membuf_to_bytes(Arena *arena, LLVMMemoryBufferRef buf) {
     const char *start = LLVMGetBufferStart(buf);
     size_t len = LLVMGetBufferSize(buf);
-    if (len == 0) return solid_ir_byte_slice_make(NULL, 0);
-    uint8_t *copy = (uint8_t *)solid_arena_memdup(arena, start, len);
-    return solid_ir_byte_slice_make(copy, len);
+    if (len == 0) return ae_ir_byte_slice_make(NULL, 0);
+    uint8_t *copy = (uint8_t *)ae_arena_memdup(arena, start, len);
+    return ae_ir_byte_slice_make(copy, len);
 }
 
 static StringView dup_membuf_to_sv(Arena *arena, LLVMMemoryBufferRef buf) {
     const char *start = LLVMGetBufferStart(buf);
     size_t len = LLVMGetBufferSize(buf);
     if (len == 0) return (StringView){NULL, 0};
-    char *copy = solid_arena_strndup(arena, start, len);
+    char *copy = ae_arena_strndup(arena, start, len);
     return (StringView){(const uint8_t *)copy, len};
 }
 
 /* ========================================================================= */
 /* Public entry point                                                        */
 /* ========================================================================= */
-IrEmitResult solid_ir_emit(
+IrEmitResult ae_ir_emit(
     const SemanticProgram *program,
     const IrEmitOptions *options,
     Arena *result_arena
@@ -325,7 +325,7 @@ IrEmitResult solid_ir_emit(
     IrEmitResult result;
     memset(&result, 0, sizeof(result));
 
-    Arena *scratch = solid_arena_create();
+    Arena *scratch = ae_arena_create();
     IrContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.program = program;
@@ -368,7 +368,7 @@ IrEmitResult solid_ir_emit(
     ctx.target_data = LLVMCreateTargetDataLayout(ctx.target_machine);
     ctx.llvm_ctx = LLVMContextCreate();
 
-    const char *mod_name = "solid_module";
+    const char *mod_name = "ae_module";
     if (options->module_name.length > 0) {
         mod_name = ir_sv_to_cstr(scratch, options->module_name);
     }
@@ -397,10 +397,11 @@ IrEmitResult solid_ir_emit(
     if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_declare_functions(&ctx) || ctx.has_error) goto cleanup;
 
-    /* 3. Lower global initializers, function bodies, @intrinsics & optional @entry main wrapper */
+    /* 3. Lower global initializers, function bodies, @intrinsics, optional @entry & @__ae_trap runtime */
     if (!ir_init_globals(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_lower_functions(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_emit_entry_wrapper(&ctx) || ctx.has_error) goto cleanup;
+    if (!ir_emit_trap_runtime(&ctx) || ctx.has_error) goto cleanup;
 
     /* 4. Verify module before optimization */
     if (options->verify_module) {
@@ -489,10 +490,10 @@ cleanup:
         result.ok = false;
         memset(&result.output, 0, sizeof(result.output));
         if (ctx.diagnostics.count > 0) {
-            Diagnostic *darr = (Diagnostic *)solid_arena_memdup(
+            Diagnostic *darr = (Diagnostic *)ae_arena_memdup(
                 result_arena, ctx.diagnostics.data, ctx.diagnostics.count * sizeof(Diagnostic)
             );
-            result.diagnostics = solid_diagnostic_slice_make(darr, ctx.diagnostics.count);
+            result.diagnostics = ae_diagnostic_slice_make(darr, ctx.diagnostics.count);
         }
     }
 
@@ -501,6 +502,6 @@ cleanup:
     if (ctx.llvm_ctx != NULL) LLVMContextDispose(ctx.llvm_ctx);
     if (ctx.target_data != NULL) LLVMDisposeTargetData(ctx.target_data);
     if (ctx.target_machine != NULL) LLVMDisposeTargetMachine(ctx.target_machine);
-    solid_arena_destroy(scratch);
+    ae_arena_destroy(scratch);
     return result;
 }

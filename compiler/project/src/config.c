@@ -3,35 +3,35 @@
 
 static StringView toml_str_sv(Arena *arena, toml_datum_t d) {
     size_t len = d.u.str.len > 0 ? (size_t)d.u.str.len : 0;
-    char *copy = solid_arena_strndup(arena, d.u.str.ptr, len);
+    char *copy = ae_arena_strndup(arena, d.u.str.ptr, len);
     return (StringView){(const uint8_t *)copy, len};
 }
 
 static bool parse_os_token(StringView s, uint32_t *out_bit) {
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("linux"))) { *out_bit = 1u << PROJECT_OS_LINUX; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("windows"))) { *out_bit = 1u << PROJECT_OS_WINDOWS; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("macos"))) { *out_bit = 1u << PROJECT_OS_MACOS; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("linux"))) { *out_bit = 1u << PROJECT_OS_LINUX; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("windows"))) { *out_bit = 1u << PROJECT_OS_WINDOWS; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("macos"))) { *out_bit = 1u << PROJECT_OS_MACOS; return true; }
     return false;
 }
 
 static bool parse_arch_token(StringView s, uint32_t *out_bit) {
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("x86"))) { *out_bit = 1u << PROJECT_ARCH_X86; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("x86_64"))) { *out_bit = 1u << PROJECT_ARCH_X86_64; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("aarch64"))) { *out_bit = 1u << PROJECT_ARCH_AARCH64; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("x86"))) { *out_bit = 1u << PROJECT_ARCH_X86; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("x86_64"))) { *out_bit = 1u << PROJECT_ARCH_X86_64; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("aarch64"))) { *out_bit = 1u << PROJECT_ARCH_AARCH64; return true; }
     return false;
 }
 
 static bool parse_abi_token(StringView s, uint32_t *out_bit) {
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("gnu"))) { *out_bit = 1u << PROJECT_ABI_GNU; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("musl"))) { *out_bit = 1u << PROJECT_ABI_MUSL; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("msvc"))) { *out_bit = 1u << PROJECT_ABI_MSVC; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("darwin"))) { *out_bit = 1u << PROJECT_ABI_DARWIN; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("gnu"))) { *out_bit = 1u << PROJECT_ABI_GNU; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("musl"))) { *out_bit = 1u << PROJECT_ABI_MUSL; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("msvc"))) { *out_bit = 1u << PROJECT_ABI_MSVC; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("darwin"))) { *out_bit = 1u << PROJECT_ABI_DARWIN; return true; }
     return false;
 }
 
 static bool parse_mode_token(StringView s, uint32_t *out_bit) {
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("debug"))) { *out_bit = 1u << PROJECT_BUILD_MODE_DEBUG; return true; }
-    if (solid_string_view_equal(s, SOLID_STRING_VIEW_LIT("release"))) { *out_bit = 1u << PROJECT_BUILD_MODE_RELEASE; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("debug"))) { *out_bit = 1u << PROJECT_BUILD_MODE_DEBUG; return true; }
+    if (ae_string_view_equal(s, AE_STRING_VIEW_LIT("release"))) { *out_bit = 1u << PROJECT_BUILD_MODE_RELEASE; return true; }
     return false;
 }
 
@@ -102,27 +102,27 @@ static bool parse_when_table(
     for (int32_t i = 0; i < tab.u.tab.size; ++i) {
         StringView key = {(const uint8_t *)tab.u.tab.key[i], (size_t)tab.u.tab.len[i]};
         toml_datum_t val = tab.u.tab.value[i];
-        if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("os"))) {
+        if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("os"))) {
             if (!parse_string_or_array_mask(l, src, val, parse_os_token, &out->os_mask)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("arch"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("arch"))) {
             if (!parse_string_or_array_mask(l, src, val, parse_arch_token, &out->arch_mask)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("abi"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("abi"))) {
             if (!parse_string_or_array_mask(l, src, val, parse_abi_token, &out->abi_mask)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("mode"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("mode"))) {
             if (!parse_string_or_array_mask(l, src, val, parse_mode_token, &out->mode_mask)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("test"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("test"))) {
             if (val.type != TOML_BOOLEAN) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, val.lineno));
                 return false;
             }
             out->has_test = true;
             out->test_val = val.u.boolean;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("not"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("not"))) {
             if (inside_not) {
                 loader_fail(l, PROJECT_ERROR_NESTED_WHEN_NOT, src, line_span_in_source(src, val.lineno));
                 return false;
             }
-            ParsedWhen *sub = (ParsedWhen *)solid_arena_calloc(l->scratch, 1, sizeof(ParsedWhen));
+            ParsedWhen *sub = (ParsedWhen *)ae_arena_calloc(l->scratch, 1, sizeof(ParsedWhen));
             if (!parse_when_table(l, proj, val, true, sub)) return false;
             out->has_not = true;
             out->not_cond = sub;
@@ -166,7 +166,7 @@ static bool parse_files_field(
         StringView raw = toml_str_sv(l->scratch, val);
         bool neg = false;
         StringView body = {NULL, 0};
-        if (!solid_project_glob_validate(l->scratch, raw, &neg, &body)) {
+        if (!ae_project_glob_validate(l->scratch, raw, &neg, &body)) {
             loader_fail(l, PROJECT_ERROR_INVALID_GLOB_PATTERN, src, line_span_in_source(src, val.lineno));
             return false;
         }
@@ -187,7 +187,7 @@ static bool parse_files_field(
             StringView raw = toml_str_sv(l->scratch, el);
             bool neg = false;
             StringView body = {NULL, 0};
-            if (!solid_project_glob_validate(l->scratch, raw, &neg, &body)) {
+            if (!ae_project_glob_validate(l->scratch, raw, &neg, &body)) {
                 loader_fail(l, PROJECT_ERROR_INVALID_GLOB_PATTERN, src, line_span_in_source(src, el.lineno));
                 return false;
             }
@@ -213,9 +213,9 @@ static bool parse_select_array(
     }
     StringView table = l->primary.field;
     for (int32_t i = 0; i < arr.u.arr.size; ++i) {
-        char *field = solid_arena_malloc(l->scratch, 64);
+        char *field = ae_arena_malloc(l->scratch, 64);
         snprintf(field, 64, "%s.select[%d]", (const char *)table.data, (int)i);
-        l->primary.field = solid_string_view_from_cstr(field);
+        l->primary.field = ae_string_view_from_cstr(field);
         toml_datum_t item = arr.u.arr.elem[i];
         if (item.type != TOML_TABLE) {
             loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, item.lineno));
@@ -224,25 +224,25 @@ static bool parse_select_array(
         ParsedSelectRule rule;
         memset(&rule, 0, sizeof(rule));
         rule.files = glob_item_vector_make(l->scratch);
-        rule.to = SOLID_STRING_VIEW_LIT(".");
+        rule.to = AE_STRING_VIEW_LIT(".");
         rule.lineno = item.lineno;
         bool has_files = false;
 
         for (int32_t j = 0; j < item.u.tab.size; ++j) {
             StringView k = {(const uint8_t *)item.u.tab.key[j], (size_t)item.u.tab.len[j]};
             toml_datum_t v = item.u.tab.value[j];
-            if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("files"))) {
+            if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("files"))) {
                 if (!parse_files_field(l, src, v, &rule.files)) return false;
                 has_files = true;
-            } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("when"))) {
+            } else if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("when"))) {
                 if (!parse_when_table(l, proj, v, false, &rule.when)) return false;
-            } else if (is_copy_table && solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("strip_prefix"))) {
+            } else if (is_copy_table && ae_string_view_equal(k, AE_STRING_VIEW_LIT("strip_prefix"))) {
                 if (v.type != TOML_STRING) {
                     loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                     return false;
                 }
                 StringView raw = toml_str_sv(l->scratch, v);
-                if (!solid_project_normalize_rel_path(l->scratch, raw, true, &rule.strip_prefix)) {
+                if (!ae_project_normalize_rel_path(l->scratch, raw, true, &rule.strip_prefix)) {
                     loader_fail(
                         l,
                         PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -252,13 +252,13 @@ static bool parse_select_array(
                     return false;
                 }
                 rule.has_strip_prefix = true;
-            } else if (is_copy_table && solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("to"))) {
+            } else if (is_copy_table && ae_string_view_equal(k, AE_STRING_VIEW_LIT("to"))) {
                 if (v.type != TOML_STRING) {
                     loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                     return false;
                 }
                 StringView raw = toml_str_sv(l->scratch, v);
-                if (!solid_project_normalize_rel_path(l->scratch, raw, true, &rule.to)) {
+                if (!ae_project_normalize_rel_path(l->scratch, raw, true, &rule.to)) {
                     loader_fail(
                         l,
                         PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -317,13 +317,13 @@ static bool parse_target_pattern(StringView s, TargetPattern *out) {
     uint32_t arch_m = 0;
     uint32_t abi_m = 0;
 
-    if (solid_string_view_equal(p_os, SOLID_STRING_VIEW_LIT("*"))) os_m = 0xFFFFFFFFu;
+    if (ae_string_view_equal(p_os, AE_STRING_VIEW_LIT("*"))) os_m = 0xFFFFFFFFu;
     else if (!parse_os_token(p_os, &os_m)) return false;
 
-    if (solid_string_view_equal(p_arch, SOLID_STRING_VIEW_LIT("*"))) arch_m = 0xFFFFFFFFu;
+    if (ae_string_view_equal(p_arch, AE_STRING_VIEW_LIT("*"))) arch_m = 0xFFFFFFFFu;
     else if (!parse_arch_token(p_arch, &arch_m)) return false;
 
-    if (solid_string_view_equal(p_abi, SOLID_STRING_VIEW_LIT("*"))) abi_m = 0xFFFFFFFFu;
+    if (ae_string_view_equal(p_abi, AE_STRING_VIEW_LIT("*"))) abi_m = 0xFFFFFFFFu;
     else if (!parse_abi_token(p_abi, &abi_m)) return false;
 
     out->os_mask = os_m;
@@ -351,13 +351,13 @@ static bool parse_dir_select_table(
     for (int32_t i = 0; i < tab.u.tab.size; ++i) {
         StringView k = {(const uint8_t *)tab.u.tab.key[i], (size_t)tab.u.tab.len[i]};
         toml_datum_t v = tab.u.tab.value[i];
-        if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("dir"))) {
+        if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("dir"))) {
             if (v.type != TOML_STRING) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                 return false;
             }
             StringView raw = toml_str_sv(l->scratch, v);
-            if (!solid_project_normalize_rel_path(l->scratch, raw, true, out_dir)) {
+            if (!ae_project_normalize_rel_path(l->scratch, raw, true, out_dir)) {
                 loader_fail(
                     l,
                     PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -367,7 +367,7 @@ static bool parse_dir_select_table(
                 return false;
             }
             got_dir = true;
-        } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("select"))) {
+        } else if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("select"))) {
             select_rule_vector_clear(out_select);
             if (!parse_select_array(l, proj, v, is_copy_table, out_select)) {
                 return false;
@@ -386,7 +386,13 @@ static bool parse_dir_select_table(
 }
 
 static int compare_deps(const void *a, const void *b) {
-    return solid_project_sv_cmp(((const ParsedDepDecl *)a)->key, ((const ParsedDepDecl *)b)->key);
+    const ParsedDepDecl *da = (const ParsedDepDecl *)a;
+    const ParsedDepDecl *db = (const ParsedDepDecl *)b;
+    int cmp = ae_project_sv_cmp(da->key, db->key);
+    if (cmp != 0) return cmp;
+    if (da->rule_index < db->rule_index) return -1;
+    if (da->rule_index > db->rule_index) return 1;
+    return 0;
 }
 
 static bool parse_build(Loader *l, ParsedProject *proj, toml_datum_t table) {
@@ -399,24 +405,24 @@ static bool parse_build(Loader *l, ParsedProject *proj, toml_datum_t table) {
         StringView k = {(const uint8_t *)table.u.tab.key[i], (size_t)table.u.tab.len[i]};
         set_site(l, src, dup_sv(l->scratch, k), (StringView){0});
         toml_datum_t v = table.u.tab.value[i];
-        if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("output"))) {
+        if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("output"))) {
             if (v.type != TOML_STRING) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                 return false;
             }
             StringView out_name = toml_str_sv(l->scratch, v);
-            if (!solid_project_is_valid_output_name(out_name)) {
+            if (!ae_project_is_valid_output_name(out_name)) {
                 loader_fail(l, PROJECT_ERROR_INVALID_OUTPUT_NAME, src, line_span_in_source(src, v.lineno));
                 return false;
             }
             proj->build_output = out_name;
-        } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("dir"))) {
+        } else if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("dir"))) {
             if (v.type != TOML_STRING) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                 return false;
             }
             StringView raw = toml_str_sv(l->scratch, v);
-            if (!solid_project_normalize_rel_path(l->scratch, raw, true, &proj->build_dir)) {
+            if (!ae_project_normalize_rel_path(l->scratch, raw, true, &proj->build_dir)) {
                 loader_fail(
                     l,
                     PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -425,19 +431,19 @@ static bool parse_build(Loader *l, ParsedProject *proj, toml_datum_t table) {
                 );
                 return false;
             }
-        } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("windows_subsystem"))) {
+        } else if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("windows_subsystem"))) {
             if (v.type != TOML_STRING) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                 return false;
             }
             StringView subsystem = toml_str_sv(l->scratch, v);
-            if (solid_string_view_equal(subsystem, SOLID_STRING_VIEW_LIT("gui"))) {
+            if (ae_string_view_equal(subsystem, AE_STRING_VIEW_LIT("gui"))) {
                 proj->windows_subsystem = PROJECT_WINDOWS_SUBSYSTEM_GUI;
-            } else if (!solid_string_view_equal(subsystem, SOLID_STRING_VIEW_LIT("console"))) {
+            } else if (!ae_string_view_equal(subsystem, AE_STRING_VIEW_LIT("console"))) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_VALUE, src, line_span_in_source(src, v.lineno));
                 return false;
             }
-        } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("supported_targets"))) {
+        } else if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("supported_targets"))) {
             if (v.type != TOML_ARRAY) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
                 return false;
@@ -474,62 +480,97 @@ static bool parse_dependencies(Loader *l, ParsedProject *proj, toml_datum_t tabl
         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, table.lineno));
         return false;
     }
+    bool got_select = false;
     for (int32_t i = 0; i < table.u.tab.size; ++i) {
-        StringView dep_key = dup_sv(l->scratch, (StringView){(const uint8_t *)table.u.tab.key[i], (size_t)table.u.tab.len[i]});
-        set_site(l, src, dep_key, (StringView){0});
-        toml_datum_t item = table.u.tab.value[i];
-        if (!solid_project_is_valid_ident(dep_key) || solid_project_is_keyword(dep_key)) {
-            loader_fail(l, PROJECT_ERROR_INVALID_DEPENDENCY_KEY, src, line_span_in_source(src, item.lineno));
+        StringView k = {(const uint8_t *)table.u.tab.key[i], (size_t)table.u.tab.len[i]};
+        toml_datum_t v = table.u.tab.value[i];
+        if (!ae_string_view_equal(k, AE_STRING_VIEW_LIT("select"))) {
+            set_site(l, src, dup_sv(l->scratch, k), (StringView){0});
+            loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
             return false;
         }
-        if (item.type != TOML_TABLE) {
-            loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, item.lineno));
+        if (v.type != TOML_ARRAY) {
+            loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
             return false;
         }
-        ParsedDepDecl dep;
-        memset(&dep, 0, sizeof(dep));
-        dep.key = dep_key;
-        bool has_path = false;
-
-        for (int32_t j = 0; j < item.u.tab.size; ++j) {
-            StringView k = {(const uint8_t *)item.u.tab.key[j], (size_t)item.u.tab.len[j]};
-            toml_datum_t v = item.u.tab.value[j];
-            if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("path")) ||
-                solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("repo"))) {
-                if (has_path) {
-                    loader_fail(l, PROJECT_ERROR_DEPENDENCY_LOCATION, src, line_span_in_source(src, v.lineno));
-                    return false;
-                }
-                if (v.type != TOML_STRING) {
-                    loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
-                    return false;
-                }
-                dep.raw_path = toml_str_sv(l->scratch, v);
-                dep.repo = solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("repo"));
-                if (dep.repo && !solid_project_normalize_rel_path(l->scratch, dep.raw_path, false,
-                                                                   &dep.raw_path)) {
-                    loader_fail(l, PROJECT_ERROR_INVALID_REPO_PATH, src, line_span_in_source(src, v.lineno));
-                    return false;
-                }
-                if (!valid_location(dep.raw_path)) {
-                    loader_fail(l, PROJECT_ERROR_INVALID_PATH, src, line_span_in_source(src, v.lineno));
-                    return false;
-                }
-                has_path = true;
-            } else if (solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("when"))) {
-                if (!parse_when_table(l, proj, v, false, &dep.when)) {
-                    return false;
-                }
-            } else {
-                loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
+        dep_decl_vector_clear(&proj->deps);
+        for (int32_t ri = 0; ri < v.u.arr.size; ++ri) {
+            char *field = ae_arena_malloc(l->scratch, 64);
+            snprintf(field, 64, "dependencies.select[%d]", (int)ri);
+            set_site(l, src, ae_string_view_from_cstr(field), (StringView){0});
+            toml_datum_t item = v.u.arr.elem[ri];
+            if (item.type != TOML_TABLE) {
+                loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, item.lineno));
                 return false;
             }
+            ParsedDepDecl dep;
+            memset(&dep, 0, sizeof(dep));
+            dep.rule_index = (size_t)ri;
+            dep.lineno = item.lineno;
+            bool has_key = false;
+            bool has_path = false;
+
+            for (int32_t j = 0; j < item.u.tab.size; ++j) {
+                StringView rk = {(const uint8_t *)item.u.tab.key[j], (size_t)item.u.tab.len[j]};
+                toml_datum_t rv = item.u.tab.value[j];
+                if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("key"))) {
+                    if (rv.type != TOML_STRING) {
+                        loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    StringView dep_key = toml_str_sv(l->scratch, rv);
+                    if (!ae_project_is_valid_ident(dep_key) || ae_project_is_keyword(dep_key)) {
+                        loader_fail(l, PROJECT_ERROR_INVALID_DEPENDENCY_KEY, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    dep.key = dep_key;
+                    has_key = true;
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("path")) ||
+                           ae_string_view_equal(rk, AE_STRING_VIEW_LIT("repo"))) {
+                    if (has_path) {
+                        loader_fail(l, PROJECT_ERROR_DEPENDENCY_LOCATION, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    if (rv.type != TOML_STRING) {
+                        loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    dep.raw_path = toml_str_sv(l->scratch, rv);
+                    dep.repo = ae_string_view_equal(rk, AE_STRING_VIEW_LIT("repo"));
+                    if (dep.repo && !ae_project_normalize_rel_path(l->scratch, dep.raw_path, false,
+                                                                   &dep.raw_path)) {
+                        loader_fail(l, PROJECT_ERROR_INVALID_REPO_PATH, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    if (!valid_location(dep.raw_path)) {
+                        loader_fail(l, PROJECT_ERROR_INVALID_PATH, src, line_span_in_source(src, rv.lineno));
+                        return false;
+                    }
+                    has_path = true;
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("when"))) {
+                    if (!parse_when_table(l, proj, rv, false, &dep.when)) {
+                        return false;
+                    }
+                } else {
+                    loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, rv.lineno));
+                    return false;
+                }
+            }
+            if (!has_key) {
+                loader_fail(l, PROJECT_ERROR_MISSING_REQUIRED_FIELD, src, line_span_in_source(src, item.lineno));
+                return false;
+            }
+            if (!has_path) {
+                loader_fail(l, PROJECT_ERROR_DEPENDENCY_LOCATION, src, line_span_in_source(src, item.lineno));
+                return false;
+            }
+            dep_decl_vector_push(&proj->deps, dep);
         }
-        if (!has_path) {
-            loader_fail(l, PROJECT_ERROR_DEPENDENCY_LOCATION, src, line_span_in_source(src, item.lineno));
-            return false;
-        }
-        dep_decl_vector_push(&proj->deps, dep);
+        got_select = true;
+    }
+    if (!got_select) {
+        loader_fail(l, PROJECT_ERROR_MISSING_REQUIRED_FIELD, src, line_span_in_source(src, table.lineno));
+        return false;
     }
     return true;
 }
@@ -544,7 +585,7 @@ static bool parse_embeds(Loader *l, ParsedProject *proj, toml_datum_t tab) {
     for (int32_t i = 0; i < tab.u.tab.size; ++i) {
         StringView k = {(const uint8_t *)tab.u.tab.key[i], (size_t)tab.u.tab.len[i]};
         toml_datum_t v = tab.u.tab.value[i];
-        if (!solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("select"))) {
+        if (!ae_string_view_equal(k, AE_STRING_VIEW_LIT("select"))) {
             loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
             return false;
         }
@@ -554,9 +595,9 @@ static bool parse_embeds(Loader *l, ParsedProject *proj, toml_datum_t tab) {
         }
         embed_decl_vector_clear(&proj->embeds);
         for (int32_t ri = 0; ri < v.u.arr.size; ++ri) {
-            char *field = solid_arena_malloc(l->scratch, 64);
+            char *field = ae_arena_malloc(l->scratch, 64);
             snprintf(field, 64, "embeds.select[%d]", (int)ri);
-            l->primary.field = solid_string_view_from_cstr(field);
+            l->primary.field = ae_string_view_from_cstr(field);
             toml_datum_t item = v.u.arr.elem[ri];
             if (item.type != TOML_TABLE) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, item.lineno));
@@ -570,25 +611,25 @@ static bool parse_embeds(Loader *l, ParsedProject *proj, toml_datum_t tab) {
             for (int32_t j = 0; j < item.u.tab.size; ++j) {
                 StringView rk = {(const uint8_t *)item.u.tab.key[j], (size_t)item.u.tab.len[j]};
                 toml_datum_t rv = item.u.tab.value[j];
-                if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("key"))) {
+                if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("key"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView em_key = toml_str_sv(l->scratch, rv);
-                    if (!solid_project_is_valid_ident(em_key)) {
+                    if (!ae_project_is_valid_ident(em_key)) {
                         loader_fail(l, PROJECT_ERROR_INVALID_EMBED_KEY, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     em.key = em_key;
                     has_key = true;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("path"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("path"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView raw = toml_str_sv(l->scratch, rv);
-                    if (!solid_project_normalize_rel_path(l->scratch, raw, false, &em.norm_rel_path)) {
+                    if (!ae_project_normalize_rel_path(l->scratch, raw, false, &em.norm_rel_path)) {
                         loader_fail(
                             l,
                             PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -598,7 +639,7 @@ static bool parse_embeds(Loader *l, ParsedProject *proj, toml_datum_t tab) {
                         return false;
                     }
                     has_path = true;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("when"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("when"))) {
                     if (!parse_when_table(l, proj, rv, false, &em.when)) {
                         return false;
                     }
@@ -632,7 +673,7 @@ static bool parse_libraries(Loader *l, ParsedProject *proj, toml_datum_t tab) {
     for (int32_t i = 0; i < tab.u.tab.size; ++i) {
         StringView k = {(const uint8_t *)tab.u.tab.key[i], (size_t)tab.u.tab.len[i]};
         toml_datum_t v = tab.u.tab.value[i];
-        if (!solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("select"))) {
+        if (!ae_string_view_equal(k, AE_STRING_VIEW_LIT("select"))) {
             loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
             return false;
         }
@@ -642,9 +683,9 @@ static bool parse_libraries(Loader *l, ParsedProject *proj, toml_datum_t tab) {
         }
         lib_rule_vector_clear(&proj->libraries_select);
         for (int32_t ri = 0; ri < v.u.arr.size; ++ri) {
-            char *field = solid_arena_malloc(l->scratch, 64);
+            char *field = ae_arena_malloc(l->scratch, 64);
             snprintf(field, 64, "libraries.select[%d]", (int)ri);
-            l->primary.field = solid_string_view_from_cstr(field);
+            l->primary.field = ae_string_view_from_cstr(field);
             toml_datum_t item = v.u.arr.elem[ri];
             if (item.type != TOML_TABLE) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, item.lineno));
@@ -660,28 +701,28 @@ static bool parse_libraries(Loader *l, ParsedProject *proj, toml_datum_t tab) {
             for (int32_t j = 0; j < item.u.tab.size; ++j) {
                 StringView rk = {(const uint8_t *)item.u.tab.key[j], (size_t)item.u.tab.len[j]};
                 toml_datum_t rv = item.u.tab.value[j];
-                if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("key"))) {
+                if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("key"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView key_sv = toml_str_sv(l->scratch, rv);
-                    if (!solid_project_is_valid_ident(key_sv) || solid_project_is_keyword(key_sv)) {
+                    if (!ae_project_is_valid_ident(key_sv) || ae_project_is_keyword(key_sv)) {
                         loader_fail(l, PROJECT_ERROR_INVALID_LIBRARY_KEY, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     rule.key = key_sv;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("kind"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("kind"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView kind_sv = toml_str_sv(l->scratch, rv);
-                    if (solid_string_view_equal(kind_sv, SOLID_STRING_VIEW_LIT("static"))) {
+                    if (ae_string_view_equal(kind_sv, AE_STRING_VIEW_LIT("static"))) {
                         rule.kind = PROJECT_LIBRARY_STATIC;
-                    } else if (solid_string_view_equal(kind_sv, SOLID_STRING_VIEW_LIT("dynamic"))) {
+                    } else if (ae_string_view_equal(kind_sv, AE_STRING_VIEW_LIT("dynamic"))) {
                         rule.kind = PROJECT_LIBRARY_DYNAMIC;
-                    } else if (solid_string_view_equal(kind_sv, SOLID_STRING_VIEW_LIT("framework"))) {
+                    } else if (ae_string_view_equal(kind_sv, AE_STRING_VIEW_LIT("framework"))) {
                         rule.kind = PROJECT_LIBRARY_FRAMEWORK;
                     } else {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_VALUE, src, line_span_in_source(src, rv.lineno));
@@ -689,13 +730,13 @@ static bool parse_libraries(Loader *l, ParsedProject *proj, toml_datum_t tab) {
                     }
                     rule.kind_lineno = rv.lineno;
                     has_kind = true;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("path"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("path"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView raw = toml_str_sv(l->scratch, rv);
-                    if (!solid_project_normalize_rel_path(l->scratch, raw, false, &rule.norm_rel_path)) {
+                    if (!ae_project_normalize_rel_path(l->scratch, raw, false, &rule.norm_rel_path)) {
                         loader_fail(
                             l,
                             PROJECT_ERROR_INVALID_RELATIVE_PATH,
@@ -705,19 +746,19 @@ static bool parse_libraries(Loader *l, ParsedProject *proj, toml_datum_t tab) {
                         return false;
                     }
                     has_path = true;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("system"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("system"))) {
                     if (rv.type != TOML_STRING) {
                         loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     StringView name = toml_str_sv(l->scratch, rv);
-                    if (!solid_project_is_valid_system_lib_name(name)) {
+                    if (!ae_project_is_valid_system_lib_name(name)) {
                         loader_fail(l, PROJECT_ERROR_INVALID_SYSTEM_LIBRARY_NAME, src, line_span_in_source(src, rv.lineno));
                         return false;
                     }
                     rule.system_name = name;
                     has_system = true;
-                } else if (solid_string_view_equal(rk, SOLID_STRING_VIEW_LIT("when"))) {
+                } else if (ae_string_view_equal(rk, AE_STRING_VIEW_LIT("when"))) {
                     if (!parse_when_table(l, proj, rv, false, &rule.when)) return false;
                 } else {
                     loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, rv.lineno));
@@ -758,7 +799,7 @@ static bool parse_copy_to_output(Loader *l, ParsedProject *proj, toml_datum_t ta
     for (int32_t i = 0; i < tab.u.tab.size; ++i) {
         StringView k = {(const uint8_t *)tab.u.tab.key[i], (size_t)tab.u.tab.len[i]};
         toml_datum_t v = tab.u.tab.value[i];
-        if (!solid_string_view_equal(k, SOLID_STRING_VIEW_LIT("select"))) {
+        if (!ae_string_view_equal(k, AE_STRING_VIEW_LIT("select"))) {
             loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
             return false;
         }
@@ -786,12 +827,12 @@ static bool check_static_prefixes_against_build_dir(
     const Source *src = proj->config_source;
     for (size_t fi = 0; fi < files->count; ++fi) {
         if (files->data[fi].is_negated) continue;
-        StringView pfx = solid_project_glob_literal_prefix(files->data[fi].body);
-        if (pfx.length > 0 && solid_project_path_is_within(proj->build_dir, pfx)) {
-            char *field = solid_arena_malloc(l->scratch, 64);
+        StringView pfx = ae_project_glob_literal_prefix(files->data[fi].body);
+        if (pfx.length > 0 && ae_project_path_is_within(proj->build_dir, pfx)) {
+            char *field = ae_arena_malloc(l->scratch, 64);
             snprintf(field, 64, "%s.select[%zu]", table_name, rule_idx);
-            set_site(l, src, solid_string_view_from_cstr(field), pfx);
-            l->related = (ProjectErrorSite){l->primary.config_path, SOLID_STRING_VIEW_LIT("build.dir"), proj->build_dir};
+            set_site(l, src, ae_string_view_from_cstr(field), pfx);
+            l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("build.dir"), proj->build_dir};
             loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, line_span_in_source(src, lineno));
             return false;
         }
@@ -805,24 +846,24 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
         StringView key = {(const uint8_t *)top.u.tab.key[i], (size_t)top.u.tab.len[i]};
         toml_datum_t table = top.u.tab.value[i];
         set_site(l, src, dup_sv(l->scratch, key), (StringView){0});
-        if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("project"))) {
+        if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("project"))) {
             if (table.type != TOML_TABLE) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, table.lineno));
                 return false;
             }
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("build"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("build"))) {
             if (!parse_build(l, proj, table)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("dependencies"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("dependencies"))) {
             if (!parse_dependencies(l, proj, table)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("embeds"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("embeds"))) {
             if (!parse_embeds(l, proj, table)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("sources"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("sources"))) {
             if (!parse_dir_select_table(l, proj, table, false, false, &proj->sources_dir, &proj->sources_select)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("tests"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("tests"))) {
             if (!parse_dir_select_table(l, proj, table, true, false, &proj->tests_dir, &proj->tests_select)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("libraries"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("libraries"))) {
             if (!parse_libraries(l, proj, table)) return false;
-        } else if (solid_string_view_equal(key, SOLID_STRING_VIEW_LIT("copy_to_output"))) {
+        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("copy_to_output"))) {
             if (!parse_copy_to_output(l, proj, table)) return false;
         } else {
             loader_fail(l, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY, src, line_span_in_source(src, table.lineno));
@@ -831,22 +872,22 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
     }
 
     const StringView dirs[] = {proj->sources_dir, proj->tests_dir};
-    const StringView fields[] = {SOLID_STRING_VIEW_LIT("sources.dir"), SOLID_STRING_VIEW_LIT("tests.dir")};
+    const StringView fields[] = {AE_STRING_VIEW_LIT("sources.dir"), AE_STRING_VIEW_LIT("tests.dir")};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) {
-        if (dirs[i].length && solid_project_dirs_overlap(proj->build_dir, dirs[i])) {
+        if (dirs[i].length && ae_project_dirs_overlap(proj->build_dir, dirs[i])) {
             set_site(l, src, fields[i], dirs[i]);
-            l->related = (ProjectErrorSite){l->primary.config_path, SOLID_STRING_VIEW_LIT("build.dir"), proj->build_dir};
+            l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("build.dir"), proj->build_dir};
             loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, (Span){0});
             return false;
         }
     }
     for (size_t i = 0; i < proj->embeds.count; ++i) {
         const ParsedEmbedDecl *e = &proj->embeds.data[i];
-        if (solid_project_path_is_within(proj->build_dir, e->norm_rel_path)) {
-            char *field = solid_arena_malloc(l->scratch, 64);
+        if (ae_project_path_is_within(proj->build_dir, e->norm_rel_path)) {
+            char *field = ae_arena_malloc(l->scratch, 64);
             snprintf(field, 64, "embeds.select[%zu]", i);
-            set_site(l, src, solid_string_view_from_cstr(field), e->norm_rel_path);
-            l->related = (ProjectErrorSite){l->primary.config_path, SOLID_STRING_VIEW_LIT("build.dir"), proj->build_dir};
+            set_site(l, src, ae_string_view_from_cstr(field), e->norm_rel_path);
+            l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("build.dir"), proj->build_dir};
             loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, line_span_in_source(src, e->lineno));
             return false;
         }
@@ -854,11 +895,11 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
     for (size_t i = 0; i < proj->libraries_select.count; ++i) {
         const ParsedLibraryRule *rule = &proj->libraries_select.data[i];
         if (rule->source == PROJECT_LIBRARY_SOURCE_PATH &&
-            solid_project_path_is_within(proj->build_dir, rule->norm_rel_path)) {
-            char *field = solid_arena_malloc(l->scratch, 64);
+            ae_project_path_is_within(proj->build_dir, rule->norm_rel_path)) {
+            char *field = ae_arena_malloc(l->scratch, 64);
             snprintf(field, 64, "libraries.select[%zu]", i);
-            set_site(l, src, solid_string_view_from_cstr(field), rule->norm_rel_path);
-            l->related = (ProjectErrorSite){l->primary.config_path, SOLID_STRING_VIEW_LIT("build.dir"), proj->build_dir};
+            set_site(l, src, ae_string_view_from_cstr(field), rule->norm_rel_path);
+            l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("build.dir"), proj->build_dir};
             loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, line_span_in_source(src, rule->lineno));
             return false;
         }
@@ -877,7 +918,7 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
 
 static int find_loaded_project_by_root(const Loader *l, StringView root_dir) {
     for (size_t i = 0; i < l->loaded.count; ++i) {
-        if (solid_project_path_equal_host(l->loaded.data[i]->root_dir, root_dir)) {
+        if (ae_project_path_equal_host(l->loaded.data[i]->root_dir, root_dir)) {
             return (int)i;
         }
     }
@@ -885,45 +926,45 @@ static int find_loaded_project_by_root(const Loader *l, StringView root_dir) {
 }
 
 int load_and_parse_project(Loader *l, const char *raw_config_path, bool is_entry) {
-    StringView raw_sv = solid_string_view_from_cstr(raw_config_path);
+    StringView raw_sv = ae_string_view_from_cstr(raw_config_path);
     if (is_entry) l->primary.config_path = raw_sv;
     if (raw_sv.length == 0) {
         loader_fail(l, is_entry ? PROJECT_ERROR_INVALID_CONFIG_PATH : PROJECT_ERROR_DEPENDENCY_NOT_FOUND, NULL, (Span){0, 0});
         return -1;
     }
-    StringView base = solid_project_path_basename(raw_sv);
-    if (!solid_string_view_equal(base, SOLID_STRING_VIEW_LIT("project.solid.toml"))) {
+    StringView base = ae_project_path_basename(raw_sv);
+    if (!ae_string_view_equal(base, AE_STRING_VIEW_LIT("project.ae.toml"))) {
         loader_fail(l, PROJECT_ERROR_INVALID_CONFIG_PATH, NULL, (Span){0, 0});
         return -1;
     }
-    if (!solid_project_fs_is_regular_file(raw_config_path)) {
+    if (!ae_project_fs_is_regular_file(raw_config_path)) {
         loader_fail(l, is_entry ? PROJECT_ERROR_CONFIG_NOT_FOUND : PROJECT_ERROR_DEPENDENCY_NOT_FOUND, NULL, (Span){0, 0});
         return -1;
     }
 
-    StringView parent = dup_sv(l->scratch, solid_project_path_dirname(raw_sv));
+    StringView parent = dup_sv(l->scratch, ae_project_path_dirname(raw_sv));
     StringView root_dir;
-    if (!solid_project_fs_realpath(l->scratch, (const char *)parent.data, &root_dir)) {
+    if (!ae_project_fs_realpath(l->scratch, (const char *)parent.data, &root_dir)) {
         loader_fail(l, PROJECT_ERROR_CONFIG_READ_FAILED, NULL, (Span){0, 0});
         return -1;
     }
-    StringView real_cfg = solid_project_path_join(l->scratch, root_dir, base);
+    StringView real_cfg = ae_project_path_join(l->scratch, root_dir, base);
     l->primary = (ProjectErrorSite){.config_path = real_cfg};
     int existing = find_loaded_project_by_root(l, root_dir);
     if (existing >= 0) {
         return existing;
     }
 
-    const Source *src = solid_source_manager_find_file(l->sm, (const char *)real_cfg.data);
+    const Source *src = ae_source_manager_find_file(l->sm, (const char *)real_cfg.data);
     if (src == NULL) {
-        src = solid_project_fs_load_config(l->scratch, l->sm, (const char *)real_cfg.data);
+        src = ae_project_fs_load_config(l->scratch, l->sm, (const char *)real_cfg.data);
     }
     if (src == NULL) {
         loader_fail(l, PROJECT_ERROR_CONFIG_READ_FAILED, NULL, (Span){0, 0});
         return -1;
     }
 
-    if (!solid_project_is_valid_utf8(src->content.data, src->content.length)) {
+    if (!ae_project_is_valid_utf8(src->content.data, src->content.length)) {
         loader_fail(l, PROJECT_ERROR_INVALID_UTF8, src, (Span){0, 0});
         return -1;
     }
@@ -941,7 +982,7 @@ int load_and_parse_project(Loader *l, const char *raw_config_path, bool is_entry
      * before toml_parse(), which would otherwise strip another leading BOM. */
     if (src->content.length >= 3 && src->content.data[0] == 0xEF &&
         src->content.data[1] == 0xBB && src->content.data[2] == 0xBF) {
-        loader_fail(l, PROJECT_ERROR_TOML_SYNTAX, src, solid_span_make(0, 3));
+        loader_fail(l, PROJECT_ERROR_TOML_SYNTAX, src, ae_span_make(0, 3));
         return -1;
     }
     toml_result_t parsed = toml_parse((const char *)src->content.data, (int)src->content.length);
@@ -951,27 +992,27 @@ int load_and_parse_project(Loader *l, const char *raw_config_path, bool is_entry
         return -1;
     }
 
-    ParsedProject *proj = (ParsedProject *)solid_arena_calloc(l->scratch, 1, sizeof(ParsedProject));
+    ParsedProject *proj = (ParsedProject *)ae_arena_calloc(l->scratch, 1, sizeof(ParsedProject));
     proj->config_source = src;
     proj->root_dir = root_dir;
-    proj->build_output = SOLID_STRING_VIEW_LIT("output");
-    proj->build_dir = SOLID_STRING_VIEW_LIT("build");
+    proj->build_output = AE_STRING_VIEW_LIT("output");
+    proj->build_dir = AE_STRING_VIEW_LIT("build");
     proj->supported_targets = target_pat_vector_make(l->scratch);
     proj->deps = dep_decl_vector_make(l->scratch);
     proj->embeds = embed_decl_vector_make(l->scratch);
-    proj->sources_dir = SOLID_STRING_VIEW_LIT("src");
+    proj->sources_dir = AE_STRING_VIEW_LIT("src");
     proj->sources_select = select_rule_vector_make(l->scratch);
     proj->tests_select = select_rule_vector_make(l->scratch);
     proj->libraries_select = lib_rule_vector_make(l->scratch);
     proj->copy_select = select_rule_vector_make(l->scratch);
     proj->active_deps = active_dep_vector_make(l->scratch);
 
-    /* Default sources.select matches all .sl files recursively */
+    /* Default sources.select matches all .ae files recursively */
     {
         ParsedSelectRule def_rule;
         memset(&def_rule, 0, sizeof(def_rule));
         def_rule.files = glob_item_vector_make(l->scratch);
-        glob_item_vector_push(&def_rule.files, (GlobItem){false, SOLID_STRING_VIEW_LIT("**/*.sl")});
+        glob_item_vector_push(&def_rule.files, (GlobItem){false, AE_STRING_VIEW_LIT("**/*.ae")});
         select_rule_vector_push(&proj->sources_select, def_rule);
     }
 

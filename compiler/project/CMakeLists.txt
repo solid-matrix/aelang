@@ -1,4 +1,4 @@
-add_library(solid_project STATIC
+add_library(ae_project STATIC
     src/fs_glob.c
     src/config.c
     src/graph.c
@@ -6,31 +6,31 @@ add_library(solid_project STATIC
     src/project.c
 )
 
-target_include_directories(solid_project
+target_include_directories(ae_project
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
-target_link_libraries(solid_project
+target_link_libraries(ae_project
     PUBLIC
-        solid_common
+        ae_common
     PRIVATE
-        solid_tomlc17
-        solid_build_options
+        ae_tomlc17
+        ae_build_options
 )
 
 if(BUILD_TESTING)
-    add_executable(test_solid_project
+    add_executable(test_ae_project
         tests/test_project.c
     )
-    target_link_libraries(test_solid_project
+    target_link_libraries(test_ae_project
         PRIVATE
-            solid_project
-            solid_common
-            solid_unity
-            solid_build_options
+            ae_project
+            ae_common
+            ae_unity
+            ae_build_options
     )
-    add_test(NAME solid_project_unit COMMAND test_solid_project)
+    add_test(NAME ae_project_unit COMMAND test_ae_project)
 endif()

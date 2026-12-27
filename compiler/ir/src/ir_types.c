@@ -12,7 +12,7 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
     /* First resolve all field LLVM types */
     LLVMTypeRef *ftys = NULL;
     if (fc > 0) {
-        ftys = (LLVMTypeRef *)solid_arena_calloc(ctx->scratch_arena, fc, sizeof(LLVMTypeRef));
+        ftys = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, fc, sizeof(LLVMTypeRef));
         for (size_t i = 0; i < fc; ++i) {
             ftys[i] = lower_type_recursive(ctx, t->data.record.fields.data[i].type_id);
             if (ftys[i] == NULL || ctx->has_error) return NULL;
@@ -45,12 +45,12 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
 
     uint32_t *idx_map = NULL;
     if (fc > 0) {
-        idx_map = (uint32_t *)solid_arena_calloc(ctx->scratch_arena, fc, sizeof(uint32_t));
+        idx_map = (uint32_t *)ae_arena_calloc(ctx->scratch_arena, fc, sizeof(uint32_t));
     }
 
     if (natural_matches && nat_abi_sz <= t->size) {
         /* Natural layout (with optional explicit trailing pad if @align enlarged struct size) */
-        LLVMTypeRef *elems = (LLVMTypeRef *)solid_arena_calloc(ctx->scratch_arena, fc + 1u, sizeof(LLVMTypeRef));
+        LLVMTypeRef *elems = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, fc + 1u, sizeof(LLVMTypeRef));
         for (size_t i = 0; i < fc; ++i) {
             elems[i] = ftys[i];
             idx_map[i] = (uint32_t)i;
@@ -92,7 +92,7 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
 
     /* Fall back to exact packed layout with explicit interior & trailing [pad x i8]
      * (e.g. when a field is a union/variant or @align(N) struct whose LLVM natural align differs from SemanticType.align) */
-    LLVMTypeRef *elems = (LLVMTypeRef *)solid_arena_calloc(ctx->scratch_arena, fc * 2u + 1u, sizeof(LLVMTypeRef));
+    LLVMTypeRef *elems = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, fc * 2u + 1u, sizeof(LLVMTypeRef));
     uint32_t elem_cnt = 0;
     uint64_t cur_off = 0;
     for (size_t i = 0; i < fc; ++i) {
@@ -268,9 +268,9 @@ bool ir_lower_types(IrContext *ctx) {
     size_t n = ctx->program->types.count;
     if (n == 0) return true;
 
-    ctx->llvm_types = (LLVMTypeRef *)solid_arena_calloc(ctx->scratch_arena, n, sizeof(LLVMTypeRef));
-    ctx->struct_maps = (IrStructFieldMap *)solid_arena_calloc(ctx->scratch_arena, n, sizeof(IrStructFieldMap));
-    ctx->abi_sigs = (IrAbiFnSig **)solid_arena_calloc(ctx->scratch_arena, n, sizeof(IrAbiFnSig *));
+    ctx->llvm_types = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, n, sizeof(LLVMTypeRef));
+    ctx->struct_maps = (IrStructFieldMap *)ae_arena_calloc(ctx->scratch_arena, n, sizeof(IrStructFieldMap));
+    ctx->abi_sigs = (IrAbiFnSig **)ae_arena_calloc(ctx->scratch_arena, n, sizeof(IrAbiFnSig *));
 
     /* Pass 1: pre-create named opaque structs so cyclic &Struct references resolve cleanly */
     for (size_t i = 0; i < n; ++i) {

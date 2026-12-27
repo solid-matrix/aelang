@@ -99,7 +99,7 @@ static void emit_text_diagnostic(const CliDiagContext *dctx, const Diagnostic *d
     const char *dpath = NULL;
     if (diag->source != NULL) {
         dpath = lookup_display_path(dctx, diag->source);
-        if (solid_source_get_location(diag->source, diag->span.begin, &loc)) {
+        if (ae_source_get_location(diag->source, diag->span.begin, &loc)) {
             has_loc = true;
         }
     }
@@ -166,7 +166,7 @@ static void emit_jsonl_diagnostic(const CliDiagContext *dctx, const Diagnostic *
 
     if (diag->source != NULL) {
         dpath = lookup_display_path(dctx, diag->source);
-        (void)solid_source_get_location(diag->source, diag->span.begin, &loc);
+        (void)ae_source_get_location(diag->source, diag->span.begin, &loc);
         sb = diag->span.begin;
         se = diag->span.end;
     }
@@ -218,7 +218,7 @@ void cli_diag_emit_simple(
     d.source = NULL;
     d.span = (Span){0, 0};
     if (message != NULL) {
-        d.message = solid_string_view_from_cstr(message);
+        d.message = ae_string_view_from_cstr(message);
     }
     cli_diag_emit_one(dctx, &d);
 }

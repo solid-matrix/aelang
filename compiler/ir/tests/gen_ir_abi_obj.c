@@ -1,13 +1,13 @@
 /*
- * IR-ABI-02 generator: compiles a comprehensive SOLID-LANG C-ABI interop module
+ * IR-ABI-02 generator: compiles a comprehensive aelang C-ABI interop module
  * targeting the current host platform into a native object file (.obj / .o)
  * to be linked directly against host-compiled c_abi_interop.c.
  */
-#include <solid/common/memory.h>
-#include <solid/common/source.h>
-#include <solid/ir/ir.h>
-#include <solid/semantic/semantic.h>
-#include <solid/syntax/syntax.h>
+#include <ae/common/memory.h>
+#include <ae/common/source.h>
+#include <ae/ir/ir.h>
+#include <ae/semantic/semantic.h>
+#include <ae/syntax/syntax.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -16,7 +16,7 @@
 
 #include "core_fixture.h"
 
-static const char *const kSolidAbiPart1 =
+static const char *const kAeAbiPart1 =
     "struct S1 { a: u8 }\n"
     "struct S2 { a: u8, b: u8 }\n"
     "struct S3 { a: u8, b: u8, c: u8 }\n"
@@ -38,7 +38,7 @@ static const char *const kSolidAbiPart1 =
     "union Union8 { i: u64, f: f64, b: [8u]u8 }\n"
     "union Union16 { pair: S16, bytes: [16u]u8 }\n"
     "\n"
-    "// Direction A: C calls SOLID by value and receives aggregates by value\n"
+    "// Direction A: C calls aelang by value and receives aggregates by value\n"
     "@export(\"sl_s1\") func sl_s1(v: S1) cdecl: S1 {\n"
     "    return S1{ a = v.a + 1u8 };\n"
     "}\n"
@@ -88,7 +88,7 @@ static const char *const kSolidAbiPart1 =
     "    return Hfa3F64{ x = v.x + 1.25f64, y = v.y * 2.0f64, z = v.z - v.x };\n"
     "}\n";
 
-static const char *const kSolidAbiPart2 =
+static const char *const kAeAbiPart2 =
     "@export(\"sl_mixed8\") func sl_mixed8(v: Mixed8) cdecl: Mixed8 {\n"
     "    return Mixed8{ a = v.a + 11, b = v.b + 2.5f32 };\n"
     "}\n"
@@ -122,7 +122,7 @@ static const char *const kSolidAbiPart2 =
     "    return S24{ a = sum0, b = sum1, c = sum2 };\n"
     "}\n"
     "\n"
-    "// Direction B: SOLID calls C functions implemented in c_abi_interop.c\n"
+    "// Direction B: aelang calls C functions implemented in c_abi_interop.c\n"
     "@import(\"c_cb_s3\") func c_cb_s3(v: S3) cdecl: S3;\n"
     "@import(\"c_cb_s9\") func c_cb_s9(v: S9) cdecl: S9;\n"
     "@import(\"c_cb_s12\") func c_cb_s12(v: S12) cdecl: S12;\n"
@@ -203,28 +203,28 @@ int main(int argc, char **argv) {
     }
     const char *out_path = argv[1];
 
-    SourceManager *sm = solid_source_manager_create();
-    Arena *ast_arena = solid_arena_create();
-    Arena *sem_arena = solid_arena_create();
-    Arena *ir_arena = solid_arena_create();
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast_arena = ae_arena_create();
+    Arena *sem_arena = ae_arena_create();
+    Arena *ir_arena = ae_arena_create();
 
     SemanticUnitInputSlice core_units = {NULL, 0};
-    if (!solid_test_load_core_units(SOLID_CORE_LIB_DIR, sm, ast_arena, &core_units)) {
-        fprintf(stderr, "gen_ir_abi_obj: failed to load core project from %s\n", SOLID_CORE_LIB_DIR);
+    if (!ae_test_load_core_units(AE_CORE_LIB_DIR, sm, ast_arena, &core_units)) {
+        fprintf(stderr, "gen_ir_abi_obj: failed to load core project from %s\n", AE_CORE_LIB_DIR);
         return 1;
     }
 
-    size_t len1 = strlen(kSolidAbiPart1);
-    size_t len2 = strlen(kSolidAbiPart2);
-    char *combined = (char *)solid_arena_calloc(ast_arena, len1 + len2 + 1u, 1u);
-    memcpy(combined, kSolidAbiPart1, len1);
-    memcpy(combined + len1, kSolidAbiPart2, len2);
+    size_t len1 = strlen(kAeAbiPart1);
+    size_t len2 = strlen(kAeAbiPart2);
+    char *combined = (char *)ae_arena_calloc(ast_arena, len1 + len2 + 1u, 1u);
+    memcpy(combined, kAeAbiPart1, len1);
+    memcpy(combined + len1, kAeAbiPart2, len2);
     combined[len1 + len2] = '\0';
 
-    const Source *app_src = solid_source_manager_add_buffer(
-        sm, "abi_interop.sl", (StringView){(const uint8_t *)combined, len1 + len2}
+    const Source *app_src = ae_source_manager_add_buffer(
+        sm, "abi_interop.ae", (StringView){(const uint8_t *)combined, len1 + len2}
     );
-    SyntaxParseResult app_pr = solid_syntax_parse(app_src, ast_arena);
+    SyntaxParseResult app_pr = ae_syntax_parse(app_src, ast_arena);
     if (app_pr.program == NULL || app_pr.diagnostics.count > 0) {
         fprintf(stderr, "gen_ir_abi_obj: syntax parse error (%zu diags)\n", app_pr.diagnostics.count);
         for (size_t i = 0; i < app_pr.diagnostics.count; ++i) {
@@ -239,37 +239,37 @@ int main(int argc, char **argv) {
     SemanticUnitInput app_unit;
     app_unit.source = app_src;
     app_unit.ast = app_pr.program;
-    app_unit.rel_path = solid_string_view_from_cstr("abi_interop.sl");
+    app_unit.rel_path = ae_string_view_from_cstr("abi_interop.ae");
     app_unit.is_test_unit = false;
 
     SemanticProjectDepInput dep;
-    dep.dep_key = solid_string_view_from_cstr("core");
+    dep.dep_key = ae_string_view_from_cstr("core");
     dep.target_project_id = 0u;
 
     SemanticProjectInput projs[2];
     projs[0].project_id = 0u;
-    projs[0].project_key = solid_string_view_from_cstr("core");
+    projs[0].project_key = ae_string_view_from_cstr("core");
     projs[0].is_core = true;
     projs[0].is_entry = false;
-    projs[0].dependencies = solid_semantic_proj_dep_slice_make(NULL, 0);
-    projs[0].embeds = solid_semantic_embed_input_slice_make(NULL, 0);
-    projs[0].libraries = solid_semantic_lib_input_slice_make(NULL, 0);
+    projs[0].dependencies = ae_semantic_proj_dep_slice_make(NULL, 0);
+    projs[0].embeds = ae_semantic_embed_input_slice_make(NULL, 0);
+    projs[0].libraries = ae_semantic_lib_input_slice_make(NULL, 0);
     projs[0].units = core_units;
 
     projs[1].project_id = 1u;
-    projs[1].project_key = solid_string_view_from_cstr("abi_interop");
+    projs[1].project_key = ae_string_view_from_cstr("abi_interop");
     projs[1].is_core = false;
     projs[1].is_entry = true;
-    projs[1].dependencies = solid_semantic_proj_dep_slice_make(&dep, 1);
-    projs[1].embeds = solid_semantic_embed_input_slice_make(NULL, 0);
-    projs[1].libraries = solid_semantic_lib_input_slice_make(NULL, 0);
-    projs[1].units = solid_semantic_unit_input_slice_make(&app_unit, 1);
+    projs[1].dependencies = ae_semantic_proj_dep_slice_make(&dep, 1);
+    projs[1].embeds = ae_semantic_embed_input_slice_make(NULL, 0);
+    projs[1].libraries = ae_semantic_lib_input_slice_make(NULL, 0);
+    projs[1].units = ae_semantic_unit_input_slice_make(&app_unit, 1);
 
     SemanticInput sem_in;
-    sem_in.projects = solid_semantic_proj_input_slice_make(projs, 2);
+    sem_in.projects = ae_semantic_proj_input_slice_make(projs, 2);
     SemanticOptions sem_opts = host_semantic_options();
 
-    SemanticAnalyzeResult sem_res = solid_semantic_analyze(&sem_in, &sem_opts, sem_arena);
+    SemanticAnalyzeResult sem_res = ae_semantic_analyze(&sem_in, &sem_opts, sem_arena);
     if (sem_res.program == NULL) {
         fprintf(stderr, "gen_ir_abi_obj: semantic analyze failed (%zu diags)\n", sem_res.diagnostics.count);
         for (size_t i = 0; i < sem_res.diagnostics.count; ++i) {
@@ -283,7 +283,7 @@ int main(int argc, char **argv) {
 
     IrEmitOptions ir_opts;
     memset(&ir_opts, 0, sizeof(ir_opts));
-    ir_opts.module_name = solid_string_view_from_cstr("abi_interop");
+    ir_opts.module_name = ae_string_view_from_cstr("abi_interop");
     ir_opts.emit_flags = IR_EMIT_OBJECT;
     ir_opts.artifact = IR_ARTIFACT_STATIC_LIB;
     ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
@@ -293,9 +293,9 @@ int main(int argc, char **argv) {
     ir_opts.verify_module = true;
     ir_opts.emit_entry_wrapper = false;
 
-    IrEmitResult ir_res = solid_ir_emit(sem_res.program, &ir_opts, ir_arena);
+    IrEmitResult ir_res = ae_ir_emit(sem_res.program, &ir_opts, ir_arena);
     if (!ir_res.ok || ir_res.output.object.count == 0) {
-        fprintf(stderr, "gen_ir_abi_obj: solid_ir_emit failed (%zu diags)\n", ir_res.diagnostics.count);
+        fprintf(stderr, "gen_ir_abi_obj: ae_ir_emit failed (%zu diags)\n", ir_res.diagnostics.count);
         for (size_t i = 0; i < ir_res.diagnostics.count; ++i) {
             fprintf(stderr, "  ir[%zu]: code=%u %.*s\n",
                     i, ir_res.diagnostics.data[i].code,
@@ -317,9 +317,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    solid_arena_destroy(ir_arena);
-    solid_arena_destroy(sem_arena);
-    solid_arena_destroy(ast_arena);
-    solid_source_manager_destroy(sm);
+    ae_arena_destroy(ir_arena);
+    ae_arena_destroy(sem_arena);
+    ae_arena_destroy(ast_arena);
+    ae_source_manager_destroy(sm);
     return 0;
 }

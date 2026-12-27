@@ -1,0 +1,330 @@
+@public
+@intrinsic
+struct i64;
+
+@public
+let i64::MIN: i64 = -9223372036854775808_i64;
+
+@public
+let i64::MAX: i64 = 9223372036854775807_i64;
+
+@public
+let i64::BITS: u32 = 64_u32;
+
+@public
+func i64::zero(): i64 {
+    return 0_i64;
+}
+
+@public
+func i64::one(): i64 {
+    return 1_i64;
+}
+
+@public
+func i64::negate(value: i64): i64 {
+    return -value;
+}
+
+@public
+func i64::add(left: i64, right: i64): i64 {
+    return left + right;
+}
+
+@public
+func i64::sub(left: i64, right: i64): i64 {
+    return left - right;
+}
+
+@public
+func i64::mul(left: i64, right: i64): i64 {
+    return left * right;
+}
+
+@public
+func i64::div(left: i64, right: i64): i64 {
+    return left / right;
+}
+
+@public
+func i64::rem(left: i64, right: i64): i64 {
+    return left % right;
+}
+
+@public
+func i64::shift_left(left: i64, right: usize): i64 {
+    return left << right;
+}
+
+@public
+func i64::shift_right(left: i64, right: usize): i64 {
+    return left >> right;
+}
+
+@public
+func i64::bit_or(left: i64, right: i64): i64 {
+    return left | right;
+}
+
+@public
+func i64::bit_and(left: i64, right: i64): i64 {
+    return left & right;
+}
+
+@public
+func i64::bit_xor(left: i64, right: i64): i64 {
+    return left ^ right;
+}
+
+@public
+func i64::bit_not(value: i64): i64 {
+    return ~value;
+}
+
+@public
+func i64::equal(left: i64, right: i64): bool {
+    return left == right;
+}
+
+@public
+func i64::compare(left: i64, right: i64): Ordering {
+    if (left < right) {
+        return Ordering::Less;
+    }
+    if (left > right) {
+        return Ordering::Greater;
+    }
+    return Ordering::Equal;
+}
+
+@public
+func i64::min(left: i64, right: i64): i64 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i64::max(left: i64, right: i64): i64 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+@public
+func i64::clamp(value: i64, lo: i64, hi: i64): i64 {
+    if (lo > hi) {
+        trap(@location("i64::clamp requires lo <= hi"));
+    }
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+@public
+func i64::checked_negate(value: i64): Option$[i64] {
+    if (value == i64::MIN) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ -value };
+}
+
+@public
+func i64::checked_abs(value: i64): Option$[i64] {
+    if (value == i64::MIN) {
+        return Option$[i64]::None;
+    }
+    if (value < 0_i64) {
+        return Option$[i64]::Some{ -value };
+    }
+    return Option$[i64]::Some{ value };
+}
+
+@public
+func i64::checked_add(left: i64, right: i64): Option$[i64] {
+    if (right > 0_i64 && left > i64::MAX - right) {
+        return Option$[i64]::None;
+    }
+    if (right < 0_i64 && left < i64::MIN - right) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ left + right };
+}
+
+@public
+func i64::checked_sub(left: i64, right: i64): Option$[i64] {
+    if (right < 0_i64 && left > i64::MAX + right) {
+        return Option$[i64]::None;
+    }
+    if (right > 0_i64 && left < i64::MIN + right) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ left - right };
+}
+
+@public
+func i64::checked_mul(left: i64, right: i64): Option$[i64] {
+    if (left == 0_i64 || right == 0_i64) {
+        return Option$[i64]::Some{ 0_i64 };
+    }
+    if ((left == i64::MIN && right == -1_i64) || (left == -1_i64 && right == i64::MIN)) {
+        return Option$[i64]::None;
+    }
+    let prod = left * right;
+    if (prod / left != right) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ prod };
+}
+
+@public
+func i64::checked_div(left: i64, right: i64): Option$[i64] {
+    if (right == 0_i64 || (left == i64::MIN && right == -1_i64)) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ left / right };
+}
+
+@public
+func i64::checked_rem(left: i64, right: i64): Option$[i64] {
+    if (right == 0_i64 || (left == i64::MIN && right == -1_i64)) {
+        return Option$[i64]::None;
+    }
+    return Option$[i64]::Some{ left % right };
+}
+
+@public
+func i64::saturating_negate(value: i64): i64 {
+    if (value == i64::MIN) {
+        return i64::MAX;
+    }
+    return -value;
+}
+
+@public
+func i64::saturating_abs(value: i64): i64 {
+    if (value == i64::MIN) {
+        return i64::MAX;
+    }
+    if (value < 0_i64) {
+        return -value;
+    }
+    return value;
+}
+
+@public
+func i64::unsigned_abs(value: i64): u64 {
+    if (value < 0_i64) {
+        return 0_u64 - @bitcast(u64, value);
+    }
+    return @bitcast(u64, value);
+}
+
+@public
+func i64::saturating_add(left: i64, right: i64): i64 {
+    if (right > 0_i64 && left > i64::MAX - right) {
+        return i64::MAX;
+    }
+    if (right < 0_i64 && left < i64::MIN - right) {
+        return i64::MIN;
+    }
+    return left + right;
+}
+
+@public
+func i64::saturating_sub(left: i64, right: i64): i64 {
+    if (right < 0_i64 && left > i64::MAX + right) {
+        return i64::MAX;
+    }
+    if (right > 0_i64 && left < i64::MIN + right) {
+        return i64::MIN;
+    }
+    return left - right;
+}
+
+@public
+func i64::saturating_mul(left: i64, right: i64): i64 {
+    let checked = i64::checked_mul(left, right);
+    if (checked is Option$[i64]::Some) {
+        return checked as Option$[i64]::Some;
+    }
+    if ((left < 0_i64) == (right < 0_i64)) {
+        return i64::MAX;
+    }
+    return i64::MIN;
+}
+
+@public
+func i64::count_ones(value: i64): u32 {
+    return u64::count_ones(@bitcast(u64, value));
+}
+
+@public
+func i64::leading_zeros(value: i64): u32 {
+    return u64::leading_zeros(@bitcast(u64, value));
+}
+
+@public
+func i64::trailing_zeros(value: i64): u32 {
+    return u64::trailing_zeros(@bitcast(u64, value));
+}
+
+@public
+func i64::byte_swap(value: i64): i64 {
+    return @bitcast(i64, u64::byte_swap(@bitcast(u64, value)));
+}
+
+@public
+func i64::rotate_left(value: i64, shift: usize): i64 {
+    return @bitcast(i64, u64::rotate_left(@bitcast(u64, value), shift));
+}
+
+@public
+func i64::rotate_right(value: i64, shift: usize): i64 {
+    return @bitcast(i64, u64::rotate_right(@bitcast(u64, value), shift));
+}
+
+@public
+func i64::of_le_bytes(bytes: [8u]u8): i64 {
+    return @bitcast(i64, u64::of_le_bytes(bytes));
+}
+
+@public
+func i64::to_le_bytes(value: i64): [8u]u8 {
+    return u64::to_le_bytes(@bitcast(u64, value));
+}
+
+@public
+func i64::of_be_bytes(bytes: [8u]u8): i64 {
+    return @bitcast(i64, u64::of_be_bytes(bytes));
+}
+
+@public
+func i64::to_be_bytes(value: i64): [8u]u8 {
+    return u64::to_be_bytes(@bitcast(u64, value));
+}
+@public
+func i64::hash(h: &Hasher, value: i64) {
+    Hasher::write_u64(h, @bitcast(u64, value));
+}
+
+@public
+func i64::format(w: &Writer, value: i64, spec: String): Status$[Error] {
+    return fmt_i64_core(w, value, spec);
+}
+
+@public
+func i64::parse(s: String, spec: String): Result$[i64, Error] {
+    return parse_i64_bounded(s, spec, 9223372036854775807_u64, 9223372036854775808_u64);
+}
+
+@public
+func i64::random(r: &Random): i64 {
+    return Random::next_i64(r);
+}

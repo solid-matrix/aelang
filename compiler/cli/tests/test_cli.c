@@ -23,11 +23,11 @@ static void make_path(char *dst, size_t dst_sz, const char *base, const char *re
 }
 
 static void write_text_file(const char *path, const char *content) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
     char *dir = cli_path_dirname(a, path);
     TEST_ASSERT_TRUE_MESSAGE(cli_mkdir_p(dir), path);
     bool ok = cli_write_file_bytes(path, (const uint8_t *)content, strlen(content));
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
     TEST_ASSERT_TRUE_MESSAGE(ok, path);
 }
 
@@ -41,7 +41,7 @@ static char *read_stream_file(Arena *arena, const char *path) {
     size_t len = 0;
     uint8_t *bytes = cli_read_file_bytes(arena, path, &len);
     if (bytes == NULL) return cli_arena_strdup(arena, "");
-    return solid_arena_strndup(arena, (const char *)bytes, len);
+    return ae_arena_strndup(arena, (const char *)bytes, len);
 }
 
 static CliRunCapture run_cli(
@@ -49,7 +49,7 @@ static CliRunCapture run_cli(
     int argc,
     const char *const *argv,
     const char *cwd,
-    const char *solid_home,
+    const char *ae_home,
     const char *no_color,
     bool stderr_tty
 ) {
@@ -67,13 +67,45 @@ static CliRunCapture run_cli(
     CliEnv env;
     env.exe_path = g_fake_exe;
     env.cwd = (cwd != NULL) ? cwd : g_test_root;
-    env.env_solid_home = solid_home;
+    env.env_ae_home = ae_home;
     env.env_no_color = no_color;
     env.stderr_is_tty = stderr_tty;
     env.out_stream = fout;
     env.err_stream = ferr;
 
-    int rc = solid_cli_run_with_env(argc, argv, &env);
+    /* Inject AE_SYSROOT_LIB_DIR for build/run tests when fake_home has no sysroot */
+    bool need_sysroot = false;
+    if (argc >= 2 && (strcmp(argv[1], "build") == 0 || strcmp(argv[1], "run") == 0)) {
+        bool has_explicit = false;
+        for (int i = 2; i < argc; ++i) {
+            if (strcmp(argv[i], "--") == 0) break;
+            if (strcmp(argv[i], "--sysroot-dir") == 0 || strncmp(argv[i], "--sysroot-dir=", 14) == 0) {
+                has_explicit = true;
+                break;
+            }
+        }
+        if (!has_explicit && cli_dir_exists(AE_SYSROOT_LIB_DIR)) {
+            need_sysroot = true;
+        }
+    }
+
+    int rc = 1;
+    if (need_sysroot) {
+        const char **ext_argv = (const char **)ae_malloc((size_t)(argc + 2) * sizeof(const char *));
+        int split = argc;
+        for (int i = 2; i < argc; ++i) {
+            if (strcmp(argv[i], "--") == 0) { split = i; break; }
+        }
+        int wi = 0;
+        for (int i = 0; i < split; ++i) ext_argv[wi++] = argv[i];
+        ext_argv[wi++] = "--sysroot-dir";
+        ext_argv[wi++] = AE_SYSROOT_LIB_DIR;
+        for (int i = split; i < argc; ++i) ext_argv[wi++] = argv[i];
+        rc = ae_cli_run_with_env(wi, ext_argv, &env);
+        ae_free(ext_argv);
+    } else {
+        rc = ae_cli_run_with_env(argc, argv, &env);
+    }
     fclose(fout);
     fclose(ferr);
 
@@ -107,11 +139,8 @@ static const char *host_dylib_name(const char *base, char *buf, size_t sz) {
 }
 
 static const char *host_static_lib_name(const char *base, char *buf, size_t sz) {
-#ifdef _WIN32
-    snprintf(buf, sz, "%s.lib", base);
-#else
-    snprintf(buf, sz, "lib%s.a", base);
-#endif
+    ProjectTarget ht = cli_host_target().proj_target;
+    snprintf(buf, sz, "%s%s%s", cli_static_lib_prefix(ht), base, cli_static_lib_suffix(ht));
     return buf;
 }
 
@@ -134,11 +163,11 @@ void tearDown(void) {
 /* CLI-ARGS-01: Argument parsing & validation                                */
 /* ========================================================================= */
 static void test_cli_args_parsing_and_validation(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* No subcommand */
     {
-        const char *argv[] = {"solid"};
+        const char *argv[] = {"ae"};
         CliRunCapture c = run_cli(a, 1, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "no subcommand");
@@ -146,7 +175,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Unknown subcommand */
     {
-        const char *argv[] = {"solid", "frobnicate"};
+        const char *argv[] = {"ae", "frobnicate"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "unknown subcommand");
@@ -154,7 +183,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Removed --release rejected */
     {
-        const char *argv[] = {"solid", "build", "--release"};
+        const char *argv[] = {"ae", "build", "--release"};
         CliRunCapture c = run_cli(a, 3, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "--release rejected");
@@ -162,7 +191,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Duplicate option rejected */
     {
-        const char *argv[] = {"solid", "check", "--mode", "debug", "--mode=release"};
+        const char *argv[] = {"ae", "check", "--mode", "debug", "--mode=release"};
         CliRunCapture c = run_cli(a, 5, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "duplicate --mode");
@@ -170,7 +199,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Invalid --mode */
     {
-        const char *argv[] = {"solid", "build", "--mode", "fast"};
+        const char *argv[] = {"ae", "build", "--mode", "fast"};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "bad --mode");
@@ -178,7 +207,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Invalid --emit */
     {
-        const char *argv[] = {"solid", "build", "--emit", "ir,elf"};
+        const char *argv[] = {"ae", "build", "--emit", "ir,elf"};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "bad --emit");
@@ -186,7 +215,7 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Invalid --target -> DRIVER-0002 */
     {
-        const char *argv[] = {"solid", "check", "--target", "solaris-sparc-gnu"};
+        const char *argv[] = {"ae", "check", "--target", "solaris-sparc-gnu"};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0002", "bad --target");
@@ -194,12 +223,12 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* --static rejected on run / clean */
     {
-        const char *argv1[] = {"solid", "clean", "--static"};
+        const char *argv1[] = {"ae", "clean", "--static"};
         CliRunCapture c1 = run_cli(a, 3, argv1, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c1.rc);
         assert_contains(c1.err_text, "DRIVER-0001", "--static on clean");
 
-        const char *argv2[] = {"solid", "run", "--static"};
+        const char *argv2[] = {"ae", "run", "--static"};
         CliRunCapture c2 = run_cli(a, 3, argv2, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c2.rc);
         assert_contains(c2.err_text, "DRIVER-0001", "--static on run");
@@ -207,14 +236,14 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* '--' passthrough rejected on build, accepted in parser on run */
     {
-        const char *argv[] = {"solid", "build", "--", "foo"};
+        const char *argv[] = {"ae", "build", "--", "foo"};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "'--' on build");
 
         CliOptions opts;
         char err_buf[256];
-        const char *rargv[] = {"solid", "run", "-p", "myproj", "--", "--flag", "val"};
+        const char *rargv[] = {"ae", "run", "-p", "myproj", "--", "--flag", "val"};
         TEST_ASSERT_TRUE(cli_parse_args(7, rargv, &opts, err_buf, sizeof(err_buf)));
         TEST_ASSERT_EQUAL_INT(CLI_CMD_RUN, opts.command);
         TEST_ASSERT_EQUAL_STRING("myproj", opts.project_path);
@@ -225,64 +254,64 @@ static void test_cli_args_parsing_and_validation(void) {
 
     /* Help and version shortcuts */
     {
-        const char *a1[] = {"solid", "-h"};
+        const char *a1[] = {"ae", "-h"};
         CliRunCapture c1 = run_cli(a, 2, a1, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c1.rc);
-        assert_contains(c1.out_text, "solid <subcommand>", "-h output");
+        assert_contains(c1.out_text, "ae <subcommand>", "-h output");
 
-        const char *a2[] = {"solid", "help", "build"};
+        const char *a2[] = {"ae", "help", "build"};
         CliRunCapture c2 = run_cli(a, 3, a2, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c2.rc);
-        assert_contains(c2.out_text, "solid build", "help build");
+        assert_contains(c2.out_text, "ae build", "help build");
 
-        const char *a3[] = {"solid", "--version"};
+        const char *a3[] = {"ae", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "solid 0.1.1", "--version");
+        assert_contains(c3.out_text, "ae 0.1.2", "--version");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
-/* CLI-ENV-01: SOLID_HOME, fallback, --core-dir/--repo-dir, version          */
+/* CLI-ENV-01: AE_HOME, fallback, --core-dir/--repo-dir, version          */
 /* ========================================================================= */
 static void test_cli_env_and_version(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
-    /* Version with explicit SOLID_HOME */
+    /* Version with explicit AE_HOME */
     {
-        const char *argv[] = {"solid", "version"};
+        const char *argv[] = {"ae", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "solid 0.1.1", "version header");
-        assert_contains(c.out_text, "host: " SOLID_HOST_TARGET_STR, "host triple");
-        assert_contains(c.out_text, "solid_home: ", "solid_home line");
+        assert_contains(c.out_text, "ae 0.1.2", "version header");
+        assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
+        assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
         assert_contains(c.out_text, "repo: ", "repo line");
     }
 
-    /* --core-dir and --repo-dir override SOLID_HOME */
+    /* --core-dir and --repo-dir override AE_HOME */
     {
         char custom_core[512];
         char custom_repo[512];
         make_path(custom_core, sizeof(custom_core), g_test_root, "ovr_core");
         make_path(custom_repo, sizeof(custom_repo), g_test_root, "ovr_repo");
 
-        const char *argv[] = {"solid", "version", "--core-dir", custom_core, "--repo-dir", custom_repo};
+        const char *argv[] = {"ae", "version", "--core-dir", custom_core, "--repo-dir", custom_repo};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
         assert_contains(c.out_text, "ovr_core", "core override");
         assert_contains(c.out_text, "ovr_repo", "repo override");
     }
 
-    /* Unset SOLID_HOME falls back to <exe_dir>/.. */
+    /* Unset AE_HOME falls back to <exe_dir>/.. */
     {
         CliEnv env;
         memset(&env, 0, sizeof(env));
-        env.exe_path = SOLID_BUILD_ROOT_DIR "/bin/solid";
+        env.exe_path = AE_BUILD_ROOT_DIR "/bin/ae";
         env.cwd = g_test_root;
-        env.env_solid_home = NULL;
+        env.env_ae_home = NULL;
 
         CliOptions opts;
         memset(&opts, 0, sizeof(opts));
@@ -303,43 +332,43 @@ static void test_cli_env_and_version(void) {
         char src[512];
         make_path(empty_home, sizeof(empty_home), g_test_root, "empty_home");
         make_path(proj_dir, sizeof(proj_dir), g_test_root, "env_missing_core_proj");
-        make_path(cfg, sizeof(cfg), proj_dir, "project.solid.toml");
-        make_path(src, sizeof(src), proj_dir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), proj_dir, "project.ae.toml");
+        make_path(src, sizeof(src), proj_dir, "src/main.ae");
         TEST_ASSERT_TRUE(cli_mkdir_p(empty_home));
         write_text_file(cfg, "[sources]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {}\n");
 
-        const char *argv[] = {"solid", "check", "-p", proj_dir};
+        const char *argv[] = {"ae", "check", "-p", proj_dir};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, empty_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0003", "missing core");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-DIAG-01: Text snippet, ANSI color + NO_COLOR, JSONL escaping          */
 /* ========================================================================= */
 static void test_cli_diagnostics_text_and_jsonl(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     char proj_dir[512];
     char cfg[512];
     char src[512];
     make_path(proj_dir, sizeof(proj_dir), g_test_root, "diag_proj");
-    make_path(cfg, sizeof(cfg), proj_dir, "project.solid.toml");
-    make_path(src, sizeof(src), proj_dir, "src/main.sl");
+    make_path(cfg, sizeof(cfg), proj_dir, "project.ae.toml");
+    make_path(src, sizeof(src), proj_dir, "src/main.ae");
     write_text_file(cfg, "[sources]\ndir = \"src\"\n");
     write_text_file(src, "@entry func main() {\n    let x: i32 = @;\n}\n");
 
     /* Text snippet + caret + portable relative path + no color when non-TTY */
     {
-        const char *argv[] = {"solid", "check", "-p", proj_dir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "check", "-p", proj_dir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "error[PARSE-", "syntax error header");
-        assert_contains(c.err_text, "src/main.sl:2:", "portable relative path");
+        assert_contains(c.err_text, "src/main.ae:2:", "portable relative path");
         assert_contains(c.err_text, "let x: i32 = @;", "source snippet line");
         assert_contains(c.err_text, "^", "caret underline");
         TEST_ASSERT_NULL(strstr(c.err_text, "\x1b["));
@@ -347,7 +376,7 @@ static void test_cli_diagnostics_text_and_jsonl(void) {
 
     /* Color priority: --color=always overrides NO_COLOR and non-TTY */
     {
-        const char *argv[] = {"solid", "check", "-p", proj_dir, "--core-dir", SOLID_CORE_LIB_DIR, "--color=always"};
+        const char *argv[] = {"ae", "check", "-p", proj_dir, "--core-dir", AE_CORE_LIB_DIR, "--color=always"};
         CliRunCapture c = run_cli(a, 7, argv, g_test_root, g_fake_home, "1", false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "\x1b[", "--color=always emits ANSI");
@@ -355,7 +384,7 @@ static void test_cli_diagnostics_text_and_jsonl(void) {
 
     /* --color=auto on TTY with NO_COLOR=NULL emits ANSI; with NO_COLOR="1" suppresses; with NO_COLOR="" emits ANSI */
     {
-        const char *argv[] = {"solid", "check", "-p", proj_dir, "--core-dir", SOLID_CORE_LIB_DIR, "--color=auto"};
+        const char *argv[] = {"ae", "check", "-p", proj_dir, "--core-dir", AE_CORE_LIB_DIR, "--color=auto"};
         CliRunCapture c_tty = run_cli(a, 7, argv, g_test_root, g_fake_home, NULL, true);
         assert_contains(c_tty.err_text, "\x1b[", "auto+tty emits ANSI");
 
@@ -368,20 +397,20 @@ static void test_cli_diagnostics_text_and_jsonl(void) {
 
     /* --color=never suppresses ANSI even on TTY */
     {
-        const char *argv[] = {"solid", "check", "-p", proj_dir, "--core-dir", SOLID_CORE_LIB_DIR, "--color=never"};
+        const char *argv[] = {"ae", "check", "-p", proj_dir, "--core-dir", AE_CORE_LIB_DIR, "--color=never"};
         CliRunCapture c = run_cli(a, 7, argv, g_test_root, g_fake_home, NULL, true);
         TEST_ASSERT_NULL(strstr(c.err_text, "\x1b["));
     }
 
     /* JSONL format with location and locationless (null path) + JSON escaping */
     {
-        const char *argv[] = {"solid", "check", "-p", proj_dir, "--core-dir", SOLID_CORE_LIB_DIR, "--diag-format=jsonl"};
+        const char *argv[] = {"ae", "check", "-p", proj_dir, "--core-dir", AE_CORE_LIB_DIR, "--diag-format=jsonl"};
         CliRunCapture c = run_cli(a, 7, argv, g_test_root, g_fake_home, NULL, true);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         TEST_ASSERT_NULL(strstr(c.err_text, "\x1b["));
         assert_contains(c.err_text, "\"stage\":\"PARSE\"", "jsonl stage");
         assert_contains(c.err_text, "\"severity\":\"error\"", "jsonl severity");
-        assert_contains(c.err_text, "\"path\":\"src/main.sl\"", "jsonl path");
+        assert_contains(c.err_text, "\"path\":\"src/main.ae\"", "jsonl path");
         assert_contains(c.err_text, "\"line\":2", "jsonl line");
     }
 
@@ -412,41 +441,41 @@ static void test_cli_diagnostics_text_and_jsonl(void) {
         assert_contains(txt, "quote \\\" slash \\\\ nl\\ntab\\t", "json escapes");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-CHECK-01: check creates no build/, reports errors & deploy conflicts  */
 /* ========================================================================= */
 static void test_cli_check_and_deploy_conflicts(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* Valid check -> rc=0 and NO build/ directory created */
     {
         char pdir[512], cfg[512], src[512], bdir[512];
         make_path(pdir, sizeof(pdir), g_test_root, "check_ok");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         make_path(bdir, sizeof(bdir), pdir, "build");
         write_text_file(cfg, "[build]\noutput = \"okapp\"\n[sources]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {\n    let x: i32 = 1_i32 + 2_i32;\n    let _: i32 = x;\n}\n");
 
-        const char *argv[] = {"solid", "check", "-p", pdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "check", "-p", pdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
-        TEST_ASSERT_FALSE_MESSAGE(cli_dir_exists(bdir), "solid check must not create build/");
+        TEST_ASSERT_FALSE_MESSAGE(cli_dir_exists(bdir), "ae check must not create build/");
     }
 
     /* Semantic error reported */
     {
         char pdir[512], cfg[512], src[512];
         make_path(pdir, sizeof(pdir), g_test_root, "check_sem_err");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         write_text_file(cfg, "[sources]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main() {\n    let x: i32 = true;\n}\n");
 
-        const char *argv[] = {"solid", "check", "--project", pdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "check", "--project", pdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "SEMANTIC-", "semantic error");
@@ -457,8 +486,8 @@ static void test_cli_check_and_deploy_conflicts(void) {
         char pdir[512], cfg[512], src[512], conflict_file[512], exename[64];
         host_exe_name("clashapp", exename, sizeof(exename));
         make_path(pdir, sizeof(pdir), g_test_root, "check_conflict_exe");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         snprintf(conflict_file, sizeof(conflict_file), "%s/assets/%s", pdir, exename);
 
         char toml[512];
@@ -472,19 +501,19 @@ static void test_cli_check_and_deploy_conflicts(void) {
         write_text_file(src, "@entry func main() {}\n");
         write_text_file(conflict_file, "dummy");
 
-        const char *argv[] = {"solid", "check", "-p", pdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "check", "-p", pdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0008", "copy_to_output exe conflict");
     }
 
-#ifdef _WIN32
-    /* Windows MSVC: non-entry dylib reserved <output>.lib vs [copy_to_output] -> DRIVER-0008 */
+    /* Windows MSVC: non-entry dylib reserved <output>.lib vs [copy_to_output] -> DRIVER-0008.
+     * Under windows-x86_64-gnu, no .lib implib is reserved so the same check succeeds. */
     {
         char pdir[512], cfg[512], src[512], conflict_file[512];
         make_path(pdir, sizeof(pdir), g_test_root, "check_conflict_implib");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/lib.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/lib.ae");
         make_path(conflict_file, sizeof(conflict_file), pdir, "assets/clashlib.lib");
         write_text_file(
             cfg,
@@ -495,21 +524,28 @@ static void test_cli_check_and_deploy_conflicts(void) {
         write_text_file(src, "@public func f(): i32 { return 1_i32; }\n");
         write_text_file(conflict_file, "dummy");
 
-        const char *argv[] = {"solid", "check", "-p", pdir, "--core-dir", SOLID_CORE_LIB_DIR};
-        CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
-        TEST_ASSERT_EQUAL_INT(1, c.rc);
-        assert_contains(c.err_text, "DRIVER-0008", "reserved implib conflict");
-    }
-#endif
+        const char *argv_msvc[] = {
+            "ae", "check", "-p", pdir, "--target", "windows-x86_64-msvc", "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c_msvc = run_cli(a, 8, argv_msvc, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c_msvc.rc);
+        assert_contains(c_msvc.err_text, "DRIVER-0008", "reserved implib conflict");
 
-    solid_arena_destroy(a);
+        const char *argv_gnu[] = {
+            "ae", "check", "-p", pdir, "--target", "windows-x86_64-gnu", "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c_gnu = run_cli(a, 8, argv_gnu, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, c_gnu.rc);
+    }
+
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-E2E-01: Multi-project (path + repo dep), embeds, deploy, --emit, run  */
 /* ========================================================================= */
 static void test_cli_e2e_build_run_multi_project(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     char ws[512], repo_dir[512], repo_pkg[512], local_dep[512], app_dir[512];
     make_path(ws, sizeof(ws), g_test_root, "e2e_multi");
@@ -521,8 +557,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
     /* Repo dependency: math/pkg */
     {
         char cfg[512], src[512];
-        make_path(cfg, sizeof(cfg), repo_pkg, "project.solid.toml");
-        make_path(src, sizeof(src), repo_pkg, "src/math.sl");
+        make_path(cfg, sizeof(cfg), repo_pkg, "project.ae.toml");
+        make_path(src, sizeof(src), repo_pkg, "src/math.ae");
         write_text_file(cfg, "[build]\noutput = \"mathpkg\"\n[sources]\ndir = \"src\"\n");
         write_text_file(src, "@public func add_ten(x: i32): i32 { return x + 10_i32; }\n");
     }
@@ -530,8 +566,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
     /* Local path dependency: local_dep */
     {
         char cfg[512], src[512];
-        make_path(cfg, sizeof(cfg), local_dep, "project.solid.toml");
-        make_path(src, sizeof(src), local_dep, "src/local.sl");
+        make_path(cfg, sizeof(cfg), local_dep, "project.ae.toml");
+        make_path(src, sizeof(src), local_dep, "src/local.ae");
         write_text_file(cfg, "[build]\noutput = \"localdep\"\n[sources]\ndir = \"src\"\n");
         write_text_file(src, "@public func mul_two(x: i32): i32 { return x * 2_i32; }\n");
     }
@@ -539,8 +575,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
     /* Entry project: app */
     {
         char cfg[512], src[512], emb[512], dep_asset[512];
-        make_path(cfg, sizeof(cfg), app_dir, "project.solid.toml");
-        make_path(src, sizeof(src), app_dir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
+        make_path(src, sizeof(src), app_dir, "src/main.ae");
         make_path(emb, sizeof(emb), app_dir, "data/banner.txt");
         make_path(dep_asset, sizeof(dep_asset), app_dir, "assets/config.txt");
 
@@ -548,15 +584,17 @@ static void test_cli_e2e_build_run_multi_project(void) {
             cfg,
             "[build]\noutput = \"multiapp\"\n"
             "[dependencies]\n"
-            "ldep = { path = \"../local_dep\" }\n"
-            "rdep = { repo = \"math/pkg\" }\n"
+            "select = [\n"
+            "    { key = \"ldep\", path = \"../local_dep\" },\n"
+            "    { key = \"rdep\", repo = \"math/pkg\" },\n"
+            "]\n"
             "[embeds]\n"
             "select = [{ key = \"banner\", path = \"data/banner.txt\" }]\n"
             "[copy_to_output]\n"
             "select = [{ files = \"assets/*.txt\", strip_prefix = \"assets\" }]\n"
             "[sources]\ndir = \"src\"\n"
         );
-        write_text_file(emb, "SOLID!");
+        write_text_file(emb, "AE_OK!");
         write_text_file(dep_asset, "deployed=true\n");
         write_text_file(
             src,
@@ -567,12 +605,12 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "        trap(@location(\"math mismatch\"));\n"
             "    }\n"
             "    let raw: Slice$[u8] = @embed(\"banner\");\n"
-            "    if (raw.length != 6u) {\n"
+            "    if (raw.len != 6u) {\n"
             "        trap(@location(\"embed len mismatch\"));\n"
             "    }\n"
             "    let first: u8 = *Slice$[u8]::at(raw, 0u);\n"
             "    let last: u8 = *Slice$[u8]::at(raw, 5u);\n"
-            "    if (first != 83_u8 || last != 33_u8) {\n"
+            "    if (first != 65_u8 || last != 33_u8) {\n"
             "        trap(@location(\"embed byte mismatch\"));\n"
             "    }\n"
             "}\n"
@@ -582,8 +620,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
     /* Build in debug mode with --emit ir,bc,obj,asm */
     {
         const char *argv[] = {
-            "solid", "build", "-p", app_dir,
-            "--core-dir", SOLID_CORE_LIB_DIR,
+            "ae", "build", "-p", app_dir,
+            "--core-dir", AE_CORE_LIB_DIR,
             "--repo-dir", repo_dir,
             "--emit", "ir,bc,obj,asm",
         };
@@ -592,12 +630,12 @@ static void test_cli_e2e_build_run_multi_project(void) {
 
         char exename[64], out_exe[512], out_cfg[512], obj_ll[512], obj_bc[512], obj_s[512], out_ll[512];
         host_exe_name("multiapp", exename, sizeof(exename));
-        snprintf(out_exe, sizeof(out_exe), "%s/build/%s/debug/out/%s", app_dir, SOLID_HOST_TARGET_STR, exename);
-        snprintf(out_cfg, sizeof(out_cfg), "%s/build/%s/debug/out/config.txt", app_dir, SOLID_HOST_TARGET_STR);
-        snprintf(obj_ll, sizeof(obj_ll), "%s/build/%s/debug/obj/multiapp.ll", app_dir, SOLID_HOST_TARGET_STR);
-        snprintf(obj_bc, sizeof(obj_bc), "%s/build/%s/debug/obj/multiapp.bc", app_dir, SOLID_HOST_TARGET_STR);
-        snprintf(obj_s, sizeof(obj_s), "%s/build/%s/debug/obj/multiapp.s", app_dir, SOLID_HOST_TARGET_STR);
-        snprintf(out_ll, sizeof(out_ll), "%s/build/%s/debug/out/multiapp.ll", app_dir, SOLID_HOST_TARGET_STR);
+        snprintf(out_exe, sizeof(out_exe), "%s/build/%s/debug/out/%s", app_dir, AE_HOST_TARGET_STR, exename);
+        snprintf(out_cfg, sizeof(out_cfg), "%s/build/%s/debug/out/config.txt", app_dir, AE_HOST_TARGET_STR);
+        snprintf(obj_ll, sizeof(obj_ll), "%s/build/%s/debug/obj/multiapp.ll", app_dir, AE_HOST_TARGET_STR);
+        snprintf(obj_bc, sizeof(obj_bc), "%s/build/%s/debug/obj/multiapp.bc", app_dir, AE_HOST_TARGET_STR);
+        snprintf(obj_s, sizeof(obj_s), "%s/build/%s/debug/obj/multiapp.s", app_dir, AE_HOST_TARGET_STR);
+        snprintf(out_ll, sizeof(out_ll), "%s/build/%s/debug/out/multiapp.ll", app_dir, AE_HOST_TARGET_STR);
 
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(out_exe), "built debug exe exists");
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(out_cfg), "copy_to_output deployed");
@@ -614,7 +652,7 @@ static void test_cli_e2e_build_run_multi_project(void) {
         ProjectTarget ht = cli_host_target().proj_target;
         snprintf(
             dep_lib, sizeof(dep_lib), "%s/build/%s/debug/deps/%slocaldep-%016llx%s",
-            app_dir, SOLID_HOST_TARGET_STR, cli_static_lib_prefix(ht), (unsigned long long)h, cli_static_lib_suffix(ht)
+            app_dir, AE_HOST_TARGET_STR, cli_static_lib_prefix(ht), (unsigned long long)h, cli_static_lib_suffix(ht)
         );
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(dep_lib), dep_lib);
     }
@@ -622,8 +660,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
     /* Run in debug mode (with passthrough args after --) */
     {
         const char *argv[] = {
-            "solid", "run", "-p", app_dir,
-            "--core-dir", SOLID_CORE_LIB_DIR,
+            "ae", "run", "-p", app_dir,
+            "--core-dir", AE_CORE_LIB_DIR,
             "--repo-dir", repo_dir,
             "--", "--hello", "world",
         };
@@ -631,53 +669,53 @@ static void test_cli_e2e_build_run_multi_project(void) {
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
     }
 
-    /* Run in release mode (verifies release optimization + solid_rt link) */
+    /* Run in release mode (verifies release optimization + embedded @__ae_trap runtime) */
     {
         const char *argv[] = {
-            "solid", "run", "-p", app_dir,
+            "ae", "run", "-p", app_dir,
             "--mode", "release",
-            "--core-dir", SOLID_CORE_LIB_DIR,
+            "--core-dir", AE_CORE_LIB_DIR,
             "--repo-dir", repo_dir,
         };
         CliRunCapture c = run_cli(a, 10, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
         char exename[64], rel_exe[512];
         host_exe_name("multiapp", exename, sizeof(exename));
-        snprintf(rel_exe, sizeof(rel_exe), "%s/build/%s/release/out/%s", app_dir, SOLID_HOST_TARGET_STR, exename);
+        snprintf(rel_exe, sizeof(rel_exe), "%s/build/%s/release/out/%s", app_dir, AE_HOST_TARGET_STR, exename);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(rel_exe), "release exe exists");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-E2E-02: Runtime trap (explicit + auto) in debug and release           */
 /* ========================================================================= */
 static void test_cli_e2e_trap_debug_and_release(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* Explicit trap(@location("boom_explicit")) in debug AND release */
     {
         char pdir[512], cfg[512], src[512];
         make_path(pdir, sizeof(pdir), g_test_root, "e2e_trap_explicit");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         write_text_file(cfg, "[build]\noutput = \"trapexp\"\n[sources]\ndir = \"src\"\n");
         write_text_file(src, "@entry func main(): never {\n    trap(@location(\"boom_explicit\"));\n}\n");
 
         const char *modes[2] = {"debug", "release"};
         for (int m = 0; m < 2; ++m) {
             const char *bargv[] = {
-                "solid", "build", "-p", pdir,
+                "ae", "build", "-p", pdir,
                 "--mode", modes[m],
-                "--core-dir", SOLID_CORE_LIB_DIR,
+                "--core-dir", AE_CORE_LIB_DIR,
             };
             CliRunCapture bc = run_cli(a, 8, bargv, g_test_root, g_fake_home, NULL, false);
             TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text);
 
             char exename[64], exe_path[512];
             host_exe_name("trapexp", exename, sizeof(exename));
-            snprintf(exe_path, sizeof(exe_path), "%s/build/%s/%s/out/%s", pdir, SOLID_HOST_TARGET_STR, modes[m], exename);
+            snprintf(exe_path, sizeof(exe_path), "%s/build/%s/%s/out/%s", pdir, AE_HOST_TARGET_STR, modes[m], exename);
             const char *run_v[1] = {exe_path};
             CliProcessResult pr = cli_run_process(a, run_v, 1u, pdir, true);
             TEST_ASSERT_TRUE(pr.spawned);
@@ -686,11 +724,11 @@ static void test_cli_e2e_trap_debug_and_release(void) {
             assert_contains(pr.captured_output, "boom_explicit", "trap message in stderr");
             assert_contains(pr.captured_output, "at main@2:10", "trap location in stderr");
 
-            /* Also verify solid run forwards exit code 134 */
+            /* Also verify ae run forwards exit code 134 */
             const char *rargv[] = {
-                "solid", "run", "-p", pdir,
+                "ae", "run", "-p", pdir,
                 "--mode", modes[m],
-                "--core-dir", SOLID_CORE_LIB_DIR,
+                "--core-dir", AE_CORE_LIB_DIR,
             };
             CliRunCapture rc = run_cli(a, 8, rargv, g_test_root, g_fake_home, NULL, false);
             TEST_ASSERT_EQUAL_INT(134, rc.rc);
@@ -701,8 +739,8 @@ static void test_cli_e2e_trap_debug_and_release(void) {
     {
         char pdir[512], cfg[512], src[512];
         make_path(pdir, sizeof(pdir), g_test_root, "e2e_trap_auto");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         write_text_file(cfg, "[build]\noutput = \"trapauto\"\n[sources]\ndir = \"src\"\n");
         write_text_file(
             src,
@@ -719,16 +757,16 @@ static void test_cli_e2e_trap_debug_and_release(void) {
         const char *modes[2] = {"debug", "release"};
         for (int m = 0; m < 2; ++m) {
             const char *bargv[] = {
-                "solid", "build", "-p", pdir,
+                "ae", "build", "-p", pdir,
                 "--mode", modes[m],
-                "--core-dir", SOLID_CORE_LIB_DIR,
+                "--core-dir", AE_CORE_LIB_DIR,
             };
             CliRunCapture bc = run_cli(a, 8, bargv, g_test_root, g_fake_home, NULL, false);
             TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text);
 
             char exename[64], exe_path[512];
             host_exe_name("trapauto", exename, sizeof(exename));
-            snprintf(exe_path, sizeof(exe_path), "%s/build/%s/%s/out/%s", pdir, SOLID_HOST_TARGET_STR, modes[m], exename);
+            snprintf(exe_path, sizeof(exe_path), "%s/build/%s/%s/out/%s", pdir, AE_HOST_TARGET_STR, modes[m], exename);
             const char *run_v[1] = {exe_path};
             CliProcessResult pr = cli_run_process(a, run_v, 1u, pdir, true);
             TEST_ASSERT_TRUE(pr.spawned);
@@ -738,70 +776,70 @@ static void test_cli_e2e_trap_debug_and_release(void) {
         }
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-E2E-03: Library modes (dylib no-export, --static) & not-runnable      */
 /* ========================================================================= */
 static void test_cli_e2e_library_modes_and_not_runnable(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* Non-entry library without @export */
     char libdir[512], cfg[512], src[512];
     make_path(libdir, sizeof(libdir), g_test_root, "e2e_noexp_lib");
-    make_path(cfg, sizeof(cfg), libdir, "project.solid.toml");
-    make_path(src, sizeof(src), libdir, "src/lib.sl");
+    make_path(cfg, sizeof(cfg), libdir, "project.ae.toml");
+    make_path(src, sizeof(src), libdir, "src/lib.ae");
     write_text_file(cfg, "[build]\noutput = \"noexplib\"\n[sources]\ndir = \"src\"\n");
     write_text_file(src, "@public func internal_helper(x: i32): i32 { return x + 1_i32; }\n");
 
     /* Default build -> dynamic library; on Windows MSVC, NO .lib when zero exports */
     {
-        const char *argv[] = {"solid", "build", "-p", libdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "build", "-p", libdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
 
         char dname[64], dpath[512];
         host_dylib_name("noexplib", dname, sizeof(dname));
-        snprintf(dpath, sizeof(dpath), "%s/build/%s/debug/out/%s", libdir, SOLID_HOST_TARGET_STR, dname);
+        snprintf(dpath, sizeof(dpath), "%s/build/%s/debug/out/%s", libdir, AE_HOST_TARGET_STR, dname);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(dpath), "dylib exists");
 
 #ifdef _WIN32
         char implib[512];
-        snprintf(implib, sizeof(implib), "%s/build/%s/debug/out/noexplib.lib", libdir, SOLID_HOST_TARGET_STR);
+        snprintf(implib, sizeof(implib), "%s/build/%s/debug/out/noexplib.lib", libdir, AE_HOST_TARGET_STR);
         TEST_ASSERT_FALSE_MESSAGE(cli_file_exists(implib), "empty-export MSVC DLL must NOT emit .lib");
 #endif
     }
 
-    /* --static -> self-contained static library (including core calls) linked by another SOLID executable */
+    /* --static -> self-contained static library (including core calls) linked by another aelang executable */
     {
         char slibdir[512], scfg[512], ssrc[512];
-        make_path(slibdir, sizeof(slibdir), g_test_root, "e2e_solid_slib");
-        make_path(scfg, sizeof(scfg), slibdir, "project.solid.toml");
-        make_path(ssrc, sizeof(ssrc), slibdir, "src/lib.sl");
+        make_path(slibdir, sizeof(slibdir), g_test_root, "e2e_ae_slib");
+        make_path(scfg, sizeof(scfg), slibdir, "project.ae.toml");
+        make_path(ssrc, sizeof(ssrc), slibdir, "src/lib.ae");
         write_text_file(scfg, "[build]\noutput = \"solslib\"\n[sources]\ndir = \"src\"\n");
         write_text_file(
             ssrc,
             "@export(\"solslib_check\")\n"
             "func solslib_check(x: i32) cdecl: i32 {\n"
-            "    if (String::equals(\"ok\", \"ok\")) { return x + 7_i32; }\n"
+            "    if (String::equal(\"ok\", \"ok\")) { return x + 7_i32; }\n"
             "    return 0_i32;\n"
             "}\n"
         );
 
-        const char *bargv[] = {"solid", "build", "-p", slibdir, "--static", "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *bargv[] = {"ae", "build", "-p", slibdir, "--static", "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture bc = run_cli(a, 7, bargv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text);
 
         char sname[64], spath[512];
         host_static_lib_name("solslib", sname, sizeof(sname));
-        snprintf(spath, sizeof(spath), "%s/build/%s/debug/out/%s", slibdir, SOLID_HOST_TARGET_STR, sname);
+        snprintf(spath, sizeof(spath), "%s/build/%s/debug/out/%s", slibdir, AE_HOST_TARGET_STR, sname);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(spath), "static lib exists");
 
         char sapp[512], acfg[512], asrc[512], avend[512], avlib[512];
-        make_path(sapp, sizeof(sapp), g_test_root, "e2e_solid_slib_host");
-        make_path(acfg, sizeof(acfg), sapp, "project.solid.toml");
-        make_path(asrc, sizeof(asrc), sapp, "src/main.sl");
+        make_path(sapp, sizeof(sapp), g_test_root, "e2e_ae_slib_host");
+        make_path(acfg, sizeof(acfg), sapp, "project.ae.toml");
+        make_path(asrc, sizeof(asrc), sapp, "src/main.ae");
         make_path(avend, sizeof(avend), sapp, "vendor");
         TEST_ASSERT_TRUE(cli_mkdir_p(avend));
         snprintf(avlib, sizeof(avlib), "%s/%s", avend, sname);
@@ -821,32 +859,32 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
             "@import(sl, \"solslib_check\")\n"
             "func solslib_check(x: i32) cdecl: i32;\n"
             "@entry func main() {\n"
-            "    if (!String::equals(\"a\", \"a\") || solslib_check(35_i32) != 42_i32) {\n"
+            "    if (!String::equal(\"a\", \"a\") || solslib_check(35_i32) != 42_i32) {\n"
             "        trap(@location(\"slib mismatch\"));\n"
             "    }\n"
             "}\n"
         );
-        const char *rargv[] = {"solid", "run", "-p", sapp, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *rargv[] = {"ae", "run", "-p", sapp, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture rc = run_cli(a, 6, rargv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc.rc, rc.err_text);
     }
 
-    /* solid run on library project -> DRIVER-0005 */
+    /* ae run on library project -> DRIVER-0005 */
     {
-        const char *argv[] = {"solid", "run", "-p", libdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "run", "-p", libdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0005", "run on library");
     }
 
-    /* solid run on foreign target -> DRIVER-0005 */
+    /* ae run on foreign target -> DRIVER-0005 */
     {
 #ifdef _WIN32
         const char *foreign = "linux-aarch64-gnu";
 #else
         const char *foreign = "windows-x86_64-msvc";
 #endif
-        const char *argv[] = {"solid", "run", "-p", libdir, "--target", foreign, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "run", "-p", libdir, "--target", foreign, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0005", "run on foreign target");
@@ -856,31 +894,31 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
     {
         char adir[512], acfg[512], asrc[512];
         make_path(adir, sizeof(adir), g_test_root, "e2e_static_on_entry");
-        make_path(acfg, sizeof(acfg), adir, "project.solid.toml");
-        make_path(asrc, sizeof(asrc), adir, "src/main.sl");
+        make_path(acfg, sizeof(acfg), adir, "project.ae.toml");
+        make_path(asrc, sizeof(asrc), adir, "src/main.ae");
         write_text_file(acfg, "[sources]\ndir = \"src\"\n");
         write_text_file(asrc, "@entry func main() {}\n");
 
-        const char *argv[] = {"solid", "build", "-p", adir, "--static", "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "build", "-p", adir, "--static", "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 7, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0001", "--static on @entry");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-E2E-04: Real dynamic library export/import/load + Windows GUI         */
 /* ========================================================================= */
 static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* Project A: dynlib exporting dynlib_compute(a, b) = a * 10 + b */
     char libdir[512], lcfg[512], lsrc[512];
     make_path(libdir, sizeof(libdir), g_test_root, "e2e_dynlib");
-    make_path(lcfg, sizeof(lcfg), libdir, "project.solid.toml");
-    make_path(lsrc, sizeof(lsrc), libdir, "src/lib.sl");
+    make_path(lcfg, sizeof(lcfg), libdir, "project.ae.toml");
+    make_path(lsrc, sizeof(lsrc), libdir, "src/lib.ae");
     write_text_file(lcfg, "[build]\noutput = \"dynlib\"\n[sources]\ndir = \"src\"\n");
     write_text_file(
         lsrc,
@@ -891,27 +929,29 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
     );
 
     {
-        const char *argv[] = {"solid", "build", "-p", libdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "build", "-p", libdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
     }
 
     char dname[64], built_dylib[512];
     host_dylib_name("dynlib", dname, sizeof(dname));
-    snprintf(built_dylib, sizeof(built_dylib), "%s/build/%s/debug/out/%s", libdir, SOLID_HOST_TARGET_STR, dname);
+    snprintf(built_dylib, sizeof(built_dylib), "%s/build/%s/debug/out/%s", libdir, AE_HOST_TARGET_STR, dname);
     TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(built_dylib), "built dynlib exists");
 
-#ifdef _WIN32
-    char built_implib[512];
-    snprintf(built_implib, sizeof(built_implib), "%s/build/%s/debug/out/dynlib.lib", libdir, SOLID_HOST_TARGET_STR);
-    TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(built_implib), "built dynlib.lib exists");
-#endif
+    bool is_host_msvc = (cli_host_target().proj_target.os == PROJECT_OS_WINDOWS &&
+                         cli_host_target().proj_target.abi == PROJECT_ABI_MSVC);
+    if (is_host_msvc) {
+        char built_implib[512];
+        snprintf(built_implib, sizeof(built_implib), "%s/build/%s/debug/out/dynlib.lib", libdir, AE_HOST_TARGET_STR);
+        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(built_implib), "built dynlib.lib exists");
+    }
 
     /* Project B: dynapp linking dynlib dynamically + deploying it into out/ */
     char appdir[512], acfg[512], asrc[512], vendor_dir[512];
     make_path(appdir, sizeof(appdir), g_test_root, "e2e_dynapp");
-    make_path(acfg, sizeof(acfg), appdir, "project.solid.toml");
-    make_path(asrc, sizeof(asrc), appdir, "src/main.sl");
+    make_path(acfg, sizeof(acfg), appdir, "project.ae.toml");
+    make_path(asrc, sizeof(asrc), appdir, "src/main.ae");
     make_path(vendor_dir, sizeof(vendor_dir), appdir, "vendor");
     TEST_ASSERT_TRUE(cli_mkdir_p(vendor_dir));
 
@@ -919,15 +959,16 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
     snprintf(vendored_dylib, sizeof(vendored_dylib), "%s/%s", vendor_dir, dname);
     TEST_ASSERT_TRUE(cli_copy_file(built_dylib, vendored_dylib));
 
-#ifdef _WIN32
-    char vendored_implib[512];
-    snprintf(vendored_implib, sizeof(vendored_implib), "%s/dynlib.lib", vendor_dir);
-    TEST_ASSERT_TRUE(cli_copy_file(built_implib, vendored_implib));
-    const char *link_rel = "vendor/dynlib.lib";
-#else
     char link_rel[128];
-    snprintf(link_rel, sizeof(link_rel), "vendor/%s", dname);
-#endif
+    if (is_host_msvc) {
+        char built_implib[512], vendored_implib[512];
+        snprintf(built_implib, sizeof(built_implib), "%s/build/%s/debug/out/dynlib.lib", libdir, AE_HOST_TARGET_STR);
+        snprintf(vendored_implib, sizeof(vendored_implib), "%s/dynlib.lib", vendor_dir);
+        TEST_ASSERT_TRUE(cli_copy_file(built_implib, vendored_implib));
+        snprintf(link_rel, sizeof(link_rel), "vendor/dynlib.lib");
+    } else {
+        snprintf(link_rel, sizeof(link_rel), "vendor/%s", dname);
+    }
 
     char app_toml[1024];
     snprintf(
@@ -955,12 +996,12 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
 
     /* Build & run dynapp directly with ZERO PATH/LD_LIBRARY_PATH modification */
     {
-        const char *argv[] = {"solid", "run", "-p", appdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "run", "-p", appdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
 
         char deployed_dylib[512];
-        snprintf(deployed_dylib, sizeof(deployed_dylib), "%s/build/%s/debug/out/%s", appdir, SOLID_HOST_TARGET_STR, dname);
+        snprintf(deployed_dylib, sizeof(deployed_dylib), "%s/build/%s/debug/out/%s", appdir, AE_HOST_TARGET_STR, dname);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(deployed_dylib), "dynlib deployed into out/");
     }
 
@@ -969,8 +1010,8 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
     {
         char gdir[512], gcfg[512], gsrc[512];
         make_path(gdir, sizeof(gdir), g_test_root, "e2e_win_gui");
-        make_path(gcfg, sizeof(gcfg), gdir, "project.solid.toml");
-        make_path(gsrc, sizeof(gsrc), gdir, "src/main.sl");
+        make_path(gcfg, sizeof(gcfg), gdir, "project.ae.toml");
+        make_path(gsrc, sizeof(gsrc), gdir, "src/main.ae");
         write_text_file(
             gcfg,
             "[build]\noutput = \"guiapp\"\nwindows_subsystem = \"gui\"\n"
@@ -989,31 +1030,105 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
             "}\n"
         );
 
-        const char *argv[] = {"solid", "run", "-p", gdir, "--core-dir", SOLID_CORE_LIB_DIR};
+        const char *argv[] = {"ae", "run", "-p", gdir, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
 
         char gexe[512];
-        snprintf(gexe, sizeof(gexe), "%s/build/%s/debug/out/guiapp.exe", gdir, SOLID_HOST_TARGET_STR);
+        snprintf(gexe, sizeof(gexe), "%s/build/%s/debug/out/guiapp.exe", gdir, AE_HOST_TARGET_STR);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(gexe), "guiapp.exe exists");
     }
 #endif
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
+}
+
+/* ========================================================================= */
+/* CLI-E2E-05: Zero-dependency cross-compilation matrix                      */
+/* ========================================================================= */
+static void test_cli_e2e_cross_compile_matrix(void) {
+    if (!cli_dir_exists(AE_SYSROOT_LIB_DIR)) {
+        return;
+    }
+    Arena *a = ae_arena_create();
+
+    char pdir[512], cfg[512], src[512];
+    make_path(pdir, sizeof(pdir), g_test_root, "e2e_xcompile");
+    make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+    make_path(src, sizeof(src), pdir, "src/main.ae");
+    write_text_file(cfg, "[build]\noutput = \"xapp\"\n[sources]\ndir = \"src\"\n");
+    write_text_file(
+        src,
+        "@entry func main() {\n"
+        "    if (!String::equal(\"aelang\", \"aelang\")) {\n"
+        "        trap(@location(\"unreachable\"));\n"
+        "    }\n"
+        "}\n"
+    );
+
+    typedef struct CrossCase {
+        const char *triple;
+        const char *out_name;
+        uint8_t magic[4];
+        size_t magic_len;
+    } CrossCase;
+
+    static const CrossCase kCases[] = {
+        {"linux-x86_64-musl",    "xapp",     {0x7Fu, 'E', 'L', 'F'},     4u},
+        {"linux-aarch64-musl",   "xapp",     {0x7Fu, 'E', 'L', 'F'},     4u},
+        {"linux-x86_64-gnu",     "xapp",     {0x7Fu, 'E', 'L', 'F'},     4u},
+        {"windows-x86_64-gnu",   "xapp.exe", {'M', 'Z', 0u, 0u},         2u},
+        {"windows-aarch64-gnu",  "xapp.exe", {'M', 'Z', 0u, 0u},         2u},
+        {"macos-aarch64-darwin", "xapp",     {0xCFu, 0xFAu, 0xEDu, 0xFEu}, 4u},
+    };
+
+    for (size_t i = 0u; i < sizeof(kCases) / sizeof(kCases[0]); ++i) {
+        const char *argv[] = {
+            "ae", "build", "-p", pdir,
+            "--target", kCases[i].triple,
+            "--mode", "release",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 10, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+
+        char out_path[512];
+        snprintf(out_path, sizeof(out_path), "%s/build/%s/release/out/%s", pdir, kCases[i].triple, kCases[i].out_name);
+        size_t len = 0u;
+        uint8_t *bytes = cli_read_file_bytes(a, out_path, &len);
+        TEST_ASSERT_NOT_NULL_MESSAGE(bytes, kCases[i].triple);
+        TEST_ASSERT_TRUE_MESSAGE(len >= kCases[i].magic_len, kCases[i].triple);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(kCases[i].magic, bytes, kCases[i].magic_len, kCases[i].triple);
+    }
+
+#ifdef _WIN32
+    /* Also verify Windows MSVC target via embedded lld-link + native VS/WinSDK probe (zero clang) */
+    {
+        const char *argv[] = {
+            "ae", "run", "-p", pdir,
+            "--target", "windows-x86_64-msvc",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+#endif
+
+    ae_arena_destroy(a);
 }
 
 /* ========================================================================= */
 /* CLI-CLEAN-01: Clean existing, non-existent, and invalid config            */
 /* ========================================================================= */
 static void test_cli_clean(void) {
-    Arena *a = solid_arena_create();
+    Arena *a = ae_arena_create();
 
     /* Existing build.dir removed while src/ stays intact */
     {
         char pdir[512], cfg[512], src[512], bdir[512], bfile[512];
         make_path(pdir, sizeof(pdir), g_test_root, "clean_ok");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
-        make_path(src, sizeof(src), pdir, "src/main.sl");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
         make_path(bdir, sizeof(bdir), pdir, "build");
         make_path(bfile, sizeof(bfile), pdir, "build/debug/out/artifact.tmp");
         write_text_file(cfg, "[sources]\ndir = \"src\"\n");
@@ -1021,11 +1136,11 @@ static void test_cli_clean(void) {
         write_text_file(bfile, "stale");
         TEST_ASSERT_TRUE(cli_dir_exists(bdir));
 
-        const char *argv[] = {"solid", "clean", "-p", pdir};
+        const char *argv[] = {"ae", "clean", "-p", pdir};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
         TEST_ASSERT_FALSE_MESSAGE(cli_dir_exists(bdir), "build/ removed");
-        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(src), "src/main.sl preserved");
+        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(src), "src/main.ae preserved");
 
         /* Second clean on non-existent build.dir succeeds cleanly */
         CliRunCapture c2 = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
@@ -1036,25 +1151,25 @@ static void test_cli_clean(void) {
     {
         char pdir[512], cfg[512], keep[512];
         make_path(pdir, sizeof(pdir), g_test_root, "clean_bad");
-        make_path(cfg, sizeof(cfg), pdir, "project.solid.toml");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(keep, sizeof(keep), pdir, "build/keep.txt");
         write_text_file(cfg, "[build]\nunknown_key = 123\n");
         write_text_file(keep, "do_not_delete");
 
-        const char *argv[] = {"solid", "clean", "-p", pdir};
+        const char *argv[] = {"ae", "clean", "-p", pdir};
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(keep), "invalid config must not delete build/");
     }
 
-    solid_arena_destroy(a);
+    ae_arena_destroy(a);
 }
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    snprintf(g_test_root, sizeof(g_test_root), "%s/cli_test_tmp", SOLID_BUILD_ROOT_DIR);
-    snprintf(g_fake_exe, sizeof(g_fake_exe), "%s/bin/solid", SOLID_BUILD_ROOT_DIR);
+    snprintf(g_test_root, sizeof(g_test_root), "%s/cli_test_tmp", AE_BUILD_ROOT_DIR);
+    snprintf(g_fake_exe, sizeof(g_fake_exe), "%s/bin/ae", AE_BUILD_ROOT_DIR);
     snprintf(g_fake_home, sizeof(g_fake_home), "%s/fake_home", g_test_root);
 
     (void)cli_remove_dir_recursive(g_test_root);
@@ -1072,6 +1187,7 @@ int main(void) {
     RUN_TEST(test_cli_e2e_trap_debug_and_release);
     RUN_TEST(test_cli_e2e_library_modes_and_not_runnable);
     RUN_TEST(test_cli_e2e_dynamic_library_interop_and_gui);
+    RUN_TEST(test_cli_e2e_cross_compile_matrix);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

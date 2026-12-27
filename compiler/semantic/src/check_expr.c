@@ -3,7 +3,7 @@
 #include <string.h>
 
 static bool sv_eq_lit(StringView sv, const char *lit) {
-    return solid_string_view_equal(sv, solid_string_view_from_cstr(lit));
+    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
 static SemanticExpr *alloc_expr(
@@ -14,7 +14,7 @@ static SemanticExpr *alloc_expr(
     Span span
 ) {
     if (fn_ctx->is_def_check) return NULL;
-    SemanticExpr *e = (SemanticExpr *)solid_arena_calloc(ctx->result_arena, 1, sizeof(SemanticExpr));
+    SemanticExpr *e = (SemanticExpr *)ae_arena_calloc(ctx->result_arena, 1, sizeof(SemanticExpr));
     e->kind = kind;
     e->type_id = tid;
     e->span = span;
@@ -162,7 +162,7 @@ static const SemanticExpr *make_string_or_slice_expr(
         return e;
     }
     SemanticRodataId rid = sema_intern_rodata(ctx, bytes);
-    SemanticConstValue *elems = (SemanticConstValue *)solid_arena_calloc(ctx->result_arena, 2, sizeof(SemanticConstValue));
+    SemanticConstValue *elems = (SemanticConstValue *)ae_arena_calloc(ctx->result_arena, 2, sizeof(SemanticConstValue));
     elems[0].kind = SEMANTIC_CONST_RODATA_PTR;
     elems[0].type_id = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
     elems[0].data.rodata_ptr.rodata_id = rid;
@@ -174,7 +174,7 @@ static const SemanticExpr *make_string_or_slice_expr(
 
     e->data.const_val.kind = SEMANTIC_CONST_COMPOSITE;
     e->data.const_val.type_id = tid;
-    e->data.const_val.data.composite.elements = solid_semantic_const_slice_make(elems, 2);
+    e->data.const_val.data.composite.elements = ae_semantic_const_slice_make(elems, 2);
     return e;
 }
 
@@ -222,8 +222,8 @@ static SemanticTypeId check_generic_func_in_def_mode(
     SemaGenericArg *combined = NULL;
     StringView *pnames = NULL;
     if (total > 0) {
-        combined = (SemaGenericArg *)solid_arena_alloc(ctx->scratch, total * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
-        pnames = (StringView *)solid_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
+        combined = (SemaGenericArg *)ae_arena_alloc(ctx->scratch, total * sizeof(SemaGenericArg), _Alignof(SemaGenericArg));
+        pnames = (StringView *)ae_arena_alloc(ctx->scratch, total * sizeof(StringView), _Alignof(StringView));
         if (owner_arg_count > 0) {
             SyntaxNodeSlice ogp = get_owner_gparams(owner_type_sym);
             for (size_t i = 0; i < owner_arg_count; ++i) {
@@ -263,7 +263,7 @@ static SemanticTypeId check_generic_func_in_def_mode(
     size_t pcount = fd->parameters.count;
     SemanticTypeId *ptids = NULL;
     if (pcount > 0) {
-        ptids = (SemanticTypeId *)solid_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
         for (size_t i = 0; i < pcount; ++i) {
             const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[i];
             ptids[i] = sema_resolve_type(ctx, decl_project_id, decl_unit_index, decl_ns, decl_source, cp->type, false, &subst, NULL);
@@ -301,7 +301,7 @@ static const SemanticExpr *check_type_member_named(
         if (ot != NULL && ot->kind == SEMANTIC_TYPE_ENUM) {
             for (size_t i = 0; i < ot->data.enum_info.members.count; ++i) {
                 const SemanticEnumMemberValue *mv = &ot->data.enum_info.members.data[i];
-                if (solid_string_view_equal(mv->name, mname)) {
+                if (ae_string_view_equal(mv->name, mname)) {
                     if (mseg->generic_arguments.count > 0) {
                         sema_emit_error(ctx, SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mseg->header.span);
                         return NULL;
@@ -337,7 +337,7 @@ static const SemanticExpr *check_type_member_named(
             e->data.const_val.kind = SEMANTIC_CONST_COMPOSITE;
             e->data.const_val.type_id = owner_tid;
             e->data.const_val.data.composite.variant_case_index = cidx;
-            e->data.const_val.data.composite.elements = solid_semantic_const_slice_make(NULL, 0);
+            e->data.const_val.data.composite.elements = ae_semantic_const_slice_make(NULL, 0);
             return e;
         }
     }
@@ -378,7 +378,7 @@ static const SemanticExpr *check_type_member_named(
         /* Generic associated let */
         if (fn_ctx->is_def_check) {
             SyntaxNodeSlice ogp = get_owner_gparams(owner_sym);
-            StringView *pnames = (StringView *)solid_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
+            StringView *pnames = (StringView *)ae_arena_alloc(ctx->scratch, ogp.count * sizeof(StringView), _Alignof(StringView));
             for (size_t i = 0; i < ogp.count; ++i) {
                 pnames[i] = ((const SyntaxGenericParameter *)ogp.data[i])->name->value;
             }
@@ -445,7 +445,7 @@ static const SemanticExpr *check_type_member_named(
     SemaGenericArg *fargs = NULL;
     bool any_sym = false;
     if (fparam_cnt > 0) {
-        fargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, fparam_cnt, sizeof(SemaGenericArg));
+        fargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, fparam_cnt, sizeof(SemaGenericArg));
         if (!sema_resolve_generic_args_list(
                 ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source, mseg->header.span,
                 fd->generic_parameters, mseg->generic_arguments, fn_ctx->subst, fn_ctx, fargs, &any_sym
@@ -549,7 +549,7 @@ static const SemanticExpr *check_named_expr(
             for (size_t i = 0; i < fn_ctx->cap_req_count; ++i) {
                 const SemaCapReq *cr = &fn_ctx->cap_reqs[i];
                 if (sema_types_equal(ctx, cr->type_param_tid, param_tid, true) &&
-                    solid_string_view_equal(cr->func_name, seg1->identifier->value)) {
+                    ae_string_view_equal(cr->func_name, seg1->identifier->value)) {
                     *out_tid = cr->sig_tid;
                     return NULL;
                 }
@@ -625,7 +625,7 @@ static const SemanticExpr *check_named_expr(
                 return NULL;
             }
             oarg_cnt = ogp.count;
-            oargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, oarg_cnt, sizeof(SemaGenericArg));
+            oargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, oarg_cnt, sizeof(SemaGenericArg));
             bool any_sym = false;
             if (!sema_resolve_generic_args_list(
                     ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source, sym_seg->header.span,
@@ -716,7 +716,7 @@ static const SemanticExpr *check_named_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_UNINSTANTIATED_GENERIC, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, sym_seg->header.span);
             return NULL;
         }
-        SemaGenericArg *fargs = (SemaGenericArg *)solid_arena_calloc(ctx->scratch, fparam_cnt, sizeof(SemaGenericArg));
+        SemaGenericArg *fargs = (SemaGenericArg *)ae_arena_calloc(ctx->scratch, fparam_cnt, sizeof(SemaGenericArg));
         bool any_sym = false;
         if (!sema_resolve_generic_args_list(
                 ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source, sym_seg->header.span,
@@ -920,6 +920,25 @@ static const SemanticExpr *check_builtin_expr(
         return e;
     }
 
+    if (sv_eq_lit(bname, "is_ref")) {
+        if (be->arguments.count != 1) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
+            return NULL;
+        }
+        SemanticTypeId tid = sema_resolve_type(
+            ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source,
+            be->arguments.data[0], false, fn_ctx->subst, fn_ctx
+        );
+        if (!sema_tid_is_valid(tid)) return NULL;
+        *out_tid = ctx->core_types.type_bool;
+        if (fn_ctx->is_def_check) return NULL;
+        SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_CONST, ctx->core_types.type_bool, span);
+        e->data.const_val.kind = SEMANTIC_CONST_BOOL;
+        e->data.const_val.type_id = ctx->core_types.type_bool;
+        e->data.const_val.data.bool_val = sema_type_is_ref(ctx, tid);
+        return e;
+    }
+
     if (sv_eq_lit(bname, "target_os") || sv_eq_lit(bname, "target_arch") ||
         sv_eq_lit(bname, "target_abi") || sv_eq_lit(bname, "build_mode")) {
         if (be->arguments.count != 1 || be->arguments.data[0]->kind != SYNTAX_KIND_STRING_LITERAL_EXPR) {
@@ -982,7 +1001,7 @@ static const SemanticExpr *check_builtin_expr(
         *out_tid = ctx->core_types.type_usize;
         if (fn_ctx->is_def_check) return NULL;
         SourceLocation loc = {1, 1};
-        (void)solid_source_get_location(fn_ctx->source, span.begin, &loc);
+        (void)ae_source_get_location(fn_ctx->source, span.begin, &loc);
         SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_CONST, ctx->core_types.type_usize, span);
         e->data.const_val.kind = SEMANTIC_CONST_INT;
         e->data.const_val.type_id = ctx->core_types.type_usize;
@@ -1037,7 +1056,7 @@ static const SemanticExpr *check_builtin_expr(
         }
         const SemanticEmbedInputSlice embeds = ctx->projects[fn_ctx->project_id].input->embeds;
         for (size_t i = 0; i < embeds.count; ++i) {
-            if (solid_string_view_equal(embeds.data[i].key, key)) {
+            if (ae_string_view_equal(embeds.data[i].key, key)) {
                 *out_tid = ctx->core_types.type_u8_slice;
                 return make_string_or_slice_expr(ctx, fn_ctx, ctx->core_types.type_u8_slice, embeds.data[i].bytes, span);
             }
@@ -1207,7 +1226,7 @@ static const SemanticExpr *check_call_internal(
 
     const SemanticExpr **args_arr = NULL;
     if (!fn_ctx->is_def_check && pcount > 0) {
-        args_arr = (const SemanticExpr **)solid_arena_calloc(ctx->result_arena, pcount, sizeof(const SemanticExpr *));
+        args_arr = (const SemanticExpr **)ae_arena_calloc(ctx->result_arena, pcount, sizeof(const SemanticExpr *));
     }
     bool all_ok = true;
     for (size_t i = 0; i < pcount; ++i) {
@@ -1238,7 +1257,7 @@ static const SemanticExpr *check_call_internal(
 
     SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_CALL, (rk == SEMANTIC_RETURN_VALUE) ? rtid : SEMANTIC_INVALID_ID, call->header.span);
     e->data.call.callee = callee;
-    e->data.call.arguments = solid_semantic_expr_ptr_slice_make(args_arr, pcount);
+    e->data.call.arguments = ae_semantic_expr_ptr_slice_make(args_arr, pcount);
     e->data.call.op_span = call->op_span;
     return e;
 }
@@ -1663,14 +1682,14 @@ const SemanticExpr *sema_check_expr(
                     if (!sema_type_assignable(ctx, pv_tid, ptid, fn_ctx->is_def_check)) return NULL;
                     *out_tid = vtid;
                     if (fn_ctx->is_def_check) return NULL;
-                    SemanticCompositeItem *items = (SemanticCompositeItem *)solid_arena_alloc(
+                    SemanticCompositeItem *items = (SemanticCompositeItem *)ae_arena_alloc(
                         ctx->result_arena, sizeof(SemanticCompositeItem), _Alignof(SemanticCompositeItem)
                     );
                     items[0].target_index = 0;
                     items[0].value = coerced;
                     SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_COMPOSITE, vtid, node->span);
                     e->data.composite.variant_case_index = cidx;
-                    e->data.composite.items = solid_semantic_comp_item_slice_make(items, 1);
+                    e->data.composite.items = ae_semantic_comp_item_slice_make(items, 1);
                     return e;
                 }
                 ctx->error_count = saved_errs;
@@ -1710,13 +1729,13 @@ const SemanticExpr *sema_check_expr(
                 if (!sema_type_assignable(ctx, vtid, ftid, fn_ctx->is_def_check)) return NULL;
                 *out_tid = tid;
                 if (fn_ctx->is_def_check) return NULL;
-                SemanticCompositeItem *items = (SemanticCompositeItem *)solid_arena_alloc(
+                SemanticCompositeItem *items = (SemanticCompositeItem *)ae_arena_alloc(
                     ctx->result_arena, sizeof(SemanticCompositeItem), _Alignof(SemanticCompositeItem)
                 );
                 items[0].target_index = fidx;
                 items[0].value = coerced;
                 SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_COMPOSITE, tid, node->span);
-                e->data.composite.items = solid_semantic_comp_item_slice_make(items, 1);
+                e->data.composite.items = ae_semantic_comp_item_slice_make(items, 1);
                 return e;
             }
 
@@ -1738,10 +1757,10 @@ const SemanticExpr *sema_check_expr(
                     return NULL;
                 }
             }
-            bool *seen = (bool *)solid_arena_calloc(ctx->scratch, fc, sizeof(bool));
+            bool *seen = (bool *)ae_arena_calloc(ctx->scratch, fc, sizeof(bool));
             SemanticCompositeItem *items = NULL;
             if (!fn_ctx->is_def_check) {
-                items = (SemanticCompositeItem *)solid_arena_calloc(ctx->result_arena, fc, sizeof(SemanticCompositeItem));
+                items = (SemanticCompositeItem *)ae_arena_calloc(ctx->result_arena, fc, sizeof(SemanticCompositeItem));
             }
             bool all_ok = true;
             for (size_t i = 0; i < cl->elements.count; ++i) {
@@ -1779,7 +1798,7 @@ const SemanticExpr *sema_check_expr(
             *out_tid = tid;
             if (fn_ctx->is_def_check) return NULL;
             SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_COMPOSITE, tid, node->span);
-            e->data.composite.items = solid_semantic_comp_item_slice_make(items, fc);
+            e->data.composite.items = ae_semantic_comp_item_slice_make(items, fc);
             return e;
         }
 
@@ -1794,7 +1813,7 @@ const SemanticExpr *sema_check_expr(
             }
             SemanticCompositeItem *items = NULL;
             if (!fn_ctx->is_def_check) {
-                items = (SemanticCompositeItem *)solid_arena_calloc(ctx->result_arena, cl->elements.count, sizeof(SemanticCompositeItem));
+                items = (SemanticCompositeItem *)ae_arena_calloc(ctx->result_arena, cl->elements.count, sizeof(SemanticCompositeItem));
             }
             bool all_ok = true;
             for (size_t i = 0; i < cl->elements.count; ++i) {
@@ -1822,7 +1841,7 @@ const SemanticExpr *sema_check_expr(
             *out_tid = tid;
             if (fn_ctx->is_def_check) return NULL;
             SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_COMPOSITE, tid, node->span);
-            e->data.composite.items = solid_semantic_comp_item_slice_make(items, cl->elements.count);
+            e->data.composite.items = ae_semantic_comp_item_slice_make(items, cl->elements.count);
             return e;
         }
 

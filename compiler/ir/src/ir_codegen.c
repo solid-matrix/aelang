@@ -88,7 +88,7 @@ static void ensure_trap_decl(IrContext *ctx) {
     if (ctx->trap_fn != NULL) return;
     LLVMTypeRef params[2] = {ctx->ptr_ty, ctx->usize_ty};
     ctx->trap_fn_ty = LLVMFunctionType(ctx->void_ty, params, 2, 0);
-    ctx->trap_fn = LLVMAddFunction(ctx->module, "__solid_trap", ctx->trap_fn_ty);
+    ctx->trap_fn = LLVMAddFunction(ctx->module, "__ae_trap", ctx->trap_fn_ty);
     LLVMSetLinkage(ctx->trap_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(ctx->trap_fn, LLVMCCallConv);
     unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
@@ -113,7 +113,7 @@ static void emit_trap_with_reason(
     ensure_trap_decl(ctx);
     SourceLocation loc = {1, 1};
     if (source != NULL) {
-        (void)solid_source_get_location(source, span.begin, &loc);
+        (void)ae_source_get_location(source, span.begin, &loc);
     }
     char buf[512];
     int n = snprintf(
@@ -167,7 +167,7 @@ static bool is_direct_zeroed_expr(const SemanticExpr *expr) {
 static void push_defer(IrFnGen *fg, const SemanticStmt *stmt) {
     if (fg->defer_count == fg->defer_cap) {
         size_t new_cap = fg->defer_cap == 0 ? 8 : fg->defer_cap * 2;
-        const SemanticStmt **nd = (const SemanticStmt **)solid_arena_calloc(
+        const SemanticStmt **nd = (const SemanticStmt **)ae_arena_calloc(
             fg->ctx->scratch_arena, new_cap, sizeof(const SemanticStmt *)
         );
         if (fg->defer_count > 0) {
@@ -182,7 +182,7 @@ static void push_defer(IrFnGen *fg, const SemanticStmt *stmt) {
 static void push_scope(IrFnGen *fg, bool is_loop, LLVMBasicBlockRef brk_bb, LLVMBasicBlockRef cond_bb) {
     if (fg->scope_count == fg->scope_cap) {
         size_t new_cap = fg->scope_cap == 0 ? 8 : fg->scope_cap * 2;
-        IrBlockScope *ns = (IrBlockScope *)solid_arena_calloc(
+        IrBlockScope *ns = (IrBlockScope *)ae_arena_calloc(
             fg->ctx->scratch_arena, new_cap, sizeof(IrBlockScope)
         );
         if (fg->scope_count > 0) {
@@ -286,7 +286,7 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
     size_t acnt = expr->data.call.arguments.count;
     LLVMValueRef *raw_args = NULL;
     if (acnt > 0) {
-        raw_args = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, acnt, sizeof(LLVMValueRef));
+        raw_args = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(LLVMValueRef));
         for (size_t i = 0; i < acnt; ++i) {
             const SemanticExpr *aexpr = expr->data.call.arguments.data[i];
             const IrAbiArgInfo *pinfo = &csig->params[i];
@@ -311,7 +311,7 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
     size_t llvm_acnt = acnt + (csig->has_sret ? 1u : 0u);
     LLVMValueRef *llvm_args = NULL;
     if (llvm_acnt > 0) {
-        llvm_args = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, llvm_acnt, sizeof(LLVMValueRef));
+        llvm_args = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, llvm_acnt, sizeof(LLVMValueRef));
     }
     size_t out_i = 0;
     if (csig->has_sret) {
@@ -922,7 +922,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         /* Strictly evaluate all items in source order first! */
         LLVMValueRef *vals = NULL;
         if (icnt > 0) {
-            vals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, icnt, sizeof(LLVMValueRef));
+            vals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, icnt, sizeof(LLVMValueRef));
             for (size_t i = 0; i < icnt; ++i) {
                 vals[i] = lower_expr(fg, expr->data.composite.items.data[i].value);
                 if (vals[i] == NULL || ctx->has_error) return NULL;
@@ -1035,8 +1035,8 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
         LLVMValueRef *vals = NULL;
         bool *is_zeroed = NULL;
         if (icnt > 0) {
-            vals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, icnt, sizeof(LLVMValueRef));
-            is_zeroed = (bool *)solid_arena_calloc(ctx->scratch_arena, icnt, sizeof(bool));
+            vals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, icnt, sizeof(LLVMValueRef));
+            is_zeroed = (bool *)ae_arena_calloc(ctx->scratch_arena, icnt, sizeof(bool));
             for (size_t i = 0; i < icnt; ++i) {
                 const SemanticExpr *item_expr = expr->data.composite.items.data[i].value;
                 if (is_direct_zeroed_expr(item_expr)) {
@@ -1486,6 +1486,32 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         return true;
     }
 
+    case SEMANTIC_INTRINSIC_COPY_BYTES:
+    case SEMANTIC_INTRINSIC_MOVE_BYTES:
+    case SEMANTIC_INTRINSIC_SET_BYTES: {
+        LLVMValueRef dst = LLVMGetParam(llvm_fn, 0);
+        LLVMValueRef arg1 = LLVMGetParam(llvm_fn, 1);
+        LLVMValueRef len = LLVMGetParam(llvm_fn, 2);
+        LLVMValueRef is_zero = LLVMBuildICmp(
+            ctx->builder, LLVMIntEQ, len, LLVMConstInt(ctx->usize_ty, 0, 0), "bytes.zero"
+        );
+        LLVMBasicBlockRef op_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "bytes.op");
+        LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "bytes.done");
+        LLVMBuildCondBr(ctx->builder, is_zero, done_bb, op_bb);
+        LLVMPositionBuilderAtEnd(ctx->builder, op_bb);
+        if (info->kind == SEMANTIC_INTRINSIC_COPY_BYTES) {
+            LLVMBuildMemCpy(ctx->builder, dst, 1u, arg1, 1u, len);
+        } else if (info->kind == SEMANTIC_INTRINSIC_MOVE_BYTES) {
+            LLVMBuildMemMove(ctx->builder, dst, 1u, arg1, 1u, len);
+        } else {
+            LLVMBuildMemSet(ctx->builder, dst, arg1, len, 1u);
+        }
+        LLVMBuildBr(ctx->builder, done_bb);
+        LLVMPositionBuilderAtEnd(ctx->builder, done_bb);
+        LLVMBuildRetVoid(ctx->builder);
+        return true;
+    }
+
     case SEMANTIC_INTRINSIC_ATOMIC_LOAD: {
         const SemanticType *t = &ctx->program->types.data[info->target_type_id];
         LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
@@ -1578,6 +1604,28 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         LLVMBuildRetVoid(ctx->builder);
         return true;
 
+    case SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP: {
+        SemanticArch arch = ctx->program->target.target.arch;
+        if (arch == SEMANTIC_ARCH_X86 || arch == SEMANTIC_ARCH_X86_64) {
+            unsigned iid = LLVMLookupIntrinsicID("llvm.x86.sse2.pause", 19);
+            if (iid != 0u) {
+                LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, NULL, 0);
+                LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, NULL, 0);
+                LLVMBuildCall2(ctx->builder, ifn_ty, ifn, NULL, 0, "");
+            }
+        } else if (arch == SEMANTIC_ARCH_AARCH64) {
+            unsigned iid = LLVMLookupIntrinsicID("llvm.aarch64.isb", 16);
+            if (iid != 0u) {
+                LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, NULL, 0);
+                LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, NULL, 0);
+                LLVMValueRef arg = LLVMConstInt(ctx->i32_ty, 15, 0);
+                LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &arg, 1, "");
+            }
+        }
+        LLVMBuildRetVoid(ctx->builder);
+        return true;
+    }
+
     case SEMANTIC_INTRINSIC_NONE:
         break;
     }
@@ -1592,7 +1640,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
 bool ir_declare_functions(IrContext *ctx) {
     size_t fcnt = ctx->program->functions.count;
     if (fcnt == 0) return true;
-    ctx->functions = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, fcnt, sizeof(LLVMValueRef));
+    ctx->functions = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, fcnt, sizeof(LLVMValueRef));
 
     for (size_t i = 0; i < fcnt; ++i) {
         const SemanticFunction *fn = &ctx->program->functions.data[i];
@@ -1634,7 +1682,7 @@ bool ir_lower_functions(IrContext *ctx) {
         fg.llvm_fn = lfn;
         fg.local_count = fn->locals.count;
         if (fg.local_count > 0) {
-            fg.local_vals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, fg.local_count, sizeof(LLVMValueRef));
+            fg.local_vals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, fg.local_count, sizeof(LLVMValueRef));
         }
 
         LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, lfn, "entry");
@@ -1751,5 +1799,287 @@ bool ir_emit_entry_wrapper(IrContext *ctx) {
     } else {
         LLVMBuildRet(ctx->builder, LLVMConstInt(ctx->i32_ty, 0, 0));
     }
+    return true;
+}
+
+/* ========================================================================= */
+/* Target-native @__ae_trap runtime emission (zero external ae_rt library)   */
+/* ========================================================================= */
+static LLVMValueRef get_or_declare_rt_extern(
+    IrContext *ctx,
+    const char *name,
+    LLVMTypeRef fn_ty,
+    unsigned call_conv,
+    bool is_dllimport,
+    bool is_noreturn
+) {
+    LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, name);
+    if (existing != NULL) {
+        return existing;
+    }
+    LLVMValueRef fn = LLVMAddFunction(ctx->module, name, fn_ty);
+    LLVMSetLinkage(fn, LLVMExternalLinkage);
+    LLVMSetFunctionCallConv(fn, call_conv);
+    if (is_dllimport) {
+        LLVMSetDLLStorageClass(fn, LLVMDLLImportStorageClass);
+    }
+    if (is_noreturn) {
+        unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
+        if (k_nr != 0u) {
+            LLVMAddAttributeAtIndex(
+                fn,
+                (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nr, 0)
+            );
+        }
+    }
+    return fn;
+}
+
+static void emit_posix_write_all_blocks(
+    IrContext *ctx,
+    LLVMValueRef trap_fn,
+    LLVMValueRef write_fn,
+    LLVMTypeRef write_ty,
+    LLVMValueRef errno_fn,
+    LLVMTypeRef errno_ty,
+    LLVMValueRef buf_ptr,
+    LLVMValueRef buf_len,
+    LLVMBasicBlockRef done_bb,
+    const char *prefix
+) {
+    char n_init[32], n_hdr[32], n_body[32], n_adv[32], n_nonpos[32], n_eintr[32];
+    snprintf(n_init, sizeof(n_init), "%s.init", prefix);
+    snprintf(n_hdr, sizeof(n_hdr), "%s.hdr", prefix);
+    snprintf(n_body, sizeof(n_body), "%s.body", prefix);
+    snprintf(n_adv, sizeof(n_adv), "%s.adv", prefix);
+    snprintf(n_nonpos, sizeof(n_nonpos), "%s.nonpos", prefix);
+    snprintf(n_eintr, sizeof(n_eintr), "%s.eintr", prefix);
+
+    LLVMBasicBlockRef init_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_init);
+    LLVMBasicBlockRef hdr_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_hdr);
+    LLVMBasicBlockRef body_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_body);
+    LLVMBasicBlockRef adv_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_adv);
+    LLVMBasicBlockRef nonpos_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_nonpos);
+    LLVMBasicBlockRef eintr_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, trap_fn, n_eintr);
+
+    LLVMBuildBr(ctx->builder, init_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, init_bb);
+    LLVMBuildBr(ctx->builder, hdr_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, hdr_bb);
+    LLVMValueRef written_phi = LLVMBuildPhi(ctx->builder, ctx->usize_ty, "written");
+    LLVMValueRef has_more = LLVMBuildICmp(ctx->builder, LLVMIntULT, written_phi, buf_len, "more");
+    LLVMBuildCondBr(ctx->builder, has_more, body_bb, done_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, body_bb);
+    LLVMValueRef cur_ptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, buf_ptr, &written_phi, 1, "cur");
+    LLVMValueRef rem = LLVMBuildSub(ctx->builder, buf_len, written_phi, "rem");
+    LLVMValueRef wargs[3] = {LLVMConstInt(ctx->i32_ty, 2, 0), cur_ptr, rem};
+    LLVMValueRef n = LLVMBuildCall2(ctx->builder, write_ty, write_fn, wargs, 3, "n");
+    LLVMSetInstructionCallConv(n, LLVMCCallConv);
+    LLVMValueRef zero_usize = LLVMConstInt(ctx->usize_ty, 0, 0);
+    LLVMValueRef is_pos = LLVMBuildICmp(ctx->builder, LLVMIntSGT, n, zero_usize, "is_pos");
+    LLVMBuildCondBr(ctx->builder, is_pos, adv_bb, nonpos_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, adv_bb);
+    LLVMValueRef written_next = LLVMBuildAdd(ctx->builder, written_phi, n, "written.next");
+    LLVMBuildBr(ctx->builder, hdr_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, nonpos_bb);
+    LLVMValueRef is_neg = LLVMBuildICmp(ctx->builder, LLVMIntSLT, n, zero_usize, "is_neg");
+    LLVMBuildCondBr(ctx->builder, is_neg, eintr_bb, done_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, eintr_bb);
+    LLVMValueRef ep = LLVMBuildCall2(ctx->builder, errno_ty, errno_fn, NULL, 0, "ep");
+    LLVMSetInstructionCallConv(ep, LLVMCCallConv);
+    LLVMValueRef err_val = LLVMBuildLoad2(ctx->builder, ctx->i32_ty, ep, "err");
+    LLVMSetAlignment(err_val, 4);
+    /* EINTR == 4 on Linux (glibc/musl) and macOS (Darwin) */
+    LLVMValueRef is_eintr = LLVMBuildICmp(ctx->builder, LLVMIntEQ, err_val, LLVMConstInt(ctx->i32_ty, 4, 0), "is_eintr");
+    LLVMBuildCondBr(ctx->builder, is_eintr, hdr_bb, done_bb);
+
+    LLVMValueRef phi_vals[3] = {zero_usize, written_next, written_phi};
+    LLVMBasicBlockRef phi_bbs[3] = {init_bb, adv_bb, eintr_bb};
+    LLVMAddIncoming(written_phi, phi_vals, phi_bbs, 3);
+}
+
+bool ir_emit_trap_runtime(IrContext *ctx) {
+    if (!ctx->options->emit_trap_runtime) {
+        return true;
+    }
+
+    ensure_trap_decl(ctx);
+    LLVMValueRef fn = ctx->trap_fn;
+    if (LLVMCountBasicBlocks(fn) > 0u) {
+        return true;
+    }
+
+    SemanticTarget target = ctx->program->target.target;
+    bool is_windows = (target.os == SEMANTIC_OS_WINDOWS);
+
+    if (!ir_is_split_module(ctx)) {
+        /* Whole-program single module (e.g. STATIC_LIB): keep completely private */
+        LLVMSetLinkage(fn, LLVMInternalLinkage);
+        LLVMSetVisibility(fn, LLVMDefaultVisibility);
+        LLVMSetDLLStorageClass(fn, LLVMDefaultStorageClass);
+    } else {
+        /* Split-project entry module (EXE / DYLIB): visible across deps archives, never exported */
+        LLVMSetLinkage(fn, LLVMExternalLinkage);
+        LLVMSetVisibility(fn, is_windows ? LLVMDefaultVisibility : LLVMHiddenVisibility);
+        LLVMSetDLLStorageClass(fn, LLVMDefaultStorageClass);
+    }
+
+    LLVMValueRef msg_ptr = LLVMGetParam(fn, 0);
+    LLVMValueRef msg_len = LLVMGetParam(fn, 1);
+    LLVMSetValueName2(msg_ptr, "msg_ptr", 7);
+    LLVMSetValueName2(msg_len, "msg_len", 7);
+
+    StringView nl_sv = {(const uint8_t *)"\n", 1u};
+    LLVMValueRef nl_ptr = ir_get_or_create_string_global(ctx, nl_sv);
+
+    if (is_windows) {
+        unsigned winapi_cc = (target.arch == SEMANTIC_ARCH_X86) ? LLVMX86StdcallCallConv : LLVMCCallConv;
+
+        LLVMTypeRef gsh_params[1] = {ctx->i32_ty};
+        LLVMTypeRef gsh_ty = LLVMFunctionType(ctx->ptr_ty, gsh_params, 1, 0);
+        LLVMValueRef gsh_fn = get_or_declare_rt_extern(ctx, "GetStdHandle", gsh_ty, winapi_cc, true, false);
+
+        LLVMTypeRef wf_params[5] = {ctx->ptr_ty, ctx->ptr_ty, ctx->i32_ty, ctx->ptr_ty, ctx->ptr_ty};
+        LLVMTypeRef wf_ty = LLVMFunctionType(ctx->i32_ty, wf_params, 5, 0);
+        LLVMValueRef wf_fn = get_or_declare_rt_extern(ctx, "WriteFile", wf_ty, winapi_cc, true, false);
+
+        LLVMTypeRef gcp_ty = LLVMFunctionType(ctx->ptr_ty, NULL, 0, 0);
+        LLVMValueRef gcp_fn = get_or_declare_rt_extern(ctx, "GetCurrentProcess", gcp_ty, winapi_cc, true, false);
+
+        LLVMTypeRef tp_params[2] = {ctx->ptr_ty, ctx->i32_ty};
+        LLVMTypeRef tp_ty = LLVMFunctionType(ctx->i32_ty, tp_params, 2, 0);
+        LLVMValueRef tp_fn = get_or_declare_rt_extern(ctx, "TerminateProcess", tp_ty, winapi_cc, true, false);
+
+        LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
+        LLVMBasicBlockRef check_msg_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "check_msg");
+        LLVMBasicBlockRef msg_init_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "msg.init");
+        LLVMBasicBlockRef msg_hdr_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "msg.hdr");
+        LLVMBasicBlockRef msg_body_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "msg.body");
+        LLVMBasicBlockRef write_nl_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "write_nl");
+        LLVMBasicBlockRef term_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "terminate");
+        LLVMBasicBlockRef halt_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "halt");
+
+        LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        LLVMValueRef wrote_slot = LLVMBuildAlloca(ctx->builder, ctx->i32_ty, "wrote");
+        LLVMSetAlignment(wrote_slot, 4);
+
+        /* STD_ERROR_HANDLE == (DWORD)-12 == 0xFFFFFFF4 */
+        LLVMValueRef std_err_arg[1] = {LLVMConstInt(ctx->i32_ty, (uint64_t)(uint32_t)-12, 0)};
+        LLVMValueRef err_h = LLVMBuildCall2(ctx->builder, gsh_ty, gsh_fn, std_err_arg, 1, "err_h");
+        LLVMSetInstructionCallConv(err_h, winapi_cc);
+
+        LLVMValueRef h_is_null = LLVMBuildICmp(ctx->builder, LLVMIntEQ, err_h, LLVMConstPointerNull(ctx->ptr_ty), "h.null");
+        LLVMValueRef invalid_h = LLVMConstIntToPtr(LLVMConstAllOnes(ctx->usize_ty), ctx->ptr_ty);
+        LLVMValueRef h_is_inv = LLVMBuildICmp(ctx->builder, LLVMIntEQ, err_h, invalid_h, "h.inv");
+        LLVMValueRef h_bad = LLVMBuildOr(ctx->builder, h_is_null, h_is_inv, "h.bad");
+        LLVMBuildCondBr(ctx->builder, h_bad, term_bb, check_msg_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, check_msg_bb);
+        LLVMValueRef msg_is_null = LLVMBuildICmp(ctx->builder, LLVMIntEQ, msg_ptr, LLVMConstPointerNull(ctx->ptr_ty), "msg.null");
+        LLVMValueRef msg_is_zero = LLVMBuildICmp(ctx->builder, LLVMIntEQ, msg_len, LLVMConstInt(ctx->usize_ty, 0, 0), "msg.zero");
+        LLVMValueRef skip_msg = LLVMBuildOr(ctx->builder, msg_is_null, msg_is_zero, "msg.skip");
+        LLVMBuildCondBr(ctx->builder, skip_msg, write_nl_bb, msg_init_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, msg_init_bb);
+        LLVMBuildBr(ctx->builder, msg_hdr_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, msg_hdr_bb);
+        LLVMValueRef written_phi = LLVMBuildPhi(ctx->builder, ctx->usize_ty, "written");
+        LLVMValueRef more = LLVMBuildICmp(ctx->builder, LLVMIntULT, written_phi, msg_len, "more");
+        LLVMBuildCondBr(ctx->builder, more, msg_body_bb, write_nl_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, msg_body_bb);
+        LLVMValueRef rem = LLVMBuildSub(ctx->builder, msg_len, written_phi, "rem");
+        LLVMValueRef max_chunk = LLVMConstInt(ctx->usize_ty, 0x7FFFFFFFu, 0);
+        LLVMValueRef too_big = LLVMBuildICmp(ctx->builder, LLVMIntUGT, rem, max_chunk, "too_big");
+        LLVMValueRef chunk_usize = LLVMBuildSelect(ctx->builder, too_big, max_chunk, rem, "chunk.u");
+        LLVMValueRef chunk_i32 = LLVMBuildTruncOrBitCast(ctx->builder, chunk_usize, ctx->i32_ty, "chunk");
+
+        LLVMValueRef st0 = LLVMBuildStore(ctx->builder, LLVMConstInt(ctx->i32_ty, 0, 0), wrote_slot);
+        LLVMSetAlignment(st0, 4);
+        LLVMValueRef cur_ptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, msg_ptr, &written_phi, 1, "cur");
+        LLVMValueRef wf_args[5] = {err_h, cur_ptr, chunk_i32, wrote_slot, LLVMConstPointerNull(ctx->ptr_ty)};
+        LLVMValueRef wf_ok = LLVMBuildCall2(ctx->builder, wf_ty, wf_fn, wf_args, 5, "wf.ok");
+        LLVMSetInstructionCallConv(wf_ok, winapi_cc);
+
+        LLVMValueRef wrote_val = LLVMBuildLoad2(ctx->builder, ctx->i32_ty, wrote_slot, "wrote.v");
+        LLVMSetAlignment(wrote_val, 4);
+        LLVMValueRef ok_zero = LLVMBuildICmp(ctx->builder, LLVMIntEQ, wf_ok, LLVMConstInt(ctx->i32_ty, 0, 0), "ok.z");
+        LLVMValueRef wrote_zero = LLVMBuildICmp(ctx->builder, LLVMIntEQ, wrote_val, LLVMConstInt(ctx->i32_ty, 0, 0), "wrote.z");
+        LLVMValueRef stop = LLVMBuildOr(ctx->builder, ok_zero, wrote_zero, "stop");
+        LLVMValueRef wrote_usize = LLVMBuildZExtOrBitCast(ctx->builder, wrote_val, ctx->usize_ty, "wrote.u");
+        LLVMValueRef written_next = LLVMBuildAdd(ctx->builder, written_phi, wrote_usize, "written.next");
+        LLVMBuildCondBr(ctx->builder, stop, write_nl_bb, msg_hdr_bb);
+
+        LLVMValueRef phi_vals[2] = {LLVMConstInt(ctx->usize_ty, 0, 0), written_next};
+        LLVMBasicBlockRef phi_bbs[2] = {msg_init_bb, msg_body_bb};
+        LLVMAddIncoming(written_phi, phi_vals, phi_bbs, 2);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, write_nl_bb);
+        LLVMValueRef st1 = LLVMBuildStore(ctx->builder, LLVMConstInt(ctx->i32_ty, 0, 0), wrote_slot);
+        LLVMSetAlignment(st1, 4);
+        LLVMValueRef nl_args[5] = {err_h, nl_ptr, LLVMConstInt(ctx->i32_ty, 1, 0), wrote_slot, LLVMConstPointerNull(ctx->ptr_ty)};
+        LLVMValueRef nl_call = LLVMBuildCall2(ctx->builder, wf_ty, wf_fn, nl_args, 5, "");
+        LLVMSetInstructionCallConv(nl_call, winapi_cc);
+        LLVMBuildBr(ctx->builder, term_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, term_bb);
+        LLVMValueRef cur_proc = LLVMBuildCall2(ctx->builder, gcp_ty, gcp_fn, NULL, 0, "cur_proc");
+        LLVMSetInstructionCallConv(cur_proc, winapi_cc);
+        LLVMValueRef tp_args[2] = {cur_proc, LLVMConstInt(ctx->i32_ty, 134u, 0)};
+        LLVMValueRef tp_call = LLVMBuildCall2(ctx->builder, tp_ty, tp_fn, tp_args, 2, "");
+        LLVMSetInstructionCallConv(tp_call, winapi_cc);
+        LLVMBuildBr(ctx->builder, halt_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, halt_bb);
+        LLVMBuildBr(ctx->builder, halt_bb);
+    } else {
+        /* POSIX: Linux (glibc/musl) and macOS (Darwin) */
+        LLVMTypeRef write_params[3] = {ctx->i32_ty, ctx->ptr_ty, ctx->usize_ty};
+        LLVMTypeRef write_ty = LLVMFunctionType(ctx->usize_ty, write_params, 3, 0);
+        LLVMValueRef write_fn = get_or_declare_rt_extern(ctx, "write", write_ty, LLVMCCallConv, false, false);
+
+        LLVMTypeRef exit_params[1] = {ctx->i32_ty};
+        LLVMTypeRef exit_ty = LLVMFunctionType(ctx->void_ty, exit_params, 1, 0);
+        LLVMValueRef exit_fn = get_or_declare_rt_extern(ctx, "_exit", exit_ty, LLVMCCallConv, false, true);
+
+        const char *errno_sym = (target.os == SEMANTIC_OS_MACOS) ? "__error" : "__errno_location";
+        LLVMTypeRef errno_ty = LLVMFunctionType(ctx->ptr_ty, NULL, 0, 0);
+        LLVMValueRef errno_fn = get_or_declare_rt_extern(ctx, errno_sym, errno_ty, LLVMCCallConv, false, false);
+
+        LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
+        LLVMBasicBlockRef write_msg_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "write_msg");
+        LLVMBasicBlockRef write_nl_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "write_nl");
+        LLVMBasicBlockRef exit_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "exit");
+
+        LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        LLVMValueRef msg_is_null = LLVMBuildICmp(ctx->builder, LLVMIntEQ, msg_ptr, LLVMConstPointerNull(ctx->ptr_ty), "msg.null");
+        LLVMValueRef msg_is_zero = LLVMBuildICmp(ctx->builder, LLVMIntEQ, msg_len, LLVMConstInt(ctx->usize_ty, 0, 0), "msg.zero");
+        LLVMValueRef skip_msg = LLVMBuildOr(ctx->builder, msg_is_null, msg_is_zero, "msg.skip");
+        LLVMBuildCondBr(ctx->builder, skip_msg, write_nl_bb, write_msg_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, write_msg_bb);
+        emit_posix_write_all_blocks(ctx, fn, write_fn, write_ty, errno_fn, errno_ty, msg_ptr, msg_len, write_nl_bb, "msg");
+
+        LLVMPositionBuilderAtEnd(ctx->builder, write_nl_bb);
+        emit_posix_write_all_blocks(
+            ctx, fn, write_fn, write_ty, errno_fn, errno_ty,
+            nl_ptr, LLVMConstInt(ctx->usize_ty, 1, 0), exit_bb, "nl"
+        );
+
+        LLVMPositionBuilderAtEnd(ctx->builder, exit_bb);
+        LLVMValueRef ex_args[1] = {LLVMConstInt(ctx->i32_ty, 134u, 0)};
+        LLVMValueRef ex_call = LLVMBuildCall2(ctx->builder, exit_ty, exit_fn, ex_args, 1, "");
+        LLVMSetInstructionCallConv(ex_call, LLVMCCallConv);
+        LLVMBuildUnreachable(ctx->builder);
+    }
+
     return true;
 }

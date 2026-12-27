@@ -1,0 +1,423 @@
+// Owned, growable, allocator-managed byte buffer (core::Buffer).
+//
+// Design invariants:
+// - Embedded `Allocator` (40 bytes on 64-bit, zero padding); no SSO, no hidden NUL byte.
+// - Empty `Buffer::new(alloc)` performs zero heap allocation (`data = null`, `cap = 0`).
+// - `Buffer::destroy` is idempotent and always frees the full `cap` bytes.
+// - Holds arbitrary bytes; text helpers (`as_string`, `push_string`, `push_rune`) and
+//   C FFI helper (`to_cstring`) bridge cleanly to `String` and NUL-terminated `&readonly u8`.
+// - `Buffer::as_writer` provides a zero-buffer, flush-free `Writer` safe across reallocations.
+
+@internal let BUFFER_MIN_CAP: usize = 16u;
+
+@internal let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ 0_u8 });
+
+@public
+struct Buffer {
+    @internal data: &u8,
+    @internal byte_len: usize,
+    @internal byte_cap: usize,
+    @internal alloc: Allocator,
+}
+
+@internal
+func buffer_grow_to(b: &Buffer, target_cap: usize): Status$[Error] {
+    let cur_cap = *(b.byte_cap);
+    if (target_cap <= cur_cap) {
+        return Status$[Error]::Ok;
+    }
+    let old_slice = @var(MutSlice$[u8]::empty());
+    if (cur_cap > 0u) {
+        set old_slice = MutSlice$[u8]{ data = *(b.data), len = cur_cap };
+    }
+    let res = Allocator::realloc_slice$[u8](*(b.alloc), *old_slice, target_cap);
+    if (res is Result$[MutSlice$[u8], Error]::Err) {
+        return Status$[Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
+    }
+    let fresh = res as Result$[MutSlice$[u8], Error]::Ok;
+    set b.data = fresh.data;
+    set b.byte_cap = fresh.len;
+    return Status$[Error]::Ok;
+}
+
+@internal
+func buffer_drain(w: &Writer, data: Slice$[u8]): Status$[Error] {
+    let b = @bitcast(&Buffer, Writer::ctx(w));
+    return Buffer::push_bytes(b, data);
+}
+
+// =========================================================================
+// Construction & destruction
+// =========================================================================
+
+@public
+func Buffer::new(alloc: Allocator): Buffer {
+    return Buffer{
+        data = @null(&u8),
+        byte_len = 0u,
+        byte_cap = 0u,
+        alloc = alloc,
+    };
+}
+
+@public
+func Buffer::new_with_cap(alloc: Allocator, cap: usize): Result$[Buffer, Error] {
+    if (cap == 0u) {
+        return Result$[Buffer, Error]::Ok{ Buffer::new(alloc) };
+    }
+    let res = Allocator::alloc_slice$[u8](alloc, cap);
+    if (res is Result$[MutSlice$[u8], Error]::Err) {
+        return Result$[Buffer, Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
+    }
+    let buffer = res as Result$[MutSlice$[u8], Error]::Ok;
+    return Result$[Buffer, Error]::Ok{
+        Buffer{
+            data = buffer.data,
+            byte_len = 0u,
+            byte_cap = buffer.len,
+            alloc = alloc,
+        }
+    };
+}
+
+@public
+func Buffer::clone_of_bytes(alloc: Allocator, bytes: Slice$[u8]): Result$[Buffer, Error] {
+    if (bytes.len == 0u) {
+        return Result$[Buffer, Error]::Ok{ Buffer::new(alloc) };
+    }
+    let res = Allocator::alloc_slice_of$[u8](alloc, bytes);
+    if (res is Result$[MutSlice$[u8], Error]::Err) {
+        return Result$[Buffer, Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
+    }
+    let buffer = res as Result$[MutSlice$[u8], Error]::Ok;
+    return Result$[Buffer, Error]::Ok{
+        Buffer{
+            data = buffer.data,
+            byte_len = buffer.len,
+            byte_cap = buffer.len,
+            alloc = alloc,
+        }
+    };
+}
+
+@public
+func Buffer::clone_of_string(alloc: Allocator, src: String): Result$[Buffer, Error] {
+    return Buffer::clone_of_bytes(alloc, String::as_bytes(src));
+}
+
+@public
+func Buffer::clone(b: &readonly Buffer): Result$[Buffer, Error] {
+    return Buffer::clone_in(b, *(b.alloc));
+}
+
+@public
+func Buffer::clone_in(b: &readonly Buffer, alloc: Allocator): Result$[Buffer, Error] {
+    return Buffer::clone_of_bytes(alloc, Buffer::as_bytes(b));
+}
+
+@public
+func Buffer::destroy(b: &Buffer) {
+    let cur_cap = *(b.byte_cap);
+    if (cur_cap > 0u && *(b.data) != @null(&u8)) {
+        Allocator::free_slice$[u8](*(b.alloc), MutSlice$[u8]{ data = *(b.data), len = cur_cap });
+    }
+    set b.data = @null(&u8);
+    set b.byte_len = 0u;
+    set b.byte_cap = 0u;
+}
+
+// =========================================================================
+// Inspection & zero-copy views
+// =========================================================================
+
+@public
+func Buffer::len(b: &readonly Buffer): usize {
+    return *(b.byte_len);
+}
+
+@public
+func Buffer::cap(b: &readonly Buffer): usize {
+    return *(b.byte_cap);
+}
+
+@public
+func Buffer::is_empty(b: &readonly Buffer): bool {
+    return *(b.byte_len) == 0u;
+}
+
+@public
+func Buffer::allocator(b: &readonly Buffer): Allocator {
+    return *(b.alloc);
+}
+
+@public
+func Buffer::as_bytes(b: &readonly Buffer): Slice$[u8] {
+    let cur_len = *(b.byte_len);
+    if (cur_len == 0u) {
+        return Slice$[u8]::empty();
+    }
+    return Slice$[u8]{ data = *(b.data), len = cur_len };
+}
+
+@public
+func Buffer::as_mut_bytes(b: &Buffer): MutSlice$[u8] {
+    let cur_len = *(b.byte_len);
+    if (cur_len == 0u) {
+        return MutSlice$[u8]::empty();
+    }
+    return MutSlice$[u8]{ data = *(b.data), len = cur_len };
+}
+
+@public
+func Buffer::as_string(b: &readonly Buffer): String {
+    let cur_len = *(b.byte_len);
+    if (cur_len == 0u) {
+        return String::empty();
+    }
+    return String{ data = *(b.data), len = cur_len };
+}
+
+@public
+func Buffer::byte_at(b: &readonly Buffer, index: usize): u8 {
+    if (index >= *(b.byte_len)) {
+        trap(@location("buffer index out of bounds"));
+    }
+    return *@offset(*(b.data), @itoi(isize, index));
+}
+
+@public
+func Buffer::equal(left: &readonly Buffer, right: &readonly Buffer): bool {
+    return String::equal(Buffer::as_string(left), Buffer::as_string(right));
+}
+
+@public
+func Buffer::compare(left: &readonly Buffer, right: &readonly Buffer): Ordering {
+    return String::compare(Buffer::as_string(left), Buffer::as_string(right));
+}
+
+@public
+func Buffer::hash(h: &Hasher, b: &readonly Buffer) {
+    String::hash(h, Buffer::as_string(b));
+}
+
+// =========================================================================
+// Capacity & length management
+// =========================================================================
+
+@public
+func Buffer::reserve(b: &Buffer, additional: usize): Status$[Error] {
+    if (additional == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let cur_len = *(b.byte_len);
+    let cur_cap = *(b.byte_cap);
+    let req_opt = usize::checked_add(cur_len, additional);
+    if (req_opt is Option$[usize]::None) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
+    }
+    let required = req_opt as Option$[usize]::Some;
+    if (required <= cur_cap) {
+        return Status$[Error]::Ok;
+    }
+    let new_cap = @var(BUFFER_MIN_CAP);
+    if (cur_cap > 0u) {
+        let doubled = usize::checked_mul(cur_cap, 2u);
+        if (doubled is Option$[usize]::Some) {
+            let d = doubled as Option$[usize]::Some;
+            if (d > *new_cap) {
+                set new_cap = d;
+            }
+        } else {
+            set new_cap = required;
+        }
+    }
+    if (*new_cap < required) {
+        set new_cap = required;
+    }
+    return buffer_grow_to(b, *new_cap);
+}
+
+@public
+func Buffer::reserve_exact(b: &Buffer, additional: usize): Status$[Error] {
+    if (additional == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let req_opt = usize::checked_add(*(b.byte_len), additional);
+    if (req_opt is Option$[usize]::None) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
+    }
+    let required = req_opt as Option$[usize]::Some;
+    return buffer_grow_to(b, required);
+}
+
+@public
+func Buffer::shrink_to_fit(b: &Buffer): Status$[Error] {
+    let cur_len = *(b.byte_len);
+    let cur_cap = *(b.byte_cap);
+    if (cur_len >= cur_cap) {
+        return Status$[Error]::Ok;
+    }
+    let old_slice = MutSlice$[u8]{ data = *(b.data), len = cur_cap };
+    if (cur_len == 0u) {
+        Allocator::free_slice$[u8](*(b.alloc), old_slice);
+        set b.data = @null(&u8);
+        set b.byte_cap = 0u;
+        return Status$[Error]::Ok;
+    }
+    let res = Allocator::realloc_slice$[u8](*(b.alloc), old_slice, cur_len);
+    if (res is Result$[MutSlice$[u8], Error]::Err) {
+        return Status$[Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
+    }
+    let fresh = res as Result$[MutSlice$[u8], Error]::Ok;
+    set b.data = fresh.data;
+    set b.byte_cap = fresh.len;
+    return Status$[Error]::Ok;
+}
+
+@public
+func Buffer::clear(b: &Buffer) {
+    set b.byte_len = 0u;
+}
+
+@public
+func Buffer::truncate(b: &Buffer, new_len: usize) {
+    if (new_len < *(b.byte_len)) {
+        set b.byte_len = new_len;
+    }
+}
+
+@public
+func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
+    let cur_len = *(b.byte_len);
+    if (new_len <= cur_len) {
+        set b.byte_len = new_len;
+        return Status$[Error]::Ok;
+    }
+    let extra = new_len - cur_len;
+    let st = Buffer::reserve(b, extra);
+    if (Status$[Error]::is_err(st)) {
+        return st;
+    }
+    let tail = MutSlice$[u8]{
+        data = @offset(*(b.data), @itoi(isize, cur_len)),
+        len = extra,
+    };
+    MutSlice$[u8]::fill(tail, fill);
+    set b.byte_len = new_len;
+    return Status$[Error]::Ok;
+}
+
+// =========================================================================
+// Mutation (push / pop)
+// =========================================================================
+
+@public
+func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
+    let st = Buffer::reserve(b, 1u);
+    if (Status$[Error]::is_err(st)) {
+        return st;
+    }
+    let cur_len = *(b.byte_len);
+    set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
+    set b.byte_len = cur_len + 1u;
+    return Status$[Error]::Ok;
+}
+
+@public
+func Buffer::push_rune(b: &Buffer, codepoint: u32): Status$[Error] {
+    let buffer = @var_uninit([4u]u8);
+    let res = String::encode_rune(codepoint, MutSlice$[u8]::of_array$[4u](buffer));
+    if (res is Result$[usize, Error]::Err) {
+        return Status$[Error]::Err{ res as Result$[usize, Error]::Err };
+    }
+    let n = res as Result$[usize, Error]::Ok;
+    return Buffer::push_bytes(b, Slice$[u8]{ data = buffer[0u], len = n });
+}
+
+@public
+func Buffer::push_bytes(b: &Buffer, bytes: Slice$[u8]): Status$[Error] {
+    if (bytes.len == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let cur_len = *(b.byte_len);
+    let cur_cap = *(b.byte_cap);
+    let old_base = @bitcast(usize, *(b.data));
+    let src_addr = @bitcast(usize, bytes.data);
+    let is_self = cur_cap > 0u && src_addr >= old_base && (src_addr - old_base) < cur_cap;
+    let self_off = @var(0u);
+    if (is_self) {
+        set self_off = src_addr - old_base;
+    }
+    let st = Buffer::reserve(b, bytes.len);
+    if (Status$[Error]::is_err(st)) {
+        return st;
+    }
+    let src = @var(bytes);
+    if (is_self) {
+        set src = Slice$[u8]{
+            data = @offset(*(b.data), @itoi(isize, *self_off)),
+            len = bytes.len,
+        };
+    }
+    let dst = MutSlice$[u8]{
+        data = @offset(*(b.data), @itoi(isize, cur_len)),
+        len = bytes.len,
+    };
+    MutSlice$[u8]::copy(dst, *src);
+    set b.byte_len = cur_len + bytes.len;
+    return Status$[Error]::Ok;
+}
+
+@public
+func Buffer::push_string(b: &Buffer, src: String): Status$[Error] {
+    return Buffer::push_bytes(b, String::as_bytes(src));
+}
+
+@public
+func Buffer::pop_byte(b: &Buffer): Option$[u8] {
+    let cur_len = *(b.byte_len);
+    if (cur_len == 0u) {
+        return Option$[u8]::None;
+    }
+    let next_len = cur_len - 1u;
+    let byte = *@offset(*(b.data), @itoi(isize, next_len));
+    set b.byte_len = next_len;
+    return Option$[u8]::Some{ byte };
+}
+
+// =========================================================================
+// IO & C FFI interop
+// =========================================================================
+
+@public
+func Buffer::write(b: &Buffer, data: Slice$[u8]): Result$[usize, Error] {
+    let st = Buffer::push_bytes(b, data);
+    if (Status$[Error]::is_err(st)) {
+        return Result$[usize, Error]::Err{ st as Status$[Error]::Err };
+    }
+    return Result$[usize, Error]::Ok{ data.len };
+}
+
+@public
+func Buffer::as_writer(b: &Buffer): Writer {
+    return Writer::of_raw(MutSlice$[u8]::empty(), @bitcast(usize, b), buffer_drain);
+}
+
+@public
+func Buffer::to_cstring(b: &Buffer): Result$[&readonly u8, Error] {
+    let cur_len = *(b.byte_len);
+    if (cur_len == 0u) {
+        return Result$[&readonly u8, Error]::Ok{ BUFFER_EMPTY_NUL[0u] };
+    }
+    let data = *(b.data);
+    if (Memory::find_byte(data, cur_len, 0_u8) is Option$[usize]::Some) {
+        return Result$[&readonly u8, Error]::Err{ Error::make(ErrorKind::InvalidInput) };
+    }
+    let st = Buffer::reserve(b, 1u);
+    if (Status$[Error]::is_err(st)) {
+        return Result$[&readonly u8, Error]::Err{ st as Status$[Error]::Err };
+    }
+    let buffer = *(b.data);
+    set @offset(buffer, @itoi(isize, cur_len)) = 0_u8;
+    return Result$[&readonly u8, Error]::Ok{ buffer };
+}

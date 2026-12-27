@@ -7,3 +7,6 @@
 [submodule "compiler/vendor/tomlc17"]
 	path = compiler/vendor/tomlc17
 	url = https://github.com/cktan/tomlc17.git
+[submodule "sysroot"]
+	path = sysroot
+	url = https://github.com/solid-matrix/aelang-sysroot.git

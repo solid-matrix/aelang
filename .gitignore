@@ -10,5 +10,6 @@ Thumbs.db
 # ARCHIVE
 .archive
 
-# Build
+# Build & local prebuilt dependencies
 compiler/build/
+compiler/.deps/

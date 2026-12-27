@@ -1,0 +1,89 @@
+// OS-independent stream seek target position (core::SeekPos).
+
+@public
+variant SeekPos: u8 {
+    Start: u64,
+    Current: i64,
+    End: i64,
+}
+
+@internal
+func seek_pos_apply_delta(base: u64, delta: i64): Result$[u64, Error] {
+    if (delta >= 0_i64) {
+        let sum = u64::checked_add(base, @bitcast(u64, delta));
+        if (sum is Option$[u64]::None) {
+            return Result$[u64, Error]::Err{ Error::make(ErrorKind::Overflow) };
+        }
+        return Result$[u64, Error]::Ok{ sum as Option$[u64]::Some };
+    }
+    let mag = i64::unsigned_abs(delta);
+    let diff = u64::checked_sub(base, mag);
+    if (diff is Option$[u64]::None) {
+        return Result$[u64, Error]::Err{ Error::make(ErrorKind::InvalidInput) };
+    }
+    return Result$[u64, Error]::Ok{ diff as Option$[u64]::Some };
+}
+
+@public
+func SeekPos::resolve(pos: SeekPos, current: u64, total_len: u64): Result$[u64, Error] {
+    if (pos is SeekPos::Start) {
+        return Result$[u64, Error]::Ok{ pos as SeekPos::Start };
+    }
+    if (pos is SeekPos::Current) {
+        return seek_pos_apply_delta(current, pos as SeekPos::Current);
+    }
+    return seek_pos_apply_delta(total_len, pos as SeekPos::End);
+}
+
+@public
+func SeekPos::equal(left: SeekPos, right: SeekPos): bool {
+    if (left is SeekPos::Start) {
+        return right is SeekPos::Start && (left as SeekPos::Start) == (right as SeekPos::Start);
+    }
+    if (left is SeekPos::Current) {
+        return right is SeekPos::Current && (left as SeekPos::Current) == (right as SeekPos::Current);
+    }
+    return right is SeekPos::End && (left as SeekPos::End) == (right as SeekPos::End);
+}
+
+@public
+func SeekPos::hash(h: &Hasher, pos: SeekPos) {
+    if (pos is SeekPos::Start) {
+        Hasher::write_u8(h, 0_u8);
+        Hasher::write_u64(h, pos as SeekPos::Start);
+        return;
+    }
+    if (pos is SeekPos::Current) {
+        Hasher::write_u8(h, 1_u8);
+        i64::hash(h, pos as SeekPos::Current);
+        return;
+    }
+    Hasher::write_u8(h, 2_u8);
+    i64::hash(h, pos as SeekPos::End);
+}
+
+@public
+func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+    }
+    if (pos is SeekPos::Start) {
+        let st1 = Writer::write_string(w, "Start(");
+        if (Status$[Error]::is_err(st1)) { return st1; }
+        let st2 = u64::format(w, pos as SeekPos::Start, "");
+        if (Status$[Error]::is_err(st2)) { return st2; }
+        return Writer::write_byte(w, 41_u8);
+    }
+    if (pos is SeekPos::Current) {
+        let st1 = Writer::write_string(w, "Current(");
+        if (Status$[Error]::is_err(st1)) { return st1; }
+        let st2 = i64::format(w, pos as SeekPos::Current, "");
+        if (Status$[Error]::is_err(st2)) { return st2; }
+        return Writer::write_byte(w, 41_u8);
+    }
+    let st1 = Writer::write_string(w, "End(");
+    if (Status$[Error]::is_err(st1)) { return st1; }
+    let st2 = i64::format(w, pos as SeekPos::End, "");
+    if (Status$[Error]::is_err(st2)) { return st2; }
+    return Writer::write_byte(w, 41_u8);
+}

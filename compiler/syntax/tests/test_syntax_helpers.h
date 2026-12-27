@@ -1,7 +1,7 @@
-#ifndef SOLID_SYNTAX_TEST_HELPERS_H
-#define SOLID_SYNTAX_TEST_HELPERS_H
+#ifndef AE_SYNTAX_TEST_HELPERS_H
+#define AE_SYNTAX_TEST_HELPERS_H
 
-#include <solid/syntax/syntax.h>
+#include <ae/syntax/syntax.h>
 #include <unity.h>
 
 SyntaxParseResult test_parse_bytes(

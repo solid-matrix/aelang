@@ -1,0 +1,284 @@
+// OS-independent unified buffered output interface (Writer).
+
+@public
+struct Writer {
+    @internal buffer: MutSlice$[u8],
+    @internal pos: usize,
+    @internal ctx_val: usize,
+    @internal drain_fn: &func(&Writer, Slice$[u8]): Status$[Error],
+}
+
+@internal
+func slice_drain(w: &Writer, data: Slice$[u8]): Status$[Error] {
+    if (data.len == 0u) {
+        return Status$[Error]::Ok;
+    }
+    return Status$[Error]::Err{ Error::make(ErrorKind::BufferTooSmall) };
+}
+
+@internal
+func discard_drain(w: &Writer, data: Slice$[u8]): Status$[Error] {
+    set w.pos = 0u;
+    return Status$[Error]::Ok;
+}
+
+@internal
+func write_all_ref$[S](sink: &S, data: Slice$[u8]): Status$[Error]
+    require S::write(&S, Slice$[u8]): Result$[usize, Error]
+{
+    let offset = @var(0u);
+    while (*offset < data.len) {
+        let rem = Slice$[u8]::subslice(data, *offset, data.len - *offset);
+        let res = S::write(sink, rem);
+        if (res is Result$[usize, Error]::Err) {
+            let err = res as Result$[usize, Error]::Err;
+            if (err.kind == ErrorKind::Interrupted) {
+                continue;
+            }
+            return Status$[Error]::Err{ err };
+        }
+        let n = res as Result$[usize, Error]::Ok;
+        if (n == 0u) {
+            return Status$[Error]::Err{ Error::make(ErrorKind::Unknown) };
+        }
+        if (n > rem.len) {
+            trap(@location("Writer sink returned byte count exceeding input len"));
+        }
+        set offset = *offset + n;
+    }
+    return Status$[Error]::Ok;
+}
+
+@internal
+func ref_drain$[S](w: &Writer, data: Slice$[u8]): Status$[Error]
+    require S::write(&S, Slice$[u8]): Result$[usize, Error]
+{
+    let sink = @bitcast(&S, *(w.ctx_val));
+    while (*(w.pos) > 0u) {
+        let pending = Writer::buffered(w);
+        let res = S::write(sink, pending);
+        if (res is Result$[usize, Error]::Err) {
+            let err = res as Result$[usize, Error]::Err;
+            if (err.kind == ErrorKind::Interrupted) {
+                continue;
+            }
+            return Status$[Error]::Err{ err };
+        }
+        let n = res as Result$[usize, Error]::Ok;
+        if (n == 0u) {
+            return Status$[Error]::Err{ Error::make(ErrorKind::Unknown) };
+        }
+        if (n > pending.len) {
+            trap(@location("Writer sink returned byte count exceeding pending len"));
+        }
+        Writer::consume(w, n);
+    }
+    if (data.len == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let cap = (*(w.buffer)).len;
+    if (data.len >= cap) {
+        return write_all_ref$[S](sink, data);
+    }
+    return Writer::write(w, data);
+}
+
+@public
+func Writer::of_raw(
+    buffer: MutSlice$[u8],
+    ctx: usize,
+    drain_fn: &func(&Writer, Slice$[u8]): Status$[Error]
+): Writer {
+    if (drain_fn == @null(&func(&Writer, Slice$[u8]): Status$[Error])) {
+        trap(@location("Writer::of_raw requires non-null drain_fn"));
+    }
+    return Writer{
+        buffer = buffer,
+        pos = 0u,
+        ctx_val = ctx,
+        drain_fn = drain_fn,
+    };
+}
+
+@public
+func Writer::of_slice(buffer: MutSlice$[u8]): Writer {
+    return Writer{
+        buffer = buffer,
+        pos = 0u,
+        ctx_val = 0u,
+        drain_fn = slice_drain,
+    };
+}
+
+@public
+func Writer::of_array$[N: usize](arr: &[N]u8): Writer {
+    return Writer::of_slice(MutSlice$[u8]::of_array$[N](arr));
+}
+
+@public
+func Writer::discard(): Writer {
+    return Writer{
+        buffer = MutSlice$[u8]::empty(),
+        pos = 0u,
+        ctx_val = 0u,
+        drain_fn = discard_drain,
+    };
+}
+
+@public
+func Writer::of_ref$[S](sink: &S, buffer: MutSlice$[u8]): Writer
+    require S::write(&S, Slice$[u8]): Result$[usize, Error]
+{
+    return Writer{
+        buffer = buffer,
+        pos = 0u,
+        ctx_val = @bitcast(usize, sink),
+        drain_fn = ref_drain$[S],
+    };
+}
+
+@public
+func Writer::ctx(w: &readonly Writer): usize {
+    return *(w.ctx_val);
+}
+
+@public
+func Writer::cap(w: &readonly Writer): usize {
+    return (*(w.buffer)).len;
+}
+
+@public
+func Writer::remaining(w: &readonly Writer): usize {
+    return (*(w.buffer)).len - *(w.pos);
+}
+
+@public
+func Writer::buffered(w: &readonly Writer): Slice$[u8] {
+    let cur_pos = *(w.pos);
+    if (cur_pos == 0u) {
+        return Slice$[u8]::empty();
+    }
+    let buffer = *(w.buffer);
+    return Slice$[u8]{ data = buffer.data, len = cur_pos };
+}
+
+@public
+func Writer::buffered_string(w: &readonly Writer): String {
+    let cur_pos = *(w.pos);
+    if (cur_pos == 0u) {
+        return String::empty();
+    }
+    let buffer = *(w.buffer);
+    return String{ data = buffer.data, len = cur_pos };
+}
+
+@public
+func Writer::clear(w: &Writer) {
+    set w.pos = 0u;
+}
+
+@public
+func Writer::consume(w: &Writer, count: usize) {
+    let cur_pos = *(w.pos);
+    if (count == 0u) {
+        return;
+    }
+    if (count >= cur_pos) {
+        set w.pos = 0u;
+        return;
+    }
+    let rem = cur_pos - count;
+    let buffer = *(w.buffer);
+    Memory::move_bytes(buffer.data, @offset(buffer.data, @itoi(isize, count)), rem);
+    set w.pos = rem;
+}
+
+@public
+func Writer::write(w: &Writer, data: Slice$[u8]): Status$[Error] {
+    if (data.len == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let buffer = *(w.buffer);
+    let cur_pos = *(w.pos);
+    let avail = buffer.len - cur_pos;
+    if (data.len <= avail) {
+        let dst = MutSlice$[u8]::subslice(buffer, cur_pos, data.len);
+        MutSlice$[u8]::copy(dst, data);
+        set w.pos = cur_pos + data.len;
+        return Status$[Error]::Ok;
+    }
+    return (*(w.drain_fn))(w, data);
+}
+
+@public
+func Writer::write_byte(w: &Writer, byte: u8): Status$[Error] {
+    let buffer = *(w.buffer);
+    let cur_pos = *(w.pos);
+    if (cur_pos < buffer.len) {
+        set @offset(buffer.data, @itoi(isize, cur_pos)) = byte;
+        set w.pos = cur_pos + 1u;
+        return Status$[Error]::Ok;
+    }
+    let one = @var([1u]u8{ byte });
+    return (*(w.drain_fn))(w, Slice$[u8]::of_array$[1u](one));
+}
+
+@public
+func Writer::write_string(w: &Writer, s: String): Status$[Error] {
+    return Writer::write(w, String::as_bytes(s));
+}
+
+@public
+func Writer::write_line(w: &Writer, s: String): Status$[Error] {
+    let st = Writer::write_string(w, s);
+    if (Status$[Error]::is_err(st)) {
+        return st;
+    }
+    return Writer::write_byte(w, 10_u8);
+}
+
+@public
+func Writer::write_rune(w: &Writer, codepoint: u32): Status$[Error] {
+    let buffer = @var_uninit([4u]u8);
+    let res = String::encode_rune(codepoint, MutSlice$[u8]::of_array$[4u](buffer));
+    if (res is Result$[usize, Error]::Err) {
+        return Status$[Error]::Err{ res as Result$[usize, Error]::Err };
+    }
+    let n = res as Result$[usize, Error]::Ok;
+    return Writer::write(w, Slice$[u8]{ data = buffer[0u], len = n });
+}
+
+@public
+func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status$[Error] {
+    if (count == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let chunk = @var_uninit([64u]u8);
+    let chunk_len = usize::min(count, 64u);
+    Memory::set_bytes(chunk[0u], byte, chunk_len);
+    let rem = @var(count);
+    while (*rem > 0u) {
+        let step = usize::min(*rem, chunk_len);
+        let st = Writer::write(w, Slice$[u8]{ data = chunk[0u], len = step });
+        if (Status$[Error]::is_err(st)) {
+            return st;
+        }
+        set rem = *rem - step;
+    }
+    return Status$[Error]::Ok;
+}
+
+@public
+func Writer::flush(w: &Writer): Status$[Error] {
+    if (*(w.pos) == 0u) {
+        return Status$[Error]::Ok;
+    }
+    return (*(w.drain_fn))(w, Slice$[u8]::empty());
+}
+
+@public
+func Writer::format$[V](w: &Writer, value: V, spec: String): Status$[Error]
+    require V::format(&Writer, V, String): Status$[Error]
+{
+    return V::format(w, value, spec);
+}

@@ -1,16 +1,16 @@
-#include <solid/syntax/syntax.h>
+#include <ae/syntax/syntax.h>
 
 #include <stdlib.h>
 
-#include <solid/common/vector.h>
+#include <ae/common/vector.h>
 
 #include "scanner.h"
 
-SOLID_SLICE_DEFINE(SyntaxNodeSlice, solid_syntax_node_slice, const SyntaxNode *)
+AE_SLICE_DEFINE(SyntaxNodeSlice, ae_syntax_node_slice, const SyntaxNode *)
 
-SOLID_VECTOR_DEFINE_STATIC(SyntaxNodeVector, syntax_node_vector, const SyntaxNode *)
+AE_VECTOR_DEFINE_STATIC(SyntaxNodeVector, syntax_node_vector, const SyntaxNode *)
 
-#define SOLID_SYNTAX_MAX_DEPTH 1024u
+#define AE_SYNTAX_MAX_DEPTH 1024u
 
 typedef struct Parser {
     const Source *source;
@@ -27,11 +27,11 @@ static void advance(Parser *p) {
     if (p->current.kind == TOKEN_ERROR) {
         return;
     }
-    p->current = solid_scanner_next(&p->scanner);
+    p->current = ae_scanner_next(&p->scanner);
 }
 
 static Token peek_next(const Parser *p) {
-    return solid_scanner_peek_at(&p->scanner, 0);
+    return ae_scanner_peek_at(&p->scanner, 0);
 }
 
 static void fail_span(Parser *p, SyntaxDiagnosticCode code, Span span) {
@@ -75,7 +75,7 @@ static void fail_unexpected(Parser *p) {
 }
 
 static bool enter_depth(Parser *p) {
-    if (p->depth >= SOLID_SYNTAX_MAX_DEPTH) {
+    if (p->depth >= AE_SYNTAX_MAX_DEPTH) {
         fail_span(p, SYNTAX_ERROR_NESTING_TOO_DEEP, p->current.span);
         return false;
     }
@@ -97,10 +97,10 @@ static StringView slice_source(const Parser *p, Span span) {
 
 static SyntaxNodeSlice finalize_nodes(Parser *p, const SyntaxNodeVector *vec) {
     if (vec->count == 0) {
-        return solid_syntax_node_slice_make(NULL, 0);
+        return ae_syntax_node_slice_make(NULL, 0);
     }
-    SyntaxNodeSlice temp = solid_syntax_node_slice_make(vec->data, vec->count);
-    return solid_syntax_node_slice_clone(p->arena, temp);
+    SyntaxNodeSlice temp = ae_syntax_node_slice_make(vec->data, vec->count);
+    return ae_syntax_node_slice_clone(p->arena, temp);
 }
 
 static bool expect_token(Parser *p, TokenKind kind, SyntaxDiagnosticCode err, Span *out_span) {
@@ -116,7 +116,7 @@ static bool expect_token(Parser *p, TokenKind kind, SyntaxDiagnosticCode err, Sp
 }
 
 static const SyntaxIdentifier *make_identifier(Parser *p, Span span) {
-    SyntaxIdentifier *id = (SyntaxIdentifier *)solid_arena_calloc(
+    SyntaxIdentifier *id = (SyntaxIdentifier *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxIdentifier)
     );
     id->header.kind = SYNTAX_KIND_IDENTIFIER;
@@ -270,9 +270,9 @@ static const SyntaxAnnotation *parse_annotation(Parser *p) {
     SyntaxNodeSlice args = {NULL, 0};
     if (has_args && !parse_at_arguments(p, &args, &end)) return NULL;
 
-    SyntaxAnnotation *node = solid_arena_calloc(p->arena, 1, sizeof(*node));
+    SyntaxAnnotation *node = ae_arena_calloc(p->arena, 1, sizeof(*node));
     node->header.kind = SYNTAX_KIND_ANNOTATION;
-    node->header.span = solid_span_merge(start, end);
+    node->header.span = ae_span_merge(start, end);
     node->name = name;
     node->arguments = args;
     node->has_argument_list = has_args;
@@ -287,9 +287,9 @@ static const SyntaxNode *parse_builtin_expr(Parser *p) {
     SyntaxNodeSlice args;
     if (!parse_at_arguments(p, &args, &end)) return NULL;
 
-    SyntaxBuiltinExpr *node = solid_arena_calloc(p->arena, 1, sizeof(*node));
+    SyntaxBuiltinExpr *node = ae_arena_calloc(p->arena, 1, sizeof(*node));
     node->header.kind = SYNTAX_KIND_BUILTIN_EXPR;
-    node->header.span = solid_span_merge(start, end);
+    node->header.span = ae_span_merge(start, end);
     node->name = name;
     node->arguments = args;
     return &node->header;
@@ -362,11 +362,11 @@ static const SyntaxNameSegment *parse_name_segment(Parser *p) {
         }
     }
 
-    SyntaxNameSegment *seg = (SyntaxNameSegment *)solid_arena_calloc(
+    SyntaxNameSegment *seg = (SyntaxNameSegment *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxNameSegment)
     );
     seg->header.kind = SYNTAX_KIND_NAME_SEGMENT;
-    seg->header.span = solid_span_merge(ident->header.span, end_span);
+    seg->header.span = ae_span_merge(ident->header.span, end_span);
     seg->identifier = ident;
     seg->generic_arguments = finalize_nodes(p, &gargs);
     return seg;
@@ -396,11 +396,11 @@ static const SyntaxNamed *parse_named(Parser *p) {
         end_span = next->header.span;
     }
 
-    SyntaxNamed *named = (SyntaxNamed *)solid_arena_calloc(
+    SyntaxNamed *named = (SyntaxNamed *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxNamed)
     );
     named->header.kind = SYNTAX_KIND_NAMED;
-    named->header.span = solid_span_merge(first->header.span, end_span);
+    named->header.span = ae_span_merge(first->header.span, end_span);
     named->segments = finalize_nodes(p, &segs);
     leave_depth(p);
     return named;
@@ -428,11 +428,11 @@ static const SyntaxArrayType *parse_array_type(Parser *p) {
         return NULL;
     }
 
-    SyntaxArrayType *arr = (SyntaxArrayType *)solid_arena_calloc(
+    SyntaxArrayType *arr = (SyntaxArrayType *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxArrayType)
     );
     arr->header.kind = SYNTAX_KIND_ARRAY_TYPE;
-    arr->header.span = solid_span_merge(lb_span, elem_type->span);
+    arr->header.span = ae_span_merge(lb_span, elem_type->span);
     arr->length = len_expr;
     arr->element_type = elem_type;
     leave_depth(p);
@@ -514,9 +514,9 @@ static const SyntaxFuncType *parse_func_type(Parser *p, Span amp_span) {
     SignatureTail tail;
     if (!parse_type_signature(p, &types, &tail)) return NULL;
 
-    SyntaxFuncType *ft = solid_arena_calloc(p->arena, 1, sizeof(*ft));
+    SyntaxFuncType *ft = ae_arena_calloc(p->arena, 1, sizeof(*ft));
     ft->header.kind = SYNTAX_KIND_FUNC_TYPE;
-    ft->header.span = solid_span_merge(amp_span, tail.end);
+    ft->header.span = ae_span_merge(amp_span, tail.end);
     ft->parameter_types = types;
     ft->calling_convention = tail.calling_convention;
     ft->return_kind = tail.return_kind;
@@ -555,11 +555,11 @@ static const SyntaxNode *parse_amp_type(Parser *p) {
         return NULL;
     }
 
-    SyntaxReferenceType *rt = (SyntaxReferenceType *)solid_arena_calloc(
+    SyntaxReferenceType *rt = (SyntaxReferenceType *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxReferenceType)
     );
     rt->header.kind = SYNTAX_KIND_REFERENCE_TYPE;
-    rt->header.span = solid_span_merge(amp_span, target->span);
+    rt->header.span = ae_span_merge(amp_span, target->span);
     rt->modifier = mod;
     rt->referenced_type = target;
     leave_depth(p);
@@ -615,11 +615,11 @@ static const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
                     leave_depth(p);
                     return NULL;
                 }
-                SyntaxNamedElement *ne = (SyntaxNamedElement *)solid_arena_calloc(
+                SyntaxNamedElement *ne = (SyntaxNamedElement *)ae_arena_calloc(
                     p->arena, 1, sizeof(SyntaxNamedElement)
                 );
                 ne->header.kind = SYNTAX_KIND_NAMED_ELEMENT;
-                ne->header.span = solid_span_merge(name->header.span, val->span);
+                ne->header.span = ae_span_merge(name->header.span, val->span);
                 ne->name = name;
                 ne->value = val;
                 syntax_node_vector_push(&elems, &ne->header);
@@ -658,11 +658,11 @@ static const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
         return NULL;
     }
 
-    SyntaxCompositeLiteralExpr *lit = (SyntaxCompositeLiteralExpr *)solid_arena_calloc(
+    SyntaxCompositeLiteralExpr *lit = (SyntaxCompositeLiteralExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxCompositeLiteralExpr)
     );
     lit->header.kind = SYNTAX_KIND_COMPOSITE_LITERAL_EXPR;
-    lit->header.span = solid_span_merge(type_node->span, rb_span);
+    lit->header.span = ae_span_merge(type_node->span, rb_span);
     lit->type = type_node;
     lit->elements = finalize_nodes(p, &elems);
     leave_depth(p);
@@ -675,7 +675,7 @@ static const SyntaxNode *parse_literal_expr(Parser *p) {
     advance(p);
     switch (kind) {
     case TOKEN_INT_LIT: {
-        SyntaxIntegerLiteralExpr *lit = (SyntaxIntegerLiteralExpr *)solid_arena_calloc(
+        SyntaxIntegerLiteralExpr *lit = (SyntaxIntegerLiteralExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxIntegerLiteralExpr)
         );
         lit->header.kind = SYNTAX_KIND_INTEGER_LITERAL_EXPR;
@@ -684,7 +684,7 @@ static const SyntaxNode *parse_literal_expr(Parser *p) {
         return &lit->header;
     }
     case TOKEN_FLOAT_LIT: {
-        SyntaxFloatLiteralExpr *lit = (SyntaxFloatLiteralExpr *)solid_arena_calloc(
+        SyntaxFloatLiteralExpr *lit = (SyntaxFloatLiteralExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxFloatLiteralExpr)
         );
         lit->header.kind = SYNTAX_KIND_FLOAT_LITERAL_EXPR;
@@ -693,7 +693,7 @@ static const SyntaxNode *parse_literal_expr(Parser *p) {
         return &lit->header;
     }
     case TOKEN_RUNE_LIT: {
-        SyntaxRuneLiteralExpr *lit = (SyntaxRuneLiteralExpr *)solid_arena_calloc(
+        SyntaxRuneLiteralExpr *lit = (SyntaxRuneLiteralExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxRuneLiteralExpr)
         );
         lit->header.kind = SYNTAX_KIND_RUNE_LITERAL_EXPR;
@@ -702,7 +702,7 @@ static const SyntaxNode *parse_literal_expr(Parser *p) {
         return &lit->header;
     }
     default: {
-        SyntaxStringLiteralExpr *lit = (SyntaxStringLiteralExpr *)solid_arena_calloc(
+        SyntaxStringLiteralExpr *lit = (SyntaxStringLiteralExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxStringLiteralExpr)
         );
         lit->header.kind = SYNTAX_KIND_STRING_LITERAL_EXPR;
@@ -740,7 +740,7 @@ static const SyntaxNode *parse_primary_expr(Parser *p) {
         }
         size_t rp_end = p->current.span.end;
         advance(p);
-        SyntaxParenthesizedExpr *pe = (SyntaxParenthesizedExpr *)solid_arena_calloc(
+        SyntaxParenthesizedExpr *pe = (SyntaxParenthesizedExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxParenthesizedExpr)
         );
         pe->header.kind = SYNTAX_KIND_PARENTHESIZED_EXPR;
@@ -787,7 +787,7 @@ static const SyntaxNode *parse_dot_tail(Parser *p, const SyntaxNode *expr) {
     if (member == NULL) {
         return NULL;
     }
-    SyntaxDotExpr *dot = (SyntaxDotExpr *)solid_arena_calloc(
+    SyntaxDotExpr *dot = (SyntaxDotExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxDotExpr)
     );
     dot->header.kind = SYNTAX_KIND_DOT_EXPR;
@@ -843,7 +843,7 @@ static const SyntaxNode *parse_call_tail(Parser *p, const SyntaxNode *expr) {
     }
     size_t rp_end = p->current.span.end;
     advance(p);
-    SyntaxCallExpr *call = (SyntaxCallExpr *)solid_arena_calloc(
+    SyntaxCallExpr *call = (SyntaxCallExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxCallExpr)
     );
     call->header.kind = SYNTAX_KIND_CALL_EXPR;
@@ -876,7 +876,7 @@ static const SyntaxNode *parse_index_tail(Parser *p, const SyntaxNode *expr) {
     }
     size_t rb_end = p->current.span.end;
     advance(p);
-    SyntaxIndexExpr *ie = (SyntaxIndexExpr *)solid_arena_calloc(
+    SyntaxIndexExpr *ie = (SyntaxIndexExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxIndexExpr)
     );
     ie->header.kind = SYNTAX_KIND_INDEX_EXPR;
@@ -934,7 +934,7 @@ static const SyntaxNode *parse_unary_expr(Parser *p) {
         leave_depth(p);
         return NULL;
     }
-    SyntaxUnaryExpr *u = (SyntaxUnaryExpr *)solid_arena_calloc(
+    SyntaxUnaryExpr *u = (SyntaxUnaryExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxUnaryExpr)
     );
     u->header.kind = SYNTAX_KIND_UNARY_EXPR;
@@ -956,21 +956,21 @@ static const SyntaxNode *parse_cast_tail(Parser *p, const SyntaxNode *expr) {
             return NULL;
         }
         if (is_op) {
-            SyntaxIsExpr *node = (SyntaxIsExpr *)solid_arena_calloc(
+            SyntaxIsExpr *node = (SyntaxIsExpr *)ae_arena_calloc(
                 p->arena, 1, sizeof(SyntaxIsExpr)
             );
             node->header.kind = SYNTAX_KIND_IS_EXPR;
-            node->header.span = solid_span_merge(expr->span, target->header.span);
+            node->header.span = ae_span_merge(expr->span, target->header.span);
             node->expression = expr;
             node->op_span = op_span;
             node->target = target;
             expr = &node->header;
         } else {
-            SyntaxAsExpr *node = (SyntaxAsExpr *)solid_arena_calloc(
+            SyntaxAsExpr *node = (SyntaxAsExpr *)ae_arena_calloc(
                 p->arena, 1, sizeof(SyntaxAsExpr)
             );
             node->header.kind = SYNTAX_KIND_AS_EXPR;
-            node->header.span = solid_span_merge(expr->span, target->header.span);
+            node->header.span = ae_span_merge(expr->span, target->header.span);
             node->expression = expr;
             node->op_span = op_span;
             node->target = target;
@@ -994,11 +994,11 @@ static const SyntaxNode *make_binary(
     Token op,
     const SyntaxNode *right
 ) {
-    SyntaxBinaryExpr *bin = (SyntaxBinaryExpr *)solid_arena_calloc(
+    SyntaxBinaryExpr *bin = (SyntaxBinaryExpr *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxBinaryExpr)
     );
     bin->header.kind = SYNTAX_KIND_BINARY_EXPR;
-    bin->header.span = solid_span_merge(left->span, right->span);
+    bin->header.span = ae_span_merge(left->span, right->span);
     bin->left = left;
     bin->op = token_to_binary_op(op.kind);
     bin->op_span = op.span;
@@ -1288,7 +1288,7 @@ static const SyntaxBlockStmt *parse_block_stmt(Parser *p) {
     size_t rb_end = p->current.span.end;
     advance(p);
 
-    SyntaxBlockStmt *blk = (SyntaxBlockStmt *)solid_arena_calloc(
+    SyntaxBlockStmt *blk = (SyntaxBlockStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxBlockStmt)
     );
     blk->header.kind = SYNTAX_KIND_BLOCK_STMT;
@@ -1346,7 +1346,7 @@ static const SyntaxIfStmt *parse_if_stmt(Parser *p) {
         }
     }
 
-    SyntaxIfStmt *node = (SyntaxIfStmt *)solid_arena_calloc(
+    SyntaxIfStmt *node = (SyntaxIfStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxIfStmt)
     );
     node->header.kind = SYNTAX_KIND_IF_STMT;
@@ -1376,11 +1376,11 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
     Span semi = {0, 0};
     if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
 
-    SyntaxLetStmt *st = (SyntaxLetStmt *)solid_arena_calloc(
+    SyntaxLetStmt *st = (SyntaxLetStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxLetStmt)
     );
     st->header.kind = SYNTAX_KIND_LET_STMT;
-    st->header.span = solid_span_merge(kw, semi);
+    st->header.span = ae_span_merge(kw, semi);
     st->name = name;
     st->type = type;
     st->initializer = init;
@@ -1398,11 +1398,11 @@ static const SyntaxNode *parse_set_stmt(Parser *p) {
     Span semi = {0, 0};
     if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
 
-    SyntaxSetStmt *st = (SyntaxSetStmt *)solid_arena_calloc(
+    SyntaxSetStmt *st = (SyntaxSetStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxSetStmt)
     );
     st->header.kind = SYNTAX_KIND_SET_STMT;
-    st->header.span = solid_span_merge(kw, semi);
+    st->header.span = ae_span_merge(kw, semi);
     st->lhs = lhs;
     st->rhs = rhs;
     return &st->header;
@@ -1430,7 +1430,7 @@ static const SyntaxNode *parse_while_stmt(Parser *p) {
         leave_depth(p);
         return NULL;
     }
-    SyntaxWhileStmt *st = (SyntaxWhileStmt *)solid_arena_calloc(
+    SyntaxWhileStmt *st = (SyntaxWhileStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxWhileStmt)
     );
     st->header.kind = SYNTAX_KIND_WHILE_STMT;
@@ -1456,7 +1456,7 @@ static const SyntaxNode *parse_defer_stmt(Parser *p) {
         leave_depth(p);
         return NULL;
     }
-    SyntaxDeferStmt *st = (SyntaxDeferStmt *)solid_arena_calloc(
+    SyntaxDeferStmt *st = (SyntaxDeferStmt *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxDeferStmt)
     );
     st->header.kind = SYNTAX_KIND_DEFER_STMT;
@@ -1474,11 +1474,11 @@ static const SyntaxNode *parse_jump_or_expr_stmt(Parser *p) {
         advance(p);
         Span semi = {0, 0};
         if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
-        SyntaxBreakStmt *st = (SyntaxBreakStmt *)solid_arena_calloc(
+        SyntaxBreakStmt *st = (SyntaxBreakStmt *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxBreakStmt)
         );
         st->header.kind = SYNTAX_KIND_BREAK_STMT;
-        st->header.span = solid_span_merge(kw, semi);
+        st->header.span = ae_span_merge(kw, semi);
         return &st->header;
     }
     case TOKEN_KW_CONTINUE: {
@@ -1486,11 +1486,11 @@ static const SyntaxNode *parse_jump_or_expr_stmt(Parser *p) {
         advance(p);
         Span semi = {0, 0};
         if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
-        SyntaxContinueStmt *st = (SyntaxContinueStmt *)solid_arena_calloc(
+        SyntaxContinueStmt *st = (SyntaxContinueStmt *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxContinueStmt)
         );
         st->header.kind = SYNTAX_KIND_CONTINUE_STMT;
-        st->header.span = solid_span_merge(kw, semi);
+        st->header.span = ae_span_merge(kw, semi);
         return &st->header;
     }
     case TOKEN_KW_RETURN: {
@@ -1503,11 +1503,11 @@ static const SyntaxNode *parse_jump_or_expr_stmt(Parser *p) {
         }
         Span semi = {0, 0};
         if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
-        SyntaxReturnStmt *st = (SyntaxReturnStmt *)solid_arena_calloc(
+        SyntaxReturnStmt *st = (SyntaxReturnStmt *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxReturnStmt)
         );
         st->header.kind = SYNTAX_KIND_RETURN_STMT;
-        st->header.span = solid_span_merge(kw, semi);
+        st->header.span = ae_span_merge(kw, semi);
         st->value = val;
         return &st->header;
     }
@@ -1520,11 +1520,11 @@ static const SyntaxNode *parse_jump_or_expr_stmt(Parser *p) {
         if (expr == NULL) return NULL;
         Span semi = {0, 0};
         if (!expect_token(p, TOKEN_SEMICOLON, SYNTAX_ERROR_EXPECTED_SEMICOLON, &semi)) return NULL;
-        SyntaxExprStmt *st = (SyntaxExprStmt *)solid_arena_calloc(
+        SyntaxExprStmt *st = (SyntaxExprStmt *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxExprStmt)
         );
         st->header.kind = SYNTAX_KIND_EXPR_STMT;
-        st->header.span = solid_span_merge(expr->span, semi);
+        st->header.span = ae_span_merge(expr->span, semi);
         st->expression = expr;
         return &st->header;
     }
@@ -1558,7 +1558,7 @@ static const SyntaxNode *parse_stmt(Parser *p) {
 
 static bool parse_generic_parameter_list(Parser *p, SyntaxNodeSlice *out_params) {
     if (p->current.kind != TOKEN_DOLLAR) {
-        *out_params = solid_syntax_node_slice_make(NULL, 0);
+        *out_params = ae_syntax_node_slice_make(NULL, 0);
         return true;
     }
     advance(p); /* '$' */
@@ -1595,11 +1595,11 @@ static bool parse_generic_parameter_list(Parser *p, SyntaxNodeSlice *out_params)
             end_span = type->span;
         }
 
-        SyntaxGenericParameter *gp = (SyntaxGenericParameter *)solid_arena_calloc(
+        SyntaxGenericParameter *gp = (SyntaxGenericParameter *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxGenericParameter)
         );
         gp->header.kind = SYNTAX_KIND_GENERIC_PARAMETER;
-        gp->header.span = solid_span_merge(start_span, end_span);
+        gp->header.span = ae_span_merge(start_span, end_span);
         gp->annotations = anns;
         gp->name = name;
         gp->type = type;
@@ -1636,7 +1636,7 @@ static bool is_associated_prefix(const Parser *p, bool allow_generic_after_name)
         return false;
     }
     Scanner copy = p->scanner;
-    Token t1 = solid_scanner_next(&copy);
+    Token t1 = ae_scanner_next(&copy);
     if (t1.kind == TOKEN_COLON_COLON) {
         return true;
     }
@@ -1645,14 +1645,14 @@ static bool is_associated_prefix(const Parser *p, bool allow_generic_after_name)
     }
     /* Only an associated binding can have '$' after its first name. */
     if (!allow_generic_after_name) return true;
-    if (solid_scanner_next(&copy).kind != TOKEN_LBRACKET) return false;
+    if (ae_scanner_next(&copy).kind != TOKEN_LBRACKET) return false;
 
     /* Only a plain identifier list can be shared with a generic function. */
     for (;;) {
-        if (solid_scanner_next(&copy).kind != TOKEN_IDENTIFIER) return false;
-        Token sep = solid_scanner_next(&copy);
+        if (ae_scanner_next(&copy).kind != TOKEN_IDENTIFIER) return false;
+        Token sep = ae_scanner_next(&copy);
         if (sep.kind == TOKEN_RBRACKET) {
-            return solid_scanner_next(&copy).kind == TOKEN_COLON_COLON;
+            return ae_scanner_next(&copy).kind == TOKEN_COLON_COLON;
         }
         if (sep.kind != TOKEN_COMMA) return false;
     }
@@ -1705,11 +1705,11 @@ static const SyntaxAssociated *parse_associated(Parser *p) {
         return NULL;
     }
 
-    SyntaxAssociated *assoc = (SyntaxAssociated *)solid_arena_calloc(
+    SyntaxAssociated *assoc = (SyntaxAssociated *)ae_arena_calloc(
         p->arena, 1, sizeof(SyntaxAssociated)
     );
     assoc->header.kind = SYNTAX_KIND_ASSOCIATED;
-    assoc->header.span = solid_span_merge(type_name->header.span, end_span);
+    assoc->header.span = ae_span_merge(type_name->header.span, end_span);
     assoc->type_name = type_name;
     assoc->generic_names = finalize_nodes(p, &gnames);
     return assoc;
@@ -1719,7 +1719,7 @@ static bool parse_fields_body(Parser *p, SyntaxNodeSlice *out_fields, bool *out_
     if (p->current.kind == TOKEN_SEMICOLON) {
         *out_end = p->current.span;
         advance(p);
-        *out_fields = solid_syntax_node_slice_make(NULL, 0);
+        *out_fields = ae_syntax_node_slice_make(NULL, 0);
         *out_has_body = false;
         return true;
     }
@@ -1742,9 +1742,9 @@ static bool parse_fields_body(Parser *p, SyntaxNodeSlice *out_fields, bool *out_
         const SyntaxNode *ftype = parse_type(p);
         if (ftype == NULL) return false;
 
-        SyntaxField *f = (SyntaxField *)solid_arena_calloc(p->arena, 1, sizeof(SyntaxField));
+        SyntaxField *f = (SyntaxField *)ae_arena_calloc(p->arena, 1, sizeof(SyntaxField));
         f->header.kind = SYNTAX_KIND_FIELD;
-        f->header.span = solid_span_merge(has_anns ? first_ann : fname->header.span, ftype->span);
+        f->header.span = ae_span_merge(has_anns ? first_ann : fname->header.span, ftype->span);
         f->annotations = anns;
         f->name = fname;
         f->type = ftype;
@@ -1782,9 +1782,9 @@ static const SyntaxNode *parse_static_require(Parser *p, Span keyword) {
     if (!expect_token(p, TOKEN_RPAREN, SYNTAX_ERROR_EXPECTED_RIGHT_PAREN, &end)) {
         return NULL;
     }
-    SyntaxStaticRequire *clause = solid_arena_calloc(p->arena, 1, sizeof(*clause));
+    SyntaxStaticRequire *clause = ae_arena_calloc(p->arena, 1, sizeof(*clause));
     clause->header.kind = SYNTAX_KIND_STATIC_REQUIRE;
-    clause->header.span = solid_span_merge(keyword, end);
+    clause->header.span = ae_span_merge(keyword, end);
     clause->condition = condition;
     return &clause->header;
 }
@@ -1801,9 +1801,9 @@ static const SyntaxNode *parse_capability_require(Parser *p, Span keyword) {
     SignatureTail tail;
     if (!parse_type_signature(p, &types, &tail)) return NULL;
 
-    SyntaxCapabilityRequire *rc = solid_arena_calloc(p->arena, 1, sizeof(*rc));
+    SyntaxCapabilityRequire *rc = ae_arena_calloc(p->arena, 1, sizeof(*rc));
     rc->header.kind = SYNTAX_KIND_CAPABILITY_REQUIRE;
-    rc->header.span = solid_span_merge(keyword, tail.end);
+    rc->header.span = ae_span_merge(keyword, tail.end);
     rc->type_name = type_name;
     rc->function_name = func_name;
     rc->parameter_types = types;
@@ -1861,11 +1861,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
         if (!parse_fields_body(p, &fields, &has_body, &end_span)) return NULL;
 
         if (is_struct) {
-            SyntaxStructDecl *d = (SyntaxStructDecl *)solid_arena_calloc(
+            SyntaxStructDecl *d = (SyntaxStructDecl *)ae_arena_calloc(
                 p->arena, 1, sizeof(SyntaxStructDecl)
             );
             d->header.kind = SYNTAX_KIND_STRUCT_DECL;
-            d->header.span = solid_span_merge(start_span, end_span);
+            d->header.span = ae_span_merge(start_span, end_span);
             d->annotations = anns;
             d->name = name;
             d->generic_parameters = gparams;
@@ -1874,11 +1874,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
             d->has_body = has_body;
             return &d->header;
         }
-        SyntaxUnionDecl *d = (SyntaxUnionDecl *)solid_arena_calloc(
+        SyntaxUnionDecl *d = (SyntaxUnionDecl *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxUnionDecl)
         );
         d->header.kind = SYNTAX_KIND_UNION_DECL;
-        d->header.span = solid_span_merge(start_span, end_span);
+        d->header.span = ae_span_merge(start_span, end_span);
         d->annotations = anns;
         d->name = name;
         d->generic_parameters = gparams;
@@ -1924,11 +1924,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
                     if (payload == NULL) return NULL;
                     cend = payload->span;
                 }
-                SyntaxVariantCase *vc = (SyntaxVariantCase *)solid_arena_calloc(
+                SyntaxVariantCase *vc = (SyntaxVariantCase *)ae_arena_calloc(
                     p->arena, 1, sizeof(SyntaxVariantCase)
                 );
                 vc->header.kind = SYNTAX_KIND_VARIANT_CASE;
-                vc->header.span = solid_span_merge(chas ? cf : cname->header.span, cend);
+                vc->header.span = ae_span_merge(chas ? cf : cname->header.span, cend);
                 vc->annotations = canns;
                 vc->name = cname;
                 vc->payload_type = payload;
@@ -1957,11 +1957,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
             return NULL;
         }
 
-        SyntaxVariantDecl *d = (SyntaxVariantDecl *)solid_arena_calloc(
+        SyntaxVariantDecl *d = (SyntaxVariantDecl *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxVariantDecl)
         );
         d->header.kind = SYNTAX_KIND_VARIANT_DECL;
-        d->header.span = solid_span_merge(start_span, end_span);
+        d->header.span = ae_span_merge(start_span, end_span);
         d->annotations = anns;
         d->name = name;
         d->generic_parameters = gparams;
@@ -2004,11 +2004,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
                     if (val == NULL) return NULL;
                     mend = val->span;
                 }
-                SyntaxEnumMember *em = (SyntaxEnumMember *)solid_arena_calloc(
+                SyntaxEnumMember *em = (SyntaxEnumMember *)ae_arena_calloc(
                     p->arena, 1, sizeof(SyntaxEnumMember)
                 );
                 em->header.kind = SYNTAX_KIND_ENUM_MEMBER;
-                em->header.span = solid_span_merge(mhas ? mf : mname->header.span, mend);
+                em->header.span = ae_span_merge(mhas ? mf : mname->header.span, mend);
                 em->annotations = manns;
                 em->name = mname;
                 em->value = val;
@@ -2037,11 +2037,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
             return NULL;
         }
 
-        SyntaxEnumDecl *d = (SyntaxEnumDecl *)solid_arena_calloc(
+        SyntaxEnumDecl *d = (SyntaxEnumDecl *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxEnumDecl)
         );
         d->header.kind = SYNTAX_KIND_ENUM_DECL;
-        d->header.span = solid_span_merge(start_span, end_span);
+        d->header.span = ae_span_merge(start_span, end_span);
         d->annotations = anns;
         d->name = name;
         d->underlying_type = underlying;
@@ -2072,11 +2072,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
             return NULL;
         }
 
-        SyntaxLetDecl *d = (SyntaxLetDecl *)solid_arena_calloc(
+        SyntaxLetDecl *d = (SyntaxLetDecl *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxLetDecl)
         );
         d->header.kind = SYNTAX_KIND_LET_DECL;
-        d->header.span = solid_span_merge(start_span, semi);
+        d->header.span = ae_span_merge(start_span, semi);
         d->annotations = anns;
         d->associated = assoc;
         d->name = name;
@@ -2112,11 +2112,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
                 const SyntaxNode *ptype = parse_type(p);
                 if (ptype == NULL) return NULL;
 
-                SyntaxCallParameter *cp = (SyntaxCallParameter *)solid_arena_calloc(
+                SyntaxCallParameter *cp = (SyntaxCallParameter *)ae_arena_calloc(
                     p->arena, 1, sizeof(SyntaxCallParameter)
                 );
                 cp->header.kind = SYNTAX_KIND_CALL_PARAMETER;
-                cp->header.span = solid_span_merge(phas ? pf : pname->header.span, ptype->span);
+                cp->header.span = ae_span_merge(phas ? pf : pname->header.span, ptype->span);
                 cp->annotations = panns;
                 cp->name = pname;
                 cp->type = ptype;
@@ -2161,11 +2161,11 @@ static const SyntaxNode *parse_decl(Parser *p) {
             return NULL;
         }
 
-        SyntaxFuncDecl *d = (SyntaxFuncDecl *)solid_arena_calloc(
+        SyntaxFuncDecl *d = (SyntaxFuncDecl *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxFuncDecl)
         );
         d->header.kind = SYNTAX_KIND_FUNC_DECL;
-        d->header.span = solid_span_merge(start_span, end_span);
+        d->header.span = ae_span_merge(start_span, end_span);
         d->annotations = anns;
         d->associated = assoc;
         d->name = name;
@@ -2184,13 +2184,13 @@ static const SyntaxNode *parse_decl(Parser *p) {
     }
 }
 
-SyntaxParseResult solid_syntax_parse(const Source *source, Arena *result_arena) {
+SyntaxParseResult ae_syntax_parse(const Source *source, Arena *result_arena) {
     if (source == NULL || result_arena == NULL || source->content.data == NULL ||
         source->line_starts == NULL || source->line_count == 0) {
         abort();
     }
 
-    Arena *scratch = solid_arena_create();
+    Arena *scratch = ae_arena_create();
     Parser p = {
         .source = source,
         .arena = result_arena,
@@ -2198,8 +2198,8 @@ SyntaxParseResult solid_syntax_parse(const Source *source, Arena *result_arena) 
         .has_error = false,
         .depth = 0,
     };
-    solid_scanner_init(&p.scanner, source);
-    p.current = solid_scanner_next(&p.scanner);
+    ae_scanner_init(&p.scanner, source);
+    p.current = ae_scanner_next(&p.scanner);
 
     SyntaxNodeVector decls = syntax_node_vector_make(scratch);
     while (!p.has_error && p.current.kind != TOKEN_EOF) {
@@ -2216,23 +2216,23 @@ SyntaxParseResult solid_syntax_parse(const Source *source, Arena *result_arena) 
 
     SyntaxParseResult result = {NULL, {NULL, 0}};
     if (p.has_error) {
-        Diagnostic *diag = (Diagnostic *)solid_arena_malloc(
+        Diagnostic *diag = (Diagnostic *)ae_arena_malloc(
             result_arena, sizeof(Diagnostic)
         );
         *diag = p.error;
         result.program = NULL;
-        result.diagnostics = solid_diagnostic_slice_make(diag, 1);
+        result.diagnostics = ae_diagnostic_slice_make(diag, 1);
     } else {
-        SyntaxProgram *prog = (SyntaxProgram *)solid_arena_calloc(
+        SyntaxProgram *prog = (SyntaxProgram *)ae_arena_calloc(
             result_arena, 1, sizeof(SyntaxProgram)
         );
         prog->header.kind = SYNTAX_KIND_PROGRAM;
-        prog->header.span = solid_span_make(0, source->content.length);
+        prog->header.span = ae_span_make(0, source->content.length);
         prog->declarations = finalize_nodes(&p, &decls);
         result.program = prog;
-        result.diagnostics = solid_diagnostic_slice_make(NULL, 0);
+        result.diagnostics = ae_diagnostic_slice_make(NULL, 0);
     }
 
-    solid_arena_destroy(scratch);
+    ae_arena_destroy(scratch);
     return result;
 }

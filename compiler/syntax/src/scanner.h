@@ -1,11 +1,11 @@
-#ifndef SOLID_SYNTAX_INTERNAL_SCANNER_H
-#define SOLID_SYNTAX_INTERNAL_SCANNER_H
+#ifndef AE_SYNTAX_INTERNAL_SCANNER_H
+#define AE_SYNTAX_INTERNAL_SCANNER_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include <solid/syntax/syntax.h>
+#include <ae/syntax/syntax.h>
 
 typedef enum TokenKind {
     TOKEN_EOF = 0,
@@ -89,8 +89,8 @@ typedef struct Scanner {
     size_t pos;
 } Scanner;
 
-void solid_scanner_init(Scanner *scanner, const Source *source);
-Token solid_scanner_next(Scanner *scanner);
-Token solid_scanner_peek_at(const Scanner *scanner, size_t lookahead_index);
+void ae_scanner_init(Scanner *scanner, const Source *source);
+Token ae_scanner_next(Scanner *scanner);
+Token ae_scanner_peek_at(const Scanner *scanner, size_t lookahead_index);
 
 #endif

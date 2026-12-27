@@ -1,19 +1,19 @@
-#ifndef SOLID_CLI_INTERNAL_H
-#define SOLID_CLI_INTERNAL_H
+#ifndef AE_CLI_INTERNAL_H
+#define AE_CLI_INTERNAL_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#include <solid/common/diagnostic.h>
-#include <solid/common/memory.h>
-#include <solid/common/source.h>
-#include <solid/common/string_view.h>
-#include <solid/ir/ir.h>
-#include <solid/project/project.h>
-#include <solid/semantic/semantic.h>
-#include <solid/syntax/syntax.h>
+#include <ae/common/diagnostic.h>
+#include <ae/common/memory.h>
+#include <ae/common/source.h>
+#include <ae/common/string_view.h>
+#include <ae/ir/ir.h>
+#include <ae/project/project.h>
+#include <ae/semantic/semantic.h>
+#include <ae/syntax/syntax.h>
 
 typedef enum CliCommand {
     CLI_CMD_NONE = 0,
@@ -56,9 +56,9 @@ typedef enum CliDiagnosticCode {
 
     /* LINK stage (100..199) */
     CLI_ERROR_TOOL_NOT_FOUND = 100,
-    CLI_ERROR_RUNTIME_NOT_FOUND = 101,
     CLI_ERROR_ARCHIVE_FAILED = 102,
     CLI_ERROR_LINK_FAILED = 103,
+    CLI_ERROR_SYSROOT_NOT_FOUND = 104,
 } CliDiagnosticCode;
 
 typedef struct CliOptions {
@@ -67,6 +67,7 @@ typedef struct CliOptions {
     const char *project_path;
     const char *target_str;
     const char *core_dir;
+    const char *sysroot_dir;
     const char *repo_dir;
     ProjectBuildMode mode;
     bool emit_static_lib;
@@ -80,7 +81,7 @@ typedef struct CliOptions {
 typedef struct CliEnv {
     const char *exe_path;
     const char *cwd;
-    const char *env_solid_home;
+    const char *env_ae_home;
     const char *env_no_color;
     bool stderr_is_tty;
     FILE *out_stream;
@@ -95,9 +96,9 @@ typedef struct CliTargetSpec {
 
 typedef struct CliResolvedPaths {
     char *exe_dir;
-    char *solid_home;
+    char *ae_home;
     char *core_dir;
-    char *runtime_dir;
+    char *sysroot_dir;
     char *repo_dir;
 } CliResolvedPaths;
 
@@ -140,7 +141,6 @@ typedef struct CliLinkRequest {
     const char *out_primary_path; /* Final artifact path in out/ */
     const char *out_implib_path;  /* Windows MSVC DLL implib path (NULL if none/no exports) */
     bool has_entry_exports;       /* Windows MSVC DLL: true => /IMPLIB, false => /NOIMPLIB */
-    const char *runtime_lib_path; /* solid_rt.lib / libsolid_rt.a */
     const CliLinkInputItem *inputs;
     size_t input_count;
     const CliResolvedPaths *paths;
@@ -149,7 +149,7 @@ typedef struct CliLinkRequest {
 /* ========================================================================= */
 /* Entry point (main.c -> cli_pipeline.c)                                    */
 /* ========================================================================= */
-int solid_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
+int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 
 /* ========================================================================= */
 /* cli_args.c                                                                */
@@ -217,7 +217,7 @@ char *cli_find_executable(
     Arena *arena,
     const char *name,
     const char *exe_dir,
-    const char *solid_home
+    const char *ae_home
 );
 CliProcessResult cli_run_process(
     Arena *arena,
@@ -238,11 +238,6 @@ char *cli_format_artifact_name(
     ProjectTarget target,
     CliArtifactType kind,
     const char *base_output
-);
-char *cli_find_runtime_lib(
-    Arena *arena,
-    CliTargetSpec target,
-    const CliResolvedPaths *paths
 );
 bool cli_archive_static_lib(
     Arena *arena,

@@ -89,7 +89,7 @@ LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid) {
 
 LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
     for (size_t i = 0; i < ctx->string_cache.count; ++i) {
-        if (solid_string_view_equal(ctx->string_cache.data[i].bytes, bytes)) {
+        if (ae_string_view_equal(ctx->string_cache.data[i].bytes, bytes)) {
             return ctx->string_cache.data[i].global_ptr;
         }
     }
@@ -113,7 +113,7 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
     LLVMSetUnnamedAddress(g, LLVMGlobalUnnamedAddr);
     LLVMSetAlignment(g, 1u);
 
-    uint8_t *copy = (uint8_t *)solid_arena_memdup(ctx->scratch_arena, bytes.data, bytes.length);
+    uint8_t *copy = (uint8_t *)ae_arena_memdup(ctx->scratch_arena, bytes.data, bytes.length);
     IrStringCacheEntry entry = {{copy, bytes.length}, g};
     ir_str_cache_vec_push(&ctx->string_cache, entry);
     return g;
@@ -122,7 +122,7 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
 bool ir_declare_globals(IrContext *ctx) {
     size_t rcnt = ctx->program->rodata.count;
     if (rcnt > 0) {
-        ctx->rodata_globals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, rcnt, sizeof(LLVMValueRef));
+        ctx->rodata_globals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, rcnt, sizeof(LLVMValueRef));
         /* In whole-program mode emit all rodata upfront; in split mode emit lazily on demand */
         if (!ir_is_split_module(ctx)) {
             for (size_t i = 0; i < rcnt; ++i) {
@@ -133,7 +133,7 @@ bool ir_declare_globals(IrContext *ctx) {
 
     size_t gcnt = ctx->program->globals.count;
     if (gcnt == 0) return true;
-    ctx->globals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, gcnt, sizeof(LLVMValueRef));
+    ctx->globals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(LLVMValueRef));
 
     for (size_t i = 0; i < gcnt; ++i) {
         const SemanticGlobal *g = &ctx->program->globals.data[i];
@@ -246,8 +246,8 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
             const IrStructFieldMap *map = &ctx->struct_maps[cv->type_id];
             size_t fc = cv->data.composite.elements.count;
             uint32_t ecnt = map->llvm_elem_count;
-            LLVMValueRef *elems = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, ecnt, sizeof(LLVMValueRef));
-            LLVMValueRef *field_vals = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, fc > 0 ? fc : 1u, sizeof(LLVMValueRef));
+            LLVMValueRef *elems = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, ecnt, sizeof(LLVMValueRef));
+            LLVMValueRef *field_vals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, fc > 0 ? fc : 1u, sizeof(LLVMValueRef));
             for (uint32_t k = 0; k < ecnt; ++k) {
                 LLVMTypeRef ety = LLVMStructGetTypeAtIndex(lty, k);
                 elems[k] = LLVMConstNull(ety);
@@ -268,7 +268,7 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
             }
             /* Exact packed fallback using semantic field offsets so alignment changes in nested
              * packed union/variant/array relocatable constants can never shift field offsets. */
-            LLVMValueRef *packed_elems = (LLVMValueRef *)solid_arena_calloc(
+            LLVMValueRef *packed_elems = (LLVMValueRef *)ae_arena_calloc(
                 ctx->scratch_arena, fc * 2u + 1u, sizeof(LLVMValueRef)
             );
             unsigned pcnt = 0;
@@ -301,7 +301,7 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
         if (t->kind == SEMANTIC_TYPE_ARRAY) {
             size_t len = cv->data.composite.elements.count;
             LLVMTypeRef ety = ir_get_llvm_type(ctx, t->data.array_info.element_type_id);
-            LLVMValueRef *elems = (LLVMValueRef *)solid_arena_calloc(ctx->scratch_arena, len, sizeof(LLVMValueRef));
+            LLVMValueRef *elems = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, len, sizeof(LLVMValueRef));
             bool exact_arr = true;
             for (size_t i = 0; i < len; ++i) {
                 elems[i] = ir_lower_const_value(ctx, &cv->data.composite.elements.data[i]);

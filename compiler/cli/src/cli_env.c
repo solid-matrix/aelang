@@ -49,7 +49,7 @@ bool cli_parse_target_triple(const char *str, CliTargetSpec *out_spec) {
 
 CliTargetSpec cli_host_target(void) {
     CliTargetSpec spec;
-    if (cli_parse_target_triple(SOLID_HOST_TARGET_STR, &spec)) {
+    if (cli_parse_target_triple(AE_HOST_TARGET_STR, &spec)) {
         return spec;
     }
     return kSupportedTargets[2]; /* fallback linux-x86_64-gnu */
@@ -76,9 +76,9 @@ static wchar_t *utf8_to_wide_alloc(const char *s) {
     if (s == NULL) return NULL;
     int need = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
     if (need <= 0) return NULL;
-    wchar_t *buf = (wchar_t *)solid_malloc((size_t)need * sizeof(wchar_t));
+    wchar_t *buf = (wchar_t *)ae_malloc((size_t)need * sizeof(wchar_t));
     if (MultiByteToWideChar(CP_UTF8, 0, s, -1, buf, need) <= 0) {
-        solid_free(buf);
+        ae_free(buf);
         return NULL;
     }
     return buf;
@@ -88,7 +88,7 @@ static char *wide_to_utf8_arena(Arena *arena, const wchar_t *w) {
     if (w == NULL) return NULL;
     int need = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
     if (need <= 0) return NULL;
-    char *buf = (char *)solid_arena_calloc(arena, (size_t)need, 1u);
+    char *buf = (char *)ae_arena_calloc(arena, (size_t)need, 1u);
     if (WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, need, NULL, NULL) <= 0) {
         return NULL;
     }
@@ -119,7 +119,7 @@ static bool is_abs_path(const char *p) {
 
 static char *normalize_slashes_and_dots(Arena *arena, const char *raw) {
     size_t len = strlen(raw);
-    char *work = (char *)solid_arena_calloc(arena, len + 2u, 1u);
+    char *work = (char *)ae_arena_calloc(arena, len + 2u, 1u);
     for (size_t i = 0; i < len; ++i) {
         work[i] = (raw[i] == '\\') ? '/' : raw[i];
     }
@@ -159,7 +159,7 @@ static char *normalize_slashes_and_dots(Arena *arena, const char *raw) {
     } Seg;
 
     size_t max_segs = len / 2u + 4u;
-    Seg *segs = (Seg *)solid_arena_calloc(arena, max_segs, sizeof(Seg));
+    Seg *segs = (Seg *)ae_arena_calloc(arena, max_segs, sizeof(Seg));
     size_t scnt = 0;
 
     while (idx < len) {
@@ -183,7 +183,7 @@ static char *normalize_slashes_and_dots(Arena *arena, const char *raw) {
     }
 
     size_t out_cap = prefix_len + len + 4u;
-    char *out = (char *)solid_arena_calloc(arena, out_cap, 1u);
+    char *out = (char *)ae_arena_calloc(arena, out_cap, 1u);
     size_t pos = 0;
     if (prefix_len > 0) {
         memcpy(out, prefix, prefix_len);
@@ -202,8 +202,8 @@ static char *normalize_slashes_and_dots(Arena *arena, const char *raw) {
 }
 
 char *cli_arena_strdup(Arena *arena, const char *s) {
-    if (s == NULL) return solid_arena_strndup(arena, "", 0u);
-    return solid_arena_strndup(arena, s, strlen(s));
+    if (s == NULL) return ae_arena_strndup(arena, "", 0u);
+    return ae_arena_strndup(arena, s, strlen(s));
 }
 
 char *cli_path_join(Arena *arena, const char *a, const char *b) {
@@ -213,7 +213,7 @@ char *cli_path_join(Arena *arena, const char *a, const char *b) {
     size_t lb = strlen(b);
     bool a_sep = (a[la - 1] == '/' || a[la - 1] == '\\');
     bool b_sep = (b[0] == '/' || b[0] == '\\');
-    char *buf = (char *)solid_arena_calloc(arena, la + lb + 3u, 1u);
+    char *buf = (char *)ae_arena_calloc(arena, la + lb + 3u, 1u);
     memcpy(buf, a, la);
     size_t pos = la;
     if (!a_sep && !b_sep) {
@@ -254,11 +254,11 @@ char *cli_path_dirname(Arena *arena, const char *path) {
     if (slash == 0) return cli_arena_strdup(arena, ".");
 #ifdef _WIN32
     if (slash == 3 && isalpha((unsigned char)path[0]) && path[1] == ':') {
-        return solid_arena_strndup(arena, path, 3u);
+        return ae_arena_strndup(arena, path, 3u);
     }
 #endif
-    if (slash == 1) return solid_arena_strndup(arena, path, 1u);
-    return solid_arena_strndup(arena, path, slash - 1u);
+    if (slash == 1) return ae_arena_strndup(arena, path, 1u);
+    return ae_arena_strndup(arena, path, slash - 1u);
 }
 
 char *cli_path_real(Arena *arena, const char *path) {
@@ -270,18 +270,18 @@ char *cli_path_real(Arena *arena, const char *path) {
         wp, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL
     );
-    solid_free(wp);
+    ae_free(wp);
     if (h == INVALID_HANDLE_VALUE) return NULL;
     DWORD need = GetFinalPathNameByHandleW(h, NULL, 0, FILE_NAME_NORMALIZED);
     if (need == 0) {
         CloseHandle(h);
         return NULL;
     }
-    wchar_t *wbuf = (wchar_t *)solid_malloc(((size_t)need + 2u) * sizeof(wchar_t));
+    wchar_t *wbuf = (wchar_t *)ae_malloc(((size_t)need + 2u) * sizeof(wchar_t));
     DWORD got = GetFinalPathNameByHandleW(h, wbuf, need + 1u, FILE_NAME_NORMALIZED);
     CloseHandle(h);
     if (got == 0) {
-        solid_free(wbuf);
+        ae_free(wbuf);
         return NULL;
     }
     const wchar_t *stripped = wbuf;
@@ -294,7 +294,7 @@ char *cli_path_real(Arena *arena, const char *path) {
         stripped += 4;
     }
     char *utf8 = wide_to_utf8_arena(arena, stripped);
-    solid_free(wbuf);
+    ae_free(wbuf);
     if (utf8 == NULL) return NULL;
     return normalize_slashes_and_dots(arena, utf8);
 #else
@@ -312,7 +312,7 @@ bool cli_file_exists(const char *path) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp == NULL) return false;
     DWORD attrs = GetFileAttributesW(wp);
-    solid_free(wp);
+    ae_free(wp);
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
 #else
     struct stat st;
@@ -326,7 +326,7 @@ bool cli_dir_exists(const char *path) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp == NULL) return false;
     DWORD attrs = GetFileAttributesW(wp);
-    solid_free(wp);
+    ae_free(wp);
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 #else
     struct stat st;
@@ -340,7 +340,7 @@ bool cli_is_symlink_dir(const char *path) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp == NULL) return false;
     DWORD attrs = GetFileAttributesW(wp);
-    solid_free(wp);
+    ae_free(wp);
     return attrs != INVALID_FILE_ATTRIBUTES &&
            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
@@ -355,7 +355,7 @@ bool cli_mkdir_p(const char *path) {
     if (cli_dir_exists(path)) return true;
 
     size_t len = strlen(path);
-    char *buf = (char *)solid_malloc(len + 1u);
+    char *buf = (char *)ae_malloc(len + 1u);
     for (size_t i = 0; i < len; ++i) {
         buf[i] = (path[i] == '\\') ? '/' : path[i];
     }
@@ -376,14 +376,14 @@ bool cli_mkdir_p(const char *path) {
 #ifdef _WIN32
                 wchar_t *wp = utf8_to_wide_alloc(buf);
                 BOOL ok = (wp != NULL) && (CreateDirectoryW(wp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
-                solid_free(wp);
+                ae_free(wp);
                 if (!ok) {
-                    solid_free(buf);
+                    ae_free(buf);
                     return false;
                 }
 #else
                 if (mkdir(buf, 0755) != 0 && errno != EEXIST) {
-                    solid_free(buf);
+                    ae_free(buf);
                     return false;
                 }
 #endif
@@ -391,7 +391,7 @@ bool cli_mkdir_p(const char *path) {
             buf[i] = saved;
         }
     }
-    solid_free(buf);
+    ae_free(buf);
     return cli_dir_exists(path);
 }
 
@@ -402,23 +402,23 @@ bool cli_remove_dir_recursive(const char *path) {
     if (wp == NULL) return false;
     DWORD attrs = GetFileAttributesW(wp);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
-        solid_free(wp);
+        ae_free(wp);
         return true;
     }
     if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
         BOOL ok = DeleteFileW(wp);
-        solid_free(wp);
+        ae_free(wp);
         return ok != 0;
     }
     /* Never traverse directory symlinks/junctions: remove link itself */
     if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
         BOOL ok = RemoveDirectoryW(wp);
-        solid_free(wp);
+        ae_free(wp);
         return ok != 0;
     }
 
     size_t wlen = wcslen(wp);
-    wchar_t *pat = (wchar_t *)solid_malloc((wlen + 4u) * sizeof(wchar_t));
+    wchar_t *pat = (wchar_t *)ae_malloc((wlen + 4u) * sizeof(wchar_t));
     memcpy(pat, wp, wlen * sizeof(wchar_t));
     pat[wlen] = L'\\';
     pat[wlen + 1] = L'*';
@@ -426,20 +426,20 @@ bool cli_remove_dir_recursive(const char *path) {
 
     WIN32_FIND_DATAW fd;
     HANDLE fh = FindFirstFileW(pat, &fd);
-    solid_free(pat);
+    ae_free(pat);
     bool ok = true;
     if (fh != INVALID_HANDLE_VALUE) {
         do {
             if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
                 continue;
             }
-            Arena *tmp = solid_arena_create();
+            Arena *tmp = ae_arena_create();
             char *child_name = wide_to_utf8_arena(tmp, fd.cFileName);
             char *child_path = cli_path_join(tmp, path, child_name ? child_name : "");
             if (!cli_remove_dir_recursive(child_path)) {
                 ok = false;
             }
-            solid_arena_destroy(tmp);
+            ae_arena_destroy(tmp);
             if (!ok) break;
         } while (FindNextFileW(fh, &fd));
         FindClose(fh);
@@ -447,7 +447,7 @@ bool cli_remove_dir_recursive(const char *path) {
     if (ok) {
         if (!RemoveDirectoryW(wp)) ok = false;
     }
-    solid_free(wp);
+    ae_free(wp);
     return ok;
 #else
     struct stat st;
@@ -463,10 +463,10 @@ bool cli_remove_dir_recursive(const char *path) {
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        Arena *tmp = solid_arena_create();
+        Arena *tmp = ae_arena_create();
         char *child = cli_path_join(tmp, path, ent->d_name);
         if (!cli_remove_dir_recursive(child)) ok = false;
-        solid_arena_destroy(tmp);
+        ae_arena_destroy(tmp);
         if (!ok) break;
     }
     closedir(dir);
@@ -481,7 +481,7 @@ bool cli_write_file_bytes(const char *path, const uint8_t *data, size_t len) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp == NULL) return false;
     FILE *fp = _wfopen(wp, L"wb");
-    solid_free(wp);
+    ae_free(wp);
 #else
     FILE *fp = fopen(path, "wb");
 #endif
@@ -501,7 +501,7 @@ uint8_t *cli_read_file_bytes(Arena *arena, const char *path, size_t *out_len) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp == NULL) return NULL;
     FILE *fp = _wfopen(wp, L"rb");
-    solid_free(wp);
+    ae_free(wp);
 #else
     FILE *fp = fopen(path, "rb");
 #endif
@@ -520,7 +520,7 @@ uint8_t *cli_read_file_bytes(Arena *arena, const char *path, size_t *out_len) {
         return NULL;
     }
     size_t ulen = (size_t)sz;
-    uint8_t *buf = (uint8_t *)solid_arena_calloc(arena, ulen + 1u, 1u);
+    uint8_t *buf = (uint8_t *)ae_arena_calloc(arena, ulen + 1u, 1u);
     if (ulen > 0) {
         if (fread(buf, 1u, ulen, fp) != ulen) {
             fclose(fp);
@@ -538,13 +538,13 @@ bool cli_copy_file(const char *src_path, const char *dst_path) {
     wchar_t *ws = utf8_to_wide_alloc(src_path);
     wchar_t *wd = utf8_to_wide_alloc(dst_path);
     if (ws == NULL || wd == NULL) {
-        solid_free(ws);
-        solid_free(wd);
+        ae_free(ws);
+        ae_free(wd);
         return false;
     }
     BOOL ok = CopyFileW(ws, wd, FALSE);
-    solid_free(ws);
-    solid_free(wd);
+    ae_free(ws);
+    ae_free(wd);
     return ok != 0;
 #else
     FILE *in = fopen(src_path, "rb");
@@ -581,13 +581,13 @@ bool cli_rename_replace(const char *tmp_path, const char *dst_path) {
     wchar_t *wt = utf8_to_wide_alloc(tmp_path);
     wchar_t *wd = utf8_to_wide_alloc(dst_path);
     if (wt == NULL || wd == NULL) {
-        solid_free(wt);
-        solid_free(wd);
+        ae_free(wt);
+        ae_free(wd);
         return false;
     }
     BOOL ok = MoveFileExW(wt, wd, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    solid_free(wt);
-    solid_free(wd);
+    ae_free(wt);
+    ae_free(wd);
     return ok != 0;
 #else
     return rename(tmp_path, dst_path) == 0;
@@ -600,7 +600,7 @@ void cli_remove_file_if_exists(const char *path) {
     wchar_t *wp = utf8_to_wide_alloc(path);
     if (wp != NULL) {
         DeleteFileW(wp);
-        solid_free(wp);
+        ae_free(wp);
     }
 #else
     (void)unlink(path);
@@ -617,7 +617,7 @@ uint64_t cli_fnv1a_64(const uint8_t *data, size_t len) {
 }
 
 /* ========================================================================= */
-/* SOLID_HOME, core, lib/<target>, and repo resolution                       */
+/* AE_HOME, core, and repo resolution                                        */
 /* ========================================================================= */
 bool cli_resolve_paths(
     Arena *arena,
@@ -629,45 +629,49 @@ bool cli_resolve_paths(
     char *err_buf,
     size_t err_buf_sz
 ) {
+    (void)target;
     memset(out_paths, 0, sizeof(*out_paths));
 
     const char *cwd = (env->cwd != NULL && env->cwd[0] != '\0') ? env->cwd : ".";
-    char *exe_abs = cli_path_normalize_abs(arena, cwd, env->exe_path ? env->exe_path : "solid");
+    char *exe_abs = cli_path_normalize_abs(arena, cwd, env->exe_path ? env->exe_path : "ae");
     out_paths->exe_dir = cli_path_dirname(arena, exe_abs);
 
-    if (env->env_solid_home != NULL && env->env_solid_home[0] != '\0') {
-        out_paths->solid_home = cli_path_normalize_abs(arena, cwd, env->env_solid_home);
+    if (env->env_ae_home != NULL && env->env_ae_home[0] != '\0') {
+        out_paths->ae_home = cli_path_normalize_abs(arena, cwd, env->env_ae_home);
     } else {
-        /* Fallback: check <exe_dir>/core/project.solid.toml, else <exe_dir>/.. */
-        char *direct_core = cli_path_join(arena, out_paths->exe_dir, "core/project.solid.toml");
+        /* Fallback: check <exe_dir>/core/project.ae.toml, else <exe_dir>/.. */
+        char *direct_core = cli_path_join(arena, out_paths->exe_dir, "core/project.ae.toml");
         if (cli_file_exists(direct_core)) {
-            out_paths->solid_home = out_paths->exe_dir;
+            out_paths->ae_home = out_paths->exe_dir;
         } else {
-            out_paths->solid_home = cli_path_dirname(arena, out_paths->exe_dir);
+            out_paths->ae_home = cli_path_dirname(arena, out_paths->exe_dir);
         }
     }
 
     if (opts->core_dir != NULL && opts->core_dir[0] != '\0') {
         out_paths->core_dir = cli_path_normalize_abs(arena, cwd, opts->core_dir);
     } else {
-        out_paths->core_dir = cli_path_join(arena, out_paths->solid_home, "core");
+        out_paths->core_dir = cli_path_join(arena, out_paths->ae_home, "core");
     }
 
-    char *lib_dir = cli_path_join(arena, out_paths->solid_home, "lib");
-    out_paths->runtime_dir = cli_path_join(arena, lib_dir, target.triple);
+    if (opts->sysroot_dir != NULL && opts->sysroot_dir[0] != '\0') {
+        out_paths->sysroot_dir = cli_path_normalize_abs(arena, cwd, opts->sysroot_dir);
+    } else {
+        out_paths->sysroot_dir = cli_path_join(arena, out_paths->ae_home, "sysroot");
+    }
 
     if (opts->repo_dir != NULL && opts->repo_dir[0] != '\0') {
         out_paths->repo_dir = cli_path_normalize_abs(arena, cwd, opts->repo_dir);
     } else {
-        out_paths->repo_dir = cli_path_join(arena, out_paths->solid_home, "repo");
+        out_paths->repo_dir = cli_path_join(arena, out_paths->ae_home, "repo");
     }
 
     if (require_core) {
-        char *core_toml = cli_path_join(arena, out_paths->core_dir, "project.solid.toml");
+        char *core_toml = cli_path_join(arena, out_paths->core_dir, "project.ae.toml");
         if (!cli_file_exists(core_toml)) {
             snprintf(
                 err_buf, err_buf_sz,
-                "core library not found at '%s' (expected project.solid.toml; set SOLID_HOME or pass --core-dir)",
+                "core library not found at '%s' (expected project.ae.toml; set AE_HOME or pass --core-dir)",
                 out_paths->core_dir
             );
             return false;
