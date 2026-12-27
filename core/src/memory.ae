@@ -32,6 +32,19 @@ func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
 @public @intrinsic
 func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);
 
+@public
+func Memory::volatile_zero_bytes(dst: &writeonly u8, len: usize) {
+    if (len == 0u) {
+        return;
+    }
+    let idx = @var(0u);
+    while (*idx < len) {
+        Memory::volatile_store$[u8](@offset(dst, @itoi(isize, *idx)), 0_u8);
+        set idx = *idx + 1u;
+    }
+    Atomic::compiler_fence_seq_cst();
+}
+
 // =========================================================================
 // Typed element-block operations
 // =========================================================================

@@ -295,6 +295,12 @@ bool sema_classify_core_intrinsic_func(
         out_info->target_type_id = otid;
         return true;
     }
+    if (sv_eq_lit(func_name, "mul_hi") && ot->kind == SEMANTIC_TYPE_U64 &&
+        decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_MUL_HI;
+        out_info->target_type_id = otid;
+        return true;
+    }
 
     return false;
 }
@@ -320,6 +326,9 @@ static bool verify_non_generic_intrinsic_signature(
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
     case SEMANTIC_INTRINSIC_SQRT:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
+    case SEMANTIC_INTRINSIC_MUL_HI:
+        return ps.count == 2 && ps.data[0] == t && ps.data[1] == t &&
+               rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_COPY_BYTES:
     case SEMANTIC_INTRINSIC_MOVE_BYTES:
         return ps.count == 3 &&
@@ -660,7 +669,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK);
     }
 
-    /* 3. 19 unsigned integer bit-ops */
+    /* 3. 20 unsigned integer bit-ops & widening multiply */
     static const size_t kUnsignedPrimIdx[5] = {
         SEMANTIC_TYPE_U8, SEMANTIC_TYPE_U16, SEMANTIC_TYPE_U32, SEMANTIC_TYPE_U64, SEMANTIC_TYPE_USIZE
     };
@@ -673,6 +682,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
     }
+    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_U64], "mul_hi", false, SEMANTIC_INTRINSIC_MUL_HI);
 
     /* 4. 2 floating-point hardware operations */
     require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F32], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);

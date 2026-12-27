@@ -2011,11 +2011,11 @@ func setup() {
    }
    ```
    分别用于字符串字面量与 `trap`、`@embed`、以及 `Atomic::cas*`。
-4. **受信任内建函数清单（共 92 项）**：
+4. **受信任内建函数清单（共 93 项）**：
    - `trap`（1 项）。
    - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`set_bytes`。
    - `Atomic`（63 项）：`fence_{acquire,release,acq_rel,seq_cst}`、`compiler_fence_{acquire,release,acq_rel,seq_cst}`、`spin_loop`；以及泛型 `load_{3序}$[T]`、`store_{3序}$[T]`、`swap_{5序}$[T]`、`cas_{9序}$[T]`、`cas_weak_{9序}$[T]`（须声明 `require (@is_type(T, bool, i8..usize) || @is_ref(T))`）、`fetch_{add,sub}_{5序}$[T]`（仅整数）、`fetch_{and,or,xor}_{5序}$[T]`（`bool` 与整数）。
-   - 无符号位操作（19 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，以及 `u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数）。
+   - 无符号位操作与宽乘法（20 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，`u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数），以及 `u64::mul_hi(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位）。
    - 浮点硬件运算（2 项）：`f32::sqrt`、`f64::sqrt`（遵循 IEEE 754 精确舍入语义，不触发 `trap`；`-0.0` 返回 `-0.0`，小于 `-0.0` 的负数返回 `NaN`）。
 5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,set}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）。违反上述运行期前置条件属于未定义行为。
 

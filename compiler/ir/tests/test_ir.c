@@ -1301,6 +1301,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let c1: u32 = fp(val) + u8::count_ones(0x55u8) + u64::count_ones(v64);\n"
         "    let lz: u32 = u32::leading_zeros(val) + u32::trailing_zeros(val);\n"
         "    let sw: u32 = u32::byte_swap(val) + @itoi(u32, u16::byte_swap(v16));\n"
+        "    let mh_fp: &func(u64, u64): u64 = u64::mul_hi;\n"
+        "    let mh: u32 = @itoi(u32, mh_fp(v64, u64::MAX));\n"
         "    let sq_fp: &func(f64): f64 = f64::sqrt;\n"
         "    let sq_sum: u32 = @ftoi(u32, f32::sqrt(4.0_f32)) + @ftoi(u32, sq_fp(9.0_f64));\n"
         "    // Unaligned, volatile & raw byte-block ops\n"
@@ -1312,6 +1314,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Memory::copy_bytes(tmp_buf[0u], raw, 4u);\n"
         "    Memory::move_bytes(tmp_buf[1u], tmp_buf[0u], 4u);\n"
         "    Memory::set_bytes(tmp_buf[0u], 0xAA_u8, 8u);\n"
+        "    Memory::volatile_zero_bytes(tmp_buf[0u], 8u);\n"
         "    // Atomics: load, store, swap, fetch_add/sub/and/or/xor, cas, cas_weak\n"
         "    let al: u32 = Atomic::load_acquire$[u32](p32);\n"
         "    Atomic::store_release$[u32](p32, al + 1u32);\n"
@@ -1350,7 +1353,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    if (Result$[bool, bool]::is_err(bcas)) {\n"
         "        core::trap(\"cas err\");\n"
         "    }\n"
-        "    return c1 + lz + sw + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + r1v + r2v;\n"
+        "    return c1 + lz + sw + mh + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + r1v + r2v;\n"
         "}\n";
 
     /* O0: emit ALL 4 formats (.ll, .bc, .o, .s) across full 35-file core + user */
@@ -1379,6 +1382,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.cttz.i32"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.bswap.i32"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.bswap.i16"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "zext i64"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "lshr i128"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.sqrt.f32"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.sqrt.f64"));
         TEST_ASSERT_TRUE(sv_contains(ir, "load i32, ptr %0, align 1"));
@@ -1499,6 +1504,61 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fsqrt\td0, d0"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            destroy_compiled_ir(&ci);
+        }
+    }
+
+    /* Hardware u64::mul_hi zero-runtime-helper assembly + volatile_zero_bytes DSE-resistance verification */
+    {
+        const char *crypto_prim_src =
+            "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return u64::mul_hi(a, b); }\n"
+            "@export(\"ae_wipe16\") func ae_wipe16(seed: u8) cdecl {\n"
+            "    let buf = @var([16u]u8{ seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed });\n"
+            "    Memory::volatile_zero_bytes(buf[0u], 16u);\n"
+            "}\n";
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* x86_64 Linux GNU */
+        {
+            CompiledIr ci = compile_single_app(
+                crypto_prim_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "mulq"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "__multi3"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "store volatile i8 0"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "fence syncscope(\"singlethread\") seq_cst"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86 (i686) Windows MSVC: must NOT emit __multi3 or any runtime helper call */
+        {
+            CompiledIr ci = compile_single_app(
+                crypto_prim_src, make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "__multi3"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "calll"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "store volatile i8 0"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* AArch64 Linux GNU */
+        {
+            CompiledIr ci = compile_single_app(
+                crypto_prim_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "umulh"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "__multi3"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "store volatile i8 0"));
             destroy_compiled_ir(&ci);
         }
     }

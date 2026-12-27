@@ -582,9 +582,10 @@ static void test_cli_e2e_build_run_multi_project(void) {
 
     /* Entry project: app */
     {
-        char cfg[512], src[512], emb[512], dep_asset[512];
+        char cfg[512], src[512], prim_src[512], emb[512], dep_asset[512];
         make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
         make_path(src, sizeof(src), app_dir, "src/main.ae");
+        make_path(prim_src, sizeof(prim_src), app_dir, "src/prim_checks.ae");
         make_path(emb, sizeof(emb), app_dir, "data/banner.txt");
         make_path(dep_asset, sizeof(dep_asset), app_dir, "assets/config.txt");
 
@@ -657,6 +658,48 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    if (f32::to_bits(f32::sqrt(vsub_32)) != 0x1A80_0000_u32 ||\n"
             "        f64::to_bits(f64::sqrt(vsub_64)) != 0x1E60_0000_0000_0000_u64) {\n"
             "        trap(@location(\"sqrt subnormal mismatch\"));\n"
+            "    }\n"
+            "    check_core_primitives();\n"
+            "}\n"
+        );
+        write_text_file(
+            prim_src,
+            "func check_core_primitives() {\n"
+            "    let pm_max: &u64 = @var(u64::MAX);\n"
+            "    let pm_hi1: &u64 = @var(0x8000_0000_0000_0001_u64);\n"
+            "    let pm_hi3: &u64 = @var(0x8000_0000_0000_0003_u64);\n"
+            "    let pm_zero: &u64 = @var(0_u64);\n"
+            "    let pm_two: &u64 = @var(2_u64);\n"
+            "    let vm_max: u64 = Memory::volatile_load$[u64](pm_max);\n"
+            "    let vm_hi1: u64 = Memory::volatile_load$[u64](pm_hi1);\n"
+            "    let vm_hi3: u64 = Memory::volatile_load$[u64](pm_hi3);\n"
+            "    let vm_zero: u64 = Memory::volatile_load$[u64](pm_zero);\n"
+            "    let vm_two: u64 = Memory::volatile_load$[u64](pm_two);\n"
+            "    if (u64::mul_hi(vm_zero, vm_max) != 0_u64 ||\n"
+            "        u64::mul_hi(vm_max, 1_u64) != 0_u64 ||\n"
+            "        u64::mul_hi(vm_max, vm_max) != 0xFFFF_FFFF_FFFF_FFFE_u64 ||\n"
+            "        u64::mul_hi(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
+            "        u64::mul_hi(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
+            "        u64::mul_hi(vm_hi1, vm_two) != 1_u64) {\n"
+            "        trap(@location(\"u64::mul_hi mismatch\"));\n"
+            "    }\n"
+            "    let cm_ok = u64::checked_mul(0xFFFF_FFFF_u64, 0x1_0000_0001_u64);\n"
+            "    if (!(cm_ok is Option$[u64]::Some) || (cm_ok as Option$[u64]::Some) != u64::MAX) {\n"
+            "        trap(@location(\"u64::checked_mul exact max mismatch\"));\n"
+            "    }\n"
+            "    if (!(u64::checked_mul(vm_max, vm_two) is Option$[u64]::None) ||\n"
+            "        !(u64::checked_mul(1_u64 << 32u, 1_u64 << 32u) is Option$[u64]::None)) {\n"
+            "        trap(@location(\"u64::checked_mul overflow mismatch\"));\n"
+            "    }\n"
+            "    let secret = @var([8u]u8{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 });\n"
+            "    Memory::volatile_zero_bytes(secret[0u], 8u);\n"
+            "    Memory::volatile_zero_bytes(@null(&writeonly u8), 0u);\n"
+            "    let zi = @var(0u);\n"
+            "    while (*zi < 8u) {\n"
+            "        if (Memory::volatile_load$[u8](@offset(secret[0u], @itoi(isize, *zi))) != 0_u8) {\n"
+            "            trap(@location(\"Memory::volatile_zero_bytes mismatch\"));\n"
+            "        }\n"
+            "        set zi = *zi + 1u;\n"
             "    }\n"
             "}\n"
         );

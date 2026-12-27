@@ -140,14 +140,10 @@ func u64::checked_sub(left: u64, right: u64): Option$[u64] {
 
 @public
 func u64::checked_mul(left: u64, right: u64): Option$[u64] {
-    if (left == 0_u64 || right == 0_u64) {
-        return Option$[u64]::Some{ 0_u64 };
-    }
-    let prod = left * right;
-    if (prod / left != right) {
+    if (u64::mul_hi(left, right) != 0_u64) {
         return Option$[u64]::None;
     }
-    return Option$[u64]::Some{ prod };
+    return Option$[u64]::Some{ left * right };
 }
 
 @public
@@ -203,6 +199,9 @@ func u64::trailing_zeros(value: u64): u32;
 
 @public @intrinsic
 func u64::byte_swap(value: u64): u64;
+
+@public @intrinsic
+func u64::mul_hi(left: u64, right: u64): u64;
 
 @public
 func u64::rotate_left(value: u64, shift: usize): u64 {

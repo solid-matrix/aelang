@@ -1440,6 +1440,19 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         return true;
     }
 
+    case SEMANTIC_INTRINSIC_MUL_HI: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned bits = LLVMGetIntTypeWidth(tty);
+        LLVMTypeRef wide_ty = LLVMIntTypeInContext(ctx->llvm_ctx, bits * 2u);
+        LLVMValueRef lhs = LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 0), wide_ty, "mulhi.l");
+        LLVMValueRef rhs = LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 1), wide_ty, "mulhi.r");
+        LLVMValueRef prod = LLVMBuildMul(ctx->builder, lhs, rhs, "mulhi.prod");
+        LLVMValueRef hi = LLVMBuildLShr(ctx->builder, prod, LLVMConstInt(wide_ty, (uint64_t)bits, 0), "mulhi.hi");
+        LLVMValueRef res = LLVMBuildTrunc(ctx->builder, hi, tty, "mulhi.res");
+        LLVMBuildRet(ctx->builder, res);
+        return true;
+    }
+
     case SEMANTIC_INTRINSIC_SQRT: {
         LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
         unsigned iid = LLVMLookupIntrinsicID("llvm.sqrt", 9);
