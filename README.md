@@ -9,6 +9,7 @@ aelang 的设计目标是让程序员直接控制数据表示、内存访问和�
 ## 文档入口
 
 - [代码格式规范与 `ae fmt`](doc/guide/format.md) — 官方默认代码风格与格式化工具使用指南。
+- [文档注释规范与 `ae doc`](doc/guide/doc.md) — 官方源码文档注释约定、命名空间 `doc.md` 与 Markdown 文档生成规范。
 - [语言规范总览](doc/spec/overview.md) — 语言定位、设计原则、取舍依据及语法/语义/项目/工具链/测试/标准库规范索引。
 - [编译器开发文档](compiler/doc/overview.md) — 编译器架构、各模块内部设计契约、构建组织与验收标准。
 
@@ -34,7 +35,7 @@ aelang/
 │   └── project.ae.toml      核心库项目配置
 ├── sysroot/                 11 组开源目标系统库与 CRT（Git Submodule：aelang-sysroot）
 ├── doc/                     文档
-│   ├── guide/               面向使用者的指南与默认代码格式说明
+│   ├── guide/               面向使用者的指南（代码格式、文档注释规范等）
 │   └── spec/                语言、项目、工具链、测试与标准库权威规范
 └── README.md                项目首页
 ```

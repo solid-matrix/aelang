@@ -209,7 +209,7 @@ int cli_run_init_cmd(
         "\n"
         "[dependencies]\n"
         "select = [\n"
-        "    { key = \"testing\", repo = \"aelang/testing\", when = { test = true } },\n"
+        "    { key = \"testing\", repo = \"ae/testing\", when = { test = true } },\n"
         "]\n"
         "\n"
         "[sources]\n"

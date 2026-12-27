@@ -274,7 +274,7 @@ compiler/cli/
 | `CLI-ARGS-01` | 无参、未知子命令、未知选项、重复选项、`--mode` 非法值、非法 `--target`、`--static` 与有 `@entry` 冲突、`--` 参数透传、`-h`/`--help`/`--version` | 合法查询返回 `0` 并写 `stdout`；非法组合一律返回 `1` 并输出 `DRIVER-0001`/`0002` 至 `stderr` |
 | `CLI-ENV-01` | `AE_HOME` 定位、`--core-dir`/`--repo-dir` 覆写优先级、未设 `AE_HOME` 时按 `<exe_dir>/..` 回退、缺失 `core` 报错、`ae version` 输出校验 | 路径解析顺序 100% 符合工具链规范；缺失 `core` 报 `DRIVER-0003` |
 | `CLI-DIAG-01` | `text` 格式源码摘录与 `^~~~` 标尺、`--color=always/never/auto` 与 `NO_COLOR` 联动、`--diag-format=jsonl` 含特殊字符转义与无位置诊断 `path: null`、仅 `warning`/`info` 返回 `0` | `stderr` 文本与 JSONL 结构精确匹配规范，`stdout` 保持纯净 |
-| `CLI-INIT-01` | `ae init` 应用模板与 `--lib` 库模板（含 `init -> check -> build -> run/test` 闭环）、当前目录 `.`、显式与非法 `--name`、非法目录名自动回退、部分文件冲突零写入保护 | 脚手架开箱通过构建与测试（含 `aelang/testing`）；冲突报 `DRIVER-0010` 且不改写磁盘 |
+| `CLI-INIT-01` | `ae init` 应用模板与 `--lib` 库模板（含 `init -> check -> build -> run/test` 闭环）、当前目录 `.`、显式与非法 `--name`、非法目录名自动回退、部分文件冲突零写入保护 | 脚手架开箱通过构建与测试（含 `ae/testing`）；冲突报 `DRIVER-0010` 且不改写磁盘 |
 | `CLI-FMT-01` | `ae fmt` 单文件/目录递归/无参项目模式、`--check`（未格式化返回 `1`、已格式化返回 `0`）、`--stdin`、幂等性、语法错误不破坏原文件并返回 `PARSE` 诊断 | 输出 100% 符合标准格式，非法语法不修改原文件 |
 | `CLI-CHECK-01` | `ae check` 验证合法项目、语法/语义错误定位、入口产物名（含 Windows MSVC `.lib`）与 `[copy_to_output]` 冲突终检 | 零目录创建、零文件写入，冲突报 `DRIVER-0008` 并退出 `1` |
 | `CLI-E2E-01` | 端到端 `ae build` + `ae run`：多项目依赖（含 `deps/<output>-<hash16>` 隔离归档）、`[embeds]` 静态嵌入、`[copy_to_output]` 部署、`--emit ir,bc,obj,asm` 落盘 `obj/`、`--mode debug` 与 `--mode release` | 产物与部署文件落位精确，运行原生可执行文件并正确校验输出与退出码 `0` |

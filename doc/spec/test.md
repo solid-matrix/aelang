@@ -9,7 +9,7 @@
 - [语义规范](./semantic.md)：声明注解、可见性、命名空间与 `trap` 终止语义。
 - [项目规范](./project.md)：`[tests]` 配置、`when = { test = true }` 与 `test/` 运行目录布局。
 - [工具链规范](./toolchain.md)：`ae` 统一命令行契约、诊断格式与目标平台。
-- [标准库规范](./std.md)：官方测试断言库 `testing`（`repo = "aelang/testing"`）公开契约。
+- [标准库规范](./std.md)：官方测试断言库 `testing`（`repo = "ae/testing"`）公开契约。
 
 ---
 
@@ -75,7 +75,7 @@
 
 测试构建在入口项目目标文件中（替代普通 `@entry` 入口包装）内嵌发射测试运行期与极简调度入口，**严守零隐式堆分配、零全局构造与零 `os` 依赖**：
 
-### 4.1 三个内嵌隐藏钩子（供 `aelang/testing` 经静态 `@import` 接入）
+### 4.1 三个内嵌隐藏钩子（供 `ae/testing` 经静态 `@import` 接入）
 
 | 符号 | C ABI 签名 | 行为契约 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@
 | `__ae_test_log` | `void __ae_test_log(const uint8_t *msg, size_t len)` | 直接经底层系统调用向 `stdout` 写入 `msg[0..len)` 并补换行 |
 
 - 三者均采用与 `__ae_trap` 相同的链接隔离策略（ELF/Mach-O 标记 `hidden`，Windows 不加 `dllexport`）；
-- 普通构建**不发射**上述符号，从而在链接期天然拦截将 `aelang/testing` 误用于生产构建的错误；
+- 普通构建**不发射**上述符号，从而在链接期天然拦截将 `ae/testing` 误用于生产构建的错误；
 - 退出码语义严格正交：
   - **`0`**：用例正常返回且 `fail_count == 0`；
   - **`134`**：业务 `trap`（`__ae_trap`）；

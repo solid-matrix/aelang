@@ -55,7 +55,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 - **`ae init`**：
   - 语法：`ae init [path] [--lib] [--name <name>]`，省略 `[path]` 时默认为当前目录 `.`；目录不存在时自动递归创建。
-  - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `aelang/testing` 测试依赖、`[sources]` 与 `[tests]` 配置）、`src/main.ae` + `tests/main_test.ae`（默认应用模板）或 `src/lib.ae` + `tests/lib_test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
+  - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `ae/testing` 测试依赖、`[sources]` 与 `[tests]` 配置）、`src/main.ae` + `tests/main_test.ae`（默认应用模板）或 `src/lib.ae` + `tests/lib_test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
   - 显式 `--name` 须严格满足 [项目规范](./project.md) 的 `build.output` 合法字符与非保留设备名约束；省略 `--name` 时由目标目录末段名派生，无法派生合法名时回退为 `app` 或 `lib`。
   - 写盘前执行全量冲突预检：若目标路径为普通文件，或任一待生成文件已存在，立即报 `DRIVER` 错误中止并保证磁盘零改动。
 - **`ae fmt`**：
@@ -78,7 +78,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 以下子命令名称由本规范保留，待对应专项规范定稿后按同一选项与诊断契约挂入：
 
-- `ae doc` / `ae lsp`：文档生成与语言服务器。
+- `ae doc`：按[文档注释规范与 `ae doc`](../guide/doc.md)，基于 `@public` 接口、顶层 `///` 文档注释与目录 `doc.md` 生成 Markdown API 文档。
 
 ---
 

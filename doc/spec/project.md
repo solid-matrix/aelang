@@ -341,14 +341,14 @@ select = [
 [dependencies]
 select = [
     { key = "math",    path = "../math" },
-    { key = "json",    repo = "aelang/json" },
+    { key = "json",    repo = "ae/json" },
     { key = "backend", path = "../backend_win",   when = { os = "windows" } },
     { key = "backend", path = "../backend_posix", when = { not = { os = "windows" } } },
     { key = "assert",  repo = "testing/assert",   when = { mode = "debug" } },
 ]
 ```
 
-上例在 Windows `release` 下引入 `math`、`json` 与 `backend`（指向 `../backend_win`）。其中 `json` 直接定位到 `<仓库根目录>/aelang/json/project.ae.toml`。即使仓库中没有 `testing/assert` 或 `../backend_posix` 目录，构建也不会因此失败，语言层不会收到 `assert` 依赖键。
+上例在 Windows `release` 下引入 `math`、`json` 与 `backend`（指向 `../backend_win`）。其中 `json` 直接定位到 `<仓库根目录>/ae/json/project.ae.toml`。即使仓库中没有 `testing/assert` 或 `../backend_posix` 目录，构建也不会因此失败，语言层不会收到 `assert` 依赖键。
 
 ### 条目格式与字段约束
 

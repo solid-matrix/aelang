@@ -1205,10 +1205,10 @@ static void test_cli_e2e_test_framework(void) {
     char ws[512], repo_dir[512], testing_pkg[512], app_dir[512];
     make_path(ws, sizeof(ws), g_test_root, "e2e_test_fw");
     make_path(repo_dir, sizeof(repo_dir), ws, "repo");
-    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "aelang/testing");
+    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "ae/testing");
     make_path(app_dir, sizeof(app_dir), ws, "app");
 
-    /* Minimal aelang/testing repo dep using compiler-emitted __ae_test_* hooks */
+    /* Minimal ae/testing repo dep using compiler-emitted __ae_test_* hooks */
     {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
@@ -1238,7 +1238,7 @@ static void test_cli_e2e_test_framework(void) {
             cfg,
             "[build]\noutput = \"tapp\"\n"
             "[dependencies]\nselect = [\n"
-            "  { key = \"testing\", repo = \"aelang/testing\", when = { test = true } },\n"
+            "  { key = \"testing\", repo = \"ae/testing\", when = { test = true } },\n"
             "]\n"
             "[copy_to_output]\nselect = [\n"
             "  { files = \"fixtures/*\", strip_prefix = \"fixtures\", when = { test = true } },\n"
@@ -1454,10 +1454,10 @@ static void test_cli_init(void) {
     char ws[512], repo_dir[512], testing_pkg[512];
     make_path(ws, sizeof(ws), g_test_root, "init_suite");
     make_path(repo_dir, sizeof(repo_dir), ws, "repo");
-    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "aelang/testing");
+    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "ae/testing");
     TEST_ASSERT_TRUE(cli_mkdir_p(ws));
 
-    /* Minimal aelang/testing in temp repo matching official assert_eq$[T] signature */
+    /* Minimal ae/testing in temp repo matching official assert_eq$[T] signature */
     {
         char cfg[512], src[512];
         make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
@@ -1525,7 +1525,7 @@ static void test_cli_init(void) {
         CliRunCapture cr = run_cli(a, 6, rargv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
 
-        /* ae test runs generated tests/main_test.ae via aelang/testing */
+        /* ae test runs generated tests/main_test.ae via ae/testing */
         const char *targv[] = {"ae", "test", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir};
         CliRunCapture ct = run_cli(a, 8, targv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, ct.rc, ct.err_text[0] ? ct.err_text : ct.out_text);
