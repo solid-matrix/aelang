@@ -6,7 +6,7 @@
 
 - [设计总览](./overview.md)规定语言定位与设计原则。
 - [语法规范](./syntax.md)规定单个源文件的语法结构。
-- [标准库规范](./std.md)规定 `core`（含受信任 `@intrinsic` 声明与编译器识别的库类型契约）及官方库的公开接口。
+- [库设计规范](./library.md)规定库的设计原则、通用契约与命名规范。
 - [项目规范](./project.md)规定项目身份、依赖解析与构建配置。
 
 本文以本次构建选中的源码及其所属项目的语义输入为准。除非另有说明，示例彼此独立，仅说明所在条款。示例中省略的声明均假定已正确定义且在使用处可见。
@@ -1277,7 +1277,7 @@ func example() {
 
 同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。
 
-`@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量；`@expect_trap` 无参时不得带括号，有参时须为单个非空字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口、测试声明及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」、[测试框架规范](./test.md)和[标准库规范](./std.md)中的「`core`」。
+`@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量；`@expect_trap` 无参时不得带括号，有参时须为单个非空字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口、测试声明及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」、[测试框架规范](./test.md)和「核心库受信任契约」。
 
 ### 存储原语
 
@@ -1723,7 +1723,7 @@ func read_pair(p: &readonly Pair): u32 {
 
 两次原子访问的字节范围重叠且彼此没有先行发生关系时，起始地址和访问宽度必须相同，否则行为未定义。原子访问须满足存储访问条件，地址还须按访问类型的大小对齐。读取 `bool` 时，原有字节须为有效的 `bool` 表示。
 
-原子操作由 `core` 中的不完整类型 `Atomic` 以泛型关联函数提供（精确签名与 `@intrinsic` 契约见[标准库规范](./std.md)中的「`core`」）。函数名由操作名和内存序后缀构成，每种合法组合对应独立的泛型函数，调用时不传入内存序参数。
+原子操作由 `core` 中的不完整类型 `Atomic` 以泛型关联函数提供（精确签名与 `@intrinsic` 契约见「核心库受信任契约」）。函数名由操作名和内存序后缀构成，每种合法组合对应独立的泛型函数，调用时不传入内存序参数。
 
 | 操作名 | 支持类型 `T` | 行为 | 允许的内存序 |
 | --- | --- | --- | --- |
@@ -1810,7 +1810,7 @@ func replace(p: &u32, expected: u32, desired: u32): Result$[u32, u32] {
 
 易失访问是可观察的存储操作，由 `Memory::volatile_load` 与 `Memory::volatile_store` 提供。实现不得删除、合并或凭空增加易失访问，也不得改变同一线程内易失访问之间规定的先后顺序。忽略读取结果仍须执行读取。
 
-易失访问不提供原子性，也不建立跨线程同步关系。其访问条件、对齐要求与支持的类型见[标准库规范](./std.md)中的「`core`」。
+易失访问不提供原子性，也不建立跨线程同步关系。其访问条件、对齐要求与支持的类型见「核心库受信任契约」。
 
 ## 程序运行
 
@@ -1983,4 +1983,38 @@ func setup() {
 编译器检查 aelang 声明，不要求从外部代码或二进制文件验证实际接口。通过与实际符号类别、签名、调用约定或对象布局不兼容的声明调用函数或访问对象，属于未定义行为。跨语言传递的引用仍须满足存储权限、对齐、生命周期及并发访问要求。
 
 进入 aelang 代码时，浮点环境须满足「浮点运算」的要求。外部代码改变浮点环境后，须在返回或回调进入 aelang 前恢复兼容状态。否则，依赖该环境的浮点运算结果不受保证。实现无须在每次外部调用时自动保存或恢复浮点环境。
+
+## 核心库受信任契约
+
+核心库 `core` 由工具链隐式加载并挂载至所有项目的根命名空间，不得声明外部依赖。仅 `core` 可使用 `@intrinsic` 注解。编译器按项目身份、限定名称、声明类别与完整签名/约束识别受信任声明；缺失、篡改或出现未知 `@intrinsic` 均报编译错误。
+
+1. **基础类型与布尔常量**：`core` 根命名空间以无定义体 `@public @intrinsic struct` 声明 `bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`（均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。
+2. **终止原语**：`@public @intrinsic func trap(message: String): never;`。求值 `message` 一次后立即触发不可恢复终止（行为见「不可恢复终止」）。
+3. **语言识别的布局契约**（普通名义类型，不标注 `@intrinsic`，字段/分支顺序与类型须严格匹配）：
+   ```aelang
+   @public
+   struct String {
+       data: &readonly u8,
+       len: usize,
+   }
+
+   @public
+   struct Slice$[T] {
+       data: &readonly T,
+       len: usize,
+   }
+
+   @public
+   variant Result$[T, E]: u8 {
+       Ok: T,
+       Err: E,
+   }
+   ```
+   分别用于字符串字面量与 `trap`、`@embed`、以及 `Atomic::cas*`。
+4. **受信任内建函数清单（共 90 项）**：
+   - `trap`（1 项）。
+   - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`set_bytes`。
+   - `Atomic`（63 项）：`fence_{acquire,release,acq_rel,seq_cst}`、`compiler_fence_{acquire,release,acq_rel,seq_cst}`、`spin_loop`；以及泛型 `load_{3序}$[T]`、`store_{3序}$[T]`、`swap_{5序}$[T]`、`cas_{9序}$[T]`、`cas_weak_{9序}$[T]`（须声明 `require (@is_type(T, bool, i8..usize) || @is_ref(T))`）、`fetch_{add,sub}_{5序}$[T]`（仅整数）、`fetch_{and,or,xor}_{5序}$[T]`（`bool` 与整数）。
+   - 无符号位操作（19 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，以及 `u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数）。
+5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,set}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）。违反上述运行期前置条件属于未定义行为。
 

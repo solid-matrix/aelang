@@ -9,7 +9,7 @@
 - [语义规范](./semantic.md)：声明注解、可见性、命名空间与 `trap` 终止语义。
 - [项目规范](./project.md)：`[tests]` 配置、`when = { test = true }` 与 `test/` 运行目录布局。
 - [工具链规范](./toolchain.md)：`ae` 统一命令行契约、诊断格式与目标平台。
-- [标准库规范](./std.md)：官方测试断言库 `testing`（`repo = "ae/testing"`）公开契约。
+- [库设计规范](./library.md)：官方库（含测试断言库 `ae/testing`）共同遵循的设计原则与命名规范；`ae/testing` 具体公开 API 文档由其源码经 `ae doc` 生成。
 
 ---
 
