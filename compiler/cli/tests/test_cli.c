@@ -72,6 +72,7 @@ static CliRunCapture run_cli(
     TEST_ASSERT_NOT_NULL(ferr);
 
     CliEnv env;
+    memset(&env, 0, sizeof(env));
     env.exe_path = g_fake_exe;
     env.cwd = (cwd != NULL) ? cwd : g_test_root;
     env.env_ae_home = ae_home;
@@ -1577,6 +1578,136 @@ static void test_cli_init(void) {
         CliRunCapture cr = run_cli(a, 4, rargv, ws, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
         assert_contains(cr.out_text, "Initialized aelang library 'lib'", "invalid dir name falls back to 'lib'");
+
+        /* Fresh ae init scaffold must already pass ae fmt --check cleanly */
+        const char *fargv[] = {"ae", "fmt", "--check"};
+        CliRunCapture cf = run_cli(a, 3, fargv, cli_path_join(a, ws, "my-app"), g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cf.rc, cf.out_text[0] ? cf.out_text : cf.err_text);
+    }
+
+    ae_arena_destroy(a);
+}
+
+/* ========================================================================= */
+/* CLI-FMT-01: ae fmt (files, dir, project, --check, --stdin, syntax error)  */
+/* ========================================================================= */
+static void test_cli_fmt(void) {
+    Arena *a = ae_arena_create();
+
+    char ws[512];
+    make_path(ws, sizeof(ws), g_test_root, "fmt_suite");
+    TEST_ASSERT_TRUE(cli_mkdir_p(ws));
+
+    /* 1. Argument validation & help */
+    {
+        const char *a1[] = {"ae", "help", "fmt"};
+        CliRunCapture c1 = run_cli(a, 3, a1, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, c1.rc);
+        assert_contains(c1.out_text, "Usage: ae fmt", "help fmt");
+
+        const char *a2[] = {"ae", "fmt", "--stdin", "--check"};
+        CliRunCapture c2 = run_cli(a, 4, a2, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c2.rc);
+        assert_contains(c2.err_text, "DRIVER-0001", "--stdin + --check rejected");
+
+        const char *a3[] = {"ae", "fmt", "--stdin", "a.ae"};
+        CliRunCapture c3 = run_cli(a, 4, a3, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c3.rc);
+        assert_contains(c3.err_text, "DRIVER-0001", "--stdin + path rejected");
+
+        const char *a4[] = {"ae", "fmt"};
+        CliRunCapture c4 = run_cli(a, 2, a4, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c4.rc);
+        assert_contains(c4.err_text, "DRIVER-0004", "no paths outside project fails");
+    }
+
+    /* 2. Project mode + --check + in-place format + skips build/ */
+    {
+        char pdir[512], cfg[512], src[512], bld[512];
+        make_path(pdir, sizeof(pdir), ws, "proj");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
+        make_path(bld, sizeof(bld), pdir, "build/gen.ae");
+        write_text_file(cfg, "[sources]\ndir = \"src\"\n");
+        write_text_file(src, "@entry\nfunc main(){if(true){return;}}\n");
+        write_text_file(bld, "func broken( {"); /* inside build/: must be skipped! */
+
+        const char *chk[] = {"ae", "fmt", "--check"};
+        CliRunCapture c1 = run_cli(a, 3, chk, pdir, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c1.rc);
+        assert_contains(c1.out_text, "src/main.ae", "--check lists unformatted file");
+
+        const char *run[] = {"ae", "fmt"};
+        CliRunCapture c2 = run_cli(a, 2, run, pdir, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c2.rc, c2.err_text);
+
+        CliRunCapture c3 = run_cli(a, 3, chk, pdir, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c3.rc, c3.out_text);
+
+        char *formatted = read_stream_file(a, src);
+        TEST_ASSERT_EQUAL_STRING(
+            "@entry\n"
+            "func main() {\n"
+            "    if (true) {\n"
+            "        return;\n"
+            "    }\n"
+            "}\n",
+            formatted
+        );
+    }
+
+    /* 3. Standalone file with syntax error: reports PARSE diagnostic and leaves file untouched */
+    {
+        char bad[512];
+        make_path(bad, sizeof(bad), ws, "broken.ae");
+        const char *orig = "func broken( {\n";
+        write_text_file(bad, orig);
+
+        const char *argv[] = {"ae", "fmt", bad, "--diag-format=jsonl"};
+        CliRunCapture c = run_cli(a, 4, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        assert_contains(c.err_text, "\"stage\":\"PARSE\"", "syntax error diag");
+        TEST_ASSERT_EQUAL_STRING(orig, read_stream_file(a, bad));
+    }
+
+    /* 4. --stdin mode */
+    {
+        char in_path[512], out_path[512], err_path[512];
+        make_path(in_path, sizeof(in_path), ws, "_stdin.ae");
+        make_path(out_path, sizeof(out_path), ws, "_stdout.ae");
+        make_path(err_path, sizeof(err_path), ws, "_stderr.txt");
+        write_text_file(in_path, "@public\nfunc f(x:i32):i32{return x+1_i32;}\n");
+
+        FILE *fin = fopen(in_path, "rb");
+        FILE *fout = fopen(out_path, "wb");
+        FILE *ferr = fopen(err_path, "wb");
+        TEST_ASSERT_NOT_NULL(fin);
+        TEST_ASSERT_NOT_NULL(fout);
+        TEST_ASSERT_NOT_NULL(ferr);
+
+        CliEnv env;
+        memset(&env, 0, sizeof(env));
+        env.exe_path = g_fake_exe;
+        env.cwd = ws;
+        env.env_ae_home = g_fake_home;
+        env.in_stream = fin;
+        env.out_stream = fout;
+        env.err_stream = ferr;
+
+        const char *argv[] = {"ae", "fmt", "--stdin"};
+        int rc = ae_cli_run_with_env(3, argv, &env);
+        fclose(fin);
+        fclose(fout);
+        fclose(ferr);
+
+        TEST_ASSERT_EQUAL_INT(0, rc);
+        TEST_ASSERT_EQUAL_STRING(
+            "@public\n"
+            "func f(x: i32): i32 {\n"
+            "    return x + 1_i32;\n"
+            "}\n",
+            read_stream_file(a, out_path)
+        );
     }
 
     ae_arena_destroy(a);
@@ -1597,6 +1728,7 @@ int main(void) {
     RUN_TEST(test_cli_env_and_version);
     RUN_TEST(test_cli_diagnostics_text_and_jsonl);
     RUN_TEST(test_cli_init);
+    RUN_TEST(test_cli_fmt);
     RUN_TEST(test_cli_check_and_deploy_conflicts);
     RUN_TEST(test_cli_e2e_build_run_multi_project);
     RUN_TEST(test_cli_e2e_trap_debug_and_release);

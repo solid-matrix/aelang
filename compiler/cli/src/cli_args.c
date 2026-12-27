@@ -5,6 +5,7 @@
 
 static bool parse_subcommand_name(const char *s, CliCommand *out) {
     if (strcmp(s, "init") == 0) { *out = CLI_CMD_INIT; return true; }
+    if (strcmp(s, "fmt") == 0) { *out = CLI_CMD_FMT; return true; }
     if (strcmp(s, "check") == 0) { *out = CLI_CMD_CHECK; return true; }
     if (strcmp(s, "build") == 0) { *out = CLI_CMD_BUILD; return true; }
     if (strcmp(s, "run") == 0) { *out = CLI_CMD_RUN; return true; }
@@ -163,6 +164,8 @@ bool cli_parse_args(
     bool seen_init_path = false;
     bool seen_init_name = false;
     bool seen_init_lib = false;
+    bool seen_fmt_check = false;
+    bool seen_fmt_stdin = false;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -215,8 +218,49 @@ bool cli_parse_args(
             continue;
         }
 
+        if (cmd == CLI_CMD_FMT && arg[0] != '-') {
+            if (arg[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "path argument for 'ae fmt' must not be empty");
+                return false;
+            }
+            if (out_opts->fmt_path_count >= sizeof(out_opts->fmt_paths) / sizeof(out_opts->fmt_paths[0])) {
+                snprintf(err_buf, err_buf_sz, "too many path arguments for 'ae fmt' (max 256)");
+                return false;
+            }
+            out_opts->fmt_paths[out_opts->fmt_path_count++] = arg;
+            continue;
+        }
+
         const char *val = NULL;
         bool missing = false;
+
+        if (strcmp(arg, "--check") == 0) {
+            if (cmd != CLI_CMD_FMT) {
+                snprintf(err_buf, err_buf_sz, "option '--check' is only valid for 'fmt'");
+                return false;
+            }
+            if (seen_fmt_check) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--check'");
+                return false;
+            }
+            seen_fmt_check = true;
+            out_opts->fmt_check = true;
+            continue;
+        }
+
+        if (strcmp(arg, "--stdin") == 0) {
+            if (cmd != CLI_CMD_FMT) {
+                snprintf(err_buf, err_buf_sz, "option '--stdin' is only valid for 'fmt'");
+                return false;
+            }
+            if (seen_fmt_stdin) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--stdin'");
+                return false;
+            }
+            seen_fmt_stdin = true;
+            out_opts->fmt_stdin = true;
+            continue;
+        }
 
         if (strcmp(arg, "--lib") == 0) {
             if (cmd != CLI_CMD_INIT) {
@@ -556,6 +600,17 @@ bool cli_parse_args(
         return false;
     }
 
+    if (cmd == CLI_CMD_FMT && out_opts->fmt_stdin) {
+        if (out_opts->fmt_path_count > 0u) {
+            snprintf(err_buf, err_buf_sz, "option '--stdin' cannot be combined with path arguments");
+            return false;
+        }
+        if (out_opts->fmt_check) {
+            snprintf(err_buf, err_buf_sz, "option '--stdin' cannot be combined with '--check'");
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -570,6 +625,19 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Options:\n"
                 "  --lib                           Generate a library template (src/lib.ae, no @entry)\n"
                 "  --name <name>                   Set project name and build.output (default: derived from directory)\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
+    case CLI_CMD_FMT:
+        fprintf(out,
+                "Usage: ae fmt [paths...] [options]\n\n"
+                "Format aelang source files according to the canonical style.\n\n"
+                "Arguments:\n"
+                "  [paths...]                      Files or directories to format (default: current project)\n\n"
+                "Options:\n"
+                "  --check                         Check formatting without modifying files (exit 1 if changes needed)\n"
+                "  --stdin                         Read source from stdin and write formatted output to stdout\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
                 "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
                 "  -h, --help                      Show this help\n");
@@ -671,6 +739,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "aelang Toolchain (" AE_VERSION_STRING ")\n\n"
                 "Subcommands:\n"
                 "  init        Initialize a new aelang project scaffold\n"
+                "  fmt         Format aelang source files according to canonical style\n"
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"

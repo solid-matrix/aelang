@@ -84,6 +84,7 @@ add_subdirectory(vendor)
 add_subdirectory(common)
 add_subdirectory(project)
 add_subdirectory(syntax)
+add_subdirectory(fmt)
 add_subdirectory(semantic)
 
 # Determine host target triple (exposed to cli as AE_HOST_TARGET_STR).

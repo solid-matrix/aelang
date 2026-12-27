@@ -1,0 +1,324 @@
+#include <ae/fmt/fmt.h>
+#include <ae/syntax/syntax.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+
+#include <unity.h>
+
+void setUp(void) {}
+void tearDown(void) {}
+
+static void assert_fmt_eq(const char *input, const char *expected) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const Source *src = ae_source_manager_add_buffer(sm, "test.ae", ae_string_view_from_cstr(input));
+    TEST_ASSERT_NOT_NULL(src);
+
+    FmtResult r1 = ae_fmt_source(src, arena);
+    TEST_ASSERT_TRUE_MESSAGE(r1.ok, "first ae_fmt_source failed");
+    StringView exp_sv = ae_string_view_from_cstr(expected);
+    if (!ae_string_view_equal(r1.formatted, exp_sv)) {
+        fprintf(stderr, "=== EXPECTED ===\n%s=== ACTUAL ===\n%.*s================\n",
+                expected, (int)r1.formatted.length, r1.formatted.data ? (const char *)r1.formatted.data : "");
+        TEST_FAIL_MESSAGE("formatted output mismatch");
+    }
+
+    /* Strictly verify idempotency: fmt(fmt(x)) == fmt(x) and changed == false */
+    const Source *src2 = ae_source_manager_add_buffer(sm, "test2.ae", r1.formatted);
+    FmtResult r2 = ae_fmt_source(src2, arena);
+    TEST_ASSERT_TRUE_MESSAGE(r2.ok, "second ae_fmt_source failed");
+    TEST_ASSERT_FALSE_MESSAGE(r2.changed, "ae_fmt must be strictly idempotent");
+    TEST_ASSERT_TRUE(ae_string_view_equal(r1.formatted, r2.formatted));
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_fmt_empty_bom_and_crlf(void) {
+    assert_fmt_eq("", "");
+    assert_fmt_eq("   \t\r\n\r\n  ", "");
+    assert_fmt_eq("\xEF\xBB\xBF@public\r\nstruct Opaque;\r\n", "@public\nstruct Opaque;\n");
+}
+
+static void test_fmt_annotations_and_types(void) {
+    assert_fmt_eq(
+        "@public\n"
+        "@intrinsic\n"
+        "func Atomic::fence_acquire();\n"
+        "@public\n"
+        "@intrinsic\n"
+        "func Atomic::load_relaxed $ [ T ] ( ptr : & readonly T ) : T\n"
+        "require (@is_type(T,u32)||@is_ref(T));\n",
+        "@public @intrinsic\n"
+        "func Atomic::fence_acquire();\n"
+        "@public @intrinsic\n"
+        "func Atomic::load_relaxed$[T](ptr: &readonly T): T\n"
+        "    require (@is_type(T, u32) || @is_ref(T));\n"
+    );
+
+    /* Nested references (& &T and & &func) must preserve separating space */
+    assert_fmt_eq(
+        "@public struct Refs { a: & &T, b: & &func(i32) cdecl: never, c: &readonly &u8, d: [ 4u ] u8 }\n",
+        "@public\n"
+        "struct Refs {\n"
+        "    a: & &T,\n"
+        "    b: & &func(i32) cdecl: never,\n"
+        "    c: &readonly &u8,\n"
+        "    d: [4u]u8,\n"
+        "}\n"
+    );
+
+    /* Enum, variant, empty body, static require on struct */
+    assert_fmt_eq(
+        "@public enum Empty: u32 {}\n"
+        "@public struct Box$[T, N: usize] require (N > 0u) { data: [N]T }\n"
+        "@public variant Opt$[T]: u8 { None, Some: T }\n",
+        "@public\n"
+        "enum Empty: u32 {}\n"
+        "\n"
+        "@public\n"
+        "struct Box$[T, N: usize]\n"
+        "    require (N > 0u)\n"
+        "{\n"
+        "    data: [N]T,\n"
+        "}\n"
+        "\n"
+        "@public\n"
+        "variant Opt$[T]: u8 {\n"
+        "    None,\n"
+        "    Some: T,\n"
+        "}\n"
+    );
+}
+
+static void test_fmt_control_flow_and_composites(void) {
+    /* Single-statement if/else always expands to multi-line; Style A composite literals */
+    assert_fmt_eq(
+        "@public\n"
+        "func check(x: i32): Error {\n"
+        "if(x==0_i32){return Error{code=0_u32,kind=ErrorKind::Unknown};}\n"
+        "else if(x<0_i32){return Error{\n"
+        "code=1_u32,\n"
+        "kind=ErrorKind::InvalidInput\n"
+        "};} else { return Error{}; }\n"
+        "}\n",
+        "@public\n"
+        "func check(x: i32): Error {\n"
+        "    if (x == 0_i32) {\n"
+        "        return Error{ code = 0_u32, kind = ErrorKind::Unknown };\n"
+        "    } else if (x < 0_i32) {\n"
+        "        return Error{\n"
+        "            code = 1_u32,\n"
+        "            kind = ErrorKind::InvalidInput,\n"
+        "        };\n"
+        "    } else {\n"
+        "        return Error{};\n"
+        "    }\n"
+        "}\n"
+    );
+
+    /* Trailing comma on single-line composite triggers multi-line expansion */
+    assert_fmt_eq(
+        "func mk(): Pair { return Pair{ a = 1_i32, b = 2_i32, }; }\n",
+        "func mk(): Pair {\n"
+        "    return Pair{\n"
+        "        a = 1_i32,\n"
+        "        b = 2_i32,\n"
+        "    };\n"
+        "}\n"
+    );
+
+    /* Multi-line binary chain normalizes operator to start of line without stair-stepping */
+    assert_fmt_eq(
+        "func ok(a: i32, b: i32, c: i32): bool {\n"
+        "    return a > 0_i32 &&\n"
+        "      b > 0_i32 &&\n"
+        "        c > 0_i32;\n"
+        "}\n",
+        "func ok(a: i32, b: i32, c: i32): bool {\n"
+        "    return a > 0_i32\n"
+        "        && b > 0_i32\n"
+        "        && c > 0_i32;\n"
+        "}\n"
+    );
+
+    /* Multi-line parameter list keeps one param per line without trailing comma; nested multiline composite in @const stays clean */
+    assert_fmt_eq(
+        "@public let D: &readonly Dom = @const(Dom{\n"
+        "name=\"core\",\n"
+        "id=1_u32,\n"
+        "});\n"
+        "@internal func proc(\n"
+        "ctx: &Opaque, op: u8,\n"
+        "len: usize): &u8 {\n"
+        "    defer close(ctx);\n"
+        "    return @null(&u8);\n"
+        "}\n",
+        "@public\n"
+        "let D: &readonly Dom = @const(Dom{\n"
+        "    name = \"core\",\n"
+        "    id = 1_u32,\n"
+        "});\n"
+        "\n"
+        "@internal\n"
+        "func proc(\n"
+        "    ctx: &Opaque,\n"
+        "    op: u8,\n"
+        "    len: usize\n"
+        "): &u8 {\n"
+        "    defer close(ctx);\n"
+        "    return @null(&u8);\n"
+        "}\n"
+    );
+}
+
+static void test_fmt_comments_and_blank_lines(void) {
+    assert_fmt_eq(
+        "// File header comment\n"
+        "\n"
+        "\n"
+        "/// Doc comment on add\n"
+        "@public\n"
+        "func add(a: i32, b: i32): i32 {\n"
+        "\n"
+        "    // step 1\n"
+        "    let s = a + b;   // inline note   \n"
+        "\n"
+        "\n"
+        "    // step 2\n"
+        "    return s;\n"
+        "\n"
+        "}\n"
+        "// trailing EOF comment\n",
+        "// File header comment\n"
+        "\n"
+        "/// Doc comment on add\n"
+        "@public\n"
+        "func add(a: i32, b: i32): i32 {\n"
+        "    // step 1\n"
+        "    let s = a + b; // inline note\n"
+        "\n"
+        "    // step 2\n"
+        "    return s;\n"
+        "}\n"
+        "\n"
+        "// trailing EOF comment\n"
+    );
+}
+
+static void test_fmt_syntax_error_fails_cleanly(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const Source *src = ae_source_manager_add_buffer(sm, "bad.ae", AE_STRING_VIEW_LIT("func broken( { }"));
+    FmtResult r = ae_fmt_source(src, arena);
+    TEST_ASSERT_FALSE(r.ok);
+    TEST_ASSERT_TRUE(r.diagnostics.count > 0u);
+    TEST_ASSERT_EQUAL_INT(DIAGNOSTIC_STAGE_PARSE, r.diagnostics.data[0].stage);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
+static void verify_file_fmt_idempotent(const char *path) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const Source *src = ae_source_manager_load_file(sm, path);
+    TEST_ASSERT_NOT_NULL_MESSAGE(src, path);
+
+    FmtResult r1 = ae_fmt_source(src, arena);
+    TEST_ASSERT_TRUE_MESSAGE(r1.ok, path);
+
+    /* Re-parse formatted output to guarantee valid syntax */
+    const Source *src2 = ae_source_manager_add_buffer(sm, "<formatted>", r1.formatted);
+    SyntaxParseResult pr = ae_syntax_parse(src2, arena);
+    TEST_ASSERT_NOT_NULL_MESSAGE(pr.program, path);
+    for (size_t i = 0u; i < pr.diagnostics.count; ++i) {
+        TEST_ASSERT_NOT_EQUAL_INT_MESSAGE(DIAGNOSTIC_SEVERITY_ERROR, pr.diagnostics.data[i].severity, path);
+    }
+
+    /* Idempotency check */
+    FmtResult r2 = ae_fmt_source(src2, arena);
+    TEST_ASSERT_TRUE_MESSAGE(r2.ok, path);
+    if (r2.changed) {
+        fprintf(stderr, "Non-idempotent formatting on %s\n", path);
+        TEST_FAIL_MESSAGE("ae_fmt not idempotent on real core file");
+    }
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
+static size_t walk_and_verify_core(const char *dir) {
+    size_t count = 0u;
+#ifdef _WIN32
+    char pat[1024];
+    snprintf(pat, sizeof(pat), "%s/*", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0u;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        char child[1024];
+        snprintf(child, sizeof(child), "%s/%s", dir, fd.cFileName);
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            count += walk_and_verify_core(child);
+        } else {
+            size_t nl = strlen(fd.cFileName);
+            if (nl > 3u && strcmp(fd.cFileName + nl - 3u, ".ae") == 0) {
+                verify_file_fmt_idempotent(child);
+                count += 1u;
+            }
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
+    DIR *d = opendir(dir);
+    if (d == NULL) return 0u;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char child[1024];
+        snprintf(child, sizeof(child), "%s/%s", dir, ent->d_name);
+        struct stat st;
+        if (stat(child, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            count += walk_and_verify_core(child);
+        } else {
+            size_t nl = strlen(ent->d_name);
+            if (nl > 3u && strcmp(ent->d_name + nl - 3u, ".ae") == 0) {
+                verify_file_fmt_idempotent(child);
+                count += 1u;
+            }
+        }
+    }
+    closedir(d);
+#endif
+    return count;
+}
+
+static void test_fmt_real_core_idempotent(void) {
+    char core_src[1024];
+    snprintf(core_src, sizeof(core_src), "%s/src", AE_CORE_LIB_DIR);
+    size_t n = walk_and_verify_core(core_src);
+    TEST_ASSERT_TRUE_MESSAGE(n >= 30u, "expected at least 30 core .ae files");
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_fmt_empty_bom_and_crlf);
+    RUN_TEST(test_fmt_annotations_and_types);
+    RUN_TEST(test_fmt_control_flow_and_composites);
+    RUN_TEST(test_fmt_comments_and_blank_lines);
+    RUN_TEST(test_fmt_syntax_error_fails_cleanly);
+    RUN_TEST(test_fmt_real_core_idempotent);
+    return UNITY_END();
+}

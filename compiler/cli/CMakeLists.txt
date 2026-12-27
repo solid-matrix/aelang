@@ -5,6 +5,7 @@ add_library(ae_cli_core STATIC
     src/cli_process.c
     src/cli_link.c
     src/cli_init.c
+    src/cli_fmt.c
     src/cli_test.c
     src/cli_pipeline.c
 )
@@ -19,6 +20,7 @@ target_link_libraries(ae_cli_core
         ae_common
         ae_project
         ae_syntax
+        ae_fmt
         ae_semantic
         ae_ir
     PRIVATE

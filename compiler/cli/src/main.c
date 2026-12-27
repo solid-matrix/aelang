@@ -94,6 +94,7 @@ int main(int argc, char **argv) {
 #else
     env.stderr_is_tty = (isatty(STDERR_FILENO) != 0);
 #endif
+    env.in_stream = stdin;
     env.out_stream = stdout;
     env.err_stream = stderr;
 

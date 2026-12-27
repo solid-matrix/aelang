@@ -10,6 +10,7 @@
 #include <ae/common/memory.h>
 #include <ae/common/source.h>
 #include <ae/common/string_view.h>
+#include <ae/fmt/fmt.h>
 #include <ae/ir/ir.h>
 #include <ae/project/project.h>
 #include <ae/semantic/semantic.h>
@@ -18,6 +19,7 @@
 typedef enum CliCommand {
     CLI_CMD_NONE = 0,
     CLI_CMD_INIT,
+    CLI_CMD_FMT,
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
@@ -90,6 +92,11 @@ typedef struct CliOptions {
     const char *init_path;
     const char *init_name;
     bool init_lib;
+    /* ae fmt options */
+    const char *fmt_paths[256];
+    size_t fmt_path_count;
+    bool fmt_check;
+    bool fmt_stdin;
 } CliOptions;
 
 typedef struct CliEnv {
@@ -98,6 +105,7 @@ typedef struct CliEnv {
     const char *env_ae_home;
     const char *env_no_color;
     bool stderr_is_tty;
+    FILE *in_stream;
     FILE *out_stream;
     FILE *err_stream;
 } CliEnv;
@@ -269,6 +277,16 @@ int cli_run_init_cmd(
     const CliOptions *opts,
     const CliEnv *env,
     const CliDiagContext *dctx
+);
+
+/* ========================================================================= */
+/* cli_fmt.c                                                                 */
+/* ========================================================================= */
+int cli_run_fmt_cmd(
+    Arena *arena,
+    const CliOptions *opts,
+    const CliEnv *env,
+    CliDiagContext *dctx
 );
 
 /* ========================================================================= */

@@ -40,6 +40,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | 子命令 | 用途 | 触发代码生成与链接 | 写入磁盘 |
 | --- | --- | --- | --- |
 | `ae init` | 在指定目录（默认 `.`）生成最小规范项目脚手架（`project.ae.toml`、`src/`、`tests/`） | 否 | 是 |
+| `ae fmt` | 按[官方代码格式规范](../guide/format.md)确定性格式化 `.ae` 源码文件（支持 `--check` / `--stdin`） | 否 | 是（`--check`/`--stdin` 除外） |
 | `ae check` | 执行目标校验、项目图加载、源码解析、完整语义检查、产物定型及部署/产物冲突校验 | 否 | 否 |
 | `ae build` | 执行完整检查、代码生成、依赖静态归档、最终链接/归档与 `[copy_to_output]` 文件部署 | 是 | 是 |
 | `ae run` | 先执行 `ae build`（要求产出可在当前宿主机运行的可执行文件），再运行产物并透传参数与退出码 | 是 | 是 |
@@ -57,6 +58,12 @@ ae <subcommand> [options] [-- <passthrough-args>...]
   - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `aelang/testing` 测试依赖、`[sources]` 与 `[tests]` 配置）、`src/main.ae` + `tests/main_test.ae`（默认应用模板）或 `src/lib.ae` + `tests/lib_test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
   - 显式 `--name` 须严格满足 [项目规范](./project.md) 的 `build.output` 合法字符与非保留设备名约束；省略 `--name` 时由目标目录末段名派生，无法派生合法名时回退为 `app` 或 `lib`。
   - 写盘前执行全量冲突预检：若目标路径为普通文件，或任一待生成文件已存在，立即报 `DRIVER` 错误中止并保证磁盘零改动。
+- **`ae fmt`**：
+  - 语法：`ae fmt [paths...] [--check] [--stdin]`。详细格式细则见 [代码格式规范与 `ae fmt`](../guide/format.md)。
+  - 指定 `[paths...]`（一个或多个 `.ae` 文件或目录）时，直接递归格式化其中的 `.ae` 文件（不要求存在 `project.ae.toml`）；省略路径时，读取当前目录 `project.ae.toml`，格式化本项目全部 `[sources]` 与 `[tests]` 中的 `.ae` 文件（跳过 `build/` 与外部依赖）。
+  - `--check` 仅校验不写盘：若有文件未符合标准格式，向 `stdout` 逐行输出需格式化的文件路径并以退出码 `1` 退出；全部合规返回 `0`。
+  - `--stdin` 从标准输入读取源码并将格式化结果输出至 `stdout`（不可与路径参数或 `--check` 同时使用）。
+  - 遇词法/语法错误时按 `--diag-format` 向 `stderr` 输出 `PARSE` 诊断，绝不覆盖原文件，并以退出码 `1` 退出。
 - **`ae check`**：
   - 执行除代码生成、归档、链接与磁盘写入之外的**全部静态校验**，包括结合入口判定与 `--static` 计算产物文件名并执行入口产物（含 Windows MSVC 导入库 `<output>.lib`）与 `[copy_to_output]` 的冲突检查。
   - 保证不创建输出目录、不修改磁盘上的任何已有产物。
@@ -71,7 +78,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 以下子命令名称由本规范保留，待对应专项规范定稿后按同一选项与诊断契约挂入：
 
-- `ae fmt` / `ae doc` / `ae lsp`：源码格式化、文档生成与语言服务器。
+- `ae doc` / `ae lsp`：文档生成与语言服务器。
 
 ---
 
@@ -85,6 +92,8 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | --- | --- | --- | --- |
 | `--lib` | `init` | 关闭 | 生成库项目模板（`src/lib.ae` 与 `tests/lib_test.ae`，无 `@entry`） |
 | `--name <name>` | `init` | 由目录名派生 | 显式设置生成配置中的 `[project].name` 与 `[build].output` |
+| `--check` | `fmt` | 关闭 | 仅检查格式是否合规，不修改磁盘（有不合规文件时返回 `1`） |
+| `--stdin` | `fmt` | 关闭 | 从标准输入读取源码并输出格式化结果至 `stdout` |
 | `-p, --project <path>` | `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
 | `--mode <debug\|release>` | `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
 | `--target <os>-<arch>-<abi>` | `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
@@ -330,7 +339,7 @@ error[DRIVER-0001]: unsupported target triple 'freebsd-x86_64-gnu'
 
 | 场景 | 退出码 |
 | --- | --- |
-| `init` / `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`） | `0` |
+| `init` / `fmt` / `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`） | `0` |
 | 命令行参数非法、项目配置错误、语法 / 语义 / IR / 链接 / 部署失败 | `1` |
 | `ae run` 构建失败、目标不兼容宿主机或入口项目无 `@entry` | `1`（不启动子进程） |
 | `ae run` 成功启动目标可执行文件 | **原样透传目标进程退出码**（若目标因信号或 `trap` 异常终止，返回非零异常退出码） |
