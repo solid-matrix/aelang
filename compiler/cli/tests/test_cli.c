@@ -1444,6 +1444,144 @@ static bool init_cli_test_root(void) {
     return true;
 }
 
+/* ========================================================================= */
+/* CLI-INIT-01: ae init (app, --lib, ., --name, fallback, conflict safety)   */
+/* ========================================================================= */
+static void test_cli_init(void) {
+    Arena *a = ae_arena_create();
+
+    char ws[512], repo_dir[512], testing_pkg[512];
+    make_path(ws, sizeof(ws), g_test_root, "init_suite");
+    make_path(repo_dir, sizeof(repo_dir), ws, "repo");
+    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "aelang/testing");
+    TEST_ASSERT_TRUE(cli_mkdir_p(ws));
+
+    /* Minimal aelang/testing in temp repo matching official assert_eq$[T] signature */
+    {
+        char cfg[512], src[512];
+        make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
+        make_path(src, sizeof(src), testing_pkg, "src/testing.ae");
+        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[sources]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@import(\"__ae_test_abort\") func raw_abort(p: &readonly u8, n: usize) cdecl: never;\n"
+            "@public func assert_eq$[T](actual: T, expected: T, msg: String)\n"
+            "    require T::equal(T, T): bool\n"
+            "{\n"
+            "    if (!T::equal(actual, expected)) { raw_abort(msg.data, msg.len); }\n"
+            "}\n"
+        );
+    }
+
+    /* 1. Argument validation & help */
+    {
+        const char *a1[] = {"ae", "help", "init"};
+        CliRunCapture c1 = run_cli(a, 3, a1, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, c1.rc);
+        assert_contains(c1.out_text, "Usage: ae init", "help init");
+
+        const char *a2[] = {"ae", "build", "--lib"};
+        CliRunCapture c2 = run_cli(a, 3, a2, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c2.rc);
+        assert_contains(c2.err_text, "DRIVER-0001", "--lib rejected on build");
+
+        const char *a3[] = {"ae", "init", "a", "b"};
+        CliRunCapture c3 = run_cli(a, 4, a3, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c3.rc);
+        assert_contains(c3.err_text, "DRIVER-0001", "extra positional rejected");
+
+        const char *a4[] = {"ae", "init", "bad_name_dir", "--name", ".bad"};
+        CliRunCapture c4 = run_cli(a, 5, a4, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c4.rc);
+        assert_contains(c4.err_text, "DRIVER-0001", "leading dot --name rejected");
+        TEST_ASSERT_FALSE(cli_dir_exists(cli_path_join(a, ws, "bad_name_dir")));
+
+        const char *a5[] = {"ae", "init", "bad_con_dir", "--name", "CON"};
+        CliRunCapture c5 = run_cli(a, 5, a5, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c5.rc);
+        assert_contains(c5.err_text, "DRIVER-0001", "reserved device --name rejected");
+    }
+
+    /* 2. Default application template -> check, run (no repo needed), test (with repo testing), no .gitignore */
+    {
+        char app_dir[512];
+        make_path(app_dir, sizeof(app_dir), ws, "my-app");
+        const char *iargv[] = {"ae", "init", "my-app"};
+        CliRunCapture ci = run_cli(a, 3, iargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ci.rc, ci.err_text);
+        assert_contains(ci.out_text, "Initialized aelang application 'my-app'", "init app stdout");
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "project.ae.toml")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "src/main.ae")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, app_dir, "tests/main_test.ae")));
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, app_dir, ".gitignore")));
+
+        /* Normal check & run succeed even without repo (testing is gated by when={test=true}) */
+        const char *cargv[] = {"ae", "check", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cc = run_cli(a, 6, cargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cc.rc, cc.err_text);
+
+        const char *rargv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cr = run_cli(a, 6, rargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
+
+        /* ae test runs generated tests/main_test.ae via aelang/testing */
+        const char *targv[] = {"ae", "test", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir};
+        CliRunCapture ct = run_cli(a, 8, targv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ct.rc, ct.err_text[0] ? ct.err_text : ct.out_text);
+        assert_contains(ct.out_text, "1 passed; 0 failed", "init app test passed");
+
+        /* Re-running ae init in existing project refuses to overwrite */
+        CliRunCapture cdup = run_cli(a, 3, iargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cdup.rc);
+        assert_contains(cdup.err_text, "DRIVER-0010", "refuse overwrite existing project");
+    }
+
+    /* 3. Library template (--lib) in current directory '.' with explicit --name */
+    {
+        char lib_dir[512];
+        make_path(lib_dir, sizeof(lib_dir), ws, "my_lib_dir");
+        TEST_ASSERT_TRUE(cli_mkdir_p(lib_dir));
+        const char *iargv[] = {"ae", "init", "--lib", "--name", "mylib"};
+        CliRunCapture ci = run_cli(a, 5, iargv, lib_dir, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ci.rc, ci.err_text);
+        assert_contains(ci.out_text, "Initialized aelang library 'mylib'", "init lib stdout");
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "project.ae.toml")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "src/lib.ae")));
+        TEST_ASSERT_TRUE(cli_file_exists(cli_path_join(a, lib_dir, "tests/lib_test.ae")));
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, lib_dir, "src/main.ae")));
+
+        const char *bargv[] = {"ae", "build", "-p", lib_dir, "--static", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cb = run_cli(a, 7, bargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cb.rc, cb.err_text);
+
+        const char *targv[] = {"ae", "test", "-p", lib_dir, "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir};
+        CliRunCapture ct = run_cli(a, 8, targv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ct.rc, ct.err_text[0] ? ct.err_text : ct.out_text);
+        assert_contains(ct.out_text, "1 passed; 0 failed", "init lib test passed");
+    }
+
+    /* 4. Non-ASCII / reserved directory name falls back safely to 'app' / 'lib', and partial conflict writes nothing */
+    {
+        char cdir[512];
+        make_path(cdir, sizeof(cdir), ws, "partial_conflict");
+        write_text_file(cli_path_join(a, cdir, "src/main.ae"), "// existing user code\n");
+        const char *iargv[] = {"ae", "init", "partial_conflict"};
+        CliRunCapture ci = run_cli(a, 3, iargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, ci.rc);
+        assert_contains(ci.err_text, "DRIVER-0010", "partial conflict refused");
+        /* Pre-check prevented writing project.ae.toml or tests/main_test.ae */
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, cdir, "project.ae.toml")));
+        TEST_ASSERT_FALSE(cli_file_exists(cli_path_join(a, cdir, "tests/main_test.ae")));
+
+        const char *rargv[] = {"ae", "init", "___", "--lib"};
+        CliRunCapture cr = run_cli(a, 4, rargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
+        assert_contains(cr.out_text, "Initialized aelang library 'lib'", "invalid dir name falls back to 'lib'");
+    }
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -1458,6 +1596,7 @@ int main(void) {
     RUN_TEST(test_cli_args_parsing_and_validation);
     RUN_TEST(test_cli_env_and_version);
     RUN_TEST(test_cli_diagnostics_text_and_jsonl);
+    RUN_TEST(test_cli_init);
     RUN_TEST(test_cli_check_and_deploy_conflicts);
     RUN_TEST(test_cli_e2e_build_run_multi_project);
     RUN_TEST(test_cli_e2e_trap_debug_and_release);

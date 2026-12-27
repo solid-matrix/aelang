@@ -5,11 +5,11 @@
 本文档规定 aelang 内置测试框架的语言标注、源码组织、发现规则、测试构建运行期契约、子进程隔离执行模型及 `ae test` 命令行接口。
 
 相关规范：
-- [设计总览](./aelang-design.md)：语言定位、设计哲学与评审原则。
-- [语义规范](./aelang-design-semantic.md)：声明注解、可见性、命名空间与 `trap` 终止语义。
-- [项目规范](./aelang-design-project.md)：`[tests]` 配置、`when = { test = true }` 与 `test/` 运行目录布局。
-- [工具链规范](./aelang-design-toolchain.md)：`ae` 统一命令行契约、诊断格式与目标平台。
-- [标准库规范](./aelang-design-std.md)：官方测试断言库 `testing`（`repo = "aelang/testing"`）公开契约。
+- [设计总览](./overview.md)：语言定位、设计哲学与评审原则。
+- [语义规范](./semantic.md)：声明注解、可见性、命名空间与 `trap` 终止语义。
+- [项目规范](./project.md)：`[tests]` 配置、`when = { test = true }` 与 `test/` 运行目录布局。
+- [工具链规范](./toolchain.md)：`ae` 统一命令行契约、诊断格式与目标平台。
+- [标准库规范](./std.md)：官方测试断言库 `testing`（`repo = "aelang/testing"`）公开契约。
 
 ---
 
@@ -23,7 +23,7 @@
 
 ## 2. 测试声明注解与静态合法性
 
-测试框架引入 2 个声明注解（纳入[语义规范](./aelang-design-semantic.md)「声明注解」体系）：
+测试框架引入 2 个声明注解（纳入[语义规范](./semantic.md)「声明注解」体系）：
 
 ### 2.1 `@test`
 
@@ -49,7 +49,7 @@
 ### 3.1 两种放置位置
 
 1. **`[tests]` 独立测试目录（推荐用于集成测试、多文件夹具与含测试辅助函数的套件）**：
-   - 按[项目规范](./aelang-design-project.md)仅在入口项目的测试构建中加载，与 `[sources]` 共享项目内命名空间与 `@internal` 可见性（可白盒测试项目内部声明）。
+   - 按[项目规范](./project.md)仅在入口项目的测试构建中加载，与 `[sources]` 共享项目内命名空间与 `@internal` 可见性（可白盒测试项目内部声明）。
 2. **`[sources]` 生产源码内联 `@test`（适用于贴近实现的轻量白盒单测）**：
    - 允许在生产源码文件中直接编写 `@test` 函数。
 
@@ -137,7 +137,7 @@ ae test [options]
 
 ### 6.1 专属选项（除通用构建与诊断选项外）
 
-通用选项（`-p/--project`、`--mode`、`--target`、`--core-dir`、`--sysroot-dir`、`--repo-dir`、`--diag-format`、`--color`、`-h/--help`）语义与[工具链规范](./aelang-design-toolchain.md)完全一致。
+通用选项（`-p/--project`、`--mode`、`--target`、`--core-dir`、`--sysroot-dir`、`--repo-dir`、`--diag-format`、`--color`、`-h/--help`）语义与[工具链规范](./toolchain.md)完全一致。
 
 | 选项 | 默认值 | 语义说明 |
 | --- | --- | --- |

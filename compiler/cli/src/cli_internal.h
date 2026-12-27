@@ -17,6 +17,7 @@
 
 typedef enum CliCommand {
     CLI_CMD_NONE = 0,
+    CLI_CMD_INIT,
     CLI_CMD_CHECK,
     CLI_CMD_BUILD,
     CLI_CMD_RUN,
@@ -54,6 +55,7 @@ typedef enum CliDiagnosticCode {
     CLI_ERROR_CLEAN_FAILED = 7,
     CLI_ERROR_DEPLOY_CONFLICT = 8,
     CLI_ERROR_ARTIFACT_NAME_CONFLICT = 9,
+    CLI_ERROR_INIT_FAILED = 10,
 
     /* LINK stage (100..199) */
     CLI_ERROR_TOOL_NOT_FOUND = 100,
@@ -84,6 +86,10 @@ typedef struct CliOptions {
     bool test_nocapture;
     uint32_t test_jobs;
     uint64_t test_timeout_ms;
+    /* ae init options */
+    const char *init_path;
+    const char *init_name;
+    bool init_lib;
 } CliOptions;
 
 typedef struct CliEnv {
@@ -254,6 +260,16 @@ CliCaptureResult cli_run_process_captured(
     uint64_t timeout_ms
 );
 void cli_capture_result_free(CliCaptureResult *res);
+
+/* ========================================================================= */
+/* cli_init.c                                                                */
+/* ========================================================================= */
+int cli_run_init_cmd(
+    Arena *arena,
+    const CliOptions *opts,
+    const CliEnv *env,
+    const CliDiagContext *dctx
+);
 
 /* ========================================================================= */
 /* cli_test.c                                                                */

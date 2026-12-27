@@ -1,13 +1,13 @@
 # COMPILER semantic
 
-> 适用规范：[aelang 语义规范 0.1.2](./aelang-design-semantic.md)、[aelang 项目规范 0.1.2](./aelang-design-project.md)、[aelang 标准库规范 0.1.2](./aelang-design-std.md)
+> 适用规范：[aelang 语义规范 0.1.2](../../doc/spec/semantic.md)、[aelang 项目规范 0.1.2](../../doc/spec/project.md)、[aelang 标准库规范 0.1.2](../../doc/spec/std.md)
 > 文档性质：语义分析模块实现指南与验收契约
 
 `ae_semantic`（CMake target：`ae_semantic`）以纯内存方式消费调度层（`cli` 或单元测试）提供的多项目 Parser AST、构建选项与生效资源/库映射，执行名称解析、可见性校验、类型与目标布局计算、编译期求值、控制流与可达性分析、泛型定义阶段检查与按需单态化、FFI 边界校验及 `core` 内建契约验证，输出完全单态化的只读 **`SemanticProgram`（Typed HIR）**。
 
 ## 1. 职责与调用契约
 
-构建为 C17 静态库，公开依赖 `ae_common` 与 `ae_syntax`，**严禁依赖 `ae_project`**，不链接任何第三方库。公共类型与生命周期遵循 [COMPILER common](./aelang-dev-common.md)，输入 AST 不变量遵循 [COMPILER syntax](./aelang-dev-syntax.md)，模块依赖方向遵循 [COMPILER overview](./aelang-dev.md)。
+构建为 C17 静态库，公开依赖 `ae_common` 与 `ae_syntax`，**严禁依赖 `ae_project`**，不链接任何第三方库。公共类型与生命周期遵循 [COMPILER common](./common.md)，输入 AST 不变量遵循 [COMPILER syntax](./syntax.md)，模块依赖方向遵循 [COMPILER overview](./overview.md)。
 
 - **模块边界**：
   - 不读取文件系统，不解析 `project.ae.toml`（全部项目拓扑、源码 AST、`[embeds]` 原始字节与 `[libraries]` 活跃键表均由调用方显式注入）；

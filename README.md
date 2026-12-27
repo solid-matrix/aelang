@@ -8,8 +8,8 @@ aelang 的设计目标是让程序员直接控制数据表示、内存访问和�
 
 ## 文档入口
 
-- [语言设计总览](doc/aelang-design.md) — 语言定位、设计原则、取舍依据及各专项规范的索引。
-- [编译器设计总览](doc/aelang-dev.md) — 编译流程、模块职责与依赖关系、构建组织及质量要求。
+- [语言规范总览](doc/spec/overview.md) — 语言定位、设计原则、取舍依据及语法/语义/项目/工具链/测试/标准库规范索引。
+- [编译器开发文档](compiler/doc/overview.md) — 编译器架构、各模块内部设计契约、构建组织与验收标准。
 
 ## 目录结构
 
@@ -22,6 +22,7 @@ aelang/
 │   ├── semantic/            名称解析、类型检查、编译期求值与泛型实例化
 │   ├── ir/                  LLVM IR 生成、优化、目标码发射与内嵌归档/LLD 桥接
 │   ├── cli/                 统一命令行工具 `ae`、构建管线编排、链接调度与诊断渲染
+│   ├── doc/                 编译器内部工程设计文档
 │   ├── scripts/             极简静态 LLVM+LLD 与开源 sysroot 可复现构建脚本
 │   ├── vendor/              第三方依赖（Git Submodule：mimalloc / tomlc17 / unity）
 │   ├── CMakeLists.txt       编译器构建入口
@@ -30,6 +31,7 @@ aelang/
 │   ├── src/                 基础类型、切片、字符串、内存、原子、容器与 I/O 契约等
 │   └── project.ae.toml      核心库项目配置
 ├── sysroot/                 11 组开源目标系统库与 CRT（Git Submodule：aelang-sysroot）
-├── doc/                     语言规范与编译器工程文档
+├── doc/                     文档
+│   └── spec/                语言、项目、工具链、测试与标准库权威规范
 └── README.md                项目首页
 ```

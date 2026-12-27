@@ -1,15 +1,15 @@
 # COMPILER cli
 
-> 适用规范：[aelang 工具链规范 0.1.2](./aelang-design-toolchain.md)、[aelang 项目规范 0.1.2](./aelang-design-project.md)、[aelang 语义规范 0.1.2](./aelang-design-semantic.md)、[COMPILER overview](./aelang-dev.md)
+> 适用规范：[aelang 工具链规范 0.1.2](../../doc/spec/toolchain.md)、[aelang 项目规范 0.1.2](../../doc/spec/project.md)、[aelang 语义规范 0.1.2](../../doc/spec/semantic.md)、[COMPILER overview](./overview.md)
 > 文档性质：命令行驱动（`cli`）实现指南与验收契约
 
-本工程文档规定 **`compiler/cli`**（统一命令行入口 `ae`）的模块边界、内部可测分层、管线编排、外部归档器与链接器调用模板、诊断渲染与端到端黑盒验收契约。最小目标运行期符号 `@__ae_trap` 由 `ae_ir` 直接通过 LLVM C API 按目标平台内嵌发射（见 [COMPILER ir](./aelang-dev-ir.md) 第 7.3 节），不再维护外置 `compiler/runtime` 预编译库。
+本工程文档规定 **`compiler/cli`**（统一命令行入口 `ae`）的模块边界、内部可测分层、管线编排、外部归档器与链接器调用模板、诊断渲染与端到端黑盒验收契约。最小目标运行期符号 `@__ae_trap` 由 `ae_ir` 直接通过 LLVM C API 按目标平台内嵌发射（见 [COMPILER ir](./ir.md) 第 7.3 节），不再维护外置 `compiler/runtime` 预编译库。
 
 ---
 
 ## 1. 模块划分、CMake 目标与依赖约束
 
-遵循 [COMPILER overview](./aelang-dev.md) 第 3–4 节的架构红线，命令行驱动不拆分顶层 `driver` 模块，在 `compiler/cli` 内部隔离可测库与薄外壳：
+遵循 [COMPILER overview](./overview.md) 第 3–4 节的架构红线，命令行驱动不拆分顶层 `driver` 模块，在 `compiler/cli` 内部隔离可测库与薄外壳：
 
 | 子目录 | CMake Target | 类型 | 允许依赖 | 产物定位与职责 |
 | --- | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
 
 ### 2.2 `DRIVER` 与 `LINK` 阶段诊断编码
 
-与 [common/diagnostic.h](../compiler/common/include/ae/common/diagnostic.h) 中的 `DIAGNOSTIC_STAGE_DRIVER` 和 `DIAGNOSTIC_STAGE_LINK` 严格对接：
+与 [common/diagnostic.h](../common/include/ae/common/diagnostic.h) 中的 `DIAGNOSTIC_STAGE_DRIVER` 和 `DIAGNOSTIC_STAGE_LINK` 严格对接：
 
 | 阶段 | 编码 | 枚举名 | 触发场景 |
 | --- | --- | --- | --- |
@@ -256,8 +256,9 @@ compiler/cli/
 │   ├── cli_diag.c           # text / jsonl 诊断渲染与 ANSI 颜色控制
 │   ├── cli_process.c        # 跨平台无 shell 子进程执行、独立 stdout/stderr 捕获与超时强杀
 │   ├── cli_link.c           # 内嵌 ArchiveWriter/LLD 与三平台直接链接参数构造
+│   ├── cli_init.c           # ae init 名称校验/派生、冲突预检与最小项目脚手架生成
 │   ├── cli_test.c           # ae test 过滤、--list、批跑断点续跑、子进程隔离并行调度与报告渲染
-│   ├── cli_pipeline.c       # check / build / run / test / clean / version 端到端编排
+│   ├── cli_pipeline.c       # init / check / build / run / test / clean / version 端到端编排
 │   └── main.c               # 极薄入口：填充真实 CliEnv 并转调 ae_cli_run_with_env
 └── tests/
     └── test_cli.c           # Unity 黑盒单元测试与端到端编译/链接/运行验收套件
@@ -272,6 +273,7 @@ compiler/cli/
 | `CLI-ARGS-01` | 无参、未知子命令、未知选项、重复选项、`--mode` 非法值、非法 `--target`、`--static` 与有 `@entry` 冲突、`--` 参数透传、`-h`/`--help`/`--version` | 合法查询返回 `0` 并写 `stdout`；非法组合一律返回 `1` 并输出 `DRIVER-0001`/`0002` 至 `stderr` |
 | `CLI-ENV-01` | `AE_HOME` 定位、`--core-dir`/`--repo-dir` 覆写优先级、未设 `AE_HOME` 时按 `<exe_dir>/..` 回退、缺失 `core` 报错、`ae version` 输出校验 | 路径解析顺序 100% 符合工具链规范；缺失 `core` 报 `DRIVER-0003` |
 | `CLI-DIAG-01` | `text` 格式源码摘录与 `^~~~` 标尺、`--color=always/never/auto` 与 `NO_COLOR` 联动、`--diag-format=jsonl` 含特殊字符转义与无位置诊断 `path: null`、仅 `warning`/`info` 返回 `0` | `stderr` 文本与 JSONL 结构精确匹配规范，`stdout` 保持纯净 |
+| `CLI-INIT-01` | `ae init` 应用模板与 `--lib` 库模板（含 `init -> check -> build -> run/test` 闭环）、当前目录 `.`、显式与非法 `--name`、非法目录名自动回退、部分文件冲突零写入保护 | 脚手架开箱通过构建与测试（含 `aelang/testing`）；冲突报 `DRIVER-0010` 且不改写磁盘 |
 | `CLI-CHECK-01` | `ae check` 验证合法项目、语法/语义错误定位、入口产物名（含 Windows MSVC `.lib`）与 `[copy_to_output]` 冲突终检 | 零目录创建、零文件写入，冲突报 `DRIVER-0008` 并退出 `1` |
 | `CLI-E2E-01` | 端到端 `ae build` + `ae run`：多项目依赖（含 `deps/<output>-<hash16>` 隔离归档）、`[embeds]` 静态嵌入、`[copy_to_output]` 部署、`--emit ir,bc,obj,asm` 落盘 `obj/`、`--mode debug` 与 `--mode release` | 产物与部署文件落位精确，运行原生可执行文件并正确校验输出与退出码 `0` |
 | `CLI-E2E-02` | 运行期 `trap` 端到端验证（`debug` 与 `release` 均测）：显式 `trap("msg")` 与自动除零/越界检查触发 `__ae_trap` | 两种模式下均向 `stderr` 输出精确诊断消息（含 `@location`），并以非零退出码立即中止（`ae run` 透传非零退出码） |

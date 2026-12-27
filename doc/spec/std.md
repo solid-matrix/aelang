@@ -5,11 +5,11 @@
 本文档规定 aelang 标准库的设计原则、命名规范、核心库 `core`（含编译器受信任内建契约）及各官方标准库的公开接口。
 
 相关规范：
-- [设计总览](./aelang-design.md)：语言定位与设计原则。
-- [语法规范](./aelang-design-syntax.md)：词法与句法结构。
-- [语义规范](./aelang-design-semantic.md)：类型系统、存储与并发模型、求值规则、`trap` 及 FFI。
-- [项目规范](./aelang-design-project.md)：项目配置、依赖解析与源码选择。
-- [工具链规范](./aelang-design-toolchain.md)：命令行工具 `ae` 与目标平台契约。
+- [设计总览](./overview.md)：语言定位与设计原则。
+- [语法规范](./syntax.md)：词法与句法结构。
+- [语义规范](./semantic.md)：类型系统、存储与并发模型、求值规则、`trap` 及 FFI。
+- [项目规范](./project.md)：项目配置、依赖解析与源码选择。
+- [工具链规范](./toolchain.md)：命令行工具 `ae` 与目标平台契约。
 
 ---
 
@@ -101,14 +101,14 @@ aelang 标准库坚持**显式所有权、显式分配器、零隐式运行期�
 
 ## 3. `core`
 
-`core` 采用扁平根命名空间（无子命名空间），由工具链隐式挂载到所有项目的根命名空间，无需声明依赖，不引入 `core::` 前缀（命名冲突规则见[语义规范](./aelang-design-semantic.md)「项目、命名空间与可见性」）。
+`core` 采用扁平根命名空间（无子命名空间），由工具链隐式挂载到所有项目的根命名空间，无需声明依赖，不引入 `core::` 前缀（命名冲突规则见[语义规范](./semantic.md)「项目、命名空间与可见性」）。
 
 ### 3.1 编译器受信任契约
 
 仅 `core` 可使用 `@intrinsic`。编译器按项目身份、限定名称、声明类别与完整签名/约束识别受信任声明；缺失、篡改或出现未知 `@intrinsic` 均报编译错误。
 
 1. **基础类型与布尔常量**：根命名空间以无定义体 `@public @intrinsic struct` 声明 `bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`（均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。
-2. **终止原语**：`@public @intrinsic func trap(message: String): never;`。求值 `message` 一次后立即触发不可恢复终止（行为见[语义规范](./aelang-design-semantic.md)「不可恢复终止」）。
+2. **终止原语**：`@public @intrinsic func trap(message: String): never;`。求值 `message` 一次后立即触发不可恢复终止（行为见[语义规范](./semantic.md)「不可恢复终止」）。
 3. **语言识别的布局契约**（普通名义类型，不标注 `@intrinsic`，字段/分支顺序与类型须严格匹配）：
    ```aelang
    @public struct String { data: &readonly u8, len: usize }
@@ -121,7 +121,7 @@ aelang 标准库坚持**显式所有权、显式分配器、零隐式运行期�
    - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`set_bytes`。
    - `Atomic`（63 项）：`fence_{acquire,release,acq_rel,seq_cst}`、`compiler_fence_{acquire,release,acq_rel,seq_cst}`、`spin_loop`；以及泛型 `load_{3序}$[T]`、`store_{3序}$[T]`、`swap_{5序}$[T]`、`cas_{9序}$[T]`、`cas_weak_{9序}$[T]`（须声明 `require (@is_type(T, bool, i8..usize) || @is_ref(T))`）、`fetch_{add,sub}_{5序}$[T]`（仅整数）、`fetch_{and,or,xor}_{5序}$[T]`（`bool` 与整数）。
    - 无符号位操作（19 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，以及 `u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数）。
-5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见[语义规范](./aelang-design-semantic.md)「易失访问」）；`Memory::{copy,move,set}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见[语义规范](./aelang-design-semantic.md)「并发模型」）。违反上述运行期前置条件属于未定义行为。
+5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见[语义规范](./semantic.md)「易失访问」）；`Memory::{copy,move,set}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见[语义规范](./semantic.md)「并发模型」）。违反上述运行期前置条件属于未定义行为。
 
 ### 3.2 基础标量、不透明类型与终止
 
@@ -254,7 +254,7 @@ aelang 标准库坚持**显式所有权、显式分配器、零隐式运行期�
 
 官方仓库路径：`repo = "aelang/testing"`（推荐在 `[dependencies]` 中配合 `when = { test = true }` 以 `key = "testing"` 引入）。
 
-`testing` 仅依赖隐式核心库 `core` 与测试构建内嵌的 `__ae_test_abort` / `__ae_test_fail` / `__ae_test_log` 钩子（见[测试框架规范](./aelang-design-test.md)），**零 `os` 依赖、全平台通用**。
+`testing` 仅依赖隐式核心库 `core` 与测试构建内嵌的 `__ae_test_abort` / `__ae_test_fail` / `__ae_test_log` 钩子（见[测试框架规范](./test.md)），**零 `os` 依赖、全平台通用**。
 
 ### 5.1 失败语义分工
 

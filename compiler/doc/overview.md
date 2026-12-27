@@ -6,13 +6,13 @@
 
 编译器工程文档只规定实现方式与工程契约，不重新定义 aelang 源语言。语言规则与版本以各语言规范文档为准；任何语言级变更均须先更新语言规范，再同步编译器实现：
 
-- [**aelang 设计总览**](./aelang-design.md)：语言定位、设计哲学、评审方法论与规范总目录。
-- [**aelang 语法规范**](./aelang-design-syntax.md)：单文件词法与句法的权威来源；语法前端必须严格遵守其产生式与词法约束，不得为实现便利收紧语法，也不得将语义限制提前转化为语法错误。
-- [**aelang 语义规范**](./aelang-design-semantic.md)：类型系统、存储与布局、编译期求值、命名空间与可见性、泛型单态化、并发模型、程序运行与 FFI 的权威来源。
-- [**aelang 项目规范**](./aelang-design-project.md)：`project.ae.toml` 配置格式、依赖图、文件与资源选择、系统库与部署映射及构建输入规则的权威来源。
-- [**aelang 工具链**](./aelang-design-toolchain.md)：命令行接口、诊断呈现、产物构建与目标平台契约的权威来源。
-- [**aelang 测试框架**](./aelang-design-test.md)：单元测试组织、发现与运行器契约的权威来源。
-- [**aelang 标准库**](./aelang-design-std.md)：设计原则、命名规范、核心库 `core`（含编译器受信任内建契约）及官方标准库公开契约的权威来源。
+- [**aelang 设计总览**](../../doc/spec/overview.md)：语言定位、设计哲学、评审方法论与规范总目录。
+- [**aelang 语法规范**](../../doc/spec/syntax.md)：单文件词法与句法的权威来源；语法前端必须严格遵守其产生式与词法约束，不得为实现便利收紧语法，也不得将语义限制提前转化为语法错误。
+- [**aelang 语义规范**](../../doc/spec/semantic.md)：类型系统、存储与布局、编译期求值、命名空间与可见性、泛型单态化、并发模型、程序运行与 FFI 的权威来源。
+- [**aelang 项目规范**](../../doc/spec/project.md)：`project.ae.toml` 配置格式、依赖图、文件与资源选择、系统库与部署映射及构建输入规则的权威来源。
+- [**aelang 工具链**](../../doc/spec/toolchain.md)：命令行接口、诊断呈现、产物构建与目标平台契约的权威来源。
+- [**aelang 测试框架**](../../doc/spec/test.md)：单元测试组织、发现与运行器契约的权威来源。
+- [**aelang 标准库**](../../doc/spec/std.md)：设计原则、命名规范、核心库 `core`（含编译器受信任内建契约）及官方标准库公开契约的权威来源。
 
 ---
 
@@ -57,38 +57,38 @@
 ### 3.1 `common`
 
 - **职责与边界**：编译器通用基础设施，提供内存分配封装、`Arena`、泛型 `Slice`/`Vector`、`StringView`、`Source`/`Span`/`SourceManager` 与结构化 `Diagnostic`。不得依赖任何上层模块，也不得包含 TOML、AST、Token、语义类型系统或 LLVM 专属结构。
-- **设计文档**：[COMPILER common](./aelang-dev-common.md)
+- **设计文档**：[COMPILER common](./common.md)
 - **Target**：`ae_common`（`STATIC` library）
 
 ### 3.2 `project`
 
 - **职责与边界**：根据入口配置路径、仓库根目录、构建选项与文件系统布局，校验 `project.ae.toml`、解析有效依赖图、选择源码与嵌入资源、求值 `[libraries]` 外部原生库条目并检查输入输出隔离与部署映射冲突。向调用方交付只读项目图、源码与测试文件、嵌入资源路径、有序外部原生库条目（供语义层校验 `@import` 逻辑库键及链接器消费）与部署映射。不读取源码正文，不创建输出目录。
-- **设计文档**：[COMPILER project](./aelang-dev-project.md)
+- **设计文档**：[COMPILER project](./project.md)
 - **Target**：`ae_project`（`STATIC` library）
 
 ### 3.3 `syntax`
 
 - **职责与边界**：Scanner 与手写递归下降 Parser 的一体化实现，拥有 AST 类型定义与单文件解析公开 API。Scanner 与 Parser 可在 `src/` 内拆分源文件，但不构成独立构建模块。仅判断单文件源码是否符合语法规范，不承担名称解析、类型检查、泛型约束或常量求值等语义职责。
-- **设计文档**：[COMPILER syntax](./aelang-dev-syntax.md)
+- **设计文档**：[COMPILER syntax](./syntax.md)
 - **Target**：`ae_syntax`（`STATIC` library）
 
 ### 3.4 `semantic`
 
 - **职责与边界**：消费调用方组装的 `core` 及项目编译单元、AST 与 `[embeds]` 原始字节，执行名称解析、可见性校验、类型与目标布局计算、编译期常量求值、泛型约束检查与按需单态化、`@intrinsic` 与 FFI 边界校验以及 `@entry` 判定。不直接依赖 `project`，不原地修改 Parser AST，产出完全单态化的独立只读语义表示。
-- **设计文档**：[COMPILER semantic](./aelang-dev-semantic.md)
+- **设计文档**：[COMPILER semantic](./semantic.md)
 - **Target**：`ae_semantic`（`STATIC` library）
 
 ### 3.5 `ir`
 
 - **职责与边界**：消费 `semantic` 产出的单态化语义表示与目标布局信息，通过 LLVM C API 降低为 LLVM IR、执行模块校验与按构建模式选择的优化管线，并在内存中发射 LLVM IR 文本、Bitcode、目标文件（`.o`/`.obj`）或汇编；在 `AE_STATIC_LLVM=ON` 静态构建下，同时封装进程内静态库归档（`LLVM ArchiveWriter`）、COFF `.def` 导入库生成与嵌入式多格式链接器（`LLD`：COFF / ELF / MinGW / Mach-O）供 `cli` 零外部工具依赖调用。LLVM/LLD 作为外部依赖私有封装。
-- **设计文档**：[COMPILER ir](./aelang-dev-ir.md)
+- **设计文档**：[COMPILER ir](./ir.md)
 - **Target**：`ae_ir`（`STATIC` library）
 
 ### 3.6 `cli`
 
 - **职责与边界**：统一命令行入口与编译流水线总控，负责命令行参数解析、核心库 `core` 与仓库根定位、源码与 `[embeds]` 文件读取、各库模块编排、入口产物定型与部署冲突最终检查、`deps/` 依赖静态库确定性命名消解、结构化诊断渲染、`[copy_to_output]` 文件部署，以及结合 `[libraries]` 与 `windows_subsystem` 调度系统归档器与链接器。
 - **内部分层约束**：不拆分独立顶层 `driver` 模块；在 `cli` 内部严格分离薄命令行外壳（`main.c` 仅负责参数解析、退出码与终端输出渲染）与独立可测的管线编排层，以支持端到端单元测试与子命令复用。
-- **设计文档**：[COMPILER cli](./aelang-dev-cli.md)
+- **设计文档**：[COMPILER cli](./cli.md)
 - **Target**：`ae_cli`（`EXECUTABLE`）
 
 ---
@@ -275,12 +275,12 @@ add_subdirectory(mimalloc)
 | 文档 | 职责 |
 | --- | --- |
 | **COMPILER overview**（本文） | 规范基线、总体架构、模块职责与依赖、跨模块契约、构建与第三方依赖基线 |
-| [COMPILER common](./aelang-dev-common.md) | 内存管理、`Arena`、泛型容器、`StringView`、`SourceManager` 与 `Diagnostic` 契约 |
-| [COMPILER project](./aelang-dev-project.md) | 项目配置加载、依赖图、文件选择、`[libraries]`、隔离与部署映射实现契约 |
-| [COMPILER syntax](./aelang-dev-syntax.md) | Scanner、Parser、AST 数据模型、解析决策与语法诊断契约 |
-| [COMPILER semantic](./aelang-dev-semantic.md) | 名称解析、类型与布局、编译期求值、泛型单态化与 Typed HIR 契约 |
-| [COMPILER ir](./aelang-dev-ir.md) | LLVM 类型与语义降低、优化管线、目标码发射与后端诊断契约 |
-| [COMPILER cli](./aelang-dev-cli.md) | 命令行解析、管线编排、产物与链接调度及诊断渲染契约 |
+| [COMPILER common](./common.md) | 内存管理、`Arena`、泛型容器、`StringView`、`SourceManager` 与 `Diagnostic` 契约 |
+| [COMPILER project](./project.md) | 项目配置加载、依赖图、文件选择、`[libraries]`、隔离与部署映射实现契约 |
+| [COMPILER syntax](./syntax.md) | Scanner、Parser、AST 数据模型、解析决策与语法诊断契约 |
+| [COMPILER semantic](./semantic.md) | 名称解析、类型与布局、编译期求值、泛型单态化与 Typed HIR 契约 |
+| [COMPILER ir](./ir.md) | LLVM 类型与语义降低、优化管线、目标码发射与后端诊断契约 |
+| [COMPILER cli](./cli.md) | 命令行解析、管线编排、产物与链接调度及诊断渲染契约 |
 
 维护规则：
 

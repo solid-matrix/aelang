@@ -962,6 +962,9 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env) {
     int rc = 1;
 
     switch (opts.command) {
+    case CLI_CMD_INIT:
+        rc = cli_run_init_cmd(arena, &opts, env, &dctx);
+        break;
     case CLI_CMD_VERSION:
         rc = run_version_cmd(arena, &opts, env);
         break;

@@ -2,7 +2,7 @@
 
 ## 1. 范围
 
-`common`（CMake target：`ae_common`）是 aelang 编译器的通用基础设施模块，向 `project`、`syntax`、`semantic`、`ir` 与 `cli` 提供内存分配、Arena、泛型只读视图、泛型动态数组、字节视图、源码管理与结构化诊断数据。模块边界与构建约束见 [COMPILER overview](./aelang-dev.md)。
+`common`（CMake target：`ae_common`）是 aelang 编译器的通用基础设施模块，向 `project`、`syntax`、`semantic`、`ir` 与 `cli` 提供内存分配、Arena、泛型只读视图、泛型动态数组、字节视图、源码管理与结构化诊断数据。模块边界与构建约束见 [COMPILER overview](./overview.md)。
 
 第 2～10 节规定可供调用方依赖的公开接口与行为契约，第 11 节给出黑盒验收用例。未在本文档中承诺的内部实现细节不作为验收依据。
 

@@ -1,13 +1,13 @@
 # COMPILER ir
 
-> 适用规范：[aelang 语义规范 0.1.2](./aelang-design-semantic.md)、[COMPILER semantic](./aelang-dev-semantic.md)
+> 适用规范：[aelang 语义规范 0.1.2](../../doc/spec/semantic.md)、[COMPILER semantic](./semantic.md)
 > 文档性质：LLVM 代码生成模块实现指南与验收契约
 
 `ae_ir`（CMake target：`ae_ir`）以纯内存方式消费 `ae_semantic` 产出的只读、完全单态化 `SemanticProgram`（Typed HIR），通过 **LLVM C API**（LLVM 18+，Opaque Pointers + New Pass Manager）执行目标 C ABI 分类与 IR 降低、模块校验及按构建模式选择的优化管线，并在 `result_arena` 中交付所请求的 LLVM IR 文本（`.ll`）、Bitcode（`.bc`）、目标文件（`.o` / `.obj`）或目标汇编（`.s`）。
 
 ## 1. 职责与调用契约
 
-构建为 C17 静态库，公开依赖 `ae_common` 与 `ae_semantic`，私有链接外部依赖 LLVM，**严禁依赖 `ae_syntax` 或 `ae_project`**。公开头文件 `<ae/ir/ir.h>` **严禁** `#include` 任何 `<llvm-c/*.h>`。公共类型与生命周期遵循 [COMPILER common](./aelang-dev-common.md)，模块依赖方向遵循 [COMPILER overview](./aelang-dev.md)。
+构建为 C17 静态库，公开依赖 `ae_common` 与 `ae_semantic`，私有链接外部依赖 LLVM，**严禁依赖 `ae_syntax` 或 `ae_project`**。公开头文件 `<ae/ir/ir.h>` **严禁** `#include` 任何 `<llvm-c/*.h>`。公共类型与生命周期遵循 [COMPILER common](./common.md)，模块依赖方向遵循 [COMPILER overview](./overview.md)。
 
 - **模块边界**：
   - 无条件信任合法 `SemanticProgram` 的全部 Typed HIR 不变量，不重复执行名称解析、类型检查、常量求值或泛型单态化；
@@ -194,7 +194,7 @@ int ae_ir_lld_link(
 
 ### 3.2 `SemanticTarget` → LLVM Triple 与基线 CPU 映射
 
-全部 14 个受支持目标三元组与 [COMPILER semantic](./aelang-dev-semantic.md) 第 2 节严格一一对应：
+全部 14 个受支持目标三元组与 [COMPILER semantic](./semantic.md) 第 2 节严格一一对应：
 
 | `os` | `arch` | `abi` | LLVM Target Triple | 基线 CPU / 特性要点 |
 | --- | --- | --- | --- | --- |
@@ -213,7 +213,7 @@ int ae_ir_lld_link(
 
 - **`emit_project_id == SEMANTIC_INVALID_ID`（整程序单模块模式）**：将整个 `SemanticProgram` 发射到单个 `LLVMModuleRef`（适用于单元测试与单模块构建），内部非导出符号使用 `LLVMInternalLinkage`。
 - **`emit_project_id != SEMANTIC_INVALID_ID`（分项目归档模式，供 `cli` 为 `deps/` 生成按项目隔离的静态库）**：
-  - 仅对归属 `emit_project_id` 的全局对象与非内建函数生成定义（按 [COMPILER semantic](./aelang-dev-semantic.md) 约定，全部单态化泛型实例统一归属入口项目，避免依赖静态归档库之间产生逆拓扑依赖并保证泛型关联 `@static` 对象的单一身份）；跨项目引用的其他项目内部符号与 `@export` 符号仅生成外部声明（`LLVMExternalLinkage` + `LLVMHiddenVisibility`）；
+  - 仅对归属 `emit_project_id` 的全局对象与非内建函数生成定义（按 [COMPILER semantic](./semantic.md) 约定，全部单态化泛型实例统一归属入口项目，避免依赖静态归档库之间产生逆拓扑依赖并保证泛型关联 `@static` 对象的单一身份）；跨项目引用的其他项目内部符号与 `@export` 符号仅生成外部声明（`LLVMExternalLinkage` + `LLVMHiddenVisibility`）；
   - 本项目定义且可能被跨项目引用的内部 aelang 符号发射为 `LLVMExternalLinkage` + `LLVMHiddenVisibility`（Windows 下无 `dllexport`）；各模块仅按需为本模块实际引用的 `rodata` 条目发射 `LLVMPrivateLinkage` + `unnamed_addr` + `constant` 常量数组（无跨模块 `rodata` 符号依赖）；
   - `emit_entry_wrapper` 仅当 `emit_project_id` 对应入口项目（或整程序模式）且 `program->has_entry` 时生效。
 
@@ -291,7 +291,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 
 ### 6.1 `SemanticLinkage` 与目标平台可见性矩阵
 
-严格实现 [aelang 语义规范](./aelang-design-semantic.md) 的三平台动态链接与 `@export` 隔离边界：
+严格实现 [aelang 语义规范](../../doc/spec/semantic.md) 的三平台动态链接与 `@export` 隔离边界：
 
 | `SemanticLinkage` | 场景 | LLVM Linkage | LLVM Visibility（Linux/macOS） | Windows DLL StorageClass |
 | --- | --- | --- | --- | --- |
@@ -342,7 +342,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 
 ### 7.2 运算符与 9 个 `SemanticBuiltinOp` 精确降低
 
-严格对齐 [aelang 语义规范 0.1.2](./aelang-design-semantic.md)：
+严格对齐 [aelang 语义规范 0.1.2](../../doc/spec/semantic.md)：
 
 | 运算 / 内建 | 精确 LLVM IR 降低 |
 | --- | --- |

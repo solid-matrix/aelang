@@ -4,6 +4,7 @@
 #include <string.h>
 
 static bool parse_subcommand_name(const char *s, CliCommand *out) {
+    if (strcmp(s, "init") == 0) { *out = CLI_CMD_INIT; return true; }
     if (strcmp(s, "check") == 0) { *out = CLI_CMD_CHECK; return true; }
     if (strcmp(s, "build") == 0) { *out = CLI_CMD_BUILD; return true; }
     if (strcmp(s, "run") == 0) { *out = CLI_CMD_RUN; return true; }
@@ -159,6 +160,9 @@ bool cli_parse_args(
     bool seen_nocapture = false;
     bool seen_jobs = false;
     bool seen_timeout = false;
+    bool seen_init_path = false;
+    bool seen_init_name = false;
+    bool seen_init_lib = false;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -197,8 +201,54 @@ bool cli_parse_args(
             continue;
         }
 
+        if (cmd == CLI_CMD_INIT && arg[0] != '-') {
+            if (arg[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "directory path for 'ae init' must not be empty");
+                return false;
+            }
+            if (seen_init_path) {
+                snprintf(err_buf, err_buf_sz, "unexpected extra positional argument '%s' for 'ae init'", arg);
+                return false;
+            }
+            out_opts->init_path = arg;
+            seen_init_path = true;
+            continue;
+        }
+
         const char *val = NULL;
         bool missing = false;
+
+        if (strcmp(arg, "--lib") == 0) {
+            if (cmd != CLI_CMD_INIT) {
+                snprintf(err_buf, err_buf_sz, "option '--lib' is only valid for 'init'");
+                return false;
+            }
+            if (seen_init_lib) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--lib'");
+                return false;
+            }
+            seen_init_lib = true;
+            out_opts->init_lib = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--name", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_INIT) {
+                snprintf(err_buf, err_buf_sz, "option '--name' is only valid for 'init'");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--name' requires a non-empty project name");
+                return false;
+            }
+            if (seen_init_name) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--name'");
+                return false;
+            }
+            seen_init_name = true;
+            out_opts->init_name = val;
+            continue;
+        }
 
         if (match_opt_with_value(arg, "--project", "-p", argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
@@ -511,6 +561,19 @@ bool cli_parse_args(
 
 void cli_print_help(FILE *out, CliCommand cmd) {
     switch (cmd) {
+    case CLI_CMD_INIT:
+        fprintf(out,
+                "Usage: ae init [path] [options]\n\n"
+                "Initialize a new aelang project scaffold (project.ae.toml, src/, tests/).\n\n"
+                "Arguments:\n"
+                "  [path]                          Target project directory (default: .)\n\n"
+                "Options:\n"
+                "  --lib                           Generate a library template (src/lib.ae, no @entry)\n"
+                "  --name <name>                   Set project name and build.output (default: derived from directory)\n"
+                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
+                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  -h, --help                      Show this help\n");
+        break;
     case CLI_CMD_CHECK:
         fprintf(out,
                 "Usage: ae check [options]\n\n"
@@ -607,6 +670,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Usage: ae <subcommand> [options] [-- <args>...]\n\n"
                 "aelang Toolchain (" AE_VERSION_STRING ")\n\n"
                 "Subcommands:\n"
+                "  init        Initialize a new aelang project scaffold\n"
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"

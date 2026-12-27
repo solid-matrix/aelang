@@ -6,13 +6,13 @@
 
 本文档与以下规范共同构成完整语言与工程规范体系：
 
-- [设计总览](./aelang-design.md)：语言定位、设计哲学与评审原则。
-- [项目规范](./aelang-design-project.md)：`project.ae.toml` 配置格式、依赖图、`[embeds]`、`[libraries]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
-- [语义规范](./aelang-design-semantic.md)：语言静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
-- [标准库规范](./aelang-design-std.md)：核心库 `core`（含编译器受信任内建契约）及官方标准库公开契约的唯一权威来源。
-- [测试框架](./aelang-design-test.md)：单元测试组织与运行器契约（接入预留子命令 `ae test`）。
+- [设计总览](./overview.md)：语言定位、设计哲学与评审原则。
+- [项目规范](./project.md)：`project.ae.toml` 配置格式、依赖图、`[embeds]`、`[libraries]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
+- [语义规范](./semantic.md)：语言静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
+- [标准库规范](./std.md)：核心库 `core`（含编译器受信任内建契约）及官方标准库公开契约的唯一权威来源。
+- [测试框架](./test.md)：单元测试组织与运行器契约（接入预留子命令 `ae test`）。
 
-本文档仅规定 `ae` 的外部契约，不规定编译器内部模块划分、C API 或 LLVM 实现细节（见 `aelang-dev*.md` 系列工程文档）。
+本文档仅规定 `ae` 的外部契约，不规定编译器内部模块划分、C API 或 LLVM 实现细节（见 [编译器开发文档](../../compiler/doc/overview.md) 系列工程文档）。
 
 ---
 
@@ -39,6 +39,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 | 子命令 | 用途 | 触发代码生成与链接 | 写入磁盘 |
 | --- | --- | --- | --- |
+| `ae init` | 在指定目录（默认 `.`）生成最小规范项目脚手架（`project.ae.toml`、`src/`、`tests/`） | 否 | 是 |
 | `ae check` | 执行目标校验、项目图加载、源码解析、完整语义检查、产物定型及部署/产物冲突校验 | 否 | 否 |
 | `ae build` | 执行完整检查、代码生成、依赖静态归档、最终链接/归档与 `[copy_to_output]` 文件部署 | 是 | 是 |
 | `ae run` | 先执行 `ae build`（要求产出可在当前宿主机运行的可执行文件），再运行产物并透传参数与退出码 | 是 | 是 |
@@ -51,6 +52,11 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 ### 2.2 关键子命令行为契约
 
+- **`ae init`**：
+  - 语法：`ae init [path] [--lib] [--name <name>]`，省略 `[path]` 时默认为当前目录 `.`；目录不存在时自动递归创建。
+  - 生成 `project.ae.toml`（默认附带 `when = { test = true }` 的 `aelang/testing` 测试依赖、`[sources]` 与 `[tests]` 配置）、`src/main.ae` + `tests/main_test.ae`（默认应用模板）或 `src/lib.ae` + `tests/lib_test.ae`（`--lib` 库模板）；不生成 `.gitignore`，不隐式调用 `git`。
+  - 显式 `--name` 须严格满足 [项目规范](./project.md) 的 `build.output` 合法字符与非保留设备名约束；省略 `--name` 时由目标目录末段名派生，无法派生合法名时回退为 `app` 或 `lib`。
+  - 写盘前执行全量冲突预检：若目标路径为普通文件，或任一待生成文件已存在，立即报 `DRIVER` 错误中止并保证磁盘零改动。
 - **`ae check`**：
   - 执行除代码生成、归档、链接与磁盘写入之外的**全部静态校验**，包括结合入口判定与 `--static` 计算产物文件名并执行入口产物（含 Windows MSVC 导入库 `<output>.lib`）与 `[copy_to_output]` 的冲突检查。
   - 保证不创建输出目录、不修改磁盘上的任何已有产物。
@@ -65,7 +71,6 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 以下子命令名称由本规范保留，待对应专项规范定稿后按同一选项与诊断契约挂入：
 
-- `ae init`：在指定目录生成最小规范项目脚手架。
 - `ae fmt` / `ae doc` / `ae lsp`：源码格式化、文档生成与语言服务器。
 
 ---
@@ -78,6 +83,8 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 
 | 选项 | 适用子命令 | 默认值 | 语义说明 |
 | --- | --- | --- | --- |
+| `--lib` | `init` | 关闭 | 生成库项目模板（`src/lib.ae` 与 `tests/lib_test.ae`，无 `@entry`） |
+| `--name <name>` | `init` | 由目录名派生 | 显式设置生成配置中的 `[project].name` 与 `[build].output` |
 | `-p, --project <path>` | `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
 | `--mode <debug\|release>` | `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
 | `--target <os>-<arch>-<abi>` | `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
@@ -187,7 +194,7 @@ $AE_HOME/
 3. **源码与嵌入资源加载、语法分析**：将 `core` 与依赖图中全部选中 `.ae` 源文件载入内存并解析为 AST，同时按需读取全部生效 `[embeds]` 原始字节。
 4. **语义分析与单态化**：执行全程序语义检查、常量求值、泛型单态化、`@import` 库键与 FFI 边界校验及 `@entry` 判定。
 5. **产物定型与冲突终检**：
-   - 结合 `@entry` 存在性与 `--static` 确定入口产物种类（可执行文件 / 动态库 / 静态库）及平台文件名（严格遵循 [项目规范](./aelang-design-project.md) 文件名表）；
+   - 结合 `@entry` 存在性与 `--static` 确定入口产物种类（可执行文件 / 动态库 / 静态库）及平台文件名（严格遵循 [项目规范](./project.md) 文件名表）；
    - 检查入口产物名（含 `windows-*-msvc` 动态库保留的导入库名 `<output>.lib`）与最终 `[copy_to_output]` 目标的冲突；`ae check` 至此结束并返回成功。
 6. **代码生成、归档与链接**：
    - `debug` 模式下的可执行文件与动态库采用分项目发射：为各被依赖项目（含 `core`）在 `deps/` 生成按项目身份隔离的静态库，再发射入口目标文件；
@@ -323,7 +330,7 @@ error[DRIVER-0001]: unsupported target triple 'freebsd-x86_64-gnu'
 
 | 场景 | 退出码 |
 | --- | --- |
-| `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`） | `0` |
+| `init` / `check` / `build` / `clean` / `version` / `help` 成功（允许含 `warning` / `info`） | `0` |
 | 命令行参数非法、项目配置错误、语法 / 语义 / IR / 链接 / 部署失败 | `1` |
 | `ae run` 构建失败、目标不兼容宿主机或入口项目无 `@entry` | `1`（不启动子进程） |
 | `ae run` 成功启动目标可执行文件 | **原样透传目标进程退出码**（若目标因信号或 `trap` 异常终止，返回非零异常退出码） |
