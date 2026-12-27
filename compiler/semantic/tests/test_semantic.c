@@ -1407,6 +1407,8 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "    let ok_ref: bool = need_ref$[&u32](v) && R1 && R2 && R3 && R4 && R5;\n"
             "    let o: Option$[u32] = Option$[u32]::Some{ a + b + c };\n"
             "    let r: Result$[u32, i32] = Result$[u32, i32]::Ok{ u32::count_ones(a) };\n"
+            "    let sf32: f32 = f32::sqrt(4.0_f32);\n"
+            "    let sf64: f64 = f64::sqrt(9.0_f64);\n"
             "    let s: String = \"hello\";\n"
             "    let n: usize = s.len;\n"
             "}\n";
@@ -1433,7 +1435,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
 
         /* Verify all @intrinsic functions carry classified SemanticIntrinsicInfo */
         size_t intr_count = 0;
-        bool saw_trap = false, saw_fence = false, saw_spin = false;
+        bool saw_trap = false, saw_fence = false, saw_spin = false, saw_sqrt = false;
         bool saw_vload = false, saw_uload = false, saw_cas = false, saw_copy = false;
         for (size_t i = 0; i < r.program->functions.count; ++i) {
             const SemanticFunction *fn = &r.program->functions.data[i];
@@ -1441,6 +1443,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 intr_count += 1;
                 TEST_ASSERT_NOT_EQUAL_INT(SEMANTIC_INTRINSIC_NONE, fn->intrinsic.kind);
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_TRAP) saw_trap = true;
+                if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_SQRT) saw_sqrt = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_FENCE) saw_fence = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP) saw_spin = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_VOLATILE_LOAD) saw_vload = true;
@@ -1449,9 +1452,10 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_COPY_BYTES) saw_copy = true;
             }
         }
-        /* 1 trap + 19 unsigned bit-ops + 3 Memory byte-ops + 8 fences + 1 spin_loop = 32 non-generic + 7 instantiated generic = 39 */
-        TEST_ASSERT_TRUE(intr_count >= 38u);
+        /* 1 trap + 19 unsigned bit-ops + 2 float sqrt + 3 Memory byte-ops + 8 fences + 1 spin_loop = 34 non-generic + 7 instantiated generic = 41 */
+        TEST_ASSERT_TRUE(intr_count >= 40u);
         TEST_ASSERT_TRUE(saw_trap);
+        TEST_ASSERT_TRUE(saw_sqrt);
         TEST_ASSERT_TRUE(saw_fence);
         TEST_ASSERT_TRUE(saw_spin);
         TEST_ASSERT_TRUE(saw_vload);
@@ -1565,6 +1569,38 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
             assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered volatile require");
+        }
+
+        /* Tampered core (f32.ae wrong f32::sqrt return type) -> 11 */
+        {
+            ensure_real_core_loaded();
+            size_t f32_idx = ae_test_find_core_unit(g_real_core_units, "f32.ae");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, f32_idx);
+            SemanticUnitInput *tampered_units = (SemanticUnitInput *)ae_arena_calloc(
+                ast, g_real_core_units.count, sizeof(SemanticUnitInput)
+            );
+            TEST_ASSERT_NOT_NULL(tampered_units);
+            for (size_t i = 0; i < g_real_core_units.count; ++i) {
+                tampered_units[i] = g_real_core_units.data[i];
+            }
+            const char *bad_f32 =
+                "@public @intrinsic struct f32;\n"
+                "@public @intrinsic func f32::sqrt(value: f32): f64;\n";
+            const Source *bf_src = ae_source_manager_add_buffer(sm, "tampered/f32.ae", ae_string_view_from_cstr(bad_f32));
+            SyntaxParseResult bf_pr = ae_syntax_parse(bf_src, ast);
+            TEST_ASSERT_NOT_NULL(bf_pr.program);
+            tampered_units[f32_idx] = (SemanticUnitInput){bf_src, bf_pr.program, AE_STRING_VIEW_LIT("f32.ae"), false};
+
+            SemanticProjectInput tproj;
+            memset(&tproj, 0, sizeof(tproj));
+            tproj.project_id = 0;
+            tproj.project_key = AE_STRING_VIEW_LIT("core");
+            tproj.is_core = true;
+            tproj.is_entry = true;
+            tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
+            SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
+            SemanticOptions topts = default_opts();
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered f32::sqrt sig");
         }
 
         ae_arena_destroy(out);

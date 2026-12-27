@@ -70,6 +70,9 @@ func f32::div(left: f32, right: f32): f32 {
     return left / right;
 }
 
+@public @intrinsic
+func f32::sqrt(value: f32): f32;
+
 @public
 func f32::is_nan(value: f32): bool {
     return value != value;

@@ -1440,6 +1440,17 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         return true;
     }
 
+    case SEMANTIC_INTRINSIC_SQRT: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.sqrt", 9);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
+        LLVMValueRef p0 = LLVMGetParam(llvm_fn, 0);
+        LLVMValueRef res = LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "sqrt");
+        LLVMBuildRet(ctx->builder, res);
+        return true;
+    }
+
     case SEMANTIC_INTRINSIC_UNALIGNED_LOAD: {
         if (ir_is_mem_agg(ctx, info->target_type_id)) {
             const SemanticType *t = &ctx->program->types.data[info->target_type_id];

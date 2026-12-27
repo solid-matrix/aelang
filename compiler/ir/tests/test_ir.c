@@ -1296,11 +1296,13 @@ static void test_ir_ffi_01_linkage_visibility_dynamic_split_globals(void) {
 static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
     const char *src =
         "func use_all_intrinsics(p32: &u32, pb: &bool, pp: & &u32, raw: &u8, val: u32, v16: u16, v64: u64): u32 {\n"
-        "    // Bit ops + taking function reference to @intrinsic\n"
+        "    // Bit ops + float sqrt + taking function reference to @intrinsic\n"
         "    let fp: &func(u32): u32 = u32::count_ones;\n"
         "    let c1: u32 = fp(val) + u8::count_ones(0x55u8) + u64::count_ones(v64);\n"
         "    let lz: u32 = u32::leading_zeros(val) + u32::trailing_zeros(val);\n"
         "    let sw: u32 = u32::byte_swap(val) + @itoi(u32, u16::byte_swap(v16));\n"
+        "    let sq_fp: &func(f64): f64 = f64::sqrt;\n"
+        "    let sq_sum: u32 = @ftoi(u32, f32::sqrt(4.0_f32)) + @ftoi(u32, sq_fp(9.0_f64));\n"
         "    // Unaligned, volatile & raw byte-block ops\n"
         "    let ul: u32 = Memory::unaligned_load$[u32](raw);\n"
         "    Memory::unaligned_store$[u32](raw, ul + 1u32);\n"
@@ -1348,7 +1350,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    if (Result$[bool, bool]::is_err(bcas)) {\n"
         "        core::trap(\"cas err\");\n"
         "    }\n"
-        "    return c1 + lz + sw + old_sw + old_add + old_sub + old_and + old_or + old_xor + r1v + r2v;\n"
+        "    return c1 + lz + sw + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + r1v + r2v;\n"
         "}\n";
 
     /* O0: emit ALL 4 formats (.ll, .bc, .o, .s) across full 35-file core + user */
@@ -1377,6 +1379,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.cttz.i32"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.bswap.i32"));
         TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.bswap.i16"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.sqrt.f32"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "@llvm.sqrt.f64"));
         TEST_ASSERT_TRUE(sv_contains(ir, "load i32, ptr %0, align 1"));
         TEST_ASSERT_TRUE(sv_contains(ir, "store i32 %1, ptr %0, align 1"));
         TEST_ASSERT_TRUE(sv_contains(ir, "load volatile i32"));
@@ -1445,6 +1449,58 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
         TEST_ASSERT_TRUE(ci.ir.output.assembly.length > 0u);
         destroy_compiled_ir(&ci);
+    }
+
+    /* Hardware sqrt zero-libm assembly verification across x86_64, x86 (+sse2), and aarch64 */
+    {
+        const char *sqrt_src =
+            "@export(\"ae_sqrt32\") func ae_sqrt32(x: f32) cdecl: f32 { return f32::sqrt(x); }\n"
+            "@export(\"ae_sqrt64\") func ae_sqrt64(x: f64) cdecl: f64 { return f64::sqrt(x); }\n";
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* x86_64 Linux GNU */
+        {
+            CompiledIr ci = compile_single_app(
+                sqrt_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtss"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtsd"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86 (i686 +sse2) Linux GNU */
+        {
+            CompiledIr ci = compile_single_app(
+                sqrt_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtss"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtsd"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "calll"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* AArch64 Linux GNU */
+        {
+            CompiledIr ci = compile_single_app(
+                sqrt_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fsqrt\ts0, s0"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fsqrt\td0, d0"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            destroy_compiled_ir(&ci);
+        }
     }
 }
 

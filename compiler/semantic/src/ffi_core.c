@@ -255,13 +255,24 @@ bool sema_classify_core_intrinsic_func(
         return false;
     }
 
-    /* 2b. Unsigned primitive bit operations */
+    /* 2b. Unsigned primitive bit operations & 2c. Floating-point hardware operations */
     if (decl->generic_parameters.count != 0) {
         return false;
     }
     SemanticTypeId otid = owner_type_sym->type_id;
     const SemanticType *ot = sema_get_type(ctx, otid);
-    if (ot == NULL || !sema_type_is_unsigned_int(ctx, otid)) return false;
+    if (ot == NULL) return false;
+
+    if (sema_type_is_float(ctx, otid)) {
+        if (sv_eq_lit(func_name, "sqrt") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+            out_info->kind = SEMANTIC_INTRINSIC_SQRT;
+            out_info->target_type_id = otid;
+            return true;
+        }
+        return false;
+    }
+
+    if (!sema_type_is_unsigned_int(ctx, otid)) return false;
 
     if (sv_eq_lit(func_name, "count_ones") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
         out_info->kind = SEMANTIC_INTRINSIC_COUNT_ONES;
@@ -307,6 +318,7 @@ static bool verify_non_generic_intrinsic_signature(
     case SEMANTIC_INTRINSIC_TRAILING_ZEROS:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == ctx->core_types.type_u32;
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
+    case SEMANTIC_INTRINSIC_SQRT:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_COPY_BYTES:
     case SEMANTIC_INTRINSIC_MOVE_BYTES:
@@ -661,6 +673,10 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
     }
+
+    /* 4. 2 floating-point hardware operations */
+    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F32], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);
+    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F64], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);
 }
 
 static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
