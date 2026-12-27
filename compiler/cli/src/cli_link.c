@@ -529,6 +529,7 @@ bool cli_link_artifact(
 
         push_arg(&argv, &argc, &cap, "/NOLOGO");
         push_arg(&argv, &argc, &cap, machine);
+        push_arg(&argv, &argc, &cap, "/OPT:REF");
         collect_msvc_libpaths(arena, pt.arch, &argv, &argc, &cap);
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:libcmt");
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:oldnames");
@@ -572,6 +573,7 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-m");
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "-Bdynamic");
+        push_arg(&argv, &argc, &cap, "--gc-sections");
         push_arg(&argv, &argc, &cap, "-L");
         push_arg(&argv, &argc, &cap, target_sysroot);
 
@@ -632,6 +634,7 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-m");
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
+        push_arg(&argv, &argc, &cap, "--gc-sections");
         push_arg(&argv, &argc, &cap, "-z");
         push_arg(&argv, &argc, &cap, "noexecstack");
         push_arg(&argv, &argc, &cap, "-L");
@@ -691,6 +694,7 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-m");
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
+        push_arg(&argv, &argc, &cap, "--gc-sections");
         push_arg(&argv, &argc, &cap, "-z");
         push_arg(&argv, &argc, &cap, "noexecstack");
         push_arg(&argv, &argc, &cap, "-rpath");
@@ -750,6 +754,7 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, target_sysroot);
         push_arg(&argv, &argc, &cap, "-rpath");
         push_arg(&argv, &argc, &cap, "@loader_path");
+        push_arg(&argv, &argc, &cap, "-dead_strip");
         if (is_arm64) {
             push_arg(&argv, &argc, &cap, "-adhoc_codesign");
         }

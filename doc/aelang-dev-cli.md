@@ -217,7 +217,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
    - 动态链接库：`-shared -e _DllMainCRTStartup`（x86_64/aarch64）或 `-e __DllMainCRTStartup@12`（x86）`<sr>/dllcrt2.o` `<ordered_inputs>` `--start-group -lmingw32 -lmingwex -lmoldname -lucrtbase -lkernel32 <sr>/libclang_rt.builtins.a --end-group -o <out_dll>`。
 3. **`windows-*-msvc`（`IR_LLD_FLAVOR_COFF`，`lld-link`）**：
    - 库路径探测顺序：`AE_MSVC_SYSROOT` → `LIB` 环境变量 → Windows 注册表/标准路径自动探测 Visual Studio（BuildTools/Community/Professional/Enterprise）`VC\Tools\MSVC\<ver>\lib\<arch>` 与 Windows Kits `um\<arch>` + `ucrt\<arch>`（全部缺失时报 `CLI_ERROR_SYSROOT_NOT_FOUND`）；
-   - 参数：`/NOLOGO /MACHINE:<X64|X86|ARM64>` `/LIBPATH:...` `<ordered_inputs>` `kernel32.lib /DEFAULTLIB:libcmt /DEFAULTLIB:oldnames /OUT:<out>`；可执行文件附 `/SUBSYSTEM:CONSOLE` 或 `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`；动态库附 `/DLL` 与 `/IMPLIB:<out_lib>`（有导出）或 `/NOIMPLIB`（无导出）。
+   - 参数：`/NOLOGO /MACHINE:<X64|X86|ARM64> /OPT:REF` `/LIBPATH:...` `<ordered_inputs>` `kernel32.lib /DEFAULTLIB:libcmt /DEFAULTLIB:oldnames /OUT:<out>`；可执行文件附 `/SUBSYSTEM:CONSOLE` 或 `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`；动态库附 `/DLL` 与 `/IMPLIB:<out_lib>`（有导出）或 `/NOIMPLIB`（无导出）。
 4. **`linux-*-musl`（`IR_LLD_FLAVOR_ELF`，静态链接 musl 1.2.5 sysroot）**：
    - 架构仿真：`-m elf_x86_64` / `-m elf_i386` / `-m aarch64linux`，`-L <sr>`，`--gc-sections`；
    - 可执行文件：`-static` `<sr>/crt1.o` `<sr>/crti.o` `<ordered_inputs>` `--start-group -lc <sr>/libclang_rt.builtins.a --end-group` `<sr>/crtn.o` `-o <out_exe>`；
@@ -227,7 +227,7 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env);
    - 可执行文件：`-pie -dynamic-linker <interp>` `<sr>/Scrt1.o` `<sr>/crti.o` `<ordered_inputs>` `-lc <sr>/libclang_rt.builtins.a` `<sr>/crtn.o` `-o <out_exe>`；
    - 动态链接库：`-shared -soname lib<output>.so` `<sr>/crti.o` `<ordered_inputs>` `-lc <sr>/libclang_rt.builtins.a` `<sr>/crtn.o` `-o <out_so>`。
 6. **`macos-*-darwin`（`IR_LLD_FLAVOR_DARWIN`，`libSystem.tbd` sysroot）**：
-   - 通用：`-arch <arm64|x86_64>` `-platform_version macos <11.0.0|10.15.0> <11.0.0|10.15.0>` `-syslibroot <sr>` `-L <sr>/usr/lib` `-rpath @loader_path`；
+   - 通用：`-arch <arm64|x86_64>` `-platform_version macos <11.0.0|10.15.0> <11.0.0|10.15.0>` `-syslibroot <sr>` `-L <sr>/usr/lib` `-rpath @loader_path` `-dead_strip`；
    - 可执行文件：`<ordered_inputs>` `-lSystem <sr>/libclang_rt.builtins.a -o <out_exe>`；
    - 动态链接库：`-dylib -install_name @rpath/lib<output>.dylib` `<ordered_inputs>` `-lSystem <sr>/libclang_rt.builtins.a -o <out_dylib>`。
 
