@@ -1,5 +1,4 @@
-@public
-@intrinsic
+@public @intrinsic
 struct u16;
 
 @public
@@ -193,20 +192,16 @@ func u16::saturating_mul(left: u16, right: u16): u16 {
     return checked as Option$[u16]::Some;
 }
 
-@public
-@intrinsic
+@public @intrinsic
 func u16::count_ones(value: u16): u32;
 
-@public
-@intrinsic
+@public @intrinsic
 func u16::leading_zeros(value: u16): u32;
 
-@public
-@intrinsic
+@public @intrinsic
 func u16::trailing_zeros(value: u16): u32;
 
-@public
-@intrinsic
+@public @intrinsic
 func u16::byte_swap(value: u16): u16;
 
 @public
@@ -265,6 +260,7 @@ func u16::to_be_bytes(value: u16): [2u]u8 {
         @itoi(u8, value),
     };
 }
+
 @public
 func u16::hash(h: &Hasher, value: u16) {
     Hasher::write_u16(h, value);

@@ -1,13 +1,10 @@
-@public
-@intrinsic
+@public @intrinsic
 struct bool;
 
-@public
-@intrinsic
+@public @intrinsic
 let true: bool;
 
-@public
-@intrinsic
+@public @intrinsic
 let false: bool;
 
 @public

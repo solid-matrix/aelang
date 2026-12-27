@@ -118,42 +118,114 @@ func ErrorKind::equal(left: ErrorKind, right: ErrorKind): bool {
 
 @public
 func ErrorKind::name(kind: ErrorKind): String {
-    if (kind == ErrorKind::InvalidInput) { return "InvalidInput"; }
-    if (kind == ErrorKind::InvalidFormat) { return "InvalidFormat"; }
-    if (kind == ErrorKind::InvalidEncoding) { return "InvalidEncoding"; }
-    if (kind == ErrorKind::BufferTooSmall) { return "BufferTooSmall"; }
-    if (kind == ErrorKind::UnexpectedEof) { return "UnexpectedEof"; }
-    if (kind == ErrorKind::OutOfMemory) { return "OutOfMemory"; }
-    if (kind == ErrorKind::Unsupported) { return "Unsupported"; }
-    if (kind == ErrorKind::EndOfStream) { return "EndOfStream"; }
-    if (kind == ErrorKind::Overflow) { return "Overflow"; }
-    if (kind == ErrorKind::Closed) { return "Closed"; }
-    if (kind == ErrorKind::NotFound) { return "NotFound"; }
-    if (kind == ErrorKind::PermissionDenied) { return "PermissionDenied"; }
-    if (kind == ErrorKind::AlreadyExists) { return "AlreadyExists"; }
-    if (kind == ErrorKind::InvalidHandle) { return "InvalidHandle"; }
-    if (kind == ErrorKind::NotADirectory) { return "NotADirectory"; }
-    if (kind == ErrorKind::IsADirectory) { return "IsADirectory"; }
-    if (kind == ErrorKind::DirectoryNotEmpty) { return "DirectoryNotEmpty"; }
-    if (kind == ErrorKind::BrokenPipe) { return "BrokenPipe"; }
-    if (kind == ErrorKind::Interrupted) { return "Interrupted"; }
-    if (kind == ErrorKind::WouldBlock) { return "WouldBlock"; }
-    if (kind == ErrorKind::TimedOut) { return "TimedOut"; }
-    if (kind == ErrorKind::ConnectionReset) { return "ConnectionReset"; }
-    if (kind == ErrorKind::ConnectionRefused) { return "ConnectionRefused"; }
-    if (kind == ErrorKind::AddrInUse) { return "AddrInUse"; }
-    if (kind == ErrorKind::ConnectionAborted) { return "ConnectionAborted"; }
-    if (kind == ErrorKind::NotConnected) { return "NotConnected"; }
-    if (kind == ErrorKind::AddrNotAvailable) { return "AddrNotAvailable"; }
-    if (kind == ErrorKind::HostUnreachable) { return "HostUnreachable"; }
-    if (kind == ErrorKind::NetworkUnreachable) { return "NetworkUnreachable"; }
-    if (kind == ErrorKind::Busy) { return "Busy"; }
-    if (kind == ErrorKind::Deadlock) { return "Deadlock"; }
-    if (kind == ErrorKind::StorageFull) { return "StorageFull"; }
-    if (kind == ErrorKind::ReadOnlyFilesystem) { return "ReadOnlyFilesystem"; }
-    if (kind == ErrorKind::CrossDeviceLink) { return "CrossDeviceLink"; }
-    if (kind == ErrorKind::TooManyOpenFiles) { return "TooManyOpenFiles"; }
-    if (kind == ErrorKind::NameTooLong) { return "NameTooLong"; }
+    if (kind == ErrorKind::InvalidInput) {
+        return "InvalidInput";
+    }
+    if (kind == ErrorKind::InvalidFormat) {
+        return "InvalidFormat";
+    }
+    if (kind == ErrorKind::InvalidEncoding) {
+        return "InvalidEncoding";
+    }
+    if (kind == ErrorKind::BufferTooSmall) {
+        return "BufferTooSmall";
+    }
+    if (kind == ErrorKind::UnexpectedEof) {
+        return "UnexpectedEof";
+    }
+    if (kind == ErrorKind::OutOfMemory) {
+        return "OutOfMemory";
+    }
+    if (kind == ErrorKind::Unsupported) {
+        return "Unsupported";
+    }
+    if (kind == ErrorKind::EndOfStream) {
+        return "EndOfStream";
+    }
+    if (kind == ErrorKind::Overflow) {
+        return "Overflow";
+    }
+    if (kind == ErrorKind::Closed) {
+        return "Closed";
+    }
+    if (kind == ErrorKind::NotFound) {
+        return "NotFound";
+    }
+    if (kind == ErrorKind::PermissionDenied) {
+        return "PermissionDenied";
+    }
+    if (kind == ErrorKind::AlreadyExists) {
+        return "AlreadyExists";
+    }
+    if (kind == ErrorKind::InvalidHandle) {
+        return "InvalidHandle";
+    }
+    if (kind == ErrorKind::NotADirectory) {
+        return "NotADirectory";
+    }
+    if (kind == ErrorKind::IsADirectory) {
+        return "IsADirectory";
+    }
+    if (kind == ErrorKind::DirectoryNotEmpty) {
+        return "DirectoryNotEmpty";
+    }
+    if (kind == ErrorKind::BrokenPipe) {
+        return "BrokenPipe";
+    }
+    if (kind == ErrorKind::Interrupted) {
+        return "Interrupted";
+    }
+    if (kind == ErrorKind::WouldBlock) {
+        return "WouldBlock";
+    }
+    if (kind == ErrorKind::TimedOut) {
+        return "TimedOut";
+    }
+    if (kind == ErrorKind::ConnectionReset) {
+        return "ConnectionReset";
+    }
+    if (kind == ErrorKind::ConnectionRefused) {
+        return "ConnectionRefused";
+    }
+    if (kind == ErrorKind::AddrInUse) {
+        return "AddrInUse";
+    }
+    if (kind == ErrorKind::ConnectionAborted) {
+        return "ConnectionAborted";
+    }
+    if (kind == ErrorKind::NotConnected) {
+        return "NotConnected";
+    }
+    if (kind == ErrorKind::AddrNotAvailable) {
+        return "AddrNotAvailable";
+    }
+    if (kind == ErrorKind::HostUnreachable) {
+        return "HostUnreachable";
+    }
+    if (kind == ErrorKind::NetworkUnreachable) {
+        return "NetworkUnreachable";
+    }
+    if (kind == ErrorKind::Busy) {
+        return "Busy";
+    }
+    if (kind == ErrorKind::Deadlock) {
+        return "Deadlock";
+    }
+    if (kind == ErrorKind::StorageFull) {
+        return "StorageFull";
+    }
+    if (kind == ErrorKind::ReadOnlyFilesystem) {
+        return "ReadOnlyFilesystem";
+    }
+    if (kind == ErrorKind::CrossDeviceLink) {
+        return "CrossDeviceLink";
+    }
+    if (kind == ErrorKind::TooManyOpenFiles) {
+        return "TooManyOpenFiles";
+    }
+    if (kind == ErrorKind::NameTooLong) {
+        return "NameTooLong";
+    }
     return "Unknown";
 }
 
@@ -182,17 +254,27 @@ func Error::format(w: &Writer, err: Error, spec: String): Status$[Error] {
         return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
     }
     let st1 = Writer::write_string(w, Error::domain_name(err));
-    if (Status$[Error]::is_err(st1)) { return st1; }
+    if (Status$[Error]::is_err(st1)) {
+        return st1;
+    }
     if (err.code != 0_u32) {
         let st2 = Writer::write_byte(w, 40_u8); // '('
-        if (Status$[Error]::is_err(st2)) { return st2; }
+        if (Status$[Error]::is_err(st2)) {
+            return st2;
+        }
         let st3 = u32::format(w, err.code, "");
-        if (Status$[Error]::is_err(st3)) { return st3; }
+        if (Status$[Error]::is_err(st3)) {
+            return st3;
+        }
         let st4 = Writer::write_byte(w, 41_u8); // ')'
-        if (Status$[Error]::is_err(st4)) { return st4; }
+        if (Status$[Error]::is_err(st4)) {
+            return st4;
+        }
     }
     let st5 = Writer::write_string(w, ": ");
-    if (Status$[Error]::is_err(st5)) { return st5; }
+    if (Status$[Error]::is_err(st5)) {
+        return st5;
+    }
     return Writer::write_string(w, Error::message(err));
 }
 

@@ -228,7 +228,7 @@ func Reader::peek_exact(r: &Reader, n: usize): Result$[Slice$[u8], Error] {
         Slice$[u8]{
             data = @offset(*(r.ro_ptr), @itoi(isize, *(r.pos))),
             len = n,
-        }
+        },
     };
 }
 
@@ -304,7 +304,7 @@ func Reader::take_until(r: &Reader, delim: u8): Result$[Slice$[u8], Error] {
                     return Result$[Slice$[u8], Error]::Ok{ Slice$[u8]::empty() };
                 }
                 return Result$[Slice$[u8], Error]::Ok{
-                    Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len }
+                    Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len },
                 };
             }
         }
@@ -315,7 +315,7 @@ func Reader::take_until(r: &Reader, delim: u8): Result$[Slice$[u8], Error] {
             }
             set r.pos = cur_end;
             return Result$[Slice$[u8], Error]::Ok{
-                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = cur_end - start }
+                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = cur_end - start },
             };
         }
         let cap = *(r.buffer_cap);
@@ -348,7 +348,7 @@ func Reader::take_until(r: &Reader, delim: u8): Result$[Slice$[u8], Error] {
             }
             set r.pos = fin_end;
             return Result$[Slice$[u8], Error]::Ok{
-                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = fin_end - start }
+                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = fin_end - start },
             };
         }
         set r.end = fill_start + got;
@@ -371,7 +371,7 @@ func Reader::take_line(r: &Reader): Result$[String, Error] {
         return Result$[String, Error]::Ok{ String::empty() };
     }
     return Result$[String, Error]::Ok{
-        String{ data = bytes.data, len = *out_len }
+        String{ data = bytes.data, len = *out_len },
     };
 }
 
@@ -456,7 +456,7 @@ func Reader::take_while(r: &Reader, pred: &func(u8): bool): Result$[Slice$[u8], 
                 return Result$[Slice$[u8], Error]::Ok{ Slice$[u8]::empty() };
             }
             return Result$[Slice$[u8], Error]::Ok{
-                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len }
+                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len },
             };
         }
         if (*(r.fixed)) {
@@ -467,7 +467,7 @@ func Reader::take_while(r: &Reader, pred: &func(u8): bool): Result$[Slice$[u8], 
                 return Result$[Slice$[u8], Error]::Ok{ Slice$[u8]::empty() };
             }
             return Result$[Slice$[u8], Error]::Ok{
-                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len }
+                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len },
             };
         }
         let cap = *(r.buffer_cap);
@@ -501,7 +501,7 @@ func Reader::take_while(r: &Reader, pred: &func(u8): bool): Result$[Slice$[u8], 
                 return Result$[Slice$[u8], Error]::Ok{ Slice$[u8]::empty() };
             }
             return Result$[Slice$[u8], Error]::Ok{
-                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len }
+                Slice$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len },
             };
         }
         set r.end = fill_start + got;

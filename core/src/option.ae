@@ -79,8 +79,12 @@ func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Erro
         return Writer::write_string(w, "None");
     }
     let st1 = Writer::write_string(w, "Some(");
-    if (Status$[Error]::is_err(st1)) { return st1; }
+    if (Status$[Error]::is_err(st1)) {
+        return st1;
+    }
     let st2 = T::format(w, opt as Option$[T]::Some, "");
-    if (Status$[Error]::is_err(st2)) { return st2; }
+    if (Status$[Error]::is_err(st2)) {
+        return st2;
+    }
     return Writer::write_byte(w, 41_u8); // ')'
 }

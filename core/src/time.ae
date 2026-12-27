@@ -65,14 +65,14 @@ func Time::duration_since(later: Time, earlier: Time): Option$[Duration] {
             Duration{
                 secs_val = diff_secs,
                 nanos_val = later.nanos_val - earlier.nanos_val,
-            }
+            },
         };
     }
     return Option$[Duration]::Some{
         Duration{
             secs_val = diff_secs - 1_u64,
             nanos_val = later.nanos_val + DURATION_NANOS_PER_SEC_U32 - earlier.nanos_val,
-        }
+        },
     };
 }
 

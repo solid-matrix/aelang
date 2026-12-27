@@ -69,21 +69,33 @@ func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status$[Error] {
     }
     if (pos is SeekPos::Start) {
         let st1 = Writer::write_string(w, "Start(");
-        if (Status$[Error]::is_err(st1)) { return st1; }
+        if (Status$[Error]::is_err(st1)) {
+            return st1;
+        }
         let st2 = u64::format(w, pos as SeekPos::Start, "");
-        if (Status$[Error]::is_err(st2)) { return st2; }
+        if (Status$[Error]::is_err(st2)) {
+            return st2;
+        }
         return Writer::write_byte(w, 41_u8);
     }
     if (pos is SeekPos::Current) {
         let st1 = Writer::write_string(w, "Current(");
-        if (Status$[Error]::is_err(st1)) { return st1; }
+        if (Status$[Error]::is_err(st1)) {
+            return st1;
+        }
         let st2 = i64::format(w, pos as SeekPos::Current, "");
-        if (Status$[Error]::is_err(st2)) { return st2; }
+        if (Status$[Error]::is_err(st2)) {
+            return st2;
+        }
         return Writer::write_byte(w, 41_u8);
     }
     let st1 = Writer::write_string(w, "End(");
-    if (Status$[Error]::is_err(st1)) { return st1; }
+    if (Status$[Error]::is_err(st1)) {
+        return st1;
+    }
     let st2 = i64::format(w, pos as SeekPos::End, "");
-    if (Status$[Error]::is_err(st2)) { return st2; }
+    if (Status$[Error]::is_err(st2)) {
+        return st2;
+    }
     return Writer::write_byte(w, 41_u8);
 }

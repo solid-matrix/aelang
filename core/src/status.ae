@@ -62,8 +62,12 @@ func Status$[E]::format(w: &Writer, st: Status$[E], spec: String): Status$[Error
         return Writer::write_string(w, "Ok");
     }
     let st1 = Writer::write_string(w, "Err(");
-    if (Status$[Error]::is_err(st1)) { return st1; }
+    if (Status$[Error]::is_err(st1)) {
+        return st1;
+    }
     let st2 = E::format(w, st as Status$[E]::Err, "");
-    if (Status$[Error]::is_err(st2)) { return st2; }
+    if (Status$[Error]::is_err(st2)) {
+        return st2;
+    }
     return Writer::write_byte(w, 41_u8); // ')'
 }

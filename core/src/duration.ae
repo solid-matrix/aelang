@@ -1,7 +1,9 @@
 // OS-independent non-negative time span (nanosecond precision, up to ~584 billion years).
 
-@internal let DURATION_NANOS_PER_SEC_U32: u32 = 1_000_000_000_u32;
-@internal let DURATION_NANOS_PER_SEC_U64: u64 = 1_000_000_000_u64;
+@internal
+let DURATION_NANOS_PER_SEC_U32: u32 = 1_000_000_000_u32;
+@internal
+let DURATION_NANOS_PER_SEC_U64: u64 = 1_000_000_000_u64;
 
 @public
 struct Duration {
@@ -147,14 +149,14 @@ func Duration::checked_sub(a: Duration, b: Duration): Option$[Duration] {
             Duration{
                 secs_val = a.secs_val - b.secs_val,
                 nanos_val = a.nanos_val - b.nanos_val,
-            }
+            },
         };
     }
     return Option$[Duration]::Some{
         Duration{
             secs_val = a.secs_val - b.secs_val - 1_u64,
             nanos_val = a.nanos_val + DURATION_NANOS_PER_SEC_U32 - b.nanos_val,
-        }
+        },
     };
 }
 
@@ -179,10 +181,14 @@ func Duration::saturating_sub(a: Duration, b: Duration): Duration {
 @internal
 func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: String): Status$[Error] {
     let st_w = fmt_u64_core(w, false, whole, "");
-    if (Status$[Error]::is_err(st_w)) { return st_w; }
+    if (Status$[Error]::is_err(st_w)) {
+        return st_w;
+    }
     if (frac > 0_u32) {
         let st_dot = Writer::write_byte(w, 46_u8); // '.'
-        if (Status$[Error]::is_err(st_dot)) { return st_dot; }
+        if (Status$[Error]::is_err(st_dot)) {
+            return st_dot;
+        }
         let digits = @var_uninit([9u]u8);
         let tmp = @var(frac);
         let k = @var(width);
@@ -196,7 +202,9 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
             set dlen = *dlen - 1u;
         }
         let st_f = Writer::write(w, Slice$[u8]{ data = digits[0u], len = *dlen });
-        if (Status$[Error]::is_err(st_f)) { return st_f; }
+        if (Status$[Error]::is_err(st_f)) {
+            return st_f;
+        }
     }
     return Writer::write_string(w, unit);
 }
@@ -231,6 +239,8 @@ func Duration::format(w: &Writer, d: Duration, spec: String): Status$[Error] {
         );
     }
     let st_ns = fmt_u64_core(w, false, @itoi(u64, d.nanos_val), "");
-    if (Status$[Error]::is_err(st_ns)) { return st_ns; }
+    if (Status$[Error]::is_err(st_ns)) {
+        return st_ns;
+    }
     return Writer::write_string(w, "ns");
 }

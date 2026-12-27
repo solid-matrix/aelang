@@ -1,5 +1,4 @@
-@public
-@intrinsic
+@public @intrinsic
 struct f32;
 
 @public

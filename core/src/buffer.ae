@@ -8,9 +8,11 @@
 //   C FFI helper (`to_cstring`) bridge cleanly to `String` and NUL-terminated `&readonly u8`.
 // - `Buffer::as_writer` provides a zero-buffer, flush-free `Writer` safe across reallocations.
 
-@internal let BUFFER_MIN_CAP: usize = 16u;
+@internal
+let BUFFER_MIN_CAP: usize = 16u;
 
-@internal let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ 0_u8 });
+@internal
+let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ 0_u8 });
 
 @public
 struct Buffer {
@@ -76,7 +78,7 @@ func Buffer::new_with_cap(alloc: Allocator, cap: usize): Result$[Buffer, Error] 
             byte_len = 0u,
             byte_cap = buffer.len,
             alloc = alloc,
-        }
+        },
     };
 }
 
@@ -96,7 +98,7 @@ func Buffer::clone_of_bytes(alloc: Allocator, bytes: Slice$[u8]): Result$[Buffer
             byte_len = buffer.len,
             byte_cap = buffer.len,
             alloc = alloc,
-        }
+        },
     };
 }
 

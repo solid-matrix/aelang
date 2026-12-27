@@ -73,14 +73,22 @@ func Result$[T, E]::format(w: &Writer, res: Result$[T, E], spec: String): Status
     }
     if (res is Result$[T, E]::Ok) {
         let st1 = Writer::write_string(w, "Ok(");
-        if (Status$[Error]::is_err(st1)) { return st1; }
+        if (Status$[Error]::is_err(st1)) {
+            return st1;
+        }
         let st2 = T::format(w, res as Result$[T, E]::Ok, "");
-        if (Status$[Error]::is_err(st2)) { return st2; }
+        if (Status$[Error]::is_err(st2)) {
+            return st2;
+        }
         return Writer::write_byte(w, 41_u8); // ')'
     }
     let st1 = Writer::write_string(w, "Err(");
-    if (Status$[Error]::is_err(st1)) { return st1; }
+    if (Status$[Error]::is_err(st1)) {
+        return st1;
+    }
     let st2 = E::format(w, res as Result$[T, E]::Err, "");
-    if (Status$[Error]::is_err(st2)) { return st2; }
+    if (Status$[Error]::is_err(st2)) {
+        return st2;
+    }
     return Writer::write_byte(w, 41_u8); // ')'
 }

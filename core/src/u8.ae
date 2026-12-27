@@ -1,5 +1,4 @@
-@public
-@intrinsic
+@public @intrinsic
 struct u8;
 
 @public
@@ -193,16 +192,13 @@ func u8::saturating_mul(left: u8, right: u8): u8 {
     return checked as Option$[u8]::Some;
 }
 
-@public
-@intrinsic
+@public @intrinsic
 func u8::count_ones(value: u8): u32;
 
-@public
-@intrinsic
+@public @intrinsic
 func u8::leading_zeros(value: u8): u32;
 
-@public
-@intrinsic
+@public @intrinsic
 func u8::trailing_zeros(value: u8): u32;
 
 @public

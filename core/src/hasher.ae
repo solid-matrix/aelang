@@ -10,10 +10,14 @@
 //   streaming via `core::Writer` for SHA-256, BLAKE3, CRC32, etc.).
 // - `Hasher::finish` takes `&readonly Hasher` and does not mutate state.
 
-@internal let SIPHASH_INIT_V0: u64 = 0x736F_6D65_7073_6575_u64;
-@internal let SIPHASH_INIT_V1: u64 = 0x646F_7261_6E64_6F6D_u64;
-@internal let SIPHASH_INIT_V2: u64 = 0x6C79_6765_6E65_7261_u64;
-@internal let SIPHASH_INIT_V3: u64 = 0x7465_6462_7974_6573_u64;
+@internal
+let SIPHASH_INIT_V0: u64 = 0x736F_6D65_7073_6575_u64;
+@internal
+let SIPHASH_INIT_V1: u64 = 0x646F_7261_6E64_6F6D_u64;
+@internal
+let SIPHASH_INIT_V2: u64 = 0x6C79_6765_6E65_7261_u64;
+@internal
+let SIPHASH_INIT_V3: u64 = 0x7465_6462_7974_6573_u64;
 
 @public
 struct Hasher {

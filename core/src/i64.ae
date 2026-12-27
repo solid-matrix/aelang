@@ -1,5 +1,4 @@
-@public
-@intrinsic
+@public @intrinsic
 struct i64;
 
 @public
@@ -309,6 +308,7 @@ func i64::of_be_bytes(bytes: [8u]u8): i64 {
 func i64::to_be_bytes(value: i64): [8u]u8 {
     return u64::to_be_bytes(@bitcast(u64, value));
 }
+
 @public
 func i64::hash(h: &Hasher, value: i64) {
     Hasher::write_u64(h, @bitcast(u64, value));

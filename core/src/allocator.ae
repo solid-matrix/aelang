@@ -254,7 +254,7 @@ func Allocator::alloc_slice$[T](a: Allocator, count: usize): Result$[MutSlice$[T
     }
     if (@sizeof(T) == 0u) {
         return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count }
+            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count },
         };
     }
     let total_opt = usize::checked_mul(count, @sizeof(T));
@@ -267,7 +267,7 @@ func Allocator::alloc_slice$[T](a: Allocator, count: usize): Result$[MutSlice$[T
     }
     let raw = res as Result$[MutSlice$[u8], Error]::Ok;
     return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count }
+        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count },
     };
 }
 
@@ -278,7 +278,7 @@ func Allocator::alloc_slice_zeroed$[T](a: Allocator, count: usize): Result$[MutS
     }
     if (@sizeof(T) == 0u) {
         return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count }
+            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count },
         };
     }
     let total_opt = usize::checked_mul(count, @sizeof(T));
@@ -291,7 +291,7 @@ func Allocator::alloc_slice_zeroed$[T](a: Allocator, count: usize): Result$[MutS
     }
     let raw = res as Result$[MutSlice$[u8], Error]::Ok;
     return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count }
+        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count },
     };
 }
 
@@ -335,7 +335,7 @@ func Allocator::realloc_slice$[T](a: Allocator, slice: MutSlice$[T], new_count: 
     }
     if (@sizeof(T) == 0u) {
         return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = new_count }
+            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = new_count },
         };
     }
     let new_bytes_opt = usize::checked_mul(new_count, @sizeof(T));
@@ -360,7 +360,7 @@ func Allocator::realloc_slice$[T](a: Allocator, slice: MutSlice$[T], new_count: 
     }
     let raw = res as Result$[MutSlice$[u8], Error]::Ok;
     return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = new_count }
+        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = new_count },
     };
 }
 

@@ -5,38 +5,31 @@ struct Memory;
 // Special-semantics memory access (compiler intrinsics)
 // =========================================================================
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::volatile_load$[T](ptr: &readonly T): T
     require (@is_scalar(T));
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::volatile_store$[T](ptr: &writeonly T, value: T)
     require (@is_scalar(T));
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::unaligned_load$[T](ptr: &readonly u8): T;
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::unaligned_store$[T](ptr: &writeonly u8, value: T);
 
 // =========================================================================
 // Raw byte-block operations (compiler intrinsics, no-op when len == 0)
 // =========================================================================
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::copy_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
 
-@public
-@intrinsic
+@public @intrinsic
 func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);
 
 // =========================================================================

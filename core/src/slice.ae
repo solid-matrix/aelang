@@ -120,15 +120,21 @@ func Slice$[T]::format(w: &Writer, s: Slice$[T], spec: String): Status$[Error]
         return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
     }
     let st_open = Writer::write_byte(w, 91_u8); // '['
-    if (Status$[Error]::is_err(st_open)) { return st_open; }
+    if (Status$[Error]::is_err(st_open)) {
+        return st_open;
+    }
     let idx = @var(0u);
     while (*idx < s.len) {
         if (*idx > 0u) {
             let st_sep = Writer::write_string(w, ", ");
-            if (Status$[Error]::is_err(st_sep)) { return st_sep; }
+            if (Status$[Error]::is_err(st_sep)) {
+                return st_sep;
+            }
         }
         let st_el = T::format(w, *@offset(s.data, @itoi(isize, *idx)), "");
-        if (Status$[Error]::is_err(st_el)) { return st_el; }
+        if (Status$[Error]::is_err(st_el)) {
+            return st_el;
+        }
         set idx = *idx + 1u;
     }
     return Writer::write_byte(w, 93_u8); // ']'

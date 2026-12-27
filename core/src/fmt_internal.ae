@@ -8,7 +8,9 @@ func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status$[E
     }
     if (negative) {
         let st_neg = Writer::write_byte(w, 45_u8); // '-'
-        if (Status$[Error]::is_err(st_neg)) { return st_neg; }
+        if (Status$[Error]::is_err(st_neg)) {
+            return st_neg;
+        }
     }
     if (mag == 0_u64) {
         return Writer::write_byte(w, 48_u8); // '0'
@@ -81,7 +83,9 @@ func fmt_float_core(w: &Writer, value: f64, default_sig: usize, max_fixed_exp: i
 
     if (neg) {
         let st_neg = Writer::write_byte(w, 45_u8);
-        if (Status$[Error]::is_err(st_neg)) { return st_neg; }
+        if (Status$[Error]::is_err(st_neg)) {
+            return st_neg;
+        }
     }
 
     let abs_v = f64::abs(value);
@@ -92,26 +96,83 @@ func fmt_float_core(w: &Writer, value: f64, default_sig: usize, max_fixed_exp: i
     // Normalize abs_v into [1.0, 10.0) and compute base-10 exponent exp10.
     let m = @var(abs_v);
     let exp10 = @var(0_i32);
-    if (*m >= 1.0e256_f64) { set m = *m / 1.0e256_f64; set exp10 = *exp10 + 256_i32; }
-    if (*m >= 1.0e128_f64) { set m = *m / 1.0e128_f64; set exp10 = *exp10 + 128_i32; }
-    if (*m >= 1.0e64_f64)  { set m = *m / 1.0e64_f64;  set exp10 = *exp10 + 64_i32;  }
-    if (*m >= 1.0e32_f64)  { set m = *m / 1.0e32_f64;  set exp10 = *exp10 + 32_i32;  }
-    if (*m >= 1.0e16_f64)  { set m = *m / 1.0e16_f64;  set exp10 = *exp10 + 16_i32;  }
-    if (*m >= 1.0e8_f64)   { set m = *m / 1.0e8_f64;   set exp10 = *exp10 + 8_i32;   }
-    if (*m >= 1.0e4_f64)   { set m = *m / 1.0e4_f64;   set exp10 = *exp10 + 4_i32;   }
-    if (*m >= 1.0e2_f64)   { set m = *m / 1.0e2_f64;   set exp10 = *exp10 + 2_i32;   }
-    if (*m >= 1.0e1_f64)   { set m = *m / 1.0e1_f64;   set exp10 = *exp10 + 1_i32;   }
+    if (*m >= 1.0e256_f64) {
+        set m = *m / 1.0e256_f64;
+        set exp10 = *exp10 + 256_i32;
+    }
+    if (*m >= 1.0e128_f64) {
+        set m = *m / 1.0e128_f64;
+        set exp10 = *exp10 + 128_i32;
+    }
+    if (*m >= 1.0e64_f64) {
+        set m = *m / 1.0e64_f64;
+        set exp10 = *exp10 + 64_i32;
+    }
+    if (*m >= 1.0e32_f64) {
+        set m = *m / 1.0e32_f64;
+        set exp10 = *exp10 + 32_i32;
+    }
+    if (*m >= 1.0e16_f64) {
+        set m = *m / 1.0e16_f64;
+        set exp10 = *exp10 + 16_i32;
+    }
+    if (*m >= 1.0e8_f64) {
+        set m = *m / 1.0e8_f64;
+        set exp10 = *exp10 + 8_i32;
+    }
+    if (*m >= 1.0e4_f64) {
+        set m = *m / 1.0e4_f64;
+        set exp10 = *exp10 + 4_i32;
+    }
+    if (*m >= 1.0e2_f64) {
+        set m = *m / 1.0e2_f64;
+        set exp10 = *exp10 + 2_i32;
+    }
+    if (*m >= 1.0e1_f64) {
+        set m = *m / 1.0e1_f64;
+        set exp10 = *exp10 + 1_i32;
+    }
 
-    if (*m < 1.0e-255_f64) { set m = *m * 1.0e256_f64; set exp10 = *exp10 - 256_i32; }
-    if (*m < 1.0e-127_f64) { set m = *m * 1.0e128_f64; set exp10 = *exp10 - 128_i32; }
-    if (*m < 1.0e-63_f64)  { set m = *m * 1.0e64_f64;  set exp10 = *exp10 - 64_i32;  }
-    if (*m < 1.0e-31_f64)  { set m = *m * 1.0e32_f64;  set exp10 = *exp10 - 32_i32;  }
-    if (*m < 1.0e-15_f64)  { set m = *m * 1.0e16_f64;  set exp10 = *exp10 - 16_i32;  }
-    if (*m < 1.0e-7_f64)   { set m = *m * 1.0e8_f64;   set exp10 = *exp10 - 8_i32;   }
-    if (*m < 1.0e-3_f64)   { set m = *m * 1.0e4_f64;   set exp10 = *exp10 - 4_i32;   }
-    if (*m < 1.0e-1_f64)   { set m = *m * 1.0e2_f64;   set exp10 = *exp10 - 2_i32;   }
-    if (*m < 1.0_f64)      { set m = *m * 1.0e1_f64;   set exp10 = *exp10 - 1_i32;   }
-    if (*m >= 10.0_f64)    { set m = *m / 10.0_f64;    set exp10 = *exp10 + 1_i32;   }
+    if (*m < 1.0e-255_f64) {
+        set m = *m * 1.0e256_f64;
+        set exp10 = *exp10 - 256_i32;
+    }
+    if (*m < 1.0e-127_f64) {
+        set m = *m * 1.0e128_f64;
+        set exp10 = *exp10 - 128_i32;
+    }
+    if (*m < 1.0e-63_f64) {
+        set m = *m * 1.0e64_f64;
+        set exp10 = *exp10 - 64_i32;
+    }
+    if (*m < 1.0e-31_f64) {
+        set m = *m * 1.0e32_f64;
+        set exp10 = *exp10 - 32_i32;
+    }
+    if (*m < 1.0e-15_f64) {
+        set m = *m * 1.0e16_f64;
+        set exp10 = *exp10 - 16_i32;
+    }
+    if (*m < 1.0e-7_f64) {
+        set m = *m * 1.0e8_f64;
+        set exp10 = *exp10 - 8_i32;
+    }
+    if (*m < 1.0e-3_f64) {
+        set m = *m * 1.0e4_f64;
+        set exp10 = *exp10 - 4_i32;
+    }
+    if (*m < 1.0e-1_f64) {
+        set m = *m * 1.0e2_f64;
+        set exp10 = *exp10 - 2_i32;
+    }
+    if (*m < 1.0_f64) {
+        set m = *m * 1.0e1_f64;
+        set exp10 = *exp10 - 1_i32;
+    }
+    if (*m >= 10.0_f64) {
+        set m = *m / 10.0_f64;
+        set exp10 = *exp10 + 1_i32;
+    }
 
     // Round mantissa to default_sig significant decimal digits.
     let scale_f = pow10_f64(default_sig - 1u);
@@ -138,15 +199,23 @@ func fmt_float_core(w: &Writer, value: f64, default_sig: usize, max_fixed_exp: i
 
     if (*exp10 < -4_i32 || *exp10 >= max_fixed_exp) {
         let st_d0 = Writer::write_byte(w, *(digits[0u]));
-        if (Status$[Error]::is_err(st_d0)) { return st_d0; }
+        if (Status$[Error]::is_err(st_d0)) {
+            return st_d0;
+        }
         if (*dlen > 1u) {
             let st_dot = Writer::write_byte(w, 46_u8);
-            if (Status$[Error]::is_err(st_dot)) { return st_dot; }
+            if (Status$[Error]::is_err(st_dot)) {
+                return st_dot;
+            }
             let st_f = Writer::write(w, Slice$[u8]{ data = digits[1u], len = *dlen - 1u });
-            if (Status$[Error]::is_err(st_f)) { return st_f; }
+            if (Status$[Error]::is_err(st_f)) {
+                return st_f;
+            }
         }
         let st_e = Writer::write_byte(w, 101_u8); // 'e'
-        if (Status$[Error]::is_err(st_e)) { return st_e; }
+        if (Status$[Error]::is_err(st_e)) {
+            return st_e;
+        }
         return fmt_i64_core(w, @itoi(i64, *exp10), "");
     }
 
@@ -154,26 +223,36 @@ func fmt_float_core(w: &Writer, value: f64, default_sig: usize, max_fixed_exp: i
         let int_digits = @itoi(usize, *exp10) + 1u;
         if (int_digits >= *dlen) {
             let st_i1 = Writer::write(w, Slice$[u8]{ data = digits[0u], len = *dlen });
-            if (Status$[Error]::is_err(st_i1)) { return st_i1; }
+            if (Status$[Error]::is_err(st_i1)) {
+                return st_i1;
+            }
             if (int_digits > *dlen) {
                 return Writer::write_repeat(w, 48_u8, int_digits - *dlen);
             }
             return Status$[Error]::Ok;
         }
         let st_i = Writer::write(w, Slice$[u8]{ data = digits[0u], len = int_digits });
-        if (Status$[Error]::is_err(st_i)) { return st_i; }
+        if (Status$[Error]::is_err(st_i)) {
+            return st_i;
+        }
         let st_dot = Writer::write_byte(w, 46_u8);
-        if (Status$[Error]::is_err(st_dot)) { return st_dot; }
+        if (Status$[Error]::is_err(st_dot)) {
+            return st_dot;
+        }
         return Writer::write(w, Slice$[u8]{ data = digits[int_digits], len = *dlen - int_digits });
     }
 
     // 1e-4 <= |x| < 1.0: "0." + leading zeros + significant digits
     let lead_zeros = @itoi(usize, -(*exp10) - 1_i32);
     let st_0d = Writer::write_string(w, "0.");
-    if (Status$[Error]::is_err(st_0d)) { return st_0d; }
+    if (Status$[Error]::is_err(st_0d)) {
+        return st_0d;
+    }
     if (lead_zeros > 0u) {
         let st_lz = Writer::write_repeat(w, 48_u8, lead_zeros);
-        if (Status$[Error]::is_err(st_lz)) { return st_lz; }
+        if (Status$[Error]::is_err(st_lz)) {
+            return st_lz;
+        }
     }
     return Writer::write(w, Slice$[u8]{ data = digits[0u], len = *dlen });
 }
@@ -266,8 +345,12 @@ func ascii_eq_ignore_case(a: String, b: String): bool {
     while (*i < a.len) {
         let ca = @var(String::byte_at(a, *i));
         let cb = @var(String::byte_at(b, *i));
-        if (*ca >= 65_u8 && *ca <= 90_u8) { set ca = *ca + 32_u8; }
-        if (*cb >= 65_u8 && *cb <= 90_u8) { set cb = *cb + 32_u8; }
+        if (*ca >= 65_u8 && *ca <= 90_u8) {
+            set ca = *ca + 32_u8;
+        }
+        if (*cb >= 65_u8 && *cb <= 90_u8) {
+            set cb = *cb + 32_u8;
+        }
         if (*ca != *cb) {
             return false;
         }
@@ -443,15 +526,42 @@ func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
             set val = *val * pow10_f64(@itoi(usize, total_exp));
         } else {
             let e = @var(total_exp);
-            if (*e >= 256_i32) { set val = *val * 1.0e256_f64; set e = *e - 256_i32; }
-            if (*e >= 128_i32) { set val = *val * 1.0e128_f64; set e = *e - 128_i32; }
-            if (*e >= 64_i32)  { set val = *val * 1.0e64_f64;  set e = *e - 64_i32;  }
-            if (*e >= 32_i32)  { set val = *val * 1.0e32_f64;  set e = *e - 32_i32;  }
-            if (*e >= 16_i32)  { set val = *val * 1.0e16_f64;  set e = *e - 16_i32;  }
-            if (*e >= 8_i32)   { set val = *val * 1.0e8_f64;   set e = *e - 8_i32;   }
-            if (*e >= 4_i32)   { set val = *val * 1.0e4_f64;   set e = *e - 4_i32;   }
-            if (*e >= 2_i32)   { set val = *val * 1.0e2_f64;   set e = *e - 2_i32;   }
-            if (*e >= 1_i32)   { set val = *val * 1.0e1_f64;   set e = *e - 1_i32;   }
+            if (*e >= 256_i32) {
+                set val = *val * 1.0e256_f64;
+                set e = *e - 256_i32;
+            }
+            if (*e >= 128_i32) {
+                set val = *val * 1.0e128_f64;
+                set e = *e - 128_i32;
+            }
+            if (*e >= 64_i32) {
+                set val = *val * 1.0e64_f64;
+                set e = *e - 64_i32;
+            }
+            if (*e >= 32_i32) {
+                set val = *val * 1.0e32_f64;
+                set e = *e - 32_i32;
+            }
+            if (*e >= 16_i32) {
+                set val = *val * 1.0e16_f64;
+                set e = *e - 16_i32;
+            }
+            if (*e >= 8_i32) {
+                set val = *val * 1.0e8_f64;
+                set e = *e - 8_i32;
+            }
+            if (*e >= 4_i32) {
+                set val = *val * 1.0e4_f64;
+                set e = *e - 4_i32;
+            }
+            if (*e >= 2_i32) {
+                set val = *val * 1.0e2_f64;
+                set e = *e - 2_i32;
+            }
+            if (*e >= 1_i32) {
+                set val = *val * 1.0e1_f64;
+                set e = *e - 1_i32;
+            }
         }
     } else if (total_exp < 0_i32) {
         let abs_e = -total_exp;
@@ -459,15 +569,42 @@ func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
             set val = *val / pow10_f64(@itoi(usize, abs_e));
         } else {
             let e = @var(abs_e);
-            if (*e >= 256_i32) { set val = *val / 1.0e256_f64; set e = *e - 256_i32; }
-            if (*e >= 128_i32) { set val = *val / 1.0e128_f64; set e = *e - 128_i32; }
-            if (*e >= 64_i32)  { set val = *val / 1.0e64_f64;  set e = *e - 64_i32;  }
-            if (*e >= 32_i32)  { set val = *val / 1.0e32_f64;  set e = *e - 32_i32;  }
-            if (*e >= 16_i32)  { set val = *val / 1.0e16_f64;  set e = *e - 16_i32;  }
-            if (*e >= 8_i32)   { set val = *val / 1.0e8_f64;   set e = *e - 8_i32;   }
-            if (*e >= 4_i32)   { set val = *val / 1.0e4_f64;   set e = *e - 4_i32;   }
-            if (*e >= 2_i32)   { set val = *val / 1.0e2_f64;   set e = *e - 2_i32;   }
-            if (*e >= 1_i32)   { set val = *val / 1.0e1_f64;   set e = *e - 1_i32;   }
+            if (*e >= 256_i32) {
+                set val = *val / 1.0e256_f64;
+                set e = *e - 256_i32;
+            }
+            if (*e >= 128_i32) {
+                set val = *val / 1.0e128_f64;
+                set e = *e - 128_i32;
+            }
+            if (*e >= 64_i32) {
+                set val = *val / 1.0e64_f64;
+                set e = *e - 64_i32;
+            }
+            if (*e >= 32_i32) {
+                set val = *val / 1.0e32_f64;
+                set e = *e - 32_i32;
+            }
+            if (*e >= 16_i32) {
+                set val = *val / 1.0e16_f64;
+                set e = *e - 16_i32;
+            }
+            if (*e >= 8_i32) {
+                set val = *val / 1.0e8_f64;
+                set e = *e - 8_i32;
+            }
+            if (*e >= 4_i32) {
+                set val = *val / 1.0e4_f64;
+                set e = *e - 4_i32;
+            }
+            if (*e >= 2_i32) {
+                set val = *val / 1.0e2_f64;
+                set e = *e - 2_i32;
+            }
+            if (*e >= 1_i32) {
+                set val = *val / 1.0e1_f64;
+                set e = *e - 1_i32;
+            }
         }
     }
 
