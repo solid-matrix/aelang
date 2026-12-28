@@ -1,8 +1,8 @@
-// Non-owning single-buffer bump allocator over an arbitrary MutSlice$[u8] (stack, static, or sub-allocated).
+// Non-owning single-buffer bump allocator over an arbitrary Slice$[u8] (stack, static, or sub-allocated).
 
 @public
 struct FixedArena {
-    @internal buffer: MutSlice$[u8],
+    @internal buffer: Slice$[u8],
     @internal pos: usize,
 }
 
@@ -14,11 +14,11 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     }
     let base_addr = @bitcast(usize, buffer.data);
     let cur_addr = base_addr + *(a.pos);
-    let aligned_opt = Memory::align_up(cur_addr, align);
-    if (aligned_opt is Option$[usize]::None) {
+    let aligned_res = Memory::align_up(cur_addr, align);
+    if (aligned_res is Result$[usize, Error]::Err) {
         return @null(&u8);
     }
-    let aligned_addr = aligned_opt as Option$[usize]::Some;
+    let aligned_addr = aligned_res as Result$[usize, Error]::Ok;
     let rel_start = aligned_addr - base_addr;
     if (rel_start > buffer.len || len > buffer.len - rel_start) {
         return @null(&u8);
@@ -26,33 +26,33 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     set a.pos = rel_start + len;
     let ptr = @offset(buffer.data, @itoi(isize, rel_start));
     if (zeroed) {
-        Memory::set_bytes(ptr, 0_u8, len);
+        Memory::zero_bytes(ptr, len);
     }
     return ptr;
 }
 
 @internal
-func fixed_arena_is_last(a: &readonly FixedArena, old_mem: MutSlice$[u8]): bool {
+func fixed_arena_is_last(a: &readonly FixedArena, old_ref: &u8, old_len: usize): bool {
     let buffer = *(a.buffer);
     let base_addr = @bitcast(usize, buffer.data);
-    let mem_addr = @bitcast(usize, old_mem.data);
+    let mem_addr = @bitcast(usize, old_ref);
     let cur_pos = *(a.pos);
     return mem_addr >= base_addr
         && mem_addr - base_addr <= cur_pos
-        && cur_pos - (mem_addr - base_addr) == old_mem.len;
+        && cur_pos - (mem_addr - base_addr) == old_len;
 }
 
 @internal
-func fixed_arena_resize(a: &FixedArena, old_mem: MutSlice$[u8], new_len: usize): &u8 {
+func fixed_arena_resize(a: &FixedArena, old_ref: &u8, old_len: usize, new_len: usize): &u8 {
     let buffer = *(a.buffer);
     let base_addr = @bitcast(usize, buffer.data);
-    let mem_addr = @bitcast(usize, old_mem.data);
-    let is_last = fixed_arena_is_last(a, old_mem);
-    if (new_len <= old_mem.len) {
+    let mem_addr = @bitcast(usize, old_ref);
+    let is_last = fixed_arena_is_last(a, old_ref, old_len);
+    if (new_len <= old_len) {
         if (is_last) {
             set a.pos = (mem_addr - base_addr) + new_len;
         }
-        return old_mem.data;
+        return old_ref;
     }
     if (!is_last) {
         return @null(&u8);
@@ -62,14 +62,14 @@ func fixed_arena_resize(a: &FixedArena, old_mem: MutSlice$[u8], new_len: usize):
         return @null(&u8);
     }
     set a.pos = rel_start + new_len;
-    return old_mem.data;
+    return old_ref;
 }
 
 @internal
-func fixed_arena_free(a: &FixedArena, old_mem: MutSlice$[u8]) {
-    if (fixed_arena_is_last(a, old_mem)) {
+func fixed_arena_free(a: &FixedArena, old_ref: &u8, old_len: usize) {
+    if (fixed_arena_is_last(a, old_ref, old_len)) {
         let base_addr = @bitcast(usize, (*(a.buffer)).data);
-        let mem_addr = @bitcast(usize, old_mem.data);
+        let mem_addr = @bitcast(usize, old_ref);
         set a.pos = mem_addr - base_addr;
     }
 }
@@ -78,9 +78,10 @@ func fixed_arena_free(a: &FixedArena, old_mem: MutSlice$[u8]) {
 func fixed_arena_proc(
     ctx: &Opaque,
     op: u8,
-    old_mem: MutSlice$[u8],
-    align: usize,
-    new_len: usize
+    old_ref: &u8,
+    old_len: usize,
+    new_len: usize,
+    align: usize
 ): &u8 {
     let a = @bitcast(&FixedArena, ctx);
     if (op == Allocator::OP_ALLOC) {
@@ -90,16 +91,19 @@ func fixed_arena_proc(
         return fixed_arena_alloc(a, align, new_len, true);
     }
     if (op == Allocator::OP_RESIZE || op == Allocator::OP_REMAP) {
-        return fixed_arena_resize(a, old_mem, new_len);
+        return fixed_arena_resize(a, old_ref, old_len, new_len);
     }
     if (op == Allocator::OP_FREE) {
-        fixed_arena_free(a, old_mem);
+        fixed_arena_free(a, old_ref, old_len);
     }
     return @null(&u8);
 }
 
 @public
-func FixedArena::of_slice(buffer: MutSlice$[u8]): FixedArena {
+func FixedArena::from_slice(buffer: Slice$[u8]): FixedArena {
+    if (buffer.len > 0u && buffer.data == @null(&u8)) {
+        trap("FixedArena::from_slice: invalid argument: requires non-null buffer when len > 0");
+    }
     return FixedArena{
         buffer = buffer,
         pos = 0u,
@@ -107,13 +111,13 @@ func FixedArena::of_slice(buffer: MutSlice$[u8]): FixedArena {
 }
 
 @public
-func FixedArena::of_array$[N: usize](arr: &[N]u8): FixedArena {
-    return FixedArena::of_slice(MutSlice$[u8]::of_array$[N](arr));
+func FixedArena::from_array$[N: usize](arr: &[N]u8): FixedArena {
+    return FixedArena::from_slice(Slice$[u8]::from_array$[N](arr));
 }
 
 @public
 func FixedArena::as_allocator(a: &FixedArena): Allocator {
-    return Allocator::of_raw(@bitcast(&Opaque, a), fixed_arena_proc);
+    return Allocator::make(@bitcast(&Opaque, a), fixed_arena_proc);
 }
 
 @public
@@ -124,7 +128,7 @@ func FixedArena::reset(a: &FixedArena) {
 @public
 func FixedArena::rewind(a: &FixedArena, pos: usize) {
     if (pos > *(a.pos)) {
-        trap(@location("FixedArena::rewind target exceeds current pos"));
+        trap("FixedArena::rewind: out of range: target exceeds current pos");
     }
     set a.pos = pos;
 }

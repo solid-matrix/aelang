@@ -892,11 +892,11 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         StringView ir = ci.ir.output.llvm_ir;
 
         /* Null checks emitted in DEBUG for deref, set, field, index, indirect call */
-        TEST_ASSERT_TRUE(sv_contains(ir, "null pointer dereference at chk_deref_set@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "null pointer write at chk_deref_set@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "null pointer field projection at chk_field@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "null pointer index projection at chk_arr_ref@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "null function call at chk_ind_call@"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_deref_set[") && sv_contains(ir, "]: null pointer dereference"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "]: null pointer write"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_field[") && sv_contains(ir, "]: null pointer field projection"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: null pointer index projection"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_ind_call[") && sv_contains(ir, "]: null function call"));
 
         /* In chk_arr_ref: null check MUST precede bounds check */
         StringView arr_fn = sv_extract_func_ir(ir, "@chk_arr_ref(");
@@ -907,9 +907,9 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_TRUE_MESSAGE(null_pos < oob_pos, "p[i] must check null before bounds");
 
         /* Always-on checks */
-        TEST_ASSERT_TRUE(sv_contains(ir, "index out of bounds at chk_arr_ref@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "variant tag mismatch at chk_variant@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "never function returned at chk_never@"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_variant[") && sv_contains(ir, "]: variant tag mismatch"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
 
         /* @zeroed(Padded) emits full-size (8 bytes) llvm.memset 0 */
         StringView z_fn = sv_extract_func_ir(ir, "@chk_zeroed(");
@@ -938,9 +938,9 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_FALSE(sv_contains(ir, "null function"));
 
         /* Bounds, variant as, never return guard, and @zeroed memset RETAINED in RELEASE */
-        TEST_ASSERT_TRUE(sv_contains(ir, "index out of bounds at chk_arr_ref@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "variant tag mismatch at chk_variant@"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "never function returned at chk_never@"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_variant[") && sv_contains(ir, "]: variant tag mismatch"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
         StringView z_fn = sv_extract_func_ir(ir, "@chk_zeroed(");
         TEST_ASSERT_TRUE(sv_contains(z_fn, "llvm.memset"));
         destroy_compiled_ir(&ci);
@@ -1043,7 +1043,7 @@ static void test_ir_ctrl_01_eval_order_defer_never_entry(void) {
     /* : never fallthrough traps WITHOUT executing outer_never_defer */
     StringView nf_fn = sv_extract_func_ir(ir, "@never_fall(");
     TEST_ASSERT_TRUE(sv_contains(nf_fn, "call void @__ae_trap("));
-    TEST_ASSERT_TRUE(sv_contains(ir, "never function fell through at never_fall@"));
+    TEST_ASSERT_TRUE(sv_contains(ir, "never_fall[") && sv_contains(ir, "]: never function fell through"));
     TEST_ASSERT_FALSE_MESSAGE(sv_contains(nf_fn, "@outer_never_defer"), "never fallthrough must NOT run outer defer");
 
     /* @entry wrapper emits external i32 @main(i32, ptr) returning 0 */
@@ -1301,7 +1301,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let c1: u32 = fp(val) + u8::count_ones(0x55u8) + u64::count_ones(v64);\n"
         "    let lz: u32 = u32::leading_zeros(val) + u32::trailing_zeros(val);\n"
         "    let sw: u32 = u32::byte_swap(val) + @itoi(u32, u16::byte_swap(v16));\n"
-        "    let mh_fp: &func(u64, u64): u64 = u64::mul_hi;\n"
+        "    let mh_fp: &func(u64, u64): u64 = u64::mul_high;\n"
         "    let mh: u32 = @itoi(u32, mh_fp(v64, u64::MAX));\n"
         "    let sq_fp: &func(f64): f64 = f64::sqrt;\n"
         "    let sq_sum: u32 = @ftoi(u32, f32::sqrt(4.0_f32)) + @ftoi(u32, sq_fp(9.0_f64));\n"
@@ -1313,7 +1313,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let tmp_buf: &[8u]u8 = @var_uninit([8u]u8);\n"
         "    Memory::copy_bytes(tmp_buf[0u], raw, 4u);\n"
         "    Memory::move_bytes(tmp_buf[1u], tmp_buf[0u], 4u);\n"
-        "    Memory::set_bytes(tmp_buf[0u], 0xAA_u8, 8u);\n"
+        "    Memory::fill_bytes(tmp_buf[0u], 0xAA_u8, 8u);\n"
         "    Memory::volatile_zero_bytes(tmp_buf[0u], 8u);\n"
         "    // Atomics: load, store, swap, fetch_add/sub/and/or/xor, cas, cas_weak\n"
         "    let al: u32 = Atomic::load_acquire$[u32](p32);\n"
@@ -1324,22 +1324,25 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let old_and: u32 = Atomic::fetch_and_release$[u32](p32, 0xFFu32);\n"
         "    let old_or: u32 = Atomic::fetch_or_acq_rel$[u32](p32, 0x10u32);\n"
         "    let old_xor: u32 = Atomic::fetch_xor_seq_cst$[u32](p32, 0x01u32);\n"
-        "    let r1: Result$[u32, u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
-        "    let r2: Result$[u32, u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
-        "    let r1v: u32 = Result$[u32, u32]::unwrap_or(r1, 0u32);\n"
-        "    let r2v: u32 = Result$[u32, u32]::unwrap_or(r2, 0u32);\n"
+        "    let r1: Status$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
+        "    let r2: Status$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
+        "    let r1v: &u32 = @var(0u32);\n"
+        "    if (r1 is Status$[u32]::Err) { set r1v = r1 as Status$[u32]::Err; }\n"
+        "    let r2v: &u32 = @var(0u32);\n"
+        "    if (r2 is Status$[u32]::Err) { set r2v = r2 as Status$[u32]::Err; }\n"
         "    // bool atomics\n"
         "    let bl: bool = Atomic::load_seq_cst$[bool](pb);\n"
         "    Atomic::store_relaxed$[bool](pb, bl);\n"
         "    let bsw: bool = Atomic::swap_seq_cst$[bool](pb, true);\n"
         "    let bx: bool = Atomic::fetch_xor_acq_rel$[bool](pb, bsw);\n"
-        "    let bcas: Result$[bool, bool] = Atomic::cas_seq_cst_relaxed$[bool](pb, bx, false);\n"
+        "    let bcas: Status$[bool] = Atomic::cas_seq_cst_relaxed$[bool](pb, bx, false);\n"
         "    // reference atomics (&u32)\n"
         "    let pl: &u32 = Atomic::load_acquire$[&u32](pp);\n"
         "    Atomic::store_release$[&u32](pp, pl);\n"
         "    let psw: &u32 = Atomic::swap_acq_rel$[&u32](pp, p32);\n"
-        "    let pcas: Result$[&u32, &u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
-        "    let _pr: &u32 = Result$[&u32, &u32]::unwrap_or(pcas, p32);\n"
+        "    let pcas: Status$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
+        "    let _pr = @var(p32);\n"
+        "    if (pcas is Status$[&u32]::Err) { set _pr = pcas as Status$[&u32]::Err; }\n"
         "    // Atomic fences, compiler fences & spin_loop\n"
         "    Atomic::fence_acquire();\n"
         "    Atomic::fence_release();\n"
@@ -1350,10 +1353,10 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Atomic::compiler_fence_acq_rel();\n"
         "    Atomic::compiler_fence_seq_cst();\n"
         "    Atomic::spin_loop();\n"
-        "    if (Result$[bool, bool]::is_err(bcas)) {\n"
+        "    if (bcas is Status$[bool]::Err) {\n"
         "        core::trap(\"cas err\");\n"
         "    }\n"
-        "    return c1 + lz + sw + mh + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + r1v + r2v;\n"
+        "    return c1 + lz + sw + mh + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + *r1v + *r2v;\n"
         "}\n";
 
     /* O0: emit ALL 4 formats (.ll, .bc, .o, .s) across full 35-file core + user */
@@ -1508,10 +1511,10 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         }
     }
 
-    /* Hardware u64::mul_hi zero-runtime-helper assembly + volatile_zero_bytes DSE-resistance verification */
+    /* Hardware u64::mul_high zero-runtime-helper assembly + volatile_zero_bytes DSE-resistance verification */
     {
         const char *crypto_prim_src =
-            "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return u64::mul_hi(a, b); }\n"
+            "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return u64::mul_high(a, b); }\n"
             "@export(\"ae_wipe16\") func ae_wipe16(seed: u8) cdecl {\n"
             "    let buf = @var([16u]u8{ seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed });\n"
             "    Memory::volatile_zero_bytes(buf[0u], 16u);\n"
@@ -1579,7 +1582,7 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
         "    return Result$[Big64K, u32]::Ok{ *b };\n"
         "}\n"
         "func read_big(r: Result$[Big64K, u32]): u64 {\n"
-        "    let b: Big64K = Result$[Big64K, u32]::unwrap(r);\n"
+        "    let b: Big64K = r as Result$[Big64K, u32]::Ok;\n"
         "    return b.words[0u] + @itoi(u64, b.len);\n"
         "}\n"
         "func unaligned_big(dst: &writeonly u8, src: &readonly u8) {\n"

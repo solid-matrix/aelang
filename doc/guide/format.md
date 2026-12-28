@@ -42,7 +42,7 @@ func Atomic::fence_acquire();
 
 @public
 struct FixedArena {
-    @internal buffer: MutSlice$[u8],
+    @internal buffer: Slice$[u8],
     @internal pos: usize,
 }
 ```

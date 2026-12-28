@@ -787,9 +787,11 @@ SemanticTypeId sema_resolve_type(
 
     if (node->kind == SYNTAX_KIND_REFERENCE_TYPE) {
         const SyntaxReferenceType *rt = (const SyntaxReferenceType *)node;
+        ctx->ref_type_depth += 1;
         SemanticTypeId inner = sema_resolve_type(
             ctx, project_id, unit_index, ns, source, rt->referenced_type, true, subst, fn_ctx
         );
+        ctx->ref_type_depth -= 1;
         if (!sema_tid_is_valid(inner)) return SEMANTIC_INVALID_ID;
         return sema_intern_ref(ctx, rt->modifier, inner);
     }
@@ -836,9 +838,11 @@ SemanticTypeId sema_resolve_type(
         if (pcount > 0) {
             ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
             for (size_t i = 0; i < pcount; ++i) {
+                ctx->ref_type_depth += 1;
                 ptids[i] = sema_resolve_type(
                     ctx, project_id, unit_index, ns, source, ft->parameter_types.data[i], false, subst, fn_ctx
                 );
+                ctx->ref_type_depth -= 1;
                 if (!sema_tid_is_valid(ptids[i])) return SEMANTIC_INVALID_ID;
             }
         }
@@ -848,9 +852,11 @@ SemanticTypeId sema_resolve_type(
             rk = SEMANTIC_RETURN_NEVER;
         } else if (ft->return_kind == SYNTAX_RETURN_TYPE) {
             rk = SEMANTIC_RETURN_VALUE;
+            ctx->ref_type_depth += 1;
             rtid = sema_resolve_type(
                 ctx, project_id, unit_index, ns, source, ft->return_type, false, subst, fn_ctx
             );
+            ctx->ref_type_depth -= 1;
             if (!sema_tid_is_valid(rtid)) return SEMANTIC_INVALID_ID;
         }
         SemanticTypeId fid = sema_intern_func(ctx, ptids, pcount, cc, rk, rtid);
@@ -1268,6 +1274,30 @@ static bool compute_record_or_variant_layout(
     return false;
 }
 
+bool sema_flush_pending_ginst_layouts(SemaContext *ctx) {
+    bool all_ok = true;
+    while (ctx->pending_ginst_layouts.count > 0) {
+        size_t count = ctx->pending_ginst_layouts.count;
+        SemaPendingGInstLayout *batch = (SemaPendingGInstLayout *)ae_arena_alloc(
+            ctx->scratch, count * sizeof(SemaPendingGInstLayout), _Alignof(SemaPendingGInstLayout)
+        );
+        memcpy(batch, ctx->pending_ginst_layouts.data, count * sizeof(SemaPendingGInstLayout));
+        ctx->pending_ginst_layouts.count = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (ctx->gtype_insts.data[batch[i].ginst_idx].layout_state == 0) {
+                if (!sema_compute_generic_inst_layout(
+                        ctx, batch[i].ginst_idx,
+                        batch[i].use_project_id, batch[i].use_unit_index,
+                        batch[i].use_source, batch[i].use_span
+                    )) {
+                    all_ok = false;
+                }
+            }
+        }
+    }
+    return all_ok;
+}
+
 bool sema_compute_non_generic_type_layout(SemaContext *ctx, SemaSymbol *sym) {
     if (sym == NULL || sym->is_generic || sym->poisoned) return false;
     if (sym->anns.is_intrinsic) return true;
@@ -1279,10 +1309,15 @@ bool sema_compute_non_generic_type_layout(SemaContext *ctx, SemaSymbol *sym) {
         return false;
     }
     sym->layout_state = 1;
+    ctx->layout_active_depth += 1;
     bool ok = compute_record_or_variant_layout(
         ctx, sym, sym->type_id, NULL, sym->project_id, sym->unit_index, sym->source, sym->span
     );
+    ctx->layout_active_depth -= 1;
     sym->layout_state = ok ? 2 : 3;
+    if (ok && ctx->layout_active_depth == 0) {
+        ok = sema_flush_pending_ginst_layouts(ctx);
+    }
     return ok;
 }
 
@@ -1323,11 +1358,19 @@ bool sema_compute_generic_inst_layout(
         .expr_source = sym->source,
     };
     SemanticTypeId tid = inst->concrete_tid;
+    SemaTypeExpandFrame frame = {sym, inst->args, inst->arg_count};
+    sema_expand_stack_push(&ctx->type_expand_stack, frame);
+    ctx->layout_active_depth += 1;
     /* Re-fetch pointer after layout recursion because ctx->gtype_insts may grow! */
     bool ok = compute_record_or_variant_layout(
         ctx, sym, tid, &subst, use_project_id, use_unit_index, use_source, use_span
     );
+    ctx->layout_active_depth -= 1;
     ctx->gtype_insts.data[ginst_idx].layout_state = ok ? 2 : 3;
+    if (ok && ctx->layout_active_depth == 0) {
+        ok = sema_flush_pending_ginst_layouts(ctx);
+    }
+    ctx->type_expand_stack.count -= 1;
     return ok;
 }
 
@@ -1684,7 +1727,7 @@ static void register_primitives_from_core(SemaContext *ctx) {
     ctx->core_types.type_f32 = ctx->core_prim_syms[11] ? ctx->core_prim_syms[11]->type_id : SEMANTIC_INVALID_ID;
     ctx->core_types.type_f64 = ctx->core_prim_syms[12] ? ctx->core_prim_syms[12]->type_id : SEMANTIC_INVALID_ID;
     ctx->core_types.type_string = SEMANTIC_INVALID_ID;
-    ctx->core_types.type_u8_slice = SEMANTIC_INVALID_ID;
+    ctx->core_types.type_u8_view = SEMANTIC_INVALID_ID;
 
     /* Mark core's true/false let bindings */
     SemaSymbol *sym_true = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("true"));
@@ -1979,8 +2022,8 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     /* 2. Locate core special library symbols */
     SemaNamespace *core_root = ctx->projects[ctx->core_project_id].root_ns;
     ctx->core_string_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("String"));
-    ctx->core_slice_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Slice"));
-    ctx->core_result_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Result"));
+    ctx->core_view_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("View"));
+    ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Status"));
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
 
     /* 3. Pre-allocate concrete TypeIds for all non-generic nominal types */
@@ -1996,6 +2039,7 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     for (uint32_t p = 0; p < ctx->project_count; ++p) {
         compute_layouts_in_ns(ctx, ctx->projects[p].root_ns);
     }
+    (void)sema_flush_pending_ginst_layouts(ctx);
     ctx->stage2_layouts_done = true;
 
     /* 4b. Flush deferred C ABI checks on &func(...) types declared inside struct/union/variant fields */
@@ -2004,12 +2048,12 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
         (void)sema_check_c_abi_func_type(ctx, pc->project_id, pc->unit_index, pc->source, pc->span, pc->func_tid);
     }
 
-    /* 5. Instantiate core::Slice$[u8] if core::Slice exists */
-    if (ctx->core_slice_sym != NULL && ctx->core_slice_sym->kind == SEMA_SYM_TYPE &&
-        ctx->core_slice_sym->is_generic && sema_tid_is_valid(ctx->core_types.type_u8)) {
+    /* 5. Instantiate core::View$[u8] if core::View exists */
+    if (ctx->core_view_sym != NULL && ctx->core_view_sym->kind == SEMA_SYM_TYPE &&
+        ctx->core_view_sym->is_generic && sema_tid_is_valid(ctx->core_types.type_u8)) {
         SemaGenericArg u8_arg = {.is_const = false, .is_dependent = false, .type_id = ctx->core_types.type_u8};
-        ctx->core_types.type_u8_slice = sema_instantiate_generic_type(
-            ctx, ctx->core_slice_sym, &u8_arg, 1, ctx->core_project_id, 0, ctx->core_slice_sym->source, ctx->core_slice_sym->span
+        ctx->core_types.type_u8_view = sema_instantiate_generic_type(
+            ctx, ctx->core_view_sym, &u8_arg, 1, ctx->core_project_id, 0, ctx->core_view_sym->source, ctx->core_view_sym->span
         );
     }
 

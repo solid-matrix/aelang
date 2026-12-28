@@ -12,7 +12,7 @@ aelang 使用 `///` 文档注释与目录内 `doc.md` 编写 API 文档，并通
 ```ae
 /// 在 `s` 中从左向右查找字节 `needle`，返回首次出现的下标；未找到时返回 `Option::None`。
 @public
-func String::index_of_byte(s: String, needle: u8): Option$[usize]
+func String::find_byte(s: String, needle: u8): Option$[usize]
 ```
 
 ---

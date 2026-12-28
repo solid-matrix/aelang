@@ -52,6 +52,7 @@ AE_VECTOR_DEFINE(SemaDiagEntryVector, sema_diag_entry_vec, SemaDiagEntry)
 AE_VECTOR_DEFINE(SemaLocalEntryVector, sema_local_entry_vec, SemaLocalEntry)
 AE_VECTOR_DEFINE(SemaTypeOriginVector, sema_type_origin_vec, SemaTypeOrigin)
 AE_VECTOR_DEFINE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck)
+AE_VECTOR_DEFINE(SemaPendingGInstLayoutVector, sema_pending_ginst_vec, SemaPendingGInstLayout)
 
 /* ========================================================================= */
 /* Diagnostics & formatting helpers                                          */
@@ -478,7 +479,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
     ctx.core_types.type_f32 = SEMANTIC_INVALID_ID;
     ctx.core_types.type_f64 = SEMANTIC_INVALID_ID;
     ctx.core_types.type_string = SEMANTIC_INVALID_ID;
-    ctx.core_types.type_u8_slice = SEMANTIC_INVALID_ID;
+    ctx.core_types.type_u8_view = SEMANTIC_INVALID_ID;
 
     ctx.diagnostics = sema_diag_entry_vec_make(scratch);
     ctx.types = sema_type_vec_make(scratch);
@@ -496,6 +497,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
     ctx.req_check_stack = sema_req_stack_make(scratch);
     ctx.ext_syms = sema_ext_sym_vec_make(scratch);
     ctx.pending_cabi = sema_pending_cabi_vec_make(scratch);
+    ctx.pending_ginst_layouts = sema_pending_ginst_vec_make(scratch);
     ctx.stage2_layouts_done = false;
 
     /* Stage 1 -> barrier -> Stage 2 -> barrier -> Stage 3 -> barrier -> Stage 4 -> Stage 5 -> Stage 6 */

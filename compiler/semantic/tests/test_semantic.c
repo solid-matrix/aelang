@@ -802,8 +802,8 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
     TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
     TestUnitSpec dep_u[1] = {
         {"res.ae",
-         "@public func get_res$[T](): Slice$[u8] { return @embed(\"data\"); }\n"
-         "@public func get_empty(): Slice$[u8] { return @embed(\"empty\"); }\n"
+         "@public func get_res$[T](): View$[u8] { return @embed(\"data\"); }\n"
+         "@public func get_empty(): View$[u8] { return @embed(\"empty\"); }\n"
          "@public func get_loc$[T](): String { return @location(\"hi\"); }\n",
          false},
     };
@@ -811,8 +811,8 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
         {"main.ae",
          "let IS_LIN: bool = @target_os(\"linux\") && @target_arch(\"x86_64\") && @target_abi(\"gnu\") && @build_mode(\"debug\");\n"
          "func run(): String {\n"
-         "    let s1: Slice$[u8] = dep::get_res$[u8]();\n"
-         "    let s2: Slice$[u8] = dep::get_empty();\n"
+         "    let s1: View$[u8] = dep::get_res$[u8]();\n"
+         "    let s2: View$[u8] = dep::get_empty();\n"
          "    let dup: String = \"ABC\";\n" /* Shares rodata with dep's @embed("data")! */
          "    let fn_name: String = @function();\n"
          "    let ln: usize = @line();\n"
@@ -837,13 +837,16 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
     for (size_t i = 0; i < r.program->rodata.count; ++i) {
         StringView b = r.program->rodata.data[i].bytes;
         if (ae_string_view_equal(b, AE_STRING_VIEW_LIT("ABC"))) abc_count += 1;
-        if (ae_string_view_starts_with(b, AE_STRING_VIEW_LIT("hi at get_loc@3:"))) found_loc = true;
+        if (ae_string_view_starts_with(b, AE_STRING_VIEW_LIT("get_loc[3,")) &&
+            ae_string_view_ends_with(b, AE_STRING_VIEW_LIT("]: hi"))) {
+            found_loc = true;
+        }
     }
     TEST_ASSERT_EQUAL_size_t(1u, abc_count);
     TEST_ASSERT_TRUE(found_loc);
 
     /* Missing embed key -> 307 */
-    assert_err_res(run_single_app(sm, ast, out, "func f(): Slice$[u8] { return @embed(\"missing\"); }\n", default_opts()), SEMANTIC_ERROR_UNKNOWN_EMBED_KEY, "CONST-03 missing embed");
+    assert_err_res(run_single_app(sm, ast, out, "func f(): View$[u8] { return @embed(\"missing\"); }\n", default_opts()), SEMANTIC_ERROR_UNKNOWN_EMBED_KEY, "CONST-03 missing embed");
     /* Invalid target_os string -> 306 */
     assert_err_res(run_single_app(sm, ast, out, "let B: bool = @target_os(\"freebsd\");\n", default_opts()), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "CONST-03 bad target_os");
     /* @location with non-literal -> 306 */
@@ -1363,7 +1366,7 @@ static void test_semantic_ffi_02_conflicts_c_abi_entry(void) {
 /* ========================================================================= */
 static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
     /* 1. Analyze ALL real core/src .ae files on x86_64-linux-gnu AND x86-windows-msvc,
-          plus an app project instantiating Slice/Option/Result/Memory/Atomic/@is_ref! */
+          plus an app project instantiating View/Slice/Option/Result/Memory/Atomic/@is_ref! */
     const SemanticOptions target_list[2] = {
         make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL),
         make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE, SEMANTIC_BUILD_KIND_NORMAL),
@@ -1390,18 +1393,18 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "@entry func main() {\n"
             "    let v: &u32 = @var(42u32);\n"
             "    let a: u32 = Atomic::load_acquire$[u32](v);\n"
-            "    let cas_r: Result$[u32, u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
+            "    let cas_r: Status$[u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
             "    let pv: & &u32 = @var(v);\n"
             "    let loaded_p: &u32 = Atomic::load_relaxed$[&u32](pv);\n"
             "    let sw_p: &u32 = Atomic::swap_acq_rel$[&u32](pv, loaded_p);\n"
-            "    let cas_p: Result$[&u32, &u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
+            "    let cas_p: Status$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
             "    let b: u32 = Memory::volatile_load$[u32](v);\n"
             "    let raw: &readonly u8 = @bitcast(&readonly u8, v);\n"
             "    let c: u32 = Memory::unaligned_load$[u32](raw);\n"
             "    let dst_buf: &[4u]u8 = @var_uninit([4u]u8);\n"
             "    Memory::copy_bytes(dst_buf[0u], raw, 4u);\n"
             "    Memory::move_bytes(dst_buf[0u], dst_buf[0u], 4u);\n"
-            "    Memory::set_bytes(dst_buf[0u], 0_u8, 4u);\n"
+            "    Memory::fill_bytes(dst_buf[0u], 0_u8, 4u);\n"
             "    Atomic::fence_seq_cst();\n"
             "    Atomic::spin_loop();\n"
             "    let ok_ref: bool = need_ref$[&u32](v) && R1 && R2 && R3 && R4 && R5;\n"
@@ -1409,7 +1412,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "    let r: Result$[u32, i32] = Result$[u32, i32]::Ok{ u32::count_ones(a) };\n"
             "    let sf32: f32 = f32::sqrt(4.0_f32);\n"
             "    let sf64: f64 = f64::sqrt(9.0_f64);\n"
-            "    let mh: u64 = u64::mul_hi(u64::MAX, u64::MAX);\n"
+            "    let mh: u64 = u64::mul_high(u64::MAX, u64::MAX);\n"
             "    Memory::volatile_zero_bytes(dst_buf[0u], 4u);\n"
             "    let s: String = \"hello\";\n"
             "    let n: usize = s.len;\n"
@@ -1445,7 +1448,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 intr_count += 1;
                 TEST_ASSERT_NOT_EQUAL_INT(SEMANTIC_INTRINSIC_NONE, fn->intrinsic.kind);
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_TRAP) saw_trap = true;
-                if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_MUL_HI) saw_mul_hi = true;
+                if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_MUL_HIGH) saw_mul_hi = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_SQRT) saw_sqrt = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_FENCE) saw_fence = true;
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_ATOMIC_SPIN_LOOP) saw_spin = true;
@@ -1455,7 +1458,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 if (fn->intrinsic.kind == SEMANTIC_INTRINSIC_COPY_BYTES) saw_copy = true;
             }
         }
-        /* 1 trap + 19 unsigned bit-ops + 1 u64::mul_hi + 2 float sqrt + 3 Memory byte-ops + 8 fences + 1 spin_loop = 35 non-generic + 7 instantiated generic = 42 */
+        /* 1 trap + 19 unsigned bit-ops + 1 u64::mul_high + 2 float sqrt + 3 Memory byte-ops + 8 fences + 1 spin_loop = 35 non-generic + 7 instantiated generic = 42 */
         TEST_ASSERT_TRUE(intr_count >= 41u);
         TEST_ASSERT_TRUE(saw_trap);
         TEST_ASSERT_TRUE(saw_mul_hi);
@@ -1512,8 +1515,8 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
              "@public @intrinsic struct u16;\n@public @intrinsic struct u32;\n@public @intrinsic struct u64;\n"
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
              "@public struct String { wrong: usize }\n"
-             "@public struct Slice$[T] { data: &readonly T, len: usize }\n"
-             "@public variant Result$[T, E]: u8 { Ok: T, Err: E }\n"
+             "@public struct View$[T] { data: &readonly T, len: usize }\n"
+             "@public variant Status$[E]: u8 { Ok, Err: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
         };
@@ -1529,8 +1532,8 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
              "@public @intrinsic struct u16;\n@public @intrinsic struct u32;\n@public @intrinsic struct u64;\n"
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
              "@public struct String { data: &readonly u8, len: usize }\n"
-             "@public struct Slice$[T] { data: &readonly T, len: usize }\n"
-             "@public variant Result$[T, E]: u8 { Ok: T, Err: E }\n"
+             "@public struct View$[T] { data: &readonly T, len: usize }\n"
+             "@public variant Status$[E]: u8 { Ok, Err: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
         };
@@ -1557,7 +1560,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 "@public @intrinsic func Memory::unaligned_store$[T](ptr: &writeonly u8, value: T);\n"
                 "@public @intrinsic func Memory::copy_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);\n"
                 "@public @intrinsic func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);\n"
-                "@public @intrinsic func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);\n";
+                "@public @intrinsic func Memory::fill_bytes(dst: &writeonly u8, byte: u8, len: usize);\n";
             const Source *bm_src = ae_source_manager_add_buffer(sm, "tampered/memory.ae", ae_string_view_from_cstr(bad_mem));
             SyntaxParseResult bm_pr = ae_syntax_parse(bm_src, ast);
             TEST_ASSERT_NOT_NULL(bm_pr.program);
@@ -1607,7 +1610,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered f32::sqrt sig");
         }
 
-        /* Tampered core (u64.ae wrong u64::mul_hi signature) -> 11 */
+        /* Tampered core (u64.ae wrong u64::mul_high signature) -> 11 */
         {
             ensure_real_core_loaded();
             size_t u64_idx = ae_test_find_core_unit(g_real_core_units, "u64.ae");
@@ -1625,7 +1628,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
                 "@public @intrinsic func u64::leading_zeros(value: u64): u32;\n"
                 "@public @intrinsic func u64::trailing_zeros(value: u64): u32;\n"
                 "@public @intrinsic func u64::byte_swap(value: u64): u64;\n"
-                "@public @intrinsic func u64::mul_hi(left: u64, right: u32): u64;\n";
+                "@public @intrinsic func u64::mul_high(left: u64, right: u32): u64;\n";
             const Source *bu_src = ae_source_manager_add_buffer(sm, "tampered/u64.ae", ae_string_view_from_cstr(bad_u64));
             SyntaxParseResult bu_pr = ae_syntax_parse(bu_src, ast);
             TEST_ASSERT_NOT_NULL(bu_pr.program);
@@ -1640,7 +1643,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
             SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
-            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered u64::mul_hi sig");
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered u64::mul_high sig");
         }
 
         ae_arena_destroy(out);

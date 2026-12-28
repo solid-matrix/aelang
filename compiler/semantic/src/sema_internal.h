@@ -466,6 +466,16 @@ typedef struct SemaPendingCAbiCheck {
 
 AE_VECTOR_DECLARE(SemaPendingCAbiCheckVector, sema_pending_cabi_vec, SemaPendingCAbiCheck);
 
+typedef struct SemaPendingGInstLayout {
+    uint32_t ginst_idx;
+    uint32_t use_project_id;
+    uint32_t use_unit_index;
+    const Source *use_source;
+    Span use_span;
+} SemaPendingGInstLayout;
+
+AE_VECTOR_DECLARE(SemaPendingGInstLayoutVector, sema_pending_ginst_vec, SemaPendingGInstLayout);
+
 typedef struct SemaContext {
     const SemanticInput *input;
     const SemanticOptions *options;
@@ -501,11 +511,14 @@ typedef struct SemaContext {
 
     SemaExtSymVector ext_syms;
     SemaPendingCAbiCheckVector pending_cabi;
+    SemaPendingGInstLayoutVector pending_ginst_layouts;
+    uint32_t ref_type_depth;
+    uint32_t layout_active_depth;
     bool stage2_layouts_done;
 
     SemanticCoreTypes core_types;
-    SemaSymbol *core_result_sym;
-    SemaSymbol *core_slice_sym;
+    SemaSymbol *core_status_sym;
+    SemaSymbol *core_view_sym;
     SemaSymbol *core_string_sym;
     SemaSymbol *core_trap_sym;
     SemaSymbol *core_prim_syms[13]; /* Indexed by SemanticTypeKind 0..12 */
@@ -700,6 +713,7 @@ bool sema_compute_generic_inst_layout(
     const Source *use_source,
     Span use_span
 );
+bool sema_flush_pending_ginst_layouts(SemaContext *ctx);
 bool sema_check_public_type_exposure(
     SemaContext *ctx,
     uint32_t project_id,

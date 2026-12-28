@@ -30,7 +30,12 @@ func Memory::copy_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
 func Memory::move_bytes(dst: &writeonly u8, src: &readonly u8, len: usize);
 
 @public @intrinsic
-func Memory::set_bytes(dst: &writeonly u8, byte: u8, len: usize);
+func Memory::fill_bytes(dst: &writeonly u8, byte: u8, len: usize);
+
+@public
+func Memory::zero_bytes(dst: &writeonly u8, len: usize) {
+    Memory::fill_bytes(dst, 0_u8, len);
+}
 
 @public
 func Memory::volatile_zero_bytes(dst: &writeonly u8, len: usize) {
@@ -51,39 +56,39 @@ func Memory::volatile_zero_bytes(dst: &writeonly u8, len: usize) {
 
 @public
 func Memory::copy$[T](dst: &writeonly T, src: &readonly T, count: usize) {
-    if (count == 0u || @sizeof(T) == 0u) {
+    if (count == 0u) {
         return;
     }
-    let bytes_opt = usize::checked_mul(count, @sizeof(T));
-    if (bytes_opt is Option$[usize]::None) {
-        trap(@location("Memory::copy byte count overflow"));
+    let bytes_res = usize::checked_mul(count, @sizeof(T));
+    if (bytes_res is Result$[usize, Error]::Err) {
+        trap("Memory::copy: overflow: byte count overflow");
     }
     Memory::copy_bytes(
         @bitcast(&writeonly u8, dst),
         @bitcast(&readonly u8, src),
-        bytes_opt as Option$[usize]::Some
+        bytes_res as Result$[usize, Error]::Ok
     );
 }
 
 @public
 func Memory::move$[T](dst: &writeonly T, src: &readonly T, count: usize) {
-    if (count == 0u || @sizeof(T) == 0u) {
+    if (count == 0u) {
         return;
     }
-    let bytes_opt = usize::checked_mul(count, @sizeof(T));
-    if (bytes_opt is Option$[usize]::None) {
-        trap(@location("Memory::move byte count overflow"));
+    let bytes_res = usize::checked_mul(count, @sizeof(T));
+    if (bytes_res is Result$[usize, Error]::Err) {
+        trap("Memory::move: overflow: byte count overflow");
     }
     Memory::move_bytes(
         @bitcast(&writeonly u8, dst),
         @bitcast(&readonly u8, src),
-        bytes_opt as Option$[usize]::Some
+        bytes_res as Result$[usize, Error]::Ok
     );
 }
 
 @public
 func Memory::fill$[T](dst: &writeonly T, value: T, count: usize) {
-    if (count == 0u || @sizeof(T) == 0u) {
+    if (count == 0u) {
         return;
     }
     let idx = @var(0u);
@@ -94,18 +99,29 @@ func Memory::fill$[T](dst: &writeonly T, value: T, count: usize) {
 }
 
 @public
-func Memory::zero_many$[T](dst: &writeonly T, count: usize) {
-    if (count == 0u || @sizeof(T) == 0u) {
+func Memory::zero$[T](dst: &writeonly T, count: usize) {
+    if (count == 0u) {
         return;
     }
-    let bytes_opt = usize::checked_mul(count, @sizeof(T));
-    if (bytes_opt is Option$[usize]::None) {
-        trap(@location("Memory::zero_many byte count overflow"));
+    let bytes_res = usize::checked_mul(count, @sizeof(T));
+    if (bytes_res is Result$[usize, Error]::Err) {
+        trap("Memory::zero: overflow: byte count overflow");
     }
-    Memory::set_bytes(
+    Memory::zero_bytes(@bitcast(&writeonly u8, dst), bytes_res as Result$[usize, Error]::Ok);
+}
+
+@public
+func Memory::volatile_zero$[T](dst: &writeonly T, count: usize) {
+    if (count == 0u) {
+        return;
+    }
+    let bytes_res = usize::checked_mul(count, @sizeof(T));
+    if (bytes_res is Result$[usize, Error]::Err) {
+        trap("Memory::volatile_zero: overflow: byte count overflow");
+    }
+    Memory::volatile_zero_bytes(
         @bitcast(&writeonly u8, dst),
-        0_u8,
-        bytes_opt as Option$[usize]::Some
+        bytes_res as Result$[usize, Error]::Ok
     );
 }
 
@@ -167,10 +183,10 @@ func Memory::find_byte(ptr: &readonly u8, len: usize, needle: u8): Option$[usize
 // =========================================================================
 
 @public
-func Memory::swap$[T](a: &T, b: &T) {
-    let tmp = *a;
-    set a = *b;
-    set b = tmp;
+func Memory::swap$[T](left: &T, right: &T) {
+    let tmp = *left;
+    set left = *right;
+    set right = tmp;
 }
 
 @public
@@ -181,8 +197,8 @@ func Memory::replace$[T](dst: &T, value: T): T {
 }
 
 @public
-func Memory::zero$[T](dst: &writeonly T) {
-    set dst = @zeroed(T);
+func Memory::take$[T](dst: &T): T {
+    return Memory::replace$[T](dst, @zeroed(T));
 }
 
 // =========================================================================
@@ -198,23 +214,23 @@ func Memory::is_aligned(addr: usize, align: usize): bool {
 }
 
 @public
-func Memory::align_up(addr: usize, align: usize): Option$[usize] {
+func Memory::align_up(addr: usize, align: usize): Result$[usize, Error] {
     if (!usize::is_power_of_two(align)) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
     let added = usize::checked_add(addr, mask);
-    if (added is Option$[usize]::None) {
-        return Option$[usize]::None;
+    if (added is Result$[usize, Error]::Err) {
+        return added;
     }
-    return Option$[usize]::Some{ (added as Option$[usize]::Some) & ~mask };
+    return Result$[usize, Error]::Ok{ (added as Result$[usize, Error]::Ok) & ~mask };
 }
 
 @public
-func Memory::align_down(addr: usize, align: usize): Option$[usize] {
+func Memory::align_down(addr: usize, align: usize): Result$[usize, Error] {
     if (!usize::is_power_of_two(align)) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
-    return Option$[usize]::Some{ addr & ~mask };
+    return Result$[usize, Error]::Ok{ addr & ~mask };
 }

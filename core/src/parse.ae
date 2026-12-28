@@ -1,0 +1,880 @@
+// Internal shared parsing primitives for core integers and exact IEEE 754 floats
+// (Clinger fast path + Eisel-Lemire 128-bit fast path + exact stack-allocated decimal fallback).
+
+// =========================================================================
+// Integer parsing
+// =========================================================================
+
+@internal
+func parse_digits_u64(s: String, start: usize, limit: u64, overflow_kind: ErrorKind): Result$[u64, Error] {
+    if (start >= s.len) {
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+    let acc = @var(0_u64);
+    let idx = @var(start);
+    while (*idx < s.len) {
+        let ch = *@offset(s.data, @itoi(isize, *idx));
+        if (ch < 48_u8 || ch > 57_u8) {
+            return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        }
+        let digit = @itoi(u64, ch - 48_u8);
+        if (*acc > (limit - digit) / 10_u64) {
+            return Result$[u64, Error]::Err{ Error::from_kind(overflow_kind) };
+        }
+        set acc = *acc * 10_u64 + digit;
+        set idx = *idx + 1u;
+    }
+    return Result$[u64, Error]::Ok{ *acc };
+}
+
+@internal
+func parse_u64_bounded(s: String, spec: String, max_val: u64): Result$[u64, Error] {
+    if (spec.len != 0u) {
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    if (s.len == 0u) {
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+    let start = @var(0u);
+    if (*(s.data) == 43_u8) { // '+'
+        set start = 1u;
+    }
+    return parse_digits_u64(s, *start, max_val, ErrorKind::Overflow);
+}
+
+@internal
+func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64): Result$[i64, Error] {
+    if (spec.len != 0u) {
+        return Result$[i64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    if (s.len == 0u) {
+        return Result$[i64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+    let start = @var(0u);
+    let neg = @var(false);
+    let first = *(s.data);
+    if (first == 45_u8) { // '-'
+        set neg = true;
+        set start = 1u;
+    } else if (first == 43_u8) { // '+'
+        set start = 1u;
+    }
+    let limit = @var(max_pos);
+    let err_kind = @var(ErrorKind::Overflow);
+    if (*neg) {
+        set limit = max_neg_mag;
+        set err_kind = ErrorKind::Underflow;
+    }
+    let res = parse_digits_u64(s, *start, *limit, *err_kind);
+    if (res is Result$[u64, Error]::Err) {
+        return Result$[i64, Error]::Err{ res as Result$[u64, Error]::Err };
+    }
+    let mag = res as Result$[u64, Error]::Ok;
+    if (*neg) {
+        return Result$[i64, Error]::Ok{ @itoi(i64, (~mag) + 1_u64) };
+    }
+    return Result$[i64, Error]::Ok{ @itoi(i64, mag) };
+}
+
+// =========================================================================
+// Exact IEEE 754 floating-point parsing (binary32 & binary64)
+// =========================================================================
+
+@internal
+let PARSE_POW10_F64: &readonly [23u]f64 = @const([23u]f64{
+    1.0e0_f64,
+    1.0e1_f64,
+    1.0e2_f64,
+    1.0e3_f64,
+    1.0e4_f64,
+    1.0e5_f64,
+    1.0e6_f64,
+    1.0e7_f64,
+    1.0e8_f64,
+    1.0e9_f64,
+    1.0e10_f64,
+    1.0e11_f64,
+    1.0e12_f64,
+    1.0e13_f64,
+    1.0e14_f64,
+    1.0e15_f64,
+    1.0e16_f64,
+    1.0e17_f64,
+    1.0e18_f64,
+    1.0e19_f64,
+    1.0e20_f64,
+    1.0e21_f64,
+    1.0e22_f64,
+});
+
+@internal
+let PARSE_POW10_F32: &readonly [11u]f32 = @const([11u]f32{
+    1.0e0_f32,
+    1.0e1_f32,
+    1.0e2_f32,
+    1.0e3_f32,
+    1.0e4_f32,
+    1.0e5_f32,
+    1.0e6_f32,
+    1.0e7_f32,
+    1.0e8_f32,
+    1.0e9_f32,
+    1.0e10_f32,
+});
+
+@internal
+func parse_ascii_eq_ignore_case(a: String, b: String): bool {
+    if (a.len != b.len) {
+        return false;
+    }
+    let i = @var(0u);
+    while (*i < a.len) {
+        let ca = @var(*@offset(a.data, @itoi(isize, *i)));
+        let cb = @var(*@offset(b.data, @itoi(isize, *i)));
+        if (*ca >= 65_u8 && *ca <= 90_u8) {
+            set ca = *ca + 32_u8;
+        }
+        if (*cb >= 65_u8 && *cb <= 90_u8) {
+            set cb = *cb + 32_u8;
+        }
+        if (*ca != *cb) {
+            return false;
+        }
+        set i = *i + 1u;
+    }
+    return true;
+}
+
+// Eisel-Lemire 128-bit fast path: returns Option::Some(unsigned IEEE bits) when guaranteed exact.
+@internal
+func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
+    if (q < -342_i32 || q > 308_i32) {
+        return Option$[u64]::None;
+    }
+    let lz = u64::leading_zeros(w);
+    let w_norm = w << @itoi(usize, lz);
+    let p0 = pow5_128(q);
+    let ph = @var(p0.hi);
+    let pl = @var(p0.lo);
+    if (q < 0_i32) {
+        let pl1 = *pl + 1_u64;
+        if (pl1 < *pl) {
+            set ph = *ph + 1_u64;
+        }
+        set pl = pl1;
+    }
+
+    let upper = @var(u64::mul_high(w_norm, *ph));
+    let lower = @var(w_norm * *ph);
+    let mid_hi = u64::mul_high(w_norm, *pl);
+    let lower2 = *lower + mid_hi;
+    if (lower2 < *lower) {
+        set upper = *upper + 1_u64;
+        if (*upper == 0_u64) {
+            return Option$[u64]::None;
+        }
+    }
+    set lower = lower2;
+
+    if (*lower <= 2_u64 || *lower >= u64::MAX - 2_u64) {
+        return Option$[u64]::None;
+    }
+
+    let upperbit = @itoi(i32, *upper >> 63u);
+    let p_exp = (q * 217_706_i32) >> 16u;
+    let exp2 = p_exp + 63_i32 + upperbit - @itoi(i32, lz);
+
+    let mant_bits = @var(52u);
+    let bias = @var(1023_i32);
+    let max_exp = @var(2047_i32);
+    if (is_f32) {
+        set mant_bits = 23u;
+        set bias = 127_i32;
+        set max_exp = 255_i32;
+    }
+
+    let biased_exp = @var(exp2 + *bias);
+    if (*biased_exp <= 0_i32) {
+        return Option$[u64]::None;
+    }
+    if (*biased_exp >= *max_exp) {
+        if (*biased_exp > *max_exp + 1_i32) {
+            return Option$[u64]::Some{ @itoi(u64, *max_exp) << *mant_bits };
+        }
+        return Option$[u64]::None;
+    }
+
+    let shift = @itoi(usize, 62_i32 + upperbit) - (*mant_bits + 1u);
+    let rem = *upper & ((1_u64 << shift) - 1_u64);
+    if (rem == 0_u64) {
+        return Option$[u64]::None;
+    }
+    let mant_r = *upper >> shift;
+    let mant = @var((mant_r + (mant_r & 1_u64)) >> 1u);
+    if (*mant >= (1_u64 << (*mant_bits + 1u))) {
+        set mant = *mant >> 1u;
+        set biased_exp = *biased_exp + 1_i32;
+        if (*biased_exp >= *max_exp) {
+            return Option$[u64]::Some{ @itoi(u64, *max_exp) << *mant_bits };
+        }
+    }
+    let mant_mask = (1_u64 << *mant_bits) - 1_u64;
+    return Option$[u64]::Some{ (@itoi(u64, *biased_exp) << *mant_bits) | (*mant & mant_mask) };
+}
+
+// =========================================================================
+// Exact stack-allocated decimal fallback (<= 800 digits + sticky bit)
+// =========================================================================
+
+@internal
+struct ParseDecimal {
+    digits: [800u]u8,
+    num_digits: usize,
+    dp: i32,
+    truncated: bool,
+}
+
+@internal
+func parse_dec_trim(d: &ParseDecimal) {
+    let n = @var(*(d.num_digits));
+    while (*n > 0u && *(d.digits[*n - 1u]) == 0_u8) {
+        set n = *n - 1u;
+    }
+    set d.num_digits = *n;
+}
+
+// Multiply decimal by 2^shift (1 <= shift <= 26) in place using exact POW5_SMALL[shift].
+@internal
+func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
+    let cur_n = *(d.num_digits);
+    if (cur_n == 0u) {
+        return;
+    }
+    let p5_buf = @var_uninit([21u]u8);
+    let p5_start = fmt_u64_to_buf(p5_buf, *(POW5_SMALL[shift]));
+    let p5_len = 21u - p5_start;
+    let ge = @var(true);
+    let i = @var(0u);
+    while (*i < p5_len) {
+        let di = @var(0_u8);
+        if (*i < cur_n) {
+            set di = *(d.digits[*i]);
+        }
+        let pi = *(p5_buf[p5_start + *i]) - 48_u8;
+        if (*di < pi) {
+            set ge = false;
+            break;
+        }
+        if (*di > pi) {
+            break;
+        }
+        set i = *i + 1u;
+    }
+    let delta = @var(shift - p5_len);
+    if (*ge) {
+        set delta = *delta + 1u;
+    }
+
+    let n = @var(0_u64);
+    let r = @var(cur_n);
+    while (*r > 0u) {
+        set r = *r - 1u;
+        set n = *n + (@itoi(u64, *(d.digits[*r])) << shift);
+        let q_div = *n / 10_u64;
+        let rem = @itoi(u8, *n - 10_u64 * q_div);
+        let w_idx = *r + *delta;
+        if (w_idx < 800u) {
+            set d.digits[w_idx] = rem;
+        } else if (rem != 0_u8) {
+            set d.truncated = true;
+        }
+        set n = q_div;
+    }
+    let w_rem = @var(*delta);
+    while (*w_rem > 0u) {
+        set w_rem = *w_rem - 1u;
+        let q_div = *n / 10_u64;
+        let rem = @itoi(u8, *n - 10_u64 * q_div);
+        if (*w_rem < 800u) {
+            set d.digits[*w_rem] = rem;
+        } else if (rem != 0_u8) {
+            set d.truncated = true;
+        }
+        set n = q_div;
+    }
+
+    let next_n = cur_n + *delta;
+    if (next_n > 800u) {
+        set d.num_digits = 800u;
+    } else {
+        set d.num_digits = next_n;
+    }
+    set d.dp = *(d.dp) + @itoi(i32, *delta);
+    parse_dec_trim(d);
+}
+
+// Divide decimal by 2^shift (1 <= shift <= 26) in place.
+@internal
+func parse_dec_right_shift(d: &ParseDecimal, shift: usize) {
+    let cur_n = *(d.num_digits);
+    let r = @var(0u);
+    let w = @var(0u);
+    let n = @var(0_u64);
+    let thresh = 1_u64 << shift;
+    let mask = thresh - 1_u64;
+    let dp = @var(*(d.dp));
+
+    while (*n < thresh) {
+        if (*r >= cur_n) {
+            if (*n == 0_u64) {
+                set d.num_digits = 0u;
+                set d.dp = 0_i32;
+                set d.truncated = false;
+                return;
+            }
+            while (*n < thresh) {
+                set n = *n * 10_u64;
+                set dp = *dp - 1_i32;
+            }
+            break;
+        }
+        set n = *n * 10_u64 + @itoi(u64, *(d.digits[*r]));
+        set r = *r + 1u;
+        set dp = *dp - 1_i32;
+    }
+    set dp = *dp + 1_i32;
+
+    while (*r < cur_n) {
+        let dig = @itoi(u8, *n >> shift);
+        set n = (*n & mask) * 10_u64 + @itoi(u64, *(d.digits[*r]));
+        set r = *r + 1u;
+        if (*w < 800u) {
+            set d.digits[*w] = dig;
+            set w = *w + 1u;
+        } else if (dig != 0_u8) {
+            set d.truncated = true;
+        }
+    }
+    while (*n > 0_u64) {
+        let dig = @itoi(u8, *n >> shift);
+        set n = (*n & mask) * 10_u64;
+        if (*w < 800u) {
+            set d.digits[*w] = dig;
+            set w = *w + 1u;
+        } else if (dig != 0_u8) {
+            set d.truncated = true;
+        }
+    }
+    set d.num_digits = *w;
+    set d.dp = *dp;
+    parse_dec_trim(d);
+}
+
+@internal
+func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
+    let mant_bits = @var(52u);
+    let bias = @var(1023_i32);
+    let max_exp = @var(2047_i32);
+    let min_exp = @var(-1022_i32);
+    let max_dp = @var(310_i32);
+    let min_dp = @var(-325_i32);
+    if (is_f32) {
+        set mant_bits = 23u;
+        set bias = 127_i32;
+        set max_exp = 255_i32;
+        set min_exp = -126_i32;
+        set max_dp = 40_i32;
+        set min_dp = -47_i32;
+    }
+
+    parse_dec_trim(d);
+    if (*(d.num_digits) == 0u) {
+        return 0_u64;
+    }
+    if (*(d.dp) > *max_dp) {
+        return @itoi(u64, *max_exp) << *mant_bits;
+    }
+    if (*(d.dp) < *min_dp) {
+        return 0_u64;
+    }
+
+    let exp2 = @var(0_i32);
+    while (*(d.dp) > 0_i32) {
+        let sh = @var(@itoi(usize, *(d.dp)) * 3u);
+        if (*sh > 26u) {
+            set sh = 26u;
+        }
+        if (*sh == 0u) {
+            set sh = 1u;
+        }
+        parse_dec_right_shift(d, *sh);
+        set exp2 = *exp2 + @itoi(i32, *sh);
+    }
+    while (*(d.dp) < 0_i32 || (*(d.dp) == 0_i32 && (*(d.num_digits) == 0u || *(d.digits[0u]) < 5_u8))) {
+        if (*(d.num_digits) == 0u) {
+            return 0_u64;
+        }
+        let sh = @var(1u);
+        if (*(d.dp) < 0_i32) {
+            set sh = @itoi(usize, -(*(d.dp))) * 3u;
+            if (*sh > 26u) {
+                set sh = 26u;
+            }
+            if (*sh == 0u) {
+                set sh = 1u;
+            }
+        }
+        parse_dec_left_shift(d, *sh);
+        set exp2 = *exp2 - @itoi(i32, *sh);
+    }
+
+    let unbiased = *exp2 - 1_i32;
+    if (unbiased > *max_exp - 1_i32 - *bias) {
+        return @itoi(u64, *max_exp) << *mant_bits;
+    }
+    if (unbiased < *min_exp - @itoi(i32, *mant_bits) - 2_i32) {
+        return 0_u64;
+    }
+
+    let biased_exp = @var(0_i32);
+    let total_shift = @var(0_i32);
+    if (unbiased >= *min_exp) {
+        set biased_exp = unbiased + *bias;
+        set total_shift = @itoi(i32, *mant_bits) + 1_i32;
+    } else {
+        set biased_exp = 0_i32;
+        set total_shift = @itoi(i32, *mant_bits) + 1_i32 - (*min_exp - unbiased);
+        if (*total_shift < 0_i32) {
+            return 0_u64;
+        }
+    }
+
+    let rem_shift = @var(*total_shift);
+    while (*rem_shift > 0_i32) {
+        let sh = @var(@itoi(usize, *rem_shift));
+        if (*sh > 26u) {
+            set sh = 26u;
+        }
+        parse_dec_left_shift(d, *sh);
+        set rem_shift = *rem_shift - @itoi(i32, *sh);
+    }
+
+    let dp = *(d.dp);
+    let nd = *(d.num_digits);
+    let mant = @var(0_u64);
+    let i = @var(0_i32);
+    while (*i < dp) {
+        let dig = @var(0_u64);
+        let ui = @itoi(usize, *i);
+        if (ui < nd) {
+            set dig = @itoi(u64, *(d.digits[ui]));
+        }
+        set mant = *mant * 10_u64 + *dig;
+        set i = *i + 1_i32;
+    }
+
+    let round_up = @var(false);
+    if (dp >= 0_i32) {
+        let udp = @itoi(usize, dp);
+        if (udp < nd) {
+            let first_frac = *(d.digits[udp]);
+            if (first_frac > 5_u8) {
+                set round_up = true;
+            } else if (first_frac == 5_u8) {
+                let has_more = @var(*(d.truncated));
+                if (!(*has_more)) {
+                    let j = @var(udp + 1u);
+                    while (*j < nd) {
+                        if (*(d.digits[*j]) != 0_u8) {
+                            set has_more = true;
+                            break;
+                        }
+                        set j = *j + 1u;
+                    }
+                }
+                if (*has_more || (*mant & 1_u64) == 1_u64) {
+                    set round_up = true;
+                }
+            }
+        }
+    }
+
+    if (*round_up) {
+        set mant = *mant + 1_u64;
+        if (*biased_exp == 0_i32) {
+            if (*mant >= (1_u64 << *mant_bits)) {
+                set biased_exp = 1_i32;
+            }
+        } else {
+            if (*mant >= (1_u64 << (*mant_bits + 1u))) {
+                set mant = *mant >> 1u;
+                set biased_exp = *biased_exp + 1_i32;
+                if (*biased_exp >= *max_exp) {
+                    return @itoi(u64, *max_exp) << *mant_bits;
+                }
+            }
+        }
+    }
+    let mant_mask = (1_u64 << *mant_bits) - 1_u64;
+    return (@itoi(u64, *biased_exp) << *mant_bits) | (*mant & mant_mask);
+}
+
+@internal
+struct ParsedFloatParts {
+    neg: bool,
+    mant: u64,
+    dec_exp: i32,
+    dp: i32,
+    exp_part: i32,
+    mant_truncated: bool,
+    is_special: bool,
+    special_bits: u64,
+    is_zero: bool,
+}
+
+// Validates float syntax, extracts 19-digit fast significand, and populates ParseDecimal only if needed.
+@internal
+func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error] {
+    if (s.len == 0u) {
+        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+    let idx = @var(0u);
+    let neg = @var(false);
+    let first = *(s.data);
+    if (first == 45_u8) { // '-'
+        set neg = true;
+        set idx = 1u;
+    } else if (first == 43_u8) { // '+'
+        set idx = 1u;
+    }
+    if (*idx >= s.len) {
+        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+
+    let rest = String::sub(s, *idx, s.len - *idx);
+    if (parse_ascii_eq_ignore_case(rest, "nan")) {
+        let nan_bits = @var(0x7FF8_0000_0000_0000_u64);
+        if (is_f32) {
+            set nan_bits = 0x7FC0_0000_u64;
+        }
+        return Result$[ParsedFloatParts, Error]::Ok{
+            ParsedFloatParts{
+                neg = false,
+                mant = 0_u64,
+                dec_exp = 0_i32,
+                dp = 0_i32,
+                exp_part = 0_i32,
+                mant_truncated = false,
+                is_special = true,
+                special_bits = *nan_bits,
+                is_zero = false,
+            },
+        };
+    }
+    if (parse_ascii_eq_ignore_case(rest, "inf") || parse_ascii_eq_ignore_case(rest, "infinity")) {
+        let inf_bits = @var(0x7FF0_0000_0000_0000_u64);
+        let sign_bit = @var(1_u64 << 63u);
+        if (is_f32) {
+            set inf_bits = 0x7F80_0000_u64;
+            set sign_bit = 1_u64 << 31u;
+        }
+        if (*neg) {
+            set inf_bits = *inf_bits | *sign_bit;
+        }
+        return Result$[ParsedFloatParts, Error]::Ok{
+            ParsedFloatParts{
+                neg = *neg,
+                mant = 0_u64,
+                dec_exp = 0_i32,
+                dp = 0_i32,
+                exp_part = 0_i32,
+                mant_truncated = false,
+                is_special = true,
+                special_bits = *inf_bits,
+                is_zero = false,
+            },
+        };
+    }
+
+    let mant = @var(0_u64);
+    let sig_count = @var(0u);
+    let saw_digit = @var(false);
+    let dec_exp = @var(0_i32);
+    let dp = @var(0_i32);
+    let mant_truncated = @var(false);
+
+    while (*idx < s.len) {
+        let ch = *@offset(s.data, @itoi(isize, *idx));
+        if (ch < 48_u8 || ch > 57_u8) {
+            break;
+        }
+        set saw_digit = true;
+        let d = @itoi(u64, ch - 48_u8);
+        if (*sig_count == 0u && d == 0_u64) {
+            // skip leading zero
+        } else {
+            if (*dp < 1_000_000_i32) {
+                set dp = *dp + 1_i32;
+            }
+            if (*sig_count < 19u) {
+                set mant = *mant * 10_u64 + d;
+                set sig_count = *sig_count + 1u;
+            } else {
+                if (*dec_exp < 1_000_000_i32) {
+                    set dec_exp = *dec_exp + 1_i32;
+                }
+                if (d != 0_u64) {
+                    set mant_truncated = true;
+                }
+            }
+        }
+        set idx = *idx + 1u;
+    }
+
+    if (*idx < s.len && *@offset(s.data, @itoi(isize, *idx)) == 46_u8) { // '.'
+        set idx = *idx + 1u;
+        while (*idx < s.len) {
+            let ch = *@offset(s.data, @itoi(isize, *idx));
+            if (ch < 48_u8 || ch > 57_u8) {
+                break;
+            }
+            set saw_digit = true;
+            let d = @itoi(u64, ch - 48_u8);
+            if (*sig_count == 0u && d == 0_u64) {
+                if (*dp > -1_000_000_i32) {
+                    set dp = *dp - 1_i32;
+                }
+                if (*dec_exp > -1_000_000_i32) {
+                    set dec_exp = *dec_exp - 1_i32;
+                }
+            } else if (*sig_count < 19u) {
+                set mant = *mant * 10_u64 + d;
+                set sig_count = *sig_count + 1u;
+                if (*dec_exp > -1_000_000_i32) {
+                    set dec_exp = *dec_exp - 1_i32;
+                }
+            } else if (d != 0_u64) {
+                set mant_truncated = true;
+            }
+            set idx = *idx + 1u;
+        }
+    }
+
+    if (!(*saw_digit)) {
+        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+
+    let exp_part = @var(0_i32);
+    if (*idx < s.len) {
+        let e_ch = *@offset(s.data, @itoi(isize, *idx));
+        if (e_ch == 101_u8 || e_ch == 69_u8) { // 'e' or 'E'
+            set idx = *idx + 1u;
+            let exp_neg = @var(false);
+            if (*idx < s.len) {
+                let sgn = *@offset(s.data, @itoi(isize, *idx));
+                if (sgn == 45_u8) {
+                    set exp_neg = true;
+                    set idx = *idx + 1u;
+                } else if (sgn == 43_u8) {
+                    set idx = *idx + 1u;
+                }
+            }
+            let saw_exp = @var(false);
+            let exp_mag = @var(0_i32);
+            while (*idx < s.len) {
+                let ch = *@offset(s.data, @itoi(isize, *idx));
+                if (ch < 48_u8 || ch > 57_u8) {
+                    break;
+                }
+                set saw_exp = true;
+                if (*exp_mag < 1_000_000_i32) {
+                    set exp_mag = *exp_mag * 10_i32 + @itoi(i32, ch - 48_u8);
+                }
+                set idx = *idx + 1u;
+            }
+            if (!(*saw_exp)) {
+                return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+            }
+            if (*exp_neg) {
+                set exp_part = -(*exp_mag);
+            } else {
+                set exp_part = *exp_mag;
+            }
+        }
+    }
+
+    if (*idx != s.len) {
+        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    }
+
+    return Result$[ParsedFloatParts, Error]::Ok{
+        ParsedFloatParts{
+            neg = *neg,
+            mant = *mant,
+            dec_exp = *dec_exp,
+            dp = *dp,
+            exp_part = *exp_part,
+            mant_truncated = *mant_truncated,
+            is_special = false,
+            special_bits = 0_u64,
+            is_zero = *mant == 0_u64,
+        },
+    };
+}
+
+// Re-scans an already-validated float string into a full <=800-digit ParseDecimal (rare fallback path).
+@internal
+func parse_fill_decimal(s: String, exp_part: i32, out: &ParseDecimal) {
+    set out.num_digits = 0u;
+    set out.dp = exp_part;
+    set out.truncated = false;
+    let idx = @var(0u);
+    let first = *(s.data);
+    if (first == 45_u8 || first == 43_u8) {
+        set idx = 1u;
+    }
+    let seen_dot = @var(false);
+    while (*idx < s.len) {
+        let ch = *@offset(s.data, @itoi(isize, *idx));
+        if (ch == 46_u8) {
+            set seen_dot = true;
+            set idx = *idx + 1u;
+            continue;
+        }
+        if (ch < 48_u8 || ch > 57_u8) {
+            break;
+        }
+        let d = ch - 48_u8;
+        let nd = *(out.num_digits);
+        if (nd == 0u && d == 0_u8) {
+            if (*seen_dot && *(out.dp) > -1_000_000_i32) {
+                set out.dp = *(out.dp) - 1_i32;
+            }
+        } else {
+            if (!(*seen_dot) && *(out.dp) < 1_000_000_i32) {
+                set out.dp = *(out.dp) + 1_i32;
+            }
+            if (nd < 800u) {
+                set out.digits[nd] = d;
+                set out.num_digits = nd + 1u;
+            } else if (d != 0_u8) {
+                set out.truncated = true;
+            }
+        }
+        set idx = *idx + 1u;
+    }
+}
+
+@internal
+func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
+    if (spec.len != 0u) {
+        return Result$[f64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let scan_res = parse_float_scan(s, false);
+    if (scan_res is Result$[ParsedFloatParts, Error]::Err) {
+        return Result$[f64, Error]::Err{ scan_res as Result$[ParsedFloatParts, Error]::Err };
+    }
+    let p = scan_res as Result$[ParsedFloatParts, Error]::Ok;
+    if (p.is_special) {
+        return Result$[f64, Error]::Ok{ @bitcast(f64, p.special_bits) };
+    }
+    if (p.is_zero) {
+        if (p.neg) {
+            return Result$[f64, Error]::Ok{ -0.0_f64 };
+        }
+        return Result$[f64, Error]::Ok{ 0.0_f64 };
+    }
+
+    let q = p.dec_exp + p.exp_part;
+    // 1. Clinger exact fast path
+    if (!p.mant_truncated && p.mant <= 0x001F_FFFF_FFFF_FFFF_u64 && q >= -22_i32 && q <= 22_i32) {
+        let v = @var(@itof(f64, p.mant));
+        if (q > 0_i32) {
+            set v = *v * *(PARSE_POW10_F64[@itoi(usize, q)]);
+        } else if (q < 0_i32) {
+            set v = *v / *(PARSE_POW10_F64[@itoi(usize, -q)]);
+        }
+        if (p.neg) {
+            return Result$[f64, Error]::Ok{ -(*v) };
+        }
+        return Result$[f64, Error]::Ok{ *v };
+    }
+
+    // 2. Eisel-Lemire 128-bit fast path
+    if (!p.mant_truncated) {
+        let el = parse_eisel_lemire(p.mant, q, false);
+        if (el is Option$[u64]::Some) {
+            let bits = @var(el as Option$[u64]::Some);
+            if (p.neg) {
+                set bits = *bits | (1_u64 << 63u);
+            }
+            return Result$[f64, Error]::Ok{ @bitcast(f64, *bits) };
+        }
+    }
+
+    // 3. Exact stack-allocated decimal fallback
+    let dec = @var_uninit(ParseDecimal);
+    parse_fill_decimal(s, p.exp_part, dec);
+    let bits = @var(parse_dec_to_ieee_bits(dec, false));
+    if (p.neg) {
+        set bits = *bits | (1_u64 << 63u);
+    }
+    return Result$[f64, Error]::Ok{ @bitcast(f64, *bits) };
+}
+
+@internal
+func parse_f32_core(s: String, spec: String): Result$[f32, Error] {
+    if (spec.len != 0u) {
+        return Result$[f32, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let scan_res = parse_float_scan(s, true);
+    if (scan_res is Result$[ParsedFloatParts, Error]::Err) {
+        return Result$[f32, Error]::Err{ scan_res as Result$[ParsedFloatParts, Error]::Err };
+    }
+    let p = scan_res as Result$[ParsedFloatParts, Error]::Ok;
+    if (p.is_special) {
+        return Result$[f32, Error]::Ok{ @bitcast(f32, @itoi(u32, p.special_bits)) };
+    }
+    if (p.is_zero) {
+        if (p.neg) {
+            return Result$[f32, Error]::Ok{ -0.0_f32 };
+        }
+        return Result$[f32, Error]::Ok{ 0.0_f32 };
+    }
+
+    let q = p.dec_exp + p.exp_part;
+    // 1. Clinger exact fast path (direct f32, zero double rounding)
+    if (!p.mant_truncated && p.mant <= 0x00FF_FFFF_u64 && q >= -10_i32 && q <= 10_i32) {
+        let v = @var(@itof(f32, p.mant));
+        if (q > 0_i32) {
+            set v = *v * *(PARSE_POW10_F32[@itoi(usize, q)]);
+        } else if (q < 0_i32) {
+            set v = *v / *(PARSE_POW10_F32[@itoi(usize, -q)]);
+        }
+        if (p.neg) {
+            return Result$[f32, Error]::Ok{ -(*v) };
+        }
+        return Result$[f32, Error]::Ok{ *v };
+    }
+
+    // 2. Eisel-Lemire 128-bit fast path (direct f32, zero double rounding)
+    if (!p.mant_truncated) {
+        let el = parse_eisel_lemire(p.mant, q, true);
+        if (el is Option$[u64]::Some) {
+            let bits = @var(@itoi(u32, el as Option$[u64]::Some));
+            if (p.neg) {
+                set bits = *bits | (1_u32 << 31u);
+            }
+            return Result$[f32, Error]::Ok{ @bitcast(f32, *bits) };
+        }
+    }
+
+    // 3. Exact stack-allocated decimal fallback (direct f32, zero double rounding)
+    let dec = @var_uninit(ParseDecimal);
+    parse_fill_decimal(s, p.exp_part, dec);
+    let bits = @var(@itoi(u32, parse_dec_to_ieee_bits(dec, true)));
+    if (p.neg) {
+        set bits = *bits | (1_u32 << 31u);
+    }
+    return Result$[f32, Error]::Ok{ @bitcast(f32, *bits) };
+}

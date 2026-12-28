@@ -275,7 +275,7 @@ static void test_cli_args_parsing_and_validation(void) {
         const char *a3[] = {"ae", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "ae 0.1.3", "--version");
+        assert_contains(c3.out_text, "ae 0.1.4", "--version");
     }
 
     ae_arena_destroy(a);
@@ -292,7 +292,7 @@ static void test_cli_env_and_version(void) {
         const char *argv[] = {"ae", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "ae 0.1.3", "version header");
+        assert_contains(c.out_text, "ae 0.1.4", "version header");
         assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
@@ -613,12 +613,12 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    if (b != 42_i32) {\n"
             "        trap(@location(\"math mismatch\"));\n"
             "    }\n"
-            "    let raw: Slice$[u8] = @embed(\"banner\");\n"
+            "    let raw: View$[u8] = @embed(\"banner\");\n"
             "    if (raw.len != 6u) {\n"
             "        trap(@location(\"embed len mismatch\"));\n"
             "    }\n"
-            "    let first: u8 = *Slice$[u8]::at(raw, 0u);\n"
-            "    let last: u8 = *Slice$[u8]::at(raw, 5u);\n"
+            "    let first: u8 = *View$[u8]::at(raw, 0u);\n"
+            "    let last: u8 = *View$[u8]::at(raw, 5u);\n"
             "    if (first != 65_u8 || last != 33_u8) {\n"
             "        trap(@location(\"embed byte mismatch\"));\n"
             "    }\n"
@@ -628,8 +628,8 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let pnz_64: &f64 = @var(-0.0_f64);\n"
             "    let pneg_32: &f32 = @var(-1.0_f32);\n"
             "    let pneg_64: &f64 = @var(-1.0_f64);\n"
-            "    let psub_32: &f32 = @var(f32::of_bits(2_u32));\n"
-            "    let psub_64: &f64 = @var(f64::of_bits(1_u64));\n"
+            "    let psub_32: &f32 = @var(f32::from_bits(2_u32));\n"
+            "    let psub_64: &f64 = @var(f64::from_bits(1_u64));\n"
             "    let v2_32: f32 = Memory::volatile_load$[f32](p2_32);\n"
             "    let v2_64: f64 = Memory::volatile_load$[f64](p2_64);\n"
             "    let vnz_32: f32 = Memory::volatile_load$[f32](pnz_32);\n"
@@ -675,20 +675,22 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let vm_hi3: u64 = Memory::volatile_load$[u64](pm_hi3);\n"
             "    let vm_zero: u64 = Memory::volatile_load$[u64](pm_zero);\n"
             "    let vm_two: u64 = Memory::volatile_load$[u64](pm_two);\n"
-            "    if (u64::mul_hi(vm_zero, vm_max) != 0_u64 ||\n"
-            "        u64::mul_hi(vm_max, 1_u64) != 0_u64 ||\n"
-            "        u64::mul_hi(vm_max, vm_max) != 0xFFFF_FFFF_FFFF_FFFE_u64 ||\n"
-            "        u64::mul_hi(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
-            "        u64::mul_hi(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
-            "        u64::mul_hi(vm_hi1, vm_two) != 1_u64) {\n"
-            "        trap(@location(\"u64::mul_hi mismatch\"));\n"
+            "    if (u64::mul_high(vm_zero, vm_max) != 0_u64 ||\n"
+            "        u64::mul_high(vm_max, 1_u64) != 0_u64 ||\n"
+            "        u64::mul_high(vm_max, vm_max) != 0xFFFF_FFFF_FFFF_FFFE_u64 ||\n"
+            "        u64::mul_high(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
+            "        u64::mul_high(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
+            "        u64::mul_high(vm_hi1, vm_two) != 1_u64) {\n"
+            "        trap(@location(\"u64::mul_high mismatch\"));\n"
             "    }\n"
             "    let cm_ok = u64::checked_mul(0xFFFF_FFFF_u64, 0x1_0000_0001_u64);\n"
-            "    if (!(cm_ok is Option$[u64]::Some) || (cm_ok as Option$[u64]::Some) != u64::MAX) {\n"
+            "    if (!(cm_ok is Result$[u64, Error]::Ok) || (cm_ok as Result$[u64, Error]::Ok) != u64::MAX) {\n"
             "        trap(@location(\"u64::checked_mul exact max mismatch\"));\n"
             "    }\n"
-            "    if (!(u64::checked_mul(vm_max, vm_two) is Option$[u64]::None) ||\n"
-            "        !(u64::checked_mul(1_u64 << 32u, 1_u64 << 32u) is Option$[u64]::None)) {\n"
+            "    let cm_ov1 = u64::checked_mul(vm_max, vm_two);\n"
+            "    let cm_ov2 = u64::checked_mul(1_u64 << 32u, 1_u64 << 32u);\n"
+            "    if (!(cm_ov1 is Result$[u64, Error]::Err) || (cm_ov1 as Result$[u64, Error]::Err).kind != ErrorKind::Overflow ||\n"
+            "        !(cm_ov2 is Result$[u64, Error]::Err) || (cm_ov2 as Result$[u64, Error]::Err).kind != ErrorKind::Overflow) {\n"
             "        trap(@location(\"u64::checked_mul overflow mismatch\"));\n"
             "    }\n"
             "    let secret = @var([8u]u8{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 });\n"
@@ -809,8 +811,7 @@ static void test_cli_e2e_trap_debug_and_release(void) {
             TEST_ASSERT_TRUE(pr.spawned);
             TEST_ASSERT_EQUAL_INT(134, pr.exit_code);
             TEST_ASSERT_NOT_NULL(pr.captured_output);
-            assert_contains(pr.captured_output, "boom_explicit", "trap message in stderr");
-            assert_contains(pr.captured_output, "at main@2:10", "trap location in stderr");
+            assert_contains(pr.captured_output, "main[2,10]: boom_explicit", "trap location and message in stderr");
 
             /* Also verify ae run forwards exit code 134 */
             const char *rargv[] = {
@@ -1478,6 +1479,57 @@ static void test_cli_e2e_test_framework(void) {
         CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text[0] ? c.err_text : c.out_text);
         assert_contains(c.out_text, "0 passed; 0 failed", "zero tests pass");
+    }
+
+    /* 9. Regression: entry_is_core (ae test & ae build directly on core project) */
+    {
+        char cdir[512], ccfg[512], csrc_dir[512], ctest_ae[512], real_core_cfg[512];
+        make_path(cdir, sizeof(cdir), ws, "self_core");
+        make_path(ccfg, sizeof(ccfg), cdir, "project.ae.toml");
+        make_path(csrc_dir, sizeof(csrc_dir), cdir, "src");
+        make_path(ctest_ae, sizeof(ctest_ae), cdir, "test/self.test.ae");
+        make_path(real_core_cfg, sizeof(real_core_cfg), AE_CORE_LIB_DIR, "project.ae.toml");
+        TEST_ASSERT_TRUE(cli_mkdir_p(csrc_dir));
+
+        SourceManager *sm = ae_source_manager_create();
+        ProjectLoadOptions plo;
+        memset(&plo, 0, sizeof(plo));
+        plo.target = cli_host_target().proj_target;
+        plo.mode = PROJECT_BUILD_MODE_DEBUG;
+        plo.kind = PROJECT_BUILD_KIND_NORMAL;
+        plo.repo_root = ae_string_view_from_cstr(repo_dir);
+        ProjectLoadResult plr = ae_project_load(real_core_cfg, &plo, sm, a);
+        TEST_ASSERT_NOT_NULL(plr.graph);
+        const Project *real_core = plr.graph->entry_project;
+        for (size_t i = 0; i < real_core->sources.count; ++i) {
+            const ProjectFile *pf = &real_core->sources.data[i];
+            char *src_abs = ae_arena_strndup(a, (const char *)pf->abs_path.data, pf->abs_path.length);
+            char *rel = ae_arena_strndup(a, (const char *)pf->rel_path.data, pf->rel_path.length);
+            char dst_abs[512];
+            snprintf(dst_abs, sizeof(dst_abs), "%s/%s", csrc_dir, rel);
+            TEST_ASSERT_TRUE_MESSAGE(cli_copy_file(src_abs, dst_abs), dst_abs);
+        }
+        ae_source_manager_destroy(sm);
+
+        write_text_file(ccfg, "[source]\ndir = \"src\"\n\n[test]\ndir = \"test\"\n");
+        write_text_file(
+            ctest_ae,
+            "@test func core_self_ok() {\n"
+            "    if (!String::equal(\"core\", \"core\")) { trap(\"mismatch\"); }\n"
+            "}\n"
+            "@test @expect_trap(\"self_boom\") func core_self_trap() {\n"
+            "    trap(\"self_boom\");\n"
+            "}\n"
+        );
+
+        const char *targv[] = {"ae", "test", "-p", cdir, "--core-dir", cdir};
+        CliRunCapture tc = run_cli(a, 6, targv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, tc.rc, tc.err_text[0] ? tc.err_text : tc.out_text);
+        assert_contains(tc.out_text, "2 passed; 0 failed", "entry_is_core ae test passed");
+
+        const char *bargv[] = {"ae", "build", "-p", cdir, "--core-dir", cdir};
+        CliRunCapture bc = run_cli(a, 6, bargv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text[0] ? bc.err_text : bc.out_text);
     }
 
     ae_arena_destroy(a);

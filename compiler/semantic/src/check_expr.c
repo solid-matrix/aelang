@@ -1057,8 +1057,8 @@ static const SemanticExpr *check_builtin_expr(
         const SemanticEmbedInputSlice embeds = ctx->projects[fn_ctx->project_id].input->embeds;
         for (size_t i = 0; i < embeds.count; ++i) {
             if (ae_string_view_equal(embeds.data[i].key, key)) {
-                *out_tid = ctx->core_types.type_u8_slice;
-                return make_string_or_slice_expr(ctx, fn_ctx, ctx->core_types.type_u8_slice, embeds.data[i].bytes, span);
+                *out_tid = ctx->core_types.type_u8_view;
+                return make_string_or_slice_expr(ctx, fn_ctx, ctx->core_types.type_u8_view, embeds.data[i].bytes, span);
             }
         }
         sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_EMBED_KEY, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);

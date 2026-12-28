@@ -8,11 +8,6 @@ let true: bool;
 let false: bool;
 
 @public
-func bool::not(value: bool): bool {
-    return !value;
-}
-
-@public
 func bool::equal(left: bool, right: bool): bool {
     return left == right;
 }
@@ -40,7 +35,7 @@ func bool::hash(h: &Hasher, value: bool) {
 @public
 func bool::format(w: &Writer, value: bool, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (value) {
         return Writer::write_string(w, "true");
@@ -51,7 +46,7 @@ func bool::format(w: &Writer, value: bool, spec: String): Status$[Error] {
 @public
 func bool::parse(s: String, spec: String): Result$[bool, Error] {
     if (spec.len != 0u) {
-        return Result$[bool, Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+        return Result$[bool, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (String::equal(s, "true")) {
         return Result$[bool, Error]::Ok{ true };
@@ -59,10 +54,10 @@ func bool::parse(s: String, spec: String): Result$[bool, Error] {
     if (String::equal(s, "false")) {
         return Result$[bool, Error]::Ok{ false };
     }
-    return Result$[bool, Error]::Err{ Error::make(ErrorKind::InvalidInput) };
+    return Result$[bool, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
 }
 
 @public
 func bool::random(r: &Random): bool {
-    return Random::next_bool(r);
+    return (u8::random(r) & 1_u8) != 0_u8;
 }

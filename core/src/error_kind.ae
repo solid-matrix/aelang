@@ -1,0 +1,303 @@
+@public
+enum ErrorKind: u32 {
+    // 0: Unclassified
+    Unknown = 0_u32,
+
+    // 1..99: General / Validation / Arithmetic / Lifecycle
+    InvalidArgument = 1_u32,
+    InvalidLength = 2_u32,
+    InvalidState = 3_u32,
+    OutOfRange = 4_u32,
+    Overflow = 5_u32,
+    Underflow = 6_u32,
+    DivisionByZero = 7_u32,
+    NotFound = 8_u32,
+    AlreadyExists = 9_u32,
+    Closed = 10_u32,
+    ReadOnly = 11_u32,
+    Unsupported = 12_u32,
+    Unimplemented = 13_u32,
+
+    // 100..199: Data / Format / Parsing / Integrity
+    InvalidFormat = 100_u32,
+    InvalidSyntax = 101_u32,
+    InvalidEncoding = 102_u32,
+    InvalidData = 103_u32,
+    DataCorrupted = 104_u32,
+
+    // 200..299: Memory / Capacity / Quotas
+    OutOfMemory = 200_u32,
+    BufferTooSmall = 201_u32,
+    CapacityFull = 202_u32,
+    StorageFull = 203_u32,
+    LimitExceeded = 204_u32,
+    QuotaExceeded = 205_u32,
+
+    // 300..399: Stream / I/O / Filesystem
+    EndOfStream = 300_u32,
+    UnexpectedEnd = 301_u32,
+    WriteZero = 302_u32,
+    IoFailed = 303_u32,
+    BrokenPipe = 304_u32,
+    NotSeekable = 305_u32,
+    InvalidHandle = 306_u32,
+    NotDirectory = 307_u32,
+    IsDirectory = 308_u32,
+    DirectoryNotEmpty = 309_u32,
+    CrossDevice = 310_u32,
+    SymlinkLoop = 311_u32,
+    FileTooLarge = 312_u32,
+    NameTooLong = 313_u32,
+    TooManyOpenFiles = 314_u32,
+    TooManyLinks = 315_u32,
+
+    // 400..499: Concurrency / Scheduling / Availability
+    Interrupted = 400_u32,
+    Canceled = 401_u32,
+    WouldBlock = 402_u32,
+    TimedOut = 403_u32,
+    Busy = 404_u32,
+    Conflict = 405_u32,
+    Deadlock = 406_u32,
+    Unavailable = 407_u32,
+
+    // 500..599: Network / Protocol
+    ConnectionRefused = 500_u32,
+    ConnectionReset = 501_u32,
+    ConnectionAborted = 502_u32,
+    NotConnected = 503_u32,
+    AddressInUse = 504_u32,
+    AddressUnavailable = 505_u32,
+    HostUnreachable = 506_u32,
+    NetworkUnreachable = 507_u32,
+    NetworkDown = 508_u32,
+    DnsFailed = 509_u32,
+    MessageTooLarge = 510_u32,
+    ProtocolViolation = 511_u32,
+
+    // 600..699: Security / Access / Auth
+    PermissionDenied = 600_u32,
+    Unauthenticated = 601_u32,
+    VerificationFailed = 602_u32,
+    Expired = 603_u32,
+}
+
+@public
+func ErrorKind::equal(left: ErrorKind, right: ErrorKind): bool {
+    return left == right;
+}
+
+@public
+func ErrorKind::compare(left: ErrorKind, right: ErrorKind): Ordering {
+    return u32::compare(@etoi(left), @etoi(right));
+}
+
+@public
+func ErrorKind::hash(h: &Hasher, kind: ErrorKind) {
+    Hasher::write_u32(h, @etoi(kind));
+}
+
+@public
+func ErrorKind::name(kind: ErrorKind): String {
+    if (kind == ErrorKind::InvalidArgument) {
+        return "invalid argument";
+    }
+    if (kind == ErrorKind::InvalidLength) {
+        return "invalid length";
+    }
+    if (kind == ErrorKind::InvalidState) {
+        return "invalid state";
+    }
+    if (kind == ErrorKind::OutOfRange) {
+        return "out of range";
+    }
+    if (kind == ErrorKind::Overflow) {
+        return "overflow";
+    }
+    if (kind == ErrorKind::Underflow) {
+        return "underflow";
+    }
+    if (kind == ErrorKind::DivisionByZero) {
+        return "division by zero";
+    }
+    if (kind == ErrorKind::NotFound) {
+        return "not found";
+    }
+    if (kind == ErrorKind::AlreadyExists) {
+        return "already exists";
+    }
+    if (kind == ErrorKind::Closed) {
+        return "closed";
+    }
+    if (kind == ErrorKind::ReadOnly) {
+        return "read-only";
+    }
+    if (kind == ErrorKind::Unsupported) {
+        return "unsupported";
+    }
+    if (kind == ErrorKind::Unimplemented) {
+        return "unimplemented";
+    }
+    if (kind == ErrorKind::InvalidFormat) {
+        return "invalid format";
+    }
+    if (kind == ErrorKind::InvalidSyntax) {
+        return "invalid syntax";
+    }
+    if (kind == ErrorKind::InvalidEncoding) {
+        return "invalid encoding";
+    }
+    if (kind == ErrorKind::InvalidData) {
+        return "invalid data";
+    }
+    if (kind == ErrorKind::DataCorrupted) {
+        return "data corrupted";
+    }
+    if (kind == ErrorKind::OutOfMemory) {
+        return "out of memory";
+    }
+    if (kind == ErrorKind::BufferTooSmall) {
+        return "buffer too small";
+    }
+    if (kind == ErrorKind::CapacityFull) {
+        return "capacity full";
+    }
+    if (kind == ErrorKind::StorageFull) {
+        return "storage full";
+    }
+    if (kind == ErrorKind::LimitExceeded) {
+        return "limit exceeded";
+    }
+    if (kind == ErrorKind::QuotaExceeded) {
+        return "quota exceeded";
+    }
+    if (kind == ErrorKind::EndOfStream) {
+        return "end of stream";
+    }
+    if (kind == ErrorKind::UnexpectedEnd) {
+        return "unexpected end";
+    }
+    if (kind == ErrorKind::WriteZero) {
+        return "write zero";
+    }
+    if (kind == ErrorKind::IoFailed) {
+        return "i/o failed";
+    }
+    if (kind == ErrorKind::BrokenPipe) {
+        return "broken pipe";
+    }
+    if (kind == ErrorKind::NotSeekable) {
+        return "not seekable";
+    }
+    if (kind == ErrorKind::InvalidHandle) {
+        return "invalid handle";
+    }
+    if (kind == ErrorKind::NotDirectory) {
+        return "not a directory";
+    }
+    if (kind == ErrorKind::IsDirectory) {
+        return "is a directory";
+    }
+    if (kind == ErrorKind::DirectoryNotEmpty) {
+        return "directory not empty";
+    }
+    if (kind == ErrorKind::CrossDevice) {
+        return "cross-device";
+    }
+    if (kind == ErrorKind::SymlinkLoop) {
+        return "symlink loop";
+    }
+    if (kind == ErrorKind::FileTooLarge) {
+        return "file too large";
+    }
+    if (kind == ErrorKind::NameTooLong) {
+        return "name too long";
+    }
+    if (kind == ErrorKind::TooManyOpenFiles) {
+        return "too many open files";
+    }
+    if (kind == ErrorKind::TooManyLinks) {
+        return "too many links";
+    }
+    if (kind == ErrorKind::Interrupted) {
+        return "interrupted";
+    }
+    if (kind == ErrorKind::Canceled) {
+        return "canceled";
+    }
+    if (kind == ErrorKind::WouldBlock) {
+        return "would block";
+    }
+    if (kind == ErrorKind::TimedOut) {
+        return "timed out";
+    }
+    if (kind == ErrorKind::Busy) {
+        return "busy";
+    }
+    if (kind == ErrorKind::Conflict) {
+        return "conflict";
+    }
+    if (kind == ErrorKind::Deadlock) {
+        return "deadlock";
+    }
+    if (kind == ErrorKind::Unavailable) {
+        return "unavailable";
+    }
+    if (kind == ErrorKind::ConnectionRefused) {
+        return "connection refused";
+    }
+    if (kind == ErrorKind::ConnectionReset) {
+        return "connection reset";
+    }
+    if (kind == ErrorKind::ConnectionAborted) {
+        return "connection aborted";
+    }
+    if (kind == ErrorKind::NotConnected) {
+        return "not connected";
+    }
+    if (kind == ErrorKind::AddressInUse) {
+        return "address in use";
+    }
+    if (kind == ErrorKind::AddressUnavailable) {
+        return "address unavailable";
+    }
+    if (kind == ErrorKind::HostUnreachable) {
+        return "host unreachable";
+    }
+    if (kind == ErrorKind::NetworkUnreachable) {
+        return "network unreachable";
+    }
+    if (kind == ErrorKind::NetworkDown) {
+        return "network down";
+    }
+    if (kind == ErrorKind::DnsFailed) {
+        return "dns failed";
+    }
+    if (kind == ErrorKind::MessageTooLarge) {
+        return "message too large";
+    }
+    if (kind == ErrorKind::ProtocolViolation) {
+        return "protocol violation";
+    }
+    if (kind == ErrorKind::PermissionDenied) {
+        return "permission denied";
+    }
+    if (kind == ErrorKind::Unauthenticated) {
+        return "unauthenticated";
+    }
+    if (kind == ErrorKind::VerificationFailed) {
+        return "verification failed";
+    }
+    if (kind == ErrorKind::Expired) {
+        return "expired";
+    }
+    return "unknown";
+}
+
+@public
+func ErrorKind::format(w: &Writer, kind: ErrorKind, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    return Writer::write_string(w, ErrorKind::name(kind));
+}

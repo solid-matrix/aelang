@@ -1,20 +1,20 @@
-// OS-independent 16-byte unified memory allocator handle (Odin-style single dispatch).
+// OS-independent 16-byte unified memory allocator handle (single-dispatch proc_fn).
 //
-// Callback contract for proc_fn(ctx, op, old_mem, align, new_len): &u8:
+// Callback contract for proc_fn(ctx, op, old_ref, old_len, new_len, align): &u8:
 // - Preconditions guaranteed by Allocator wrappers:
 //     * `align` is always a power of two (>= 1).
-//     * OP_ALLOC / OP_ALLOC_ZEROED: old_mem.len == 0, new_len > 0.
+//     * OP_ALLOC / OP_ALLOC_ZEROED: old_ref == null, old_len == 0, new_len > 0.
 //         Returns non-null aligned `&u8` (zeroed for OP_ALLOC_ZEROED), or `@null(&u8)` on OOM.
-//     * OP_RESIZE: old_mem.len > 0, new_len > 0. In-place only (never moves address).
-//         Returns `old_mem.data` (non-null) on success, or `@null(&u8)` on failure (old_mem intact).
-//     * OP_REMAP: old_mem.len > 0, new_len > 0. May relocate cheaply (e.g. mremap) or resize in-place.
-//         Returns non-null aligned `&u8` on success, or `@null(&u8)` if unsupported/failed (old_mem intact).
-//     * OP_FREE: old_mem.len > 0, new_len == 0. Return value is ignored (return `@null(&u8)`).
+//     * OP_RESIZE: old_ref != null, old_len > 0, new_len > 0. In-place only (never moves address).
+//         Returns `old_ref` (non-null) on success, or `@null(&u8)` on failure (old block intact).
+//     * OP_REMAP: old_ref != null, old_len > 0, new_len > 0. May relocate cheaply (e.g. mremap) or resize in-place.
+//         Returns non-null aligned `&u8` on success, or `@null(&u8)` if unsupported/failed (old block intact).
+//     * OP_FREE: old_ref != null, old_len > 0, new_len == 0. Return value is ignored (return `@null(&u8)`).
 
 @public
 struct Allocator {
-    @internal ctx_ptr: &Opaque,
-    @internal proc_fn: &func(&Opaque, u8, MutSlice$[u8], usize, usize): &u8,
+    @internal ctx: &Opaque,
+    @internal proc_fn: &func(&Opaque, u8, &u8, usize, usize, usize): &u8,
 }
 
 @public
@@ -35,7 +35,7 @@ let Allocator::OP_FREE: u8 = 4_u8;
 @internal
 func check_alloc_align(align: usize) {
     if (!usize::is_power_of_two(align)) {
-        trap(@location("Allocator alignment must be a power of two"));
+        trap("Allocator: invalid argument: alignment must be a power of two");
     }
 }
 
@@ -43,65 +43,38 @@ func check_alloc_align(align: usize) {
 func failing_alloc_proc(
     ctx: &Opaque,
     op: u8,
-    old_mem: MutSlice$[u8],
-    align: usize,
-    new_len: usize
+    old_ref: &u8,
+    old_len: usize,
+    new_len: usize,
+    align: usize
 ): &u8 {
     return @null(&u8);
 }
 
-@internal
-func ref_alloc_proc$[S](
-    ctx: &Opaque,
-    op: u8,
-    old_mem: MutSlice$[u8],
-    align: usize,
-    new_len: usize
-): &u8
-    require S::alloc_proc(&S, u8, MutSlice$[u8], usize, usize): &u8
-{
-    return S::alloc_proc(@bitcast(&S, ctx), op, old_mem, align, new_len);
-}
-
 // =========================================================================
-// Constructors & inspection
+// Constructors
 // =========================================================================
 
 @public
-func Allocator::of_raw(
+func Allocator::make(
     ctx: &Opaque,
-    proc_fn: &func(&Opaque, u8, MutSlice$[u8], usize, usize): &u8
+    proc_fn: &func(&Opaque, u8, &u8, usize, usize, usize): &u8
 ): Allocator {
-    if (proc_fn == @null(&func(&Opaque, u8, MutSlice$[u8], usize, usize): &u8)) {
-        trap(@location("Allocator::of_raw requires non-null proc_fn"));
+    if (proc_fn == @null(&func(&Opaque, u8, &u8, usize, usize, usize): &u8)) {
+        trap("Allocator::make: invalid argument: requires non-null proc_fn");
     }
     return Allocator{
-        ctx_ptr = ctx,
+        ctx = ctx,
         proc_fn = proc_fn,
-    };
-}
-
-@public
-func Allocator::of_ref$[S](impl: &S): Allocator
-    require S::alloc_proc(&S, u8, MutSlice$[u8], usize, usize): &u8
-{
-    return Allocator{
-        ctx_ptr = @bitcast(&Opaque, impl),
-        proc_fn = ref_alloc_proc$[S],
     };
 }
 
 @public
 func Allocator::failing(): Allocator {
     return Allocator{
-        ctx_ptr = @null(&Opaque),
+        ctx = @null(&Opaque),
         proc_fn = failing_alloc_proc,
     };
-}
-
-@public
-func Allocator::ctx(a: Allocator): &Opaque {
-    return a.ctx_ptr;
 }
 
 // =========================================================================
@@ -109,269 +82,209 @@ func Allocator::ctx(a: Allocator): &Opaque {
 // =========================================================================
 
 @public
-func Allocator::raw_alloc(a: Allocator, len: usize, align: usize): Result$[MutSlice$[u8], Error] {
+func Allocator::alloc_raw(a: Allocator, len: usize, align: usize): Result$[&u8, Error] {
     check_alloc_align(align);
     if (len == 0u) {
-        return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]::empty() };
+        return Result$[&u8, Error]::Ok{ @null(&u8) };
     }
     let proc = a.proc_fn;
-    let ptr = proc(a.ctx_ptr, Allocator::OP_ALLOC, MutSlice$[u8]::empty(), align, len);
-    if (ptr == @null(&u8)) {
-        return Result$[MutSlice$[u8], Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
+    let ref = proc(a.ctx, Allocator::OP_ALLOC, @null(&u8), 0u, len, align);
+    if (ref == @null(&u8)) {
+        return Result$[&u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]{ data = ptr, len = len } };
+    return Result$[&u8, Error]::Ok{ ref };
 }
 
 @public
-func Allocator::raw_alloc_zeroed(a: Allocator, len: usize, align: usize): Result$[MutSlice$[u8], Error] {
+func Allocator::alloc_raw_zeroed(a: Allocator, len: usize, align: usize): Result$[&u8, Error] {
     check_alloc_align(align);
     if (len == 0u) {
-        return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]::empty() };
+        return Result$[&u8, Error]::Ok{ @null(&u8) };
     }
     let proc = a.proc_fn;
-    let ptr = proc(a.ctx_ptr, Allocator::OP_ALLOC_ZEROED, MutSlice$[u8]::empty(), align, len);
-    if (ptr == @null(&u8)) {
-        return Result$[MutSlice$[u8], Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
+    let ref = proc(a.ctx, Allocator::OP_ALLOC_ZEROED, @null(&u8), 0u, len, align);
+    if (ref == @null(&u8)) {
+        return Result$[&u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]{ data = ptr, len = len } };
+    return Result$[&u8, Error]::Ok{ ref };
 }
 
 @public
-func Allocator::raw_resize(a: Allocator, buffer: MutSlice$[u8], align: usize, new_len: usize): bool {
+func Allocator::resize_raw(
+    a: Allocator,
+    ref: &u8,
+    old_len: usize,
+    new_len: usize,
+    align: usize
+): bool {
     check_alloc_align(align);
-    if (buffer.len == 0u) {
+    if (old_len == 0u) {
         return new_len == 0u;
     }
-    if (new_len == 0u) {
-        Allocator::raw_free(a, buffer, align);
-        return true;
-    }
-    if (new_len == buffer.len) {
-        return true;
-    }
-    let proc = a.proc_fn;
-    return proc(a.ctx_ptr, Allocator::OP_RESIZE, buffer, align, new_len) != @null(&u8);
-}
-
-@public
-func Allocator::raw_realloc(a: Allocator, buffer: MutSlice$[u8], align: usize, new_len: usize): Result$[MutSlice$[u8], Error] {
-    check_alloc_align(align);
-    if (buffer.len == 0u) {
-        return Allocator::raw_alloc(a, new_len, align);
+    if (ref == @null(&u8)) {
+        trap("Allocator::resize_raw: invalid argument: requires non-null ref when old_len > 0");
     }
     if (new_len == 0u) {
-        Allocator::raw_free(a, buffer, align);
-        return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]::empty() };
-    }
-    if (new_len == buffer.len) {
-        return Result$[MutSlice$[u8], Error]::Ok{ buffer };
-    }
-    let proc = a.proc_fn;
-    let remapped = proc(a.ctx_ptr, Allocator::OP_REMAP, buffer, align, new_len);
-    if (remapped != @null(&u8)) {
-        return Result$[MutSlice$[u8], Error]::Ok{ MutSlice$[u8]{ data = remapped, len = new_len } };
-    }
-    let fresh_res = Allocator::raw_alloc(a, new_len, align);
-    if (fresh_res is Result$[MutSlice$[u8], Error]::Err) {
-        return fresh_res;
-    }
-    let fresh = fresh_res as Result$[MutSlice$[u8], Error]::Ok;
-    let copy_len = usize::min(buffer.len, new_len);
-    Memory::copy_bytes(fresh.data, buffer.data, copy_len);
-    Allocator::raw_free(a, buffer, align);
-    return Result$[MutSlice$[u8], Error]::Ok{ fresh };
-}
-
-@public
-func Allocator::raw_free(a: Allocator, buffer: MutSlice$[u8], align: usize) {
-    check_alloc_align(align);
-    if (buffer.len == 0u) {
-        return;
-    }
-    let proc = a.proc_fn;
-    proc(a.ctx_ptr, Allocator::OP_FREE, buffer, align, 0u);
-}
-
-// =========================================================================
-// Single-object typed operations (automatic @sizeof(T) and @alignof(T))
-// =========================================================================
-
-@public
-func Allocator::alloc$[T](a: Allocator): Result$[&T, Error] {
-    if (@sizeof(T) == 0u) {
-        return Result$[&T, Error]::Ok{ @bitcast(&T, @alignof(T)) };
-    }
-    let res = Allocator::raw_alloc(a, @sizeof(T), @alignof(T));
-    if (res is Result$[MutSlice$[u8], Error]::Err) {
-        return Result$[&T, Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
-    }
-    let raw = res as Result$[MutSlice$[u8], Error]::Ok;
-    return Result$[&T, Error]::Ok{ @bitcast(&T, raw.data) };
-}
-
-@public
-func Allocator::alloc_zeroed$[T](a: Allocator): Result$[&T, Error] {
-    if (@sizeof(T) == 0u) {
-        return Result$[&T, Error]::Ok{ @bitcast(&T, @alignof(T)) };
-    }
-    let res = Allocator::raw_alloc_zeroed(a, @sizeof(T), @alignof(T));
-    if (res is Result$[MutSlice$[u8], Error]::Err) {
-        return Result$[&T, Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
-    }
-    let raw = res as Result$[MutSlice$[u8], Error]::Ok;
-    return Result$[&T, Error]::Ok{ @bitcast(&T, raw.data) };
-}
-
-@public
-func Allocator::alloc_with$[T](a: Allocator, value: T): Result$[&T, Error] {
-    let res = Allocator::alloc$[T](a);
-    if (res is Result$[&T, Error]::Err) {
-        return res;
-    }
-    let ptr = res as Result$[&T, Error]::Ok;
-    if (@sizeof(T) > 0u) {
-        set ptr = value;
-    }
-    return Result$[&T, Error]::Ok{ ptr };
-}
-
-@public
-func Allocator::free$[T](a: Allocator, ptr: &T) {
-    if (ptr == @null(&T) || @sizeof(T) == 0u) {
-        return;
-    }
-    Allocator::raw_free(a, MutSlice$[u8]{ data = @bitcast(&u8, ptr), len = @sizeof(T) }, @alignof(T));
-}
-
-// =========================================================================
-// Typed slice operations (automatic @sizeof(T) and @alignof(T))
-// =========================================================================
-
-@public
-func Allocator::alloc_slice$[T](a: Allocator, count: usize): Result$[MutSlice$[T], Error] {
-    if (count == 0u) {
-        return Result$[MutSlice$[T], Error]::Ok{ MutSlice$[T]::empty() };
-    }
-    if (@sizeof(T) == 0u) {
-        return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count },
-        };
-    }
-    let total_opt = usize::checked_mul(count, @sizeof(T));
-    if (total_opt is Option$[usize]::None) {
-        return Result$[MutSlice$[T], Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
-    }
-    let res = Allocator::raw_alloc(a, total_opt as Option$[usize]::Some, @alignof(T));
-    if (res is Result$[MutSlice$[u8], Error]::Err) {
-        return Result$[MutSlice$[T], Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
-    }
-    let raw = res as Result$[MutSlice$[u8], Error]::Ok;
-    return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count },
-    };
-}
-
-@public
-func Allocator::alloc_slice_zeroed$[T](a: Allocator, count: usize): Result$[MutSlice$[T], Error] {
-    if (count == 0u) {
-        return Result$[MutSlice$[T], Error]::Ok{ MutSlice$[T]::empty() };
-    }
-    if (@sizeof(T) == 0u) {
-        return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = count },
-        };
-    }
-    let total_opt = usize::checked_mul(count, @sizeof(T));
-    if (total_opt is Option$[usize]::None) {
-        return Result$[MutSlice$[T], Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
-    }
-    let res = Allocator::raw_alloc_zeroed(a, total_opt as Option$[usize]::Some, @alignof(T));
-    if (res is Result$[MutSlice$[u8], Error]::Err) {
-        return Result$[MutSlice$[T], Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
-    }
-    let raw = res as Result$[MutSlice$[u8], Error]::Ok;
-    return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = count },
-    };
-}
-
-@public
-func Allocator::alloc_slice_of$[T](a: Allocator, src: Slice$[T]): Result$[MutSlice$[T], Error] {
-    let res = Allocator::alloc_slice$[T](a, src.len);
-    if (res is Result$[MutSlice$[T], Error]::Err) {
-        return res;
-    }
-    let dst = res as Result$[MutSlice$[T], Error]::Ok;
-    if (src.len > 0u) {
-        MutSlice$[T]::copy(dst, src);
-    }
-    return Result$[MutSlice$[T], Error]::Ok{ dst };
-}
-
-@public
-func Allocator::resize_slice$[T](a: Allocator, slice: MutSlice$[T], new_count: usize): bool {
-    if (@sizeof(T) == 0u) {
-        return true;
-    }
-    if (slice.len == 0u) {
-        return new_count == 0u;
-    }
-    let new_bytes_opt = usize::checked_mul(new_count, @sizeof(T));
-    if (new_bytes_opt is Option$[usize]::None) {
         return false;
     }
-    let old_raw = MutSlice$[u8]{
-        data = @bitcast(&u8, slice.data),
-        len = slice.len * @sizeof(T),
-    };
-    return Allocator::raw_resize(a, old_raw, @alignof(T), new_bytes_opt as Option$[usize]::Some);
+    if (new_len == old_len) {
+        return true;
+    }
+    let proc = a.proc_fn;
+    return proc(a.ctx, Allocator::OP_RESIZE, ref, old_len, new_len, align) != @null(&u8);
 }
 
 @public
-func Allocator::realloc_slice$[T](a: Allocator, slice: MutSlice$[T], new_count: usize): Result$[MutSlice$[T], Error] {
-    if (new_count == 0u) {
-        Allocator::free_slice$[T](a, slice);
-        return Result$[MutSlice$[T], Error]::Ok{ MutSlice$[T]::empty() };
+func Allocator::realloc_raw(
+    a: Allocator,
+    ref: &u8,
+    old_len: usize,
+    new_len: usize,
+    align: usize
+): Result$[&u8, Error] {
+    check_alloc_align(align);
+    if (old_len == 0u) {
+        return Allocator::alloc_raw(a, new_len, align);
     }
-    if (@sizeof(T) == 0u) {
-        return Result$[MutSlice$[T], Error]::Ok{
-            MutSlice$[T]{ data = @bitcast(&T, @alignof(T)), len = new_count },
-        };
+    if (ref == @null(&u8)) {
+        trap("Allocator::realloc_raw: invalid argument: requires non-null ref when old_len > 0");
     }
-    let new_bytes_opt = usize::checked_mul(new_count, @sizeof(T));
-    if (new_bytes_opt is Option$[usize]::None) {
-        return Result$[MutSlice$[T], Error]::Err{ Error::make(ErrorKind::OutOfMemory) };
+    if (new_len == 0u) {
+        Allocator::free_raw(a, ref, old_len, align);
+        return Result$[&u8, Error]::Ok{ @null(&u8) };
     }
-    let old_raw = @var(MutSlice$[u8]::empty());
-    if (slice.len > 0u) {
-        set old_raw = MutSlice$[u8]{
-            data = @bitcast(&u8, slice.data),
-            len = slice.len * @sizeof(T),
-        };
+    if (new_len == old_len) {
+        return Result$[&u8, Error]::Ok{ ref };
     }
-    let res = Allocator::raw_realloc(
-        a,
-        *old_raw,
-        @alignof(T),
-        new_bytes_opt as Option$[usize]::Some
-    );
-    if (res is Result$[MutSlice$[u8], Error]::Err) {
-        return Result$[MutSlice$[T], Error]::Err{ res as Result$[MutSlice$[u8], Error]::Err };
+    let proc = a.proc_fn;
+    let remapped = proc(a.ctx, Allocator::OP_REMAP, ref, old_len, new_len, align);
+    if (remapped != @null(&u8)) {
+        return Result$[&u8, Error]::Ok{ remapped };
     }
-    let raw = res as Result$[MutSlice$[u8], Error]::Ok;
-    return Result$[MutSlice$[T], Error]::Ok{
-        MutSlice$[T]{ data = @bitcast(&T, raw.data), len = new_count },
-    };
+    let fresh_res = Allocator::alloc_raw(a, new_len, align);
+    if (fresh_res is Result$[&u8, Error]::Err) {
+        return fresh_res;
+    }
+    let fresh = fresh_res as Result$[&u8, Error]::Ok;
+    let copy_len = usize::min(old_len, new_len);
+    Memory::copy_bytes(fresh, ref, copy_len);
+    Allocator::free_raw(a, ref, old_len, align);
+    return Result$[&u8, Error]::Ok{ fresh };
 }
 
 @public
-func Allocator::free_slice$[T](a: Allocator, slice: MutSlice$[T]) {
-    if (slice.len == 0u || @sizeof(T) == 0u) {
+func Allocator::free_raw(a: Allocator, ref: &u8, len: usize, align: usize) {
+    check_alloc_align(align);
+    if (ref == @null(&u8) || len == 0u) {
         return;
     }
-    let raw = MutSlice$[u8]{
-        data = @bitcast(&u8, slice.data),
-        len = slice.len * @sizeof(T),
-    };
-    Allocator::raw_free(a, raw, @alignof(T));
+    let proc = a.proc_fn;
+    proc(a.ctx, Allocator::OP_FREE, ref, len, 0u, align);
+}
+
+// =========================================================================
+// Typed operations (automatic @sizeof(T) and @alignof(T))
+// =========================================================================
+
+@public
+func Allocator::alloc$[T](a: Allocator, count: usize): Result$[&T, Error] {
+    if (count == 0u) {
+        return Result$[&T, Error]::Ok{ @null(&T) };
+    }
+    let total_res = usize::checked_mul(count, @sizeof(T));
+    if (total_res is Result$[usize, Error]::Err) {
+        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    }
+    let res = Allocator::alloc_raw(a, total_res as Result$[usize, Error]::Ok, @alignof(T));
+    if (res is Result$[&u8, Error]::Err) {
+        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    }
+    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+}
+
+@public
+func Allocator::alloc_zeroed$[T](a: Allocator, count: usize): Result$[&T, Error] {
+    if (count == 0u) {
+        return Result$[&T, Error]::Ok{ @null(&T) };
+    }
+    let total_res = usize::checked_mul(count, @sizeof(T));
+    if (total_res is Result$[usize, Error]::Err) {
+        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    }
+    let res = Allocator::alloc_raw_zeroed(a, total_res as Result$[usize, Error]::Ok, @alignof(T));
+    if (res is Result$[&u8, Error]::Err) {
+        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    }
+    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+}
+
+@public
+func Allocator::resize$[T](
+    a: Allocator,
+    ref: &T,
+    old_count: usize,
+    new_count: usize
+): bool {
+    if (old_count == 0u) {
+        return new_count == 0u;
+    }
+    if (ref == @null(&T)) {
+        trap("Allocator::resize: invalid argument: requires non-null ref when old_count > 0");
+    }
+    if (new_count == 0u) {
+        return false;
+    }
+    let new_bytes_res = usize::checked_mul(new_count, @sizeof(T));
+    if (new_bytes_res is Result$[usize, Error]::Err) {
+        return false;
+    }
+    return Allocator::resize_raw(
+        a,
+        @bitcast(&u8, ref),
+        old_count * @sizeof(T),
+        new_bytes_res as Result$[usize, Error]::Ok,
+        @alignof(T)
+    );
+}
+
+@public
+func Allocator::realloc$[T](
+    a: Allocator,
+    ref: &T,
+    old_count: usize,
+    new_count: usize
+): Result$[&T, Error] {
+    if (old_count == 0u) {
+        return Allocator::alloc$[T](a, new_count);
+    }
+    if (new_count == 0u) {
+        Allocator::free$[T](a, ref, old_count);
+        return Result$[&T, Error]::Ok{ @null(&T) };
+    }
+    if (ref == @null(&T)) {
+        trap("Allocator::realloc: invalid argument: requires non-null ref when old_count > 0");
+    }
+    let new_bytes_res = usize::checked_mul(new_count, @sizeof(T));
+    if (new_bytes_res is Result$[usize, Error]::Err) {
+        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    }
+    let res = Allocator::realloc_raw(
+        a,
+        @bitcast(&u8, ref),
+        old_count * @sizeof(T),
+        new_bytes_res as Result$[usize, Error]::Ok,
+        @alignof(T)
+    );
+    if (res is Result$[&u8, Error]::Err) {
+        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    }
+    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+}
+
+@public
+func Allocator::free$[T](a: Allocator, ref: &T, count: usize) {
+    if (ref == @null(&T) || count == 0u) {
+        return;
+    }
+    Allocator::free_raw(a, @bitcast(&u8, ref), count * @sizeof(T), @alignof(T));
 }

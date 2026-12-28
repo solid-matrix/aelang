@@ -1,0 +1,177 @@
+// Tests for View$[T], Slice$[T], and String (including RFC 3629 UTF-8 codec).
+
+@test
+func test_view_and_slice() {
+    t_assert(View$[u32]::is_empty(View$[u32]::empty()), "view empty");
+    t_assert(Slice$[u32]::is_empty(Slice$[u32]::empty()), "slice empty");
+    t_assert(View$[u32]::is_empty(View$[u32]::make(@null(&readonly u32), 0u)), "view make len 0");
+    t_assert(Slice$[u32]::is_empty(Slice$[u32]::make(@null(&u32), 0u)), "slice make len 0");
+
+    let arr = @var([5u]u32{ 10_u32, 20_u32, 30_u32, 40_u32, 50_u32 });
+    let s = Slice$[u32]::from_array$[5u](arr);
+    let v = Slice$[u32]::as_view(s);
+    t_assert_eq$[usize](v.len, 5u, "view len");
+    t_assert_eq$[u32](*View$[u32]::at(v, 2u), 30_u32, "view at");
+
+    let g_ok = View$[u32]::get(v, 4u);
+    t_assert(g_ok is Result$[u32, Error]::Ok && (g_ok as Result$[u32, Error]::Ok) == 50_u32, "view get ok");
+    let g_err = View$[u32]::get(v, 5u);
+    t_assert(g_err is Result$[u32, Error]::Err && (g_err as Result$[u32, Error]::Err).kind == ErrorKind::OutOfRange, "view get oob");
+
+    // sub, find, contain, equal, compare, hash, format
+    let sub = View$[u32]::sub(v, 1u, 3u);
+    t_assert_fmt$[View$[u32]](sub, "[20, 30, 40]", "view format");
+    let f_some = View$[u32]::find(sub, 30_u32);
+    t_assert(f_some is Option$[usize]::Some && (f_some as Option$[usize]::Some) == 1u, "view find");
+    t_assert(View$[u32]::contain(sub, 40_u32) && !View$[u32]::contain(sub, 99_u32), "view contain");
+    let arr2 = @var([3u]u32{ 20_u32, 30_u32, 40_u32 });
+    let v2 = View$[u32]::from_array$[3u](arr2);
+    t_assert(View$[u32]::equal(sub, v2), "view eq");
+    t_assert(View$[u32]::compare(sub, v) is Ordering::Greater, "view cmp 20 > 10");
+    t_assert_eq$[u64](t_hash_of$[View$[u32]](sub), t_hash_of$[View$[u32]](v2), "view hash eq");
+
+    // Slice mutations: get, find, put, replace, swap, reverse, fill, zero, copy_from_view (including overlap!)
+    let sg_ok = Slice$[u32]::get(s, 2u);
+    t_assert(sg_ok is Result$[u32, Error]::Ok && (sg_ok as Result$[u32, Error]::Ok) == 30_u32, "slice get ok");
+    t_assert(Slice$[u32]::get(s, 5u) is Result$[u32, Error]::Err, "slice get oob");
+    let sf_ok = Slice$[u32]::find(s, 40_u32);
+    t_assert(sf_ok is Option$[usize]::Some && (sf_ok as Option$[usize]::Some) == 3u, "slice find ok");
+    t_assert(Slice$[u32]::find(s, 999_u32) is Option$[usize]::None, "slice find none");
+    t_assert(Slice$[u32]::put(s, 0u, 11_u32) is Status$[Error]::Ok, "slice put ok");
+    t_assert(Slice$[u32]::put(s, 5u, 1_u32) is Status$[Error]::Err, "slice put oob");
+    let rep = Slice$[u32]::replace(s, 0u, 10_u32);
+    t_assert(rep is Result$[u32, Error]::Ok && (rep as Result$[u32, Error]::Ok) == 11_u32, "slice replace ok");
+    t_assert(Slice$[u32]::replace(s, 9u, 0_u32) is Result$[u32, Error]::Err, "slice replace oob");
+    t_assert(Slice$[u32]::contain(s, 30_u32), "slice contain");
+    Slice$[u32]::swap(s, 0u, 4u);
+    t_assert_eq$[u32](*Slice$[u32]::at(s, 0u), 50_u32, "slice swap 0");
+    t_assert_eq$[u32](*Slice$[u32]::at(s, 4u), 10_u32, "slice swap 4");
+    Slice$[u32]::reverse(s);
+    t_assert_fmt$[View$[u32]](Slice$[u32]::as_view(s), "[10, 40, 30, 20, 50]", "slice reverse");
+
+    // Overlapping copy_from_view (shift right by 1)
+    let dst_ov = Slice$[u32]::sub(s, 1u, 3u);
+    let src_ov = View$[u32]::sub(Slice$[u32]::as_view(s), 0u, 3u);
+    Slice$[u32]::copy_from_view(dst_ov, src_ov);
+    t_assert_fmt$[View$[u32]](Slice$[u32]::as_view(s), "[10, 10, 40, 30, 50]", "slice overlapping copy");
+
+    Slice$[u32]::fill(s, 7_u32);
+    t_assert_fmt$[View$[u32]](Slice$[u32]::as_view(s), "[7, 7, 7, 7, 7]", "slice fill");
+    Slice$[u32]::zero(s);
+    t_assert_fmt$[View$[u32]](Slice$[u32]::as_view(s), "[0, 0, 0, 0, 0]", "slice zero");
+}
+
+@test @expect_trap("View::make: invalid argument")
+func test_view_make_null_trap() {
+    View$[u8]::make(@null(&readonly u8), 1u);
+}
+
+@test @expect_trap("Slice::copy_from_view: invalid length")
+func test_slice_copy_len_mismatch_trap() {
+    let a = @var([2u]u8{ 1_u8, 2_u8 });
+    let b = @var([3u]u8{ 1_u8, 2_u8, 3_u8 });
+    Slice$[u8]::copy_from_view(Slice$[u8]::from_array$[2u](a), View$[u8]::from_array$[3u](b));
+}
+
+@test @expect_trap("Slice::at: out of range")
+func test_slice_at_oob_trap() {
+    let a = @var([2u]u8{ 1_u8, 2_u8 });
+    Slice$[u8]::at(Slice$[u8]::from_array$[2u](a), 2u);
+}
+
+@test
+func test_string_basics_and_search() {
+    t_assert(String::is_empty(String::empty()), "str empty");
+    t_assert(String::is_empty(String::from_view(View$[u8]::empty())), "str from empty view");
+    t_assert(String::is_empty(String::from_cstring(@null(&readonly u8))), "str from null cstr");
+
+    let cstr = @var([6u]u8{ 104_u8, 101_u8, 108_u8, 108_u8, 111_u8, 0_u8 });
+    t_assert_eq$[String](String::from_cstring(cstr[0u]), "hello", "str from_cstring");
+    t_assert(String::is_empty(String::make(@null(&readonly u8), 0u)), "str make empty");
+    t_assert_eq$[String](String::make(cstr[0u], 5u), "hello", "str make non-empty");
+
+    let s = "hello world";
+    t_assert_eq$[u8](*String::at(s, 0u), 104_u8, "str at");
+    let g_ok = String::get(s, 6u);
+    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == 119_u8, "str get ok");
+    t_assert(String::get(s, 99u) is Result$[u8, Error]::Err, "str get oob");
+    t_assert_eq$[String](String::sub(s, 6u, 5u), "world", "str sub");
+    t_assert(String::start_with(s, "hello") && !String::start_with(s, "world"), "str start_with");
+    t_assert(String::end_with(s, "world") && !String::end_with(s, "hello"), "str end_with");
+    let fb = String::find_byte(s, 111_u8);
+    t_assert(fb is Option$[usize]::Some && (fb as Option$[usize]::Some) == 4u, "str find_byte");
+    t_assert(String::contain_byte(s, 32_u8) && !String::contain_byte(s, 122_u8), "str contain_byte");
+    let fs = String::find(s, "wor");
+    t_assert(fs is Option$[usize]::Some && (fs as Option$[usize]::Some) == 6u, "str find");
+    t_assert(String::contain(s, "lo w") && !String::contain(s, "xyz"), "str contain");
+    t_assert(String::compare("abc", "abd") is Ordering::Less, "str cmp");
+    t_assert_eq$[u64](t_hash_of$[String]("hello"), t_hash_of$[String](String::from_cstring(cstr[0u])), "str hash eq");
+    t_assert_fmt$[String]("aelang", "aelang", "str fmt");
+}
+
+@test
+func test_string_utf8_and_runes() {
+    // 1-byte 'A' (0x41), 2-byte 'é' (0xE9), 3-byte '中' (0x4E2D), 4-byte '😀' (0x1F600)
+    t_assert(String::is_valid_rune(0x41_u32) && String::is_valid_rune(0x10_FFFF_u32), "valid rune");
+    t_assert(!String::is_valid_rune(0xD800_u32) && !String::is_valid_rune(0x11_0000_u32), "invalid rune");
+    t_assert_eq$[usize](String::rune_len(0x41_u32), 1u, "rune_len 1");
+    t_assert_eq$[usize](String::rune_len(0xE9_u32), 2u, "rune_len 2");
+    t_assert_eq$[usize](String::rune_len(0x4E2D_u32), 3u, "rune_len 3");
+    t_assert_eq$[usize](String::rune_len(0x1_F600_u32), 4u, "rune_len 4");
+    t_assert_eq$[usize](String::rune_len(0xDFFF_u32), 0u, "rune_len surrogate");
+
+    let enc_buf = @var_uninit([16u]u8);
+    let enc_s = Slice$[u8]::from_array$[16u](enc_buf);
+    let off = @var(0u);
+    let cps = @var([4u]u32{ 0x41_u32, 0xE9_u32, 0x4E2D_u32, 0x1_F600_u32 });
+    let i = @var(0u);
+    while (*i < 4u) {
+        let er = String::encode_rune(*(cps[*i]), Slice$[u8]::sub(enc_s, *off, 16u - *off));
+        t_assert(er is Result$[usize, Error]::Ok, "encode_rune ok");
+        set off = *off + (er as Result$[usize, Error]::Ok);
+        set i = *i + 1u;
+    }
+    t_assert_eq$[usize](*off, 10u, "total utf8 bytes");
+
+    let utf8_res = String::from_utf8_view(View$[u8]{ data = enc_buf[0u], len = *off });
+    t_assert(utf8_res is Result$[String, Error]::Ok, "from_utf8_view valid");
+    let text = utf8_res as Result$[String, Error]::Ok;
+    t_assert(String::is_valid_utf8(text), "is_valid_utf8");
+    t_assert(String::is_rune_boundary(text, 0u) && String::is_rune_boundary(text, 1u) && !String::is_rune_boundary(text, 2u), "rune boundary");
+    let rc = String::rune_count(text);
+    t_assert(rc is Result$[usize, Error]::Ok && (rc as Result$[usize, Error]::Ok) == 4u, "rune_count 4");
+
+    // Forward & backward iteration match exact codepoints
+    let pos = @var(0u);
+    set i = 0u;
+    while (*i < 4u) {
+        let nr = String::next_rune(text, pos);
+        t_assert(nr is Result$[u32, Error]::Ok && (nr as Result$[u32, Error]::Ok) == *(cps[*i]), "next_rune match");
+        set i = *i + 1u;
+    }
+    t_assert(String::next_rune(text, pos) is Result$[u32, Error]::Err, "next_rune eof");
+    set i = 4u;
+    while (*i > 0u) {
+        set i = *i - 1u;
+        let pr = String::prev_rune(text, pos);
+        t_assert(pr is Result$[u32, Error]::Ok && (pr as Result$[u32, Error]::Ok) == *(cps[*i]), "prev_rune match");
+    }
+    t_assert_eq$[usize](*pos, 0u, "prev_rune back to 0");
+
+    // Invalid UTF-8 detection & lossy maximal subpart (Unicode §3.9)
+    let bad = @var([4u]u8{ 0xE0_u8, 0xA0_u8, 0x41_u8, 0xFF_u8 }); // truncated 3B (2B valid prefix) + 'A' + bad byte
+    let bad_view = View$[u8]::from_array$[4u](bad);
+    t_assert(String::from_utf8_view(bad_view) is Result$[String, Error]::Err, "from_utf8_view rejects bad");
+    let v_bad = String::validate_utf8(bad_view);
+    t_assert(v_bad is Status$[usize]::Err && (v_bad as Status$[usize]::Err) == 0u, "validate_utf8 offset");
+
+    let bad_s = String::from_view(bad_view);
+    let lp = @var(0u);
+    let r0 = String::next_rune_lossy(bad_s, lp);
+    t_assert(r0 is Option$[u32]::Some && (r0 as Option$[u32]::Some) == String::REPLACEMENT_RUNE && *lp == 2u, "lossy subpart 2B");
+    let r1 = String::next_rune_lossy(bad_s, lp);
+    t_assert(r1 is Option$[u32]::Some && (r1 as Option$[u32]::Some) == 0x41_u32 && *lp == 3u, "lossy ASCII A");
+    let r2 = String::next_rune_lossy(bad_s, lp);
+    t_assert(r2 is Option$[u32]::Some && (r2 as Option$[u32]::Some) == String::REPLACEMENT_RUNE && *lp == 4u, "lossy 0xFF");
+    t_assert(String::next_rune_lossy(bad_s, lp) is Option$[u32]::None, "lossy EOF");
+}

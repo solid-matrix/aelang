@@ -1,0 +1,178 @@
+// Tests for Memory and Atomic (including Status$[T] CAS and volatile/unaligned/byte-block ops).
+
+@test
+func test_memory_ops() {
+    // Volatile & unaligned load/store on odd byte offset
+    let raw = @var([12u]u8{ 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8 });
+    Memory::unaligned_store$[u32](raw[1u], 0x1234_5678_u32);
+    t_assert_eq$[u32](Memory::unaligned_load$[u32](raw[1u]), 0x1234_5678_u32, "unaligned u32");
+
+    let vslot = @var(0_u64);
+    Memory::volatile_store$[u64](vslot, 0xCAFE_BABE_u64);
+    t_assert_eq$[u64](Memory::volatile_load$[u64](vslot), 0xCAFE_BABE_u64, "volatile u64");
+
+    // Byte block ops: fill_bytes, zero_bytes, volatile_zero_bytes, copy_bytes, move_bytes
+    Memory::fill_bytes(raw[0u], 0x5A_u8, 8u);
+    t_assert_eq$[u8](*(raw[0u]), 0x5A_u8, "fill_bytes 0");
+    t_assert_eq$[u8](*(raw[7u]), 0x5A_u8, "fill_bytes 7");
+    Memory::zero_bytes(raw[2u], 4u);
+    t_assert_eq$[u8](*(raw[1u]), 0x5A_u8, "zero_bytes left intact");
+    t_assert_eq$[u8](*(raw[2u]), 0_u8, "zero_bytes mid");
+    t_assert_eq$[u8](*(raw[6u]), 0x5A_u8, "zero_bytes right intact");
+    let mb = @var([6u]u8{ 65_u8, 66_u8, 67_u8, 68_u8, 69_u8, 70_u8 });
+    Memory::move_bytes(mb[2u], mb[0u], 4u);
+    t_assert_eq$[String](String::from_view(View$[u8]::from_array$[6u](mb)), "ABABCD", "move_bytes overlap");
+    Memory::volatile_zero_bytes(raw[0u], 8u);
+    t_assert_eq$[u8](*(raw[0u]), 0_u8, "volatile_zero_bytes");
+
+    // Typed copy/move/fill/zero/volatile_zero
+    let a = @var([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
+    let b = @var_uninit([4u]u32);
+    Memory::copy$[u32](b[0u], a[0u], 4u);
+    t_assert_eq$[u32](*(b[3u]), 4_u32, "Memory::copy");
+    Memory::move$[u32](b[1u], b[0u], 3u);
+    t_assert_fmt$[View$[u32]](View$[u32]::from_array$[4u](b), "[1, 1, 2, 3]", "Memory::move overlap");
+    Memory::fill$[u32](b[0u], 9_u32, 4u);
+    t_assert_eq$[u32](*(b[2u]), 9_u32, "Memory::fill");
+    Memory::zero$[u32](b[1u], 2u);
+    t_assert_fmt$[View$[u32]](View$[u32]::from_array$[4u](b), "[9, 0, 0, 9]", "Memory::zero");
+    Memory::volatile_zero$[u32](b[0u], 4u);
+    t_assert_eq$[u32](*(b[0u]), 0_u32, "Memory::volatile_zero");
+
+    // equal_bytes, compare_bytes, find_byte
+    let s1 = "abcdef";
+    let s2 = "abcdeg";
+    t_assert(Memory::equal_bytes(s1.data, s2.data, 5u), "equal_bytes 5");
+    t_assert(!Memory::equal_bytes(s1.data, s2.data, 6u), "equal_bytes 6");
+    t_assert(Memory::compare_bytes(s1.data, s2.data, 6u) is Ordering::Less, "compare_bytes");
+    let fb = Memory::find_byte(s1.data, s1.len, 100_u8);
+    t_assert(fb is Option$[usize]::Some && (fb as Option$[usize]::Some) == 3u, "find_byte d");
+
+    // swap, replace, take
+    let x = @var(10_u32);
+    let y = @var(20_u32);
+    Memory::swap$[u32](x, y);
+    t_assert_eq$[u32](*x, 20_u32, "swap x");
+    t_assert_eq$[u32](*y, 10_u32, "swap y");
+    t_assert_eq$[u32](Memory::replace$[u32](x, 99_u32), 20_u32, "replace old");
+    t_assert_eq$[u32](Memory::take$[u32](x), 99_u32, "take old");
+    t_assert_eq$[u32](*x, 0_u32, "take zeroed");
+
+    // Alignment utilities
+    t_assert(Memory::is_aligned(64u, 16u) && !Memory::is_aligned(65u, 16u) && !Memory::is_aligned(64u, 3u), "is_aligned");
+    let au = Memory::align_up(17u, 8u);
+    t_assert(au is Result$[usize, Error]::Ok && (au as Result$[usize, Error]::Ok) == 24u, "align_up");
+    let au_ov = Memory::align_up(usize::MAX, 16u);
+    t_assert(au_ov is Result$[usize, Error]::Err && (au_ov as Result$[usize, Error]::Err).kind == ErrorKind::Overflow, "align_up ov");
+    let au_bad = Memory::align_up(16u, 0u);
+    t_assert(au_bad is Result$[usize, Error]::Err && (au_bad as Result$[usize, Error]::Err).kind == ErrorKind::InvalidArgument, "align_up bad");
+    let ad = Memory::align_down(23u, 8u);
+    t_assert(ad is Result$[usize, Error]::Ok && (ad as Result$[usize, Error]::Ok) == 16u, "align_down");
+}
+
+@test
+func test_atomic_ops() {
+    // Fences & spin_loop
+    Atomic::fence_acquire();
+    Atomic::fence_release();
+    Atomic::fence_acq_rel();
+    Atomic::fence_seq_cst();
+    Atomic::compiler_fence_acquire();
+    Atomic::compiler_fence_release();
+    Atomic::compiler_fence_acq_rel();
+    Atomic::compiler_fence_seq_cst();
+    Atomic::spin_loop();
+
+    // Load / store / swap / fetch_RMW on u32
+    let v = @var(10_u32);
+    t_assert_eq$[u32](Atomic::load_acquire$[u32](v), 10_u32, "atomic load");
+    Atomic::store_release$[u32](v, 20_u32);
+    t_assert_eq$[u32](Atomic::swap_acq_rel$[u32](v, 30_u32), 20_u32, "atomic swap");
+    t_assert_eq$[u32](Atomic::fetch_add_relaxed$[u32](v, 5_u32), 30_u32, "atomic fetch_add");
+    t_assert_eq$[u32](Atomic::fetch_sub_seq_cst$[u32](v, 3_u32), 35_u32, "atomic fetch_sub");
+    t_assert_eq$[u32](Atomic::fetch_and_acquire$[u32](v, 0x0F_u32), 32_u32, "atomic fetch_and");
+    t_assert_eq$[u32](Atomic::fetch_or_release$[u32](v, 0xA5_u32), 0_u32, "atomic fetch_or");
+    t_assert_eq$[u32](Atomic::fetch_xor_acq_rel$[u32](v, 0xFF_u32), 0xA5_u32, "atomic fetch_xor");
+    t_assert_eq$[u32](Atomic::load_seq_cst$[u32](v), 0x5A_u32, "atomic after xor");
+
+    // Strong & weak CAS returning Status$[T]
+    let cas_ok = Atomic::cas_seq_cst_acquire$[u32](v, 0x5A_u32, 0x77_u32);
+    t_assert(cas_ok is Status$[u32]::Ok, "cas u32 ok");
+    t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x77_u32, "cas u32 stored");
+
+    let cas_fail = Atomic::cas_acq_rel_relaxed$[u32](v, 0x5A_u32, 0x99_u32);
+    t_assert(cas_fail is Status$[u32]::Err && (cas_fail as Status$[u32]::Err) == 0x77_u32, "cas u32 err actual");
+
+    // Weak CAS loop
+    let cur = @var(Atomic::load_relaxed$[u32](v));
+    while (true) {
+        let st = Atomic::cas_weak_acq_rel_relaxed$[u32](v, *cur, *cur + 1_u32);
+        if (st is Status$[u32]::Ok) {
+            break;
+        }
+        set cur = st as Status$[u32]::Err;
+    }
+    t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x78_u32, "cas_weak incremented");
+
+    // bool & reference atomics
+    let flag = @var(false);
+    t_assert(!Atomic::fetch_or_seq_cst$[bool](flag, true), "atomic bool or");
+    t_assert(Atomic::load_acquire$[bool](flag), "atomic bool true");
+    let bcas = Atomic::cas_seq_cst_relaxed$[bool](flag, true, false);
+    t_assert(bcas is Status$[bool]::Ok && !Atomic::load_relaxed$[bool](flag), "atomic bool cas");
+
+    let other = @var(99_u32);
+    let pref = @var(v);
+    let pcas = Atomic::cas_seq_cst_seq_cst$[&u32](pref, v, other);
+    t_assert(pcas is Status$[&u32]::Ok && Atomic::load_acquire$[&u32](pref) == other, "atomic ref cas ok");
+    let pcas_fail = Atomic::cas_relaxed_relaxed$[&u32](pref, v, v);
+    t_assert(pcas_fail is Status$[&u32]::Err && (pcas_fail as Status$[&u32]::Err) == other, "atomic ref cas err");
+
+    // Exhaustive memory-ordering coverage across store / swap / fetch_RMW / cas / cas_weak
+    let m = @var(0_u64);
+    Atomic::store_relaxed$[u64](m, 1_u64);
+    Atomic::store_seq_cst$[u64](m, 2_u64);
+    t_assert_eq$[u64](Atomic::swap_relaxed$[u64](m, 3_u64), 2_u64, "swap_relaxed");
+    t_assert_eq$[u64](Atomic::swap_acquire$[u64](m, 4_u64), 3_u64, "swap_acquire");
+    t_assert_eq$[u64](Atomic::swap_release$[u64](m, 5_u64), 4_u64, "swap_release");
+    t_assert_eq$[u64](Atomic::swap_seq_cst$[u64](m, 10_u64), 5_u64, "swap_seq_cst");
+
+    t_assert_eq$[u64](Atomic::fetch_add_acquire$[u64](m, 1_u64), 10_u64, "fadd_acq");
+    t_assert_eq$[u64](Atomic::fetch_add_release$[u64](m, 1_u64), 11_u64, "fadd_rel");
+    t_assert_eq$[u64](Atomic::fetch_add_acq_rel$[u64](m, 1_u64), 12_u64, "fadd_ar");
+    t_assert_eq$[u64](Atomic::fetch_add_seq_cst$[u64](m, 1_u64), 13_u64, "fadd_sc");
+    t_assert_eq$[u64](Atomic::fetch_sub_relaxed$[u64](m, 1_u64), 14_u64, "fsub_rlx");
+    t_assert_eq$[u64](Atomic::fetch_sub_acquire$[u64](m, 1_u64), 13_u64, "fsub_acq");
+    t_assert_eq$[u64](Atomic::fetch_sub_release$[u64](m, 1_u64), 12_u64, "fsub_rel");
+    t_assert_eq$[u64](Atomic::fetch_sub_acq_rel$[u64](m, 1_u64), 11_u64, "fsub_ar");
+
+    Atomic::store_relaxed$[u64](m, 0xFF_u64);
+    t_assert_eq$[u64](Atomic::fetch_and_relaxed$[u64](m, 0x7F_u64), 0xFF_u64, "fand_rlx");
+    t_assert_eq$[u64](Atomic::fetch_and_release$[u64](m, 0x3F_u64), 0x7F_u64, "fand_rel");
+    t_assert_eq$[u64](Atomic::fetch_and_acq_rel$[u64](m, 0x1F_u64), 0x3F_u64, "fand_ar");
+    t_assert_eq$[u64](Atomic::fetch_and_seq_cst$[u64](m, 0x0F_u64), 0x1F_u64, "fand_sc");
+    t_assert_eq$[u64](Atomic::fetch_or_relaxed$[u64](m, 0x10_u64), 0x0F_u64, "for_rlx");
+    t_assert_eq$[u64](Atomic::fetch_or_acquire$[u64](m, 0x20_u64), 0x1F_u64, "for_acq");
+    t_assert_eq$[u64](Atomic::fetch_or_acq_rel$[u64](m, 0x40_u64), 0x3F_u64, "for_ar");
+    t_assert_eq$[u64](Atomic::fetch_xor_relaxed$[u64](m, 0x01_u64), 0x7F_u64, "fxor_rlx");
+    t_assert_eq$[u64](Atomic::fetch_xor_acquire$[u64](m, 0x02_u64), 0x7E_u64, "fxor_acq");
+    t_assert_eq$[u64](Atomic::fetch_xor_release$[u64](m, 0x04_u64), 0x7C_u64, "fxor_rel");
+    t_assert_eq$[u64](Atomic::fetch_xor_seq_cst$[u64](m, 0x08_u64), 0x78_u64, "fxor_sc");
+    t_assert_eq$[u64](Atomic::load_relaxed$[u64](m), 0x70_u64, "rmw chain final");
+
+    // Remaining strong & weak CAS orderings
+    t_assert(Atomic::cas_acquire_relaxed$[u64](m, 0x70_u64, 0x71_u64) is Status$[u64]::Ok, "cas_acq_rlx");
+    t_assert(Atomic::cas_acquire_acquire$[u64](m, 0x71_u64, 0x72_u64) is Status$[u64]::Ok, "cas_acq_acq");
+    t_assert(Atomic::cas_release_relaxed$[u64](m, 0x72_u64, 0x73_u64) is Status$[u64]::Ok, "cas_rel_rlx");
+    t_assert(Atomic::cas_acq_rel_acquire$[u64](m, 0x73_u64, 0x74_u64) is Status$[u64]::Ok, "cas_ar_acq");
+
+    while (Atomic::cas_weak_relaxed_relaxed$[u64](m, 0x74_u64, 0x75_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_acquire_relaxed$[u64](m, 0x75_u64, 0x76_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_acquire_acquire$[u64](m, 0x76_u64, 0x77_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_release_relaxed$[u64](m, 0x77_u64, 0x78_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_acq_rel_acquire$[u64](m, 0x78_u64, 0x79_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_seq_cst_relaxed$[u64](m, 0x79_u64, 0x7A_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_seq_cst_acquire$[u64](m, 0x7A_u64, 0x7B_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_seq_cst_seq_cst$[u64](m, 0x7B_u64, 0x7C_u64) is Status$[u64]::Err) {}
+    t_assert_eq$[u64](Atomic::load_seq_cst$[u64](m), 0x7C_u64, "cas_weak orderings final");
+}

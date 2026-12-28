@@ -1,0 +1,182 @@
+// Tests for Allocator, FixedArena, and Buffer (including zero-leak and OOM verification).
+
+@test
+func test_allocator_and_fixed_arena() {
+    // Allocator::failing
+    let fail_a = Allocator::failing();
+    let f_raw = Allocator::alloc_raw(fail_a, 16u, 8u);
+    t_assert(f_raw is Result$[&u8, Error]::Err && (f_raw as Result$[&u8, Error]::Err).kind == ErrorKind::OutOfMemory, "failing alloc_raw");
+    let f_zero = Allocator::alloc_raw(fail_a, 0u, 8u);
+    t_assert(f_zero is Result$[&u8, Error]::Ok && (f_zero as Result$[&u8, Error]::Ok) == @null(&u8), "alloc_raw 0 -> null");
+    Allocator::free_raw(fail_a, @null(&u8), 0u, 8u);
+
+    // FixedArena + Allocator raw & typed operations
+    let mem = @var_uninit([1024u]u8);
+    let arena = @var(FixedArena::from_array$[1024u](mem));
+    let a = FixedArena::as_allocator(arena);
+    t_assert_eq$[usize](FixedArena::cap(arena), 1024u, "arena cap");
+    t_assert_eq$[usize](FixedArena::used(arena), 0u, "arena used 0");
+    t_assert_eq$[usize](FixedArena::remaining(arena), 1024u, "arena rem 1024");
+
+    // alloc_raw with alignment 64
+    let r1 = Allocator::alloc_raw_zeroed(a, 32u, 64u);
+    t_assert(r1 is Result$[&u8, Error]::Ok, "alloc_raw_zeroed ok");
+    let p1 = r1 as Result$[&u8, Error]::Ok;
+    t_assert(Memory::is_aligned(@bitcast(usize, p1), 64u), "alloc_raw 64B aligned");
+    t_assert_eq$[u8](*p1, 0_u8, "alloc_raw_zeroed byte 0");
+
+    // resize_raw in-place on last block + never frees when new_len == 0
+    t_assert(Allocator::resize_raw(a, p1, 32u, 64u, 64u), "resize_raw grow last");
+    t_assert(!Allocator::resize_raw(a, p1, 64u, 0u, 64u), "resize_raw new_len 0 returns false");
+    t_assert(FixedArena::used(arena) >= 64u, "resize_raw 0 did not free");
+    t_assert(Allocator::resize_raw(a, p1, 64u, 16u, 64u), "resize_raw shrink last");
+
+    // realloc_raw: new_len == 0 frees & returns null
+    let rr = Allocator::realloc_raw(a, p1, 16u, 0u, 64u);
+    t_assert(rr is Result$[&u8, Error]::Ok && (rr as Result$[&u8, Error]::Ok) == @null(&u8), "realloc_raw 0");
+
+    // Typed alloc / resize / realloc / free + rewind / reset + FixedArena::from_slice
+    let mark = FixedArena::used(arena);
+    let tr = Allocator::alloc_zeroed$[u64](a, 4u);
+    t_assert(tr is Result$[&u64, Error]::Ok, "alloc_zeroed u64");
+    let tp = tr as Result$[&u64, Error]::Ok;
+    set @offset(tp, 0i) = 11_u64;
+    set @offset(tp, 3i) = 44_u64;
+    t_assert(Allocator::resize$[u64](a, tp, 4u, 6u), "typed resize grow");
+    t_assert(!Allocator::resize$[u64](a, tp, 6u, 0u), "typed resize 0 returns false");
+    t_assert(Allocator::resize$[u64](a, tp, 6u, 4u), "typed resize shrink");
+    let tr2 = Allocator::realloc$[u64](a, tp, 4u, 8u);
+    t_assert(tr2 is Result$[&u64, Error]::Ok, "realloc u64 grow");
+    let tp2 = tr2 as Result$[&u64, Error]::Ok;
+    t_assert_eq$[u64](*@offset(tp2, 0i), 11_u64, "realloc preserved 0");
+    t_assert_eq$[u64](*@offset(tp2, 3i), 44_u64, "realloc preserved 3");
+    Allocator::free$[u64](a, tp2, 8u);
+    FixedArena::rewind(arena, mark);
+    t_assert_eq$[usize](FixedArena::used(arena), mark, "arena rewind");
+    FixedArena::reset(arena);
+    t_assert_eq$[usize](FixedArena::used(arena), 0u, "arena reset");
+
+    let sbuf = @var_uninit([128u]u8);
+    let sarena = @var(FixedArena::from_slice(Slice$[u8]::from_array$[128u](sbuf)));
+    t_assert_eq$[usize](FixedArena::cap(sarena), 128u, "FixedArena::from_slice cap");
+
+    // Overflow in typed alloc count * @sizeof(T)
+    let ov = Allocator::alloc$[u64](a, usize::MAX);
+    t_assert(ov is Result$[&u64, Error]::Err && (ov as Result$[&u64, Error]::Err).kind == ErrorKind::OutOfMemory, "alloc count ov");
+}
+
+@test @expect_trap("Allocator: invalid argument")
+func test_allocator_bad_align_trap() {
+    Allocator::alloc_raw(Allocator::failing(), 16u, 3u);
+}
+
+@test @expect_trap("FixedArena::rewind: out of range")
+func test_fixed_arena_rewind_oob_trap() {
+    let mem = @var_uninit([64u]u8);
+    let arena = @var(FixedArena::from_array$[64u](mem));
+    FixedArena::rewind(arena, 10u);
+}
+
+@test
+func test_buffer_lifecycle_and_zero_leak() {
+    let mem = @var_uninit([8192u]u8);
+    let arena = @var(FixedArena::from_array$[8192u](mem));
+    let tracker = @var(tracking_alloc_make(FixedArena::as_allocator(arena)));
+    let alloc = tracking_alloc_as_allocator(tracker);
+
+    // Empty Buffer::new does zero allocation
+    let b = @var(Buffer::new(alloc));
+    t_assert_eq$[usize](*(tracker.live_allocs), 0u, "Buffer::new zero alloc");
+    t_assert(Buffer::is_empty(b) && Buffer::len(b) == 0u && Buffer::cap(b) == 0u, "Buffer empty");
+
+    // Empty as_cstring does zero allocation
+    let cs0 = Buffer::as_cstring(b);
+    t_assert(cs0 is Result$[&readonly u8, Error]::Ok && *(cs0 as Result$[&readonly u8, Error]::Ok) == 0_u8, "empty as_cstring");
+    t_assert_eq$[usize](*(tracker.live_allocs), 0u, "empty as_cstring zero alloc");
+
+    // push_byte, push_rune, push_string, self-aliasing push_view across growth!
+    t_assert(Buffer::push_string(b, "hi ") is Status$[Error]::Ok, "push_string");
+    t_assert(Buffer::push_rune(b, 0x4E2D_u32) is Status$[Error]::Ok, "push_rune 中");
+    t_assert(Buffer::push_byte(b, 33_u8) is Status$[Error]::Ok, "push_byte !");
+    t_assert_eq$[String](Buffer::as_string(b), "hi 中!", "buffer content");
+
+    // Self-aliasing push_view (repeats buffer onto itself multiple times forcing reallocation)
+    let r = @var(0u);
+    while (*r < 4u) {
+        t_assert(Buffer::push_view(b, Buffer::as_view(b)) is Status$[Error]::Ok, "self push_view");
+        set r = *r + 1u;
+    }
+    t_assert_eq$[usize](Buffer::len(b), 112u, "self push_view len 7*16");
+
+    // Slice-aligned element ops: at, get, put, replace, pop_byte
+    t_assert_eq$[u8](*Buffer::at(b, 0u), 104_u8, "buf at 0");
+    t_assert(Buffer::put(b, 0u, 72_u8) is Status$[Error]::Ok, "buf put 0");
+    let rep = Buffer::replace(b, 0u, 104_u8);
+    t_assert(rep is Result$[u8, Error]::Ok && (rep as Result$[u8, Error]::Ok) == 72_u8, "buf replace");
+    let g_ok = Buffer::get(b, 0u);
+    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == 104_u8, "buf get");
+    t_assert(Buffer::get(b, 999u) is Result$[u8, Error]::Err, "buf get oob");
+    let popped = Buffer::pop_byte(b);
+    t_assert(popped is Option$[u8]::Some && (popped as Option$[u8]::Some) == 33_u8, "buf pop_byte");
+
+    // truncate, resize, shrink_to_fit, as_cstring, embedded NUL check
+    Buffer::truncate(b, 3u);
+    t_assert_eq$[String](Buffer::as_string(b), "hi ", "buf truncate");
+    t_assert(Buffer::resize(b, 5u, 42_u8) is Status$[Error]::Ok, "buf resize grow");
+    t_assert_eq$[String](Buffer::as_string(b), "hi **", "buf resize val");
+    t_assert(Buffer::shrink_to_fit(b) is Status$[Error]::Ok, "buf shrink_to_fit");
+    t_assert_eq$[usize](Buffer::cap(b), 5u, "buf shrunk cap");
+
+    let cs1 = Buffer::as_cstring(b);
+    t_assert(cs1 is Result$[&readonly u8, Error]::Ok, "buf as_cstring ok");
+    t_assert_eq$[String](String::from_cstring(cs1 as Result$[&readonly u8, Error]::Ok), "hi **", "buf as_cstring val");
+    t_assert(Buffer::push_byte(b, 0_u8) is Status$[Error]::Ok, "push embedded NUL");
+    let cs_bad = Buffer::as_cstring(b);
+    t_assert(cs_bad is Result$[&readonly u8, Error]::Err && (cs_bad as Result$[&readonly u8, Error]::Err).kind == ErrorKind::InvalidData, "as_cstring interior NUL");
+
+    // Buffer::as_writer streaming, Buffer::write, Buffer::as_slice, reserve / reserve_exact, allocator
+    Buffer::clear(b);
+    let w = @var(Buffer::as_writer(b));
+    t_assert(Writer::write_string(w, "val=") is Status$[Error]::Ok, "buf writer str");
+    t_assert(f64::format(w, 3.25_f64, "") is Status$[Error]::Ok, "buf writer f64");
+    t_assert_eq$[String](Buffer::as_string(b), "val=3.25", "buf writer output");
+    let bw = Buffer::write(b, String::as_view("!"));
+    t_assert(bw is Result$[usize, Error]::Ok && (bw as Result$[usize, Error]::Ok) == 1u, "Buffer::write");
+    let bsl = Buffer::as_slice(b);
+    t_assert_eq$[usize](bsl.len, 9u, "Buffer::as_slice len");
+    set Slice$[u8]::at(bsl, 0u) = 86_u8; // 'V'
+    t_assert_eq$[String](Buffer::as_string(b), "Val=3.25!", "Buffer::as_slice mutation");
+    t_assert(Buffer::reserve(b, 32u) is Status$[Error]::Ok && Buffer::cap(b) >= 41u, "Buffer::reserve");
+    t_assert(Buffer::reserve_exact(b, 100u) is Status$[Error]::Ok && Buffer::cap(b) >= 109u, "Buffer::reserve_exact");
+    let b_alloc = Buffer::allocator(b);
+
+    // new_with_cap, new_from_view, new_from_string & idempotent destroy -> 0 live allocs & 0 live bytes!
+    let b_cap_res = Buffer::new_with_cap(b_alloc, 64u);
+    t_assert(b_cap_res is Result$[Buffer, Error]::Ok, "new_with_cap ok");
+    let b_cap = @var(b_cap_res as Result$[Buffer, Error]::Ok);
+    t_assert(Buffer::is_empty(b_cap) && Buffer::cap(b_cap) == 64u, "new_with_cap state");
+
+    let b_v_res = Buffer::new_from_view(alloc, String::as_view("view_src"));
+    t_assert(b_v_res is Result$[Buffer, Error]::Ok, "new_from_view ok");
+    let b_v = @var(b_v_res as Result$[Buffer, Error]::Ok);
+    t_assert_eq$[String](Buffer::as_string(b_v), "view_src", "new_from_view val");
+
+    let b2_res = Buffer::new_from_string(alloc, "copy me");
+    t_assert(b2_res is Result$[Buffer, Error]::Ok, "new_from_string ok");
+    let b2 = @var(b2_res as Result$[Buffer, Error]::Ok);
+    t_assert_eq$[String](Buffer::as_string(b2), "copy me", "new_from_string val");
+
+    Buffer::destroy(b);
+    Buffer::destroy(b); // idempotent
+    Buffer::destroy(b_cap);
+    Buffer::destroy(b_v);
+    Buffer::destroy(b2);
+    t_assert_eq$[usize](*(tracker.live_allocs), 0u, "zero leaked allocs");
+    t_assert_eq$[usize](*(tracker.live_bytes), 0u, "zero leaked bytes");
+
+    // OOM check on failing allocator
+    let bf = @var(Buffer::new(Allocator::failing()));
+    let oom = Buffer::push_string(bf, "boom");
+    t_assert(oom is Status$[Error]::Err && (oom as Status$[Error]::Err).kind == ErrorKind::OutOfMemory, "buffer OOM");
+    Buffer::destroy(bf);
+}

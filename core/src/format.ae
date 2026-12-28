@@ -1,0 +1,776 @@
+// Internal shared formatting primitives for core integers and IEEE 754 floats,
+// plus the shared 800-byte exact 128-bit power-of-5 generator used by both format.ae and parse.ae.
+
+// =========================================================================
+// Shared exact 128-bit power-of-5 generator for q in [-342, 325]
+// =========================================================================
+
+@internal
+struct FmtU128 {
+    hi: u64,
+    lo: u64,
+}
+
+// Coarse floor(5^(27*c) * 2^s) normalized to [2^127, 2^128) for c in [-13, 12]
+@internal
+let POW5_COARSE_HI: &readonly [26u]u64 = @const([26u]u64{
+    0x8049_A4AC_0C58_11AE_u64,
+    0xCF42_894A_5DCE_35EA_u64,
+    0xA76C_5823_38ED_2621_u64,
+    0x873E_4F75_E222_4E68_u64,
+    0xDA7F_5BF5_9096_6848_u64,
+    0xB080_392C_C434_9DEC_u64,
+    0x8E93_8662_882A_F53E_u64,
+    0xE658_29B3_046B_0AFA_u64,
+    0xBA12_1A46_50E4_DDEB_u64,
+    0x964E_858C_91BA_2655_u64,
+    0xF2D5_6790_AB41_C2A2_u64,
+    0xC428_D05A_A475_1E4C_u64,
+    0x9E74_D1B7_91E0_7E48_u64,
+    0x8000_0000_0000_0000_u64,
+    0xCECB_8F27_F420_0F3A_u64,
+    0xA70C_3C40_A64E_6C51_u64,
+    0x86F0_AC99_B4E8_DAFD_u64,
+    0xDA01_EE64_1A70_8DE9_u64,
+    0xB01A_E745_B101_E9E4_u64,
+    0x8E41_ADE9_FBEB_C27D_u64,
+    0xE5D3_EF28_2A24_2E81_u64,
+    0xB9A7_4A06_37CE_2EE1_u64,
+    0x95F8_3D0A_1FB6_9CD9_u64,
+    0xF24A_01A7_3CF2_DCCF_u64,
+    0xC3B8_3581_09E8_4F07_u64,
+    0x9E19_DB92_B4E3_1BA9_u64,
+});
+
+@internal
+let POW5_COARSE_LO: &readonly [26u]u64 = @const([26u]u64{
+    0x205B_896D_777D_6278_u64,
+    0x5206_4CAC_8286_75B9_u64,
+    0xAF2A_F2B8_0AF6_F24E_u64,
+    0x5A77_44A6_E804_A291_u64,
+    0xAF39_A475_506A_899E_u64,
+    0xBD8D_794D_96AA_CFB3_u64,
+    0x547E_B47B_7282_EE9C_u64,
+    0x0CB4_A5A3_112A_5112_u64,
+    0x92F3_4D62_616C_E413_u64,
+    0x3A6A_07F8_D510_F86F_u64,
+    0xFAE2_7299_423F_B9C3_u64,
+    0xAA97_E14C_3C26_B886_u64,
+    0x775E_A264_CF55_347D_u64,
+    0x0000_0000_0000_0000_u64,
+    0x0000_0000_0000_0000_u64,
+    0x9990_90B6_5F67_D924_u64,
+    0x69A0_28BB_3DED_71A3_u64,
+    0xE80E_6F48_20CC_9495_u64,
+    0x5EC0_5DCF_F72E_7F8F_u64,
+    0x1458_8F13_BE84_7307_u64,
+    0x8F16_68C8_A86D_A5FA_u64,
+    0x6D95_3E2B_D717_3692_u64,
+    0x4ABD_AF10_1564_F98E_u64,
+    0xBC63_3B39_673C_8CEC_u64,
+    0x0A86_2F80_EC47_00C8_u64,
+    0x6C07_A2C2_6A83_46D1_u64,
+});
+
+// Exact small powers 5^0..5^26 (shared with parse.ae decimal left shift)
+@internal
+let POW5_SMALL: &readonly [27u]u64 = @const([27u]u64{
+    1_u64,
+    5_u64,
+    25_u64,
+    125_u64,
+    625_u64,
+    3_125_u64,
+    15_625_u64,
+    78_125_u64,
+    390_625_u64,
+    1_953_125_u64,
+    9_765_625_u64,
+    48_828_125_u64,
+    244_140_625_u64,
+    1_220_703_125_u64,
+    6_103_515_625_u64,
+    30_517_578_125_u64,
+    152_587_890_625_u64,
+    762_939_453_125_u64,
+    3_814_697_265_625_u64,
+    19_073_486_328_125_u64,
+    95_367_431_640_625_u64,
+    476_837_158_203_125_u64,
+    2_384_185_791_015_625_u64,
+    11_920_928_955_078_125_u64,
+    59_604_644_775_390_625_u64,
+    298_023_223_876_953_125_u64,
+    1_490_116_119_384_765_625_u64,
+});
+
+// 2-bit exactness corrections in {0, 1, 2} for all 668 exponents q in [-342, 325]
+@internal
+let POW5_CORR: &readonly [21u]u64 = @const([21u]u64{
+    0x1501_0004_5555_5551_u64,
+    0x0001_4000_4145_0500_u64,
+    0x9565_5559_4454_1005_u64,
+    0x4105_5405_4454_4116_u64,
+    0x1041_5515_9652_5555_u64,
+    0x4010_4044_4105_4005_u64,
+    0x0000_0000_1004_0015_u64,
+    0x9551_5569_5540_0000_u64,
+    0x0010_0000_5040_1165_u64,
+    0x4515_5441_1505_1554_u64,
+    0x0000_0454_5105_5195_u64,
+    0x0000_0000_0000_0000_u64,
+    0x0000_0000_0000_0000_u64,
+    0x9699_65A5_5559_0000_u64,
+    0x5050_1555_5545_5505_u64,
+    0x0010_5555_1454_5511_u64,
+    0x5515_5410_0011_0100_u64,
+    0x4415_0504_4554_5455_u64,
+    0x0010_0000_0001_5414_u64,
+    0x0000_0004_0040_0000_u64,
+    0x0000_0000_0000_0000_u64,
+});
+
+// Returns exact floor(5^q * 2^s) normalized to [2^127, 2^128) for q in [-342, 325].
+@internal
+func pow5_128(q: i32): FmtU128 {
+    let shifted = @itoi(usize, q + 351_i32);
+    let c_idx = shifted / 27u;
+    let r = shifted % 27u;
+    let ch = *(POW5_COARSE_HI[c_idx]);
+    let cl = *(POW5_COARSE_LO[c_idx]);
+    if (r == 0u) {
+        return FmtU128{ hi = ch, lo = cl };
+    }
+    let p = *(POW5_SMALL[r]);
+    let lo_lo = cl * p;
+    let lo_hi = u64::mul_high(cl, p);
+    let hi_lo = ch * p;
+    let hi_hi = u64::mul_high(ch, p);
+    let w1 = hi_lo + lo_hi;
+    let carry = @var(0_u64);
+    if (w1 < hi_lo) {
+        set carry = 1_u64;
+    }
+    let w2 = hi_hi + *carry;
+    let lz = u64::leading_zeros(w2);
+    let top_hi = @var(w2);
+    let top_lo = @var(w1);
+    if (lz != 0_u32) {
+        let sh = @itoi(usize, lz);
+        let rsh = 64u - sh;
+        set top_hi = (w2 << sh) | (w1 >> rsh);
+        set top_lo = (w1 << sh) | (lo_lo >> rsh);
+    }
+    let idx = @itoi(usize, q + 342_i32);
+    let word = (idx * 2u) >> 6u;
+    let bit = (idx * 2u) & 63u;
+    let corr = (*(POW5_CORR[word]) >> bit) & 3_u64;
+    let out_lo = *top_lo + corr;
+    let out_hi = @var(*top_hi);
+    if (out_lo < *top_lo) {
+        set out_hi = *top_hi + 1_u64;
+    }
+    return FmtU128{ hi = *out_hi, lo = out_lo };
+}
+
+// =========================================================================
+// Fast integer formatting (single-buffer backwards fill + 2-digit LUT)
+// =========================================================================
+
+@internal
+let FMT_DIGITS_200: String = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+@internal
+func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
+    let pos = @var(21u);
+    let n = @var(mag);
+    while (*n >= 100_u64) {
+        let q = *n / 100_u64;
+        let rem2 = @itoi(usize, (*n - q * 100_u64) * 2_u64);
+        set n = q;
+        set pos = *pos - 2u;
+        set buf[*pos] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2));
+        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2 + 1u));
+    }
+    if (*n >= 10_u64) {
+        let rem2 = @itoi(usize, *n * 2_u64);
+        set pos = *pos - 2u;
+        set buf[*pos] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2));
+        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2 + 1u));
+    } else {
+        set pos = *pos - 1u;
+        set buf[*pos] = @itoi(u8, 48_u64 + *n);
+    }
+    return *pos;
+}
+
+@internal
+func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let buf = @var_uninit([21u]u8);
+    let start = @var(fmt_u64_to_buf(buf, mag));
+    if (negative) {
+        set start = *start - 1u;
+        set buf[*start] = 45_u8; // '-'
+    }
+    return Writer::write(w, View$[u8]{ data = buf[*start], len = 21u - *start });
+}
+
+@internal
+func fmt_i64_core(w: &Writer, value: i64, spec: String): Status$[Error] {
+    return fmt_u64_core(w, value < 0_i64, i64::unsigned_abs(value), spec);
+}
+
+// =========================================================================
+// Ryu shortest round-trip IEEE 754 formatting (binary32 & binary64)
+// =========================================================================
+
+@internal
+struct RyuDecimal {
+    mantissa: u64,
+    exp10: i32,
+}
+
+@internal
+func ryu_pow5bits(e: i32): i32 {
+    return ((e * 1_217_359_i32) >> 19u) + 1_i32;
+}
+
+@internal
+func ryu_log10_pow2(e: i32): i32 {
+    return (e * 78_913_i32) >> 18u;
+}
+
+@internal
+func ryu_log10_pow5(e: i32): i32 {
+    return (e * 732_923_i32) >> 20u;
+}
+
+@internal
+func ryu_pow5_factor(value: u64): i32 {
+    let v = @var(value);
+    let cnt = @var(0_i32);
+    while (true) {
+        let q = *v / 5_u64;
+        if (*v - 5_u64 * q != 0_u64) {
+            break;
+        }
+        set v = q;
+        set cnt = *cnt + 1_i32;
+    }
+    return *cnt;
+}
+
+@internal
+func ryu_mul_pow5(value: u64, p: i32): bool {
+    return ryu_pow5_factor(value) >= p;
+}
+
+@internal
+func ryu_mul_pow2(value: u64, p: i32): bool {
+    return (value & ((1_u64 << @itoi(usize, p)) - 1_u64)) == 0_u64;
+}
+
+@internal
+func ryu_pow5_inv_split(i: i32): FmtU128 {
+    if (i == 0_i32) {
+        return FmtU128{ hi = 1_u64 << 61u, lo = 1_u64 };
+    }
+    let p = pow5_128(-i);
+    let sh_hi = p.hi >> 3u;
+    let sh_lo = (p.lo >> 3u) | ((p.hi & 7_u64) << 61u);
+    let out_lo = sh_lo + 1_u64;
+    let out_hi = @var(sh_hi);
+    if (out_lo < sh_lo) {
+        set out_hi = sh_hi + 1_u64;
+    }
+    return FmtU128{ hi = *out_hi, lo = out_lo };
+}
+
+@internal
+func ryu_pow5_split(i: i32): FmtU128 {
+    let p = pow5_128(i);
+    return FmtU128{
+        hi = p.hi >> 3u,
+        lo = (p.lo >> 3u) | ((p.hi & 7_u64) << 61u),
+    };
+}
+
+@internal
+func ryu_mul_shift_64(m: u64, mul: FmtU128, j: i32): u64 {
+    let b0_hi = u64::mul_high(m, mul.lo);
+    let b2_lo = m * mul.hi;
+    let b2_hi = u64::mul_high(m, mul.hi);
+    let s1 = b0_hi + b2_lo;
+    let c1 = @var(0_u64);
+    if (s1 < b0_hi) {
+        set c1 = 1_u64;
+    }
+    let s2 = b2_hi + *c1;
+    let sh = @itoi(usize, j - 64_i32);
+    if (sh >= 64u) {
+        return s2 >> (sh - 64u);
+    }
+    if (sh == 0u) {
+        return s1;
+    }
+    return (s1 >> sh) | (s2 << (64u - sh));
+}
+
+@internal
+func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
+    let e2 = @var(0_i32);
+    let m2 = @var(0_u64);
+    if (ieee_exp == 0_u32) {
+        set e2 = 1_i32 - 1023_i32 - 52_i32 - 2_i32;
+        set m2 = ieee_mant;
+    } else {
+        set e2 = @itoi(i32, ieee_exp) - 1023_i32 - 52_i32 - 2_i32;
+        set m2 = (1_u64 << 52u) | ieee_mant;
+    }
+    let accept_bounds = (*m2 & 1_u64) == 0_u64;
+    let mv = 4_u64 * *m2;
+    let mm_shift = @var(0_u64);
+    if (ieee_mant != 0_u64 || ieee_exp <= 1_u32) {
+        set mm_shift = 1_u64;
+    }
+    let mp = mv + 2_u64;
+    let mm = mv - 1_u64 - *mm_shift;
+
+    let vr = @var(0_u64);
+    let vp = @var(0_u64);
+    let vm = @var(0_u64);
+    let e10 = @var(0_i32);
+    let vm_tz = @var(false);
+    let vr_tz = @var(false);
+    let last_removed = @var(0_u8);
+
+    if (*e2 >= 0_i32) {
+        let q0 = ryu_log10_pow2(*e2);
+        let q = @var(q0);
+        if (*e2 > 3_i32 && q0 > 0_i32) {
+            set q = q0 - 1_i32;
+        }
+        set e10 = *q;
+        let k = 125_i32 + ryu_pow5bits(*q) - 1_i32;
+        let shift = -(*e2) + *q + k;
+        let mul = ryu_pow5_inv_split(*q);
+        set vr = ryu_mul_shift_64(mv, mul, shift);
+        set vp = ryu_mul_shift_64(mp, mul, shift);
+        set vm = ryu_mul_shift_64(mm, mul, shift);
+        if (*q <= 21_i32) {
+            if (mv % 5_u64 == 0_u64) {
+                set vr_tz = ryu_mul_pow5(mv, *q);
+            } else if (accept_bounds) {
+                set vm_tz = ryu_mul_pow5(mm, *q);
+            } else if (ryu_mul_pow5(mp, *q)) {
+                set vp = *vp - 1_u64;
+            }
+        }
+    } else {
+        let neg_e2 = -(*e2);
+        let q0 = ryu_log10_pow5(neg_e2);
+        let q = @var(q0);
+        if (neg_e2 > 1_i32 && q0 > 0_i32) {
+            set q = q0 - 1_i32;
+        }
+        set e10 = *q + *e2;
+        let i = neg_e2 - *q;
+        let k = ryu_pow5bits(i) - 125_i32;
+        let shift = *q - k;
+        let mul = ryu_pow5_split(i);
+        set vr = ryu_mul_shift_64(mv, mul, shift);
+        set vp = ryu_mul_shift_64(mp, mul, shift);
+        set vm = ryu_mul_shift_64(mm, mul, shift);
+        if (*q <= 1_i32) {
+            set vr_tz = true;
+            if (accept_bounds) {
+                set vm_tz = *mm_shift == 1_u64;
+            } else {
+                set vp = *vp - 1_u64;
+            }
+        } else if (*q < 63_i32) {
+            set vr_tz = ryu_mul_pow2(mv, *q - 1_i32);
+        }
+    }
+
+    let removed = @var(0_i32);
+    let output = @var(0_u64);
+    if (*vm_tz || *vr_tz) {
+        while (true) {
+            let vp_d = *vp / 10_u64;
+            let vm_d = *vm / 10_u64;
+            if (vp_d <= vm_d) {
+                break;
+            }
+            let vm_m = *vm - 10_u64 * vm_d;
+            let vr_d = *vr / 10_u64;
+            let vr_m = @itoi(u8, *vr - 10_u64 * vr_d);
+            set vm_tz = *vm_tz && vm_m == 0_u64;
+            set vr_tz = *vr_tz && *last_removed == 0_u8;
+            set last_removed = vr_m;
+            set vr = vr_d;
+            set vp = vp_d;
+            set vm = vm_d;
+            set removed = *removed + 1_i32;
+        }
+        if (*vm_tz) {
+            while (true) {
+                let vm_d = *vm / 10_u64;
+                if (*vm - 10_u64 * vm_d != 0_u64) {
+                    break;
+                }
+                let vp_d = *vp / 10_u64;
+                let vr_d = *vr / 10_u64;
+                let vr_m = @itoi(u8, *vr - 10_u64 * vr_d);
+                set vr_tz = *vr_tz && *last_removed == 0_u8;
+                set last_removed = vr_m;
+                set vr = vr_d;
+                set vp = vp_d;
+                set vm = vm_d;
+                set removed = *removed + 1_i32;
+            }
+        }
+        if (*vr_tz && *last_removed == 5_u8 && (*vr & 1_u64) == 0_u64) {
+            set last_removed = 4_u8;
+        }
+        let round_up = (*vr == *vm && (!accept_bounds || !(*vm_tz))) || *last_removed >= 5_u8;
+        if (round_up) {
+            set output = *vr + 1_u64;
+        } else {
+            set output = *vr;
+        }
+    } else {
+        let round_up = @var(false);
+        let vp_d100 = *vp / 100_u64;
+        let vm_d100 = *vm / 100_u64;
+        if (vp_d100 > vm_d100) {
+            let vr_d100 = *vr / 100_u64;
+            set round_up = (*vr - 100_u64 * vr_d100) >= 50_u64;
+            set vr = vr_d100;
+            set vp = vp_d100;
+            set vm = vm_d100;
+            set removed = *removed + 2_i32;
+        }
+        while (true) {
+            let vp_d = *vp / 10_u64;
+            let vm_d = *vm / 10_u64;
+            if (vp_d <= vm_d) {
+                break;
+            }
+            let vr_d = *vr / 10_u64;
+            set round_up = (*vr - 10_u64 * vr_d) >= 5_u64;
+            set vr = vr_d;
+            set vp = vp_d;
+            set vm = vm_d;
+            set removed = *removed + 1_i32;
+        }
+        if (*vr == *vm || *round_up) {
+            set output = *vr + 1_u64;
+        } else {
+            set output = *vr;
+        }
+    }
+
+    let exp = @var(*e10 + *removed);
+    while (*output > 0_u64) {
+        let q = *output / 10_u64;
+        if (*output - 10_u64 * q != 0_u64) {
+            break;
+        }
+        set output = q;
+        set exp = *exp + 1_i32;
+    }
+    return RyuDecimal{ mantissa = *output, exp10 = *exp };
+}
+
+@internal
+func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
+    let e2 = @var(0_i32);
+    let m2 = @var(0_u64);
+    if (ieee_exp == 0_u32) {
+        set e2 = 1_i32 - 127_i32 - 23_i32 - 2_i32;
+        set m2 = @itoi(u64, ieee_mant);
+    } else {
+        set e2 = @itoi(i32, ieee_exp) - 127_i32 - 23_i32 - 2_i32;
+        set m2 = (1_u64 << 23u) | @itoi(u64, ieee_mant);
+    }
+    let accept_bounds = (*m2 & 1_u64) == 0_u64;
+    let mv = 4_u64 * *m2;
+    let mm_shift = @var(0_u64);
+    if (ieee_mant != 0_u32 || ieee_exp <= 1_u32) {
+        set mm_shift = 1_u64;
+    }
+    let mp = mv + 2_u64;
+    let mm = mv - 1_u64 - *mm_shift;
+
+    let vr = @var(0_u64);
+    let vp = @var(0_u64);
+    let vm = @var(0_u64);
+    let e10 = @var(0_i32);
+    let vm_tz = @var(false);
+    let vr_tz = @var(false);
+    let last_removed = @var(0_u8);
+
+    if (*e2 >= 0_i32) {
+        let q = ryu_log10_pow2(*e2);
+        set e10 = q;
+        let k = 125_i32 + ryu_pow5bits(q) - 1_i32;
+        let shift = -(*e2) + q + k;
+        let mul = ryu_pow5_inv_split(q);
+        set vr = ryu_mul_shift_64(mv, mul, shift);
+        set vp = ryu_mul_shift_64(mp, mul, shift);
+        set vm = ryu_mul_shift_64(mm, mul, shift);
+        if (q != 0_i32 && (*vp - 1_u64) / 10_u64 <= *vm / 10_u64) {
+            let l = 125_i32 + ryu_pow5bits(q - 1_i32) - 1_i32;
+            let mul2 = ryu_pow5_inv_split(q - 1_i32);
+            set last_removed = @itoi(u8, ryu_mul_shift_64(mv, mul2, -(*e2) + q - 1_i32 + l) % 10_u64);
+        }
+        if (q <= 9_i32) {
+            if (mv % 5_u64 == 0_u64) {
+                set vr_tz = ryu_mul_pow5(mv, q);
+            } else if (accept_bounds) {
+                set vm_tz = ryu_mul_pow5(mm, q);
+            } else if (ryu_mul_pow5(mp, q)) {
+                set vp = *vp - 1_u64;
+            }
+        }
+    } else {
+        let neg_e2 = -(*e2);
+        let q = ryu_log10_pow5(neg_e2);
+        set e10 = q + *e2;
+        let i = neg_e2 - q;
+        let k = ryu_pow5bits(i) - 125_i32;
+        let shift = q - k;
+        let mul = ryu_pow5_split(i);
+        set vr = ryu_mul_shift_64(mv, mul, shift);
+        set vp = ryu_mul_shift_64(mp, mul, shift);
+        set vm = ryu_mul_shift_64(mm, mul, shift);
+        if (q != 0_i32 && (*vp - 1_u64) / 10_u64 <= *vm / 10_u64) {
+            let j2 = q - 1_i32 - (ryu_pow5bits(i + 1_i32) - 125_i32);
+            let mul2 = ryu_pow5_split(i + 1_i32);
+            set last_removed = @itoi(u8, ryu_mul_shift_64(mv, mul2, j2) % 10_u64);
+        }
+        if (q <= 1_i32) {
+            set vr_tz = true;
+            if (accept_bounds) {
+                set vm_tz = *mm_shift == 1_u64;
+            } else {
+                set vp = *vp - 1_u64;
+            }
+        } else if (q < 31_i32) {
+            set vr_tz = ryu_mul_pow2(mv, q - 1_i32);
+        }
+    }
+
+    let removed = @var(0_i32);
+    let output = @var(0_u64);
+    if (*vm_tz || *vr_tz) {
+        while (true) {
+            let vp_d = *vp / 10_u64;
+            let vm_d = *vm / 10_u64;
+            if (vp_d <= vm_d) {
+                break;
+            }
+            let vm_m = *vm - 10_u64 * vm_d;
+            let vr_d = *vr / 10_u64;
+            let vr_m = @itoi(u8, *vr - 10_u64 * vr_d);
+            set vm_tz = *vm_tz && vm_m == 0_u64;
+            set vr_tz = *vr_tz && *last_removed == 0_u8;
+            set last_removed = vr_m;
+            set vr = vr_d;
+            set vp = vp_d;
+            set vm = vm_d;
+            set removed = *removed + 1_i32;
+        }
+        if (*vm_tz) {
+            while (true) {
+                let vm_d = *vm / 10_u64;
+                if (*vm - 10_u64 * vm_d != 0_u64) {
+                    break;
+                }
+                let vp_d = *vp / 10_u64;
+                let vr_d = *vr / 10_u64;
+                let vr_m = @itoi(u8, *vr - 10_u64 * vr_d);
+                set vr_tz = *vr_tz && *last_removed == 0_u8;
+                set last_removed = vr_m;
+                set vr = vr_d;
+                set vp = vp_d;
+                set vm = vm_d;
+                set removed = *removed + 1_i32;
+            }
+        }
+        if (*vr_tz && *last_removed == 5_u8 && (*vr & 1_u64) == 0_u64) {
+            set last_removed = 4_u8;
+        }
+        let round_up = (*vr == *vm && (!accept_bounds || !(*vm_tz))) || *last_removed >= 5_u8;
+        if (round_up) {
+            set output = *vr + 1_u64;
+        } else {
+            set output = *vr;
+        }
+    } else {
+        while (true) {
+            let vp_d = *vp / 10_u64;
+            let vm_d = *vm / 10_u64;
+            if (vp_d <= vm_d) {
+                break;
+            }
+            let vr_d = *vr / 10_u64;
+            set last_removed = @itoi(u8, *vr - 10_u64 * vr_d);
+            set vr = vr_d;
+            set vp = vp_d;
+            set vm = vm_d;
+            set removed = *removed + 1_i32;
+        }
+        if (*vr == *vm || *last_removed >= 5_u8) {
+            set output = *vr + 1_u64;
+        } else {
+            set output = *vr;
+        }
+    }
+
+    let exp = @var(*e10 + *removed);
+    while (*output > 0_u64) {
+        let q = *output / 10_u64;
+        if (*output - 10_u64 * q != 0_u64) {
+            break;
+        }
+        set output = q;
+        set exp = *exp + 1_i32;
+    }
+    return RyuDecimal{ mantissa = *output, exp10 = *exp };
+}
+
+@internal
+func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32): Status$[Error] {
+    if (neg) {
+        let st_neg = Writer::write_byte(w, 45_u8); // '-'
+        if (st_neg is Status$[Error]::Err) {
+            return st_neg;
+        }
+    }
+    let buf = @var_uninit([21u]u8);
+    let start = fmt_u64_to_buf(buf, dec.mantissa);
+    let dlen = 21u - start;
+    let sci_exp = dec.exp10 + @itoi(i32, dlen) - 1_i32;
+
+    if (sci_exp < -4_i32 || sci_exp >= max_fixed_exp) {
+        let st_d0 = Writer::write_byte(w, *(buf[start]));
+        if (st_d0 is Status$[Error]::Err) {
+            return st_d0;
+        }
+        if (dlen > 1u) {
+            let st_dot = Writer::write_byte(w, 46_u8); // '.'
+            if (st_dot is Status$[Error]::Err) {
+                return st_dot;
+            }
+            let st_f = Writer::write(w, View$[u8]{ data = buf[start + 1u], len = dlen - 1u });
+            if (st_f is Status$[Error]::Err) {
+                return st_f;
+            }
+        }
+        let st_e = Writer::write_byte(w, 101_u8); // 'e'
+        if (st_e is Status$[Error]::Err) {
+            return st_e;
+        }
+        return fmt_i64_core(w, @itoi(i64, sci_exp), "");
+    }
+
+    if (sci_exp >= 0_i32) {
+        let int_digits = @itoi(usize, sci_exp) + 1u;
+        if (int_digits >= dlen) {
+            let st_i1 = Writer::write(w, View$[u8]{ data = buf[start], len = dlen });
+            if (st_i1 is Status$[Error]::Err) {
+                return st_i1;
+            }
+            if (int_digits > dlen) {
+                return Writer::write_repeat(w, 48_u8, int_digits - dlen);
+            }
+            return Status$[Error]::Ok;
+        }
+        let st_i = Writer::write(w, View$[u8]{ data = buf[start], len = int_digits });
+        if (st_i is Status$[Error]::Err) {
+            return st_i;
+        }
+        let st_dot = Writer::write_byte(w, 46_u8); // '.'
+        if (st_dot is Status$[Error]::Err) {
+            return st_dot;
+        }
+        return Writer::write(w, View$[u8]{ data = buf[start + int_digits], len = dlen - int_digits });
+    }
+
+    // 1e-4 <= |x| < 1.0: "0." + leading zeros + significant digits
+    let lead_zeros = @itoi(usize, -sci_exp - 1_i32);
+    let st_0d = Writer::write_string(w, "0.");
+    if (st_0d is Status$[Error]::Err) {
+        return st_0d;
+    }
+    if (lead_zeros > 0u) {
+        let st_lz = Writer::write_repeat(w, 48_u8, lead_zeros);
+        if (st_lz is Status$[Error]::Err) {
+            return st_lz;
+        }
+    }
+    return Writer::write(w, View$[u8]{ data = buf[start], len = dlen });
+}
+
+@internal
+func fmt_f64_core(w: &Writer, value: f64, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let bits = @bitcast(u64, value);
+    let neg = (bits >> 63u) != 0_u64;
+    let ieee_exp = @itoi(u32, (bits >> 52u) & 0x7FF_u64);
+    let ieee_mant = bits & 0x000F_FFFF_FFFF_FFFF_u64;
+
+    if (ieee_exp == 0x7FF_u32) {
+        if (ieee_mant != 0_u64) {
+            return Writer::write_string(w, "NaN");
+        }
+        if (neg) {
+            return Writer::write_string(w, "-inf");
+        }
+        return Writer::write_string(w, "inf");
+    }
+    if (ieee_exp == 0_u32 && ieee_mant == 0_u64) {
+        if (neg) {
+            return Writer::write_string(w, "-0");
+        }
+        return Writer::write_byte(w, 48_u8);
+    }
+    let dec = ryu_d2d(ieee_mant, ieee_exp);
+    return fmt_ryu_decimal(w, neg, dec, 15_i32);
+}
+
+@internal
+func fmt_f32_core(w: &Writer, value: f32, spec: String): Status$[Error] {
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let bits = @bitcast(u32, value);
+    let neg = (bits >> 31u) != 0_u32;
+    let ieee_exp = (bits >> 23u) & 0xFF_u32;
+    let ieee_mant = bits & 0x007F_FFFF_u32;
+
+    if (ieee_exp == 0xFF_u32) {
+        if (ieee_mant != 0_u32) {
+            return Writer::write_string(w, "NaN");
+        }
+        if (neg) {
+            return Writer::write_string(w, "-inf");
+        }
+        return Writer::write_string(w, "inf");
+    }
+    if (ieee_exp == 0_u32 && ieee_mant == 0_u32) {
+        if (neg) {
+            return Writer::write_string(w, "-0");
+        }
+        return Writer::write_byte(w, 48_u8);
+    }
+    let dec = ryu_f2d(ieee_mant, ieee_exp);
+    return fmt_ryu_decimal(w, neg, dec, 7_i32);
+}

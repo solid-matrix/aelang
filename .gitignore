@@ -13,3 +13,4 @@ Thumbs.db
 # Build & local prebuilt dependencies
 compiler/build/
 compiler/.deps/
+core/build/

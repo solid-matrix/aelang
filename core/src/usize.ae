@@ -46,13 +46,13 @@ func usize::rem(left: usize, right: usize): usize {
 }
 
 @public
-func usize::shift_left(left: usize, right: usize): usize {
-    return left << right;
+func usize::shift_left(value: usize, shift: usize): usize {
+    return value << shift;
 }
 
 @public
-func usize::shift_right(left: usize, right: usize): usize {
-    return left >> right;
+func usize::shift_right(value: usize, shift: usize): usize {
+    return value >> shift;
 }
 
 @public
@@ -108,62 +108,62 @@ func usize::max(left: usize, right: usize): usize {
 }
 
 @public
-func usize::clamp(value: usize, lo: usize, hi: usize): usize {
-    if (lo > hi) {
-        trap(@location("usize::clamp requires lo <= hi"));
+func usize::clamp(value: usize, min: usize, max: usize): usize {
+    if (min > max) {
+        trap("usize::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func usize::checked_add(left: usize, right: usize): Option$[usize] {
+func usize::checked_add(left: usize, right: usize): Result$[usize, Error] {
     let sum = left + right;
     if (sum < left) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[usize]::Some{ sum };
+    return Result$[usize, Error]::Ok{ sum };
 }
 
 @public
-func usize::checked_sub(left: usize, right: usize): Option$[usize] {
+func usize::checked_sub(left: usize, right: usize): Result$[usize, Error] {
     if (left < right) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[usize]::Some{ left - right };
+    return Result$[usize, Error]::Ok{ left - right };
 }
 
 @public
-func usize::checked_mul(left: usize, right: usize): Option$[usize] {
+func usize::checked_mul(left: usize, right: usize): Result$[usize, Error] {
     if (left == 0u || right == 0u) {
-        return Option$[usize]::Some{ 0u };
+        return Result$[usize, Error]::Ok{ 0u };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[usize]::Some{ prod };
+    return Result$[usize, Error]::Ok{ prod };
 }
 
 @public
-func usize::checked_div(left: usize, right: usize): Option$[usize] {
+func usize::checked_div(left: usize, right: usize): Result$[usize, Error] {
     if (right == 0u) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[usize]::Some{ left / right };
+    return Result$[usize, Error]::Ok{ left / right };
 }
 
 @public
-func usize::checked_rem(left: usize, right: usize): Option$[usize] {
+func usize::checked_rem(left: usize, right: usize): Result$[usize, Error] {
     if (right == 0u) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[usize]::Some{ left % right };
+    return Result$[usize, Error]::Ok{ left % right };
 }
 
 @public
@@ -186,10 +186,10 @@ func usize::saturating_sub(left: usize, right: usize): usize {
 @public
 func usize::saturating_mul(left: usize, right: usize): usize {
     let checked = usize::checked_mul(left, right);
-    if (checked is Option$[usize]::None) {
+    if (checked is Result$[usize, Error]::Err) {
         return usize::MAX;
     }
-    return checked as Option$[usize]::Some;
+    return checked as Result$[usize, Error]::Ok;
 }
 
 @public @intrinsic
@@ -224,15 +224,15 @@ func usize::is_power_of_two(value: usize): bool {
 }
 
 @public
-func usize::next_power_of_two(value: usize): Option$[usize] {
+func usize::next_power_of_two(value: usize): Result$[usize, Error] {
     if (value <= 1u) {
-        return Option$[usize]::Some{ 1u };
+        return Result$[usize, Error]::Ok{ 1u };
     }
     let lz = usize::leading_zeros(value - 1u);
     if (lz == 0_u32) {
-        return Option$[usize]::None;
+        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[usize]::Some{ 1u << @itoi(usize, usize::BITS - lz) };
+    return Result$[usize, Error]::Ok{ 1u << @itoi(usize, usize::BITS - lz) };
 }
 
 @public
@@ -256,5 +256,28 @@ func usize::parse(s: String, spec: String): Result$[usize, Error] {
 
 @public
 func usize::random(r: &Random): usize {
-    return Random::next_usize(r);
+    if (@sizeof(usize) == 8u) {
+        return @itoi(usize, u64::random(r));
+    }
+    return @itoi(usize, u32::random(r));
+}
+
+@public
+func usize::random_range(r: &Random, min: usize, max: usize): usize {
+    if (min >= max) {
+        trap("usize::random_range: invalid argument: requires min < max");
+    }
+    return min + random_below_usize(r, max - min);
+}
+
+@public
+func usize::random_range_inclusive(r: &Random, min: usize, max: usize): usize {
+    if (min > max) {
+        trap("usize::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = max - min;
+    if (diff == usize::MAX) {
+        return usize::random(r);
+    }
+    return min + random_below_usize(r, diff + 1u);
 }

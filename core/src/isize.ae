@@ -51,13 +51,13 @@ func isize::rem(left: isize, right: isize): isize {
 }
 
 @public
-func isize::shift_left(left: isize, right: usize): isize {
-    return left << right;
+func isize::shift_left(value: isize, shift: usize): isize {
+    return value << shift;
 }
 
 @public
-func isize::shift_right(left: isize, right: usize): isize {
-    return left >> right;
+func isize::shift_right(value: isize, shift: usize): isize {
+    return value >> shift;
 }
 
 @public
@@ -113,89 +113,98 @@ func isize::max(left: isize, right: isize): isize {
 }
 
 @public
-func isize::clamp(value: isize, lo: isize, hi: isize): isize {
-    if (lo > hi) {
-        trap(@location("isize::clamp requires lo <= hi"));
+func isize::clamp(value: isize, min: isize, max: isize): isize {
+    if (min > max) {
+        trap("isize::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func isize::checked_negate(value: isize): Option$[isize] {
+func isize::checked_negate(value: isize): Result$[isize, Error] {
     if (value == isize::MIN) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[isize]::Some{ -value };
+    return Result$[isize, Error]::Ok{ -value };
 }
 
 @public
-func isize::checked_abs(value: isize): Option$[isize] {
+func isize::checked_abs(value: isize): Result$[isize, Error] {
     if (value == isize::MIN) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0i) {
-        return Option$[isize]::Some{ -value };
+        return Result$[isize, Error]::Ok{ -value };
     }
-    return Option$[isize]::Some{ value };
+    return Result$[isize, Error]::Ok{ value };
 }
 
 @public
-func isize::checked_add(left: isize, right: isize): Option$[isize] {
+func isize::checked_add(left: isize, right: isize): Result$[isize, Error] {
     if (right > 0i && left > isize::MAX - right) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0i && left < isize::MIN - right) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[isize]::Some{ left + right };
+    return Result$[isize, Error]::Ok{ left + right };
 }
 
 @public
-func isize::checked_sub(left: isize, right: isize): Option$[isize] {
+func isize::checked_sub(left: isize, right: isize): Result$[isize, Error] {
     if (right < 0i && left > isize::MAX + right) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0i && left < isize::MIN + right) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[isize]::Some{ left - right };
+    return Result$[isize, Error]::Ok{ left - right };
 }
 
 @public
-func isize::checked_mul(left: isize, right: isize): Option$[isize] {
+func isize::checked_mul(left: isize, right: isize): Result$[isize, Error] {
     if (left == 0i || right == 0i) {
-        return Option$[isize]::Some{ 0i };
+        return Result$[isize, Error]::Ok{ 0i };
     }
     if ((left == isize::MIN && right == -1i) || (left == -1i && right == isize::MIN)) {
-        return Option$[isize]::None;
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Option$[isize]::None;
+        if ((left < 0i) == (right < 0i)) {
+            return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        }
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[isize]::Some{ prod };
+    return Result$[isize, Error]::Ok{ prod };
 }
 
 @public
-func isize::checked_div(left: isize, right: isize): Option$[isize] {
-    if (right == 0i || (left == isize::MIN && right == -1i)) {
-        return Option$[isize]::None;
+func isize::checked_div(left: isize, right: isize): Result$[isize, Error] {
+    if (right == 0i) {
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[isize]::Some{ left / right };
+    if (left == isize::MIN && right == -1i) {
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[isize, Error]::Ok{ left / right };
 }
 
 @public
-func isize::checked_rem(left: isize, right: isize): Option$[isize] {
-    if (right == 0i || (left == isize::MIN && right == -1i)) {
-        return Option$[isize]::None;
+func isize::checked_rem(left: isize, right: isize): Result$[isize, Error] {
+    if (right == 0i) {
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[isize]::Some{ left % right };
+    if (left == isize::MIN && right == -1i) {
+        return Result$[isize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[isize, Error]::Ok{ left % right };
 }
 
 @public
@@ -250,8 +259,8 @@ func isize::saturating_sub(left: isize, right: isize): isize {
 @public
 func isize::saturating_mul(left: isize, right: isize): isize {
     let checked = isize::checked_mul(left, right);
-    if (checked is Option$[isize]::Some) {
-        return checked as Option$[isize]::Some;
+    if (checked is Result$[isize, Error]::Ok) {
+        return checked as Result$[isize, Error]::Ok;
     }
     if ((left < 0i) == (right < 0i)) {
         return isize::MAX;
@@ -311,5 +320,26 @@ func isize::parse(s: String, spec: String): Result$[isize, Error] {
 
 @public
 func isize::random(r: &Random): isize {
-    return Random::next_isize(r);
+    return @bitcast(isize, usize::random(r));
+}
+
+@public
+func isize::random_range(r: &Random, min: isize, max: isize): isize {
+    if (min >= max) {
+        trap("isize::random_range: invalid argument: requires min < max");
+    }
+    let span = @bitcast(usize, max) - @bitcast(usize, min);
+    return @bitcast(isize, @bitcast(usize, min) + random_below_usize(r, span));
+}
+
+@public
+func isize::random_range_inclusive(r: &Random, min: isize, max: isize): isize {
+    if (min > max) {
+        trap("isize::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = @bitcast(usize, max) - @bitcast(usize, min);
+    if (diff == usize::MAX) {
+        return isize::random(r);
+    }
+    return @bitcast(isize, @bitcast(usize, min) + random_below_usize(r, diff + 1u));
 }

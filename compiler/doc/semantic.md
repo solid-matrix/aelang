@@ -1,6 +1,6 @@
 # COMPILER semantic
 
-> 适用规范：[aelang 语义规范 0.1.3](../../doc/spec/semantic.md)、[aelang 项目规范 0.1.3](../../doc/spec/project.md)
+> 适用规范：[aelang 语义规范 0.1.4](../../doc/spec/semantic.md)、[aelang 项目规范 0.1.4](../../doc/spec/project.md)
 > 文档性质：语义分析模块实现指南与验收契约
 
 `ae_semantic`（CMake target：`ae_semantic`）以纯内存方式消费调度层（`cli` 或单元测试）提供的多项目 Parser AST、构建选项与生效资源/库映射，执行名称解析、可见性校验、类型与目标布局计算、编译期求值、控制流与可达性分析、泛型定义阶段检查与按需单态化、FFI 边界校验及 `core` 内建契约验证，输出完全单态化的只读 **`SemanticProgram`（Typed HIR）**。
@@ -225,7 +225,7 @@ typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_LEADING_ZEROS,
     SEMANTIC_INTRINSIC_TRAILING_ZEROS,
     SEMANTIC_INTRINSIC_BYTE_SWAP,
-    SEMANTIC_INTRINSIC_MUL_HI,
+    SEMANTIC_INTRINSIC_MUL_HIGH,
     SEMANTIC_INTRINSIC_SQRT,
     SEMANTIC_INTRINSIC_UNALIGNED_LOAD,
     SEMANTIC_INTRINSIC_UNALIGNED_STORE,
@@ -233,7 +233,7 @@ typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_VOLATILE_STORE,
     SEMANTIC_INTRINSIC_COPY_BYTES,
     SEMANTIC_INTRINSIC_MOVE_BYTES,
-    SEMANTIC_INTRINSIC_SET_BYTES,
+    SEMANTIC_INTRINSIC_FILL_BYTES,
     SEMANTIC_INTRINSIC_ATOMIC_LOAD,
     SEMANTIC_INTRINSIC_ATOMIC_STORE,
     SEMANTIC_INTRINSIC_ATOMIC_SWAP,
@@ -360,8 +360,8 @@ typedef struct SemanticCoreTypes {
     SemanticTypeId type_usize;
     SemanticTypeId type_f32;
     SemanticTypeId type_f64;
-    SemanticTypeId type_string;   /* core::String */
-    SemanticTypeId type_u8_slice; /* core::Slice$[u8] */
+    SemanticTypeId type_string;  /* core::String */
+    SemanticTypeId type_u8_view; /* core::View$[u8] */
 } SemanticCoreTypes;
 ```
 
@@ -798,7 +798,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 - `const_eval.c`：需求驱动常量与可重定位静态初值求值器、三色依赖环检测、精确十进制浮点转 IEEE 754、端序字节序列化（`@bitcast` 与 `union` 字节掩码）、局部 `let` 惰性常量链求值；
 - `generics.c`：泛型定义阶段符号化检查（含依赖常量表达式结构匹配与递归能力约束环检测）、按需单态化实例缓存与实例化深度/数量上限保护；
 - `check_expr.c` / `check_stmt.c`：自底向上表达式类型检查、局部 `let` 可选类型单向定型（`type == NULL` 时直接取初值完整静态类型，含 `@var`/`@var_uninit` 产出 `&T`）、复合字面量保序降低、存储原语、`set`、`defer`、返回完备性与结构化不可达 `INFO` 分析；
-- `ffi_core.c`：`@public` 接口泄露检查、全局 FFI 逻辑符号表与 C ABI 递归检查、`@entry` 判定、`core` 受信任声明与 93 项核心 `@intrinsic` 契约（含 `Memory`、`Atomic` 泛型原子内建、`u64::mul_hi` 与浮点 `sqrt`）校验；
+- `ffi_core.c`：`@public` 接口泄露检查、全局 FFI 逻辑符号表与 C ABI 递归检查、`@entry` 判定、`core` 受信任声明与 93 项核心 `@intrinsic` 契约（含 `Memory`、`Atomic` 泛型原子内建、`u64::mul_high` 与浮点 `sqrt`）校验；
 - `lower_hir.c`：只读字节池去重、确定性 `link_name` / `qualified_name` 生成与 `SemanticProgram` 冻结。
 
 ### 5.2 6 阶段执行流水线
@@ -810,7 +810,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
    - 校验全部声明注解的名称、实参形态、合法位置、重复与互斥约束，以及 `@intrinsic` 仅限 `core`；
    - 对 `@test` 与 `@expect_trap` / `@expect_trap("...")` 执行声明级注解与签名校验（仅限命名空间级非泛型无参无返回值默认调用约定有体函数，禁止与 `@public` 及 `@entry`/`@import`/`@export`/`@intrinsic` 混用，`@expect_trap` 仅允许附于 `@test` 且带参时须为非空单字符串字面量）；若当前构建为非测试构建或所属项目非入口项目，完成上述声明校验后直接忽略该 `@test` 声明，不登记入命名空间且不检查其函数体。
 2. **Stage 2 — `core` 契约校验与非泛型类型骨架 / 布局**
-   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`Slice$[T]`/`Result$[T, E]` 默认布局与字段/分支、19 个无符号位操作、1 个 `u64::mul_hi`、2 个浮点 `sqrt`、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 93 项 `@intrinsic` 函数）；
+   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`View$[T]`/`Result$[T, E]` 默认布局与字段/分支、19 个无符号位操作、1 个 `u64::mul_high`、2 个浮点 `sqrt`、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 93 项 `@intrinsic` 函数）；
    - 解析所有非泛型类型定义、字段/分支/枚举底层类型、`@align(N)` 与顶层声明签名；
    - 计算非泛型完整类型布局（检查按值包含环、`variant` 标签越界、`isize::MAX` 溢出与 `target.max_align` 上限），校验 `@public` 接口不泄露 `@internal` 名义类型与字段/关联声明可见性不宽于所属类型。
 3. **Stage 3 — 顶层常量求值、静态初值与 FFI 符号表**

@@ -51,13 +51,13 @@ func i16::rem(left: i16, right: i16): i16 {
 }
 
 @public
-func i16::shift_left(left: i16, right: usize): i16 {
-    return left << right;
+func i16::shift_left(value: i16, shift: usize): i16 {
+    return value << shift;
 }
 
 @public
-func i16::shift_right(left: i16, right: usize): i16 {
-    return left >> right;
+func i16::shift_right(value: i16, shift: usize): i16 {
+    return value >> shift;
 }
 
 @public
@@ -113,89 +113,98 @@ func i16::max(left: i16, right: i16): i16 {
 }
 
 @public
-func i16::clamp(value: i16, lo: i16, hi: i16): i16 {
-    if (lo > hi) {
-        trap(@location("i16::clamp requires lo <= hi"));
+func i16::clamp(value: i16, min: i16, max: i16): i16 {
+    if (min > max) {
+        trap("i16::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func i16::checked_negate(value: i16): Option$[i16] {
+func i16::checked_negate(value: i16): Result$[i16, Error] {
     if (value == i16::MIN) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[i16]::Some{ -value };
+    return Result$[i16, Error]::Ok{ -value };
 }
 
 @public
-func i16::checked_abs(value: i16): Option$[i16] {
+func i16::checked_abs(value: i16): Result$[i16, Error] {
     if (value == i16::MIN) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0_i16) {
-        return Option$[i16]::Some{ -value };
+        return Result$[i16, Error]::Ok{ -value };
     }
-    return Option$[i16]::Some{ value };
+    return Result$[i16, Error]::Ok{ value };
 }
 
 @public
-func i16::checked_add(left: i16, right: i16): Option$[i16] {
+func i16::checked_add(left: i16, right: i16): Result$[i16, Error] {
     if (right > 0_i16 && left > i16::MAX - right) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0_i16 && left < i16::MIN - right) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i16]::Some{ left + right };
+    return Result$[i16, Error]::Ok{ left + right };
 }
 
 @public
-func i16::checked_sub(left: i16, right: i16): Option$[i16] {
+func i16::checked_sub(left: i16, right: i16): Result$[i16, Error] {
     if (right < 0_i16 && left > i16::MAX + right) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0_i16 && left < i16::MIN + right) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i16]::Some{ left - right };
+    return Result$[i16, Error]::Ok{ left - right };
 }
 
 @public
-func i16::checked_mul(left: i16, right: i16): Option$[i16] {
+func i16::checked_mul(left: i16, right: i16): Result$[i16, Error] {
     if (left == 0_i16 || right == 0_i16) {
-        return Option$[i16]::Some{ 0_i16 };
+        return Result$[i16, Error]::Ok{ 0_i16 };
     }
     if ((left == i16::MIN && right == -1_i16) || (left == -1_i16 && right == i16::MIN)) {
-        return Option$[i16]::None;
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Option$[i16]::None;
+        if ((left < 0_i16) == (right < 0_i16)) {
+            return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        }
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i16]::Some{ prod };
+    return Result$[i16, Error]::Ok{ prod };
 }
 
 @public
-func i16::checked_div(left: i16, right: i16): Option$[i16] {
-    if (right == 0_i16 || (left == i16::MIN && right == -1_i16)) {
-        return Option$[i16]::None;
+func i16::checked_div(left: i16, right: i16): Result$[i16, Error] {
+    if (right == 0_i16) {
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i16]::Some{ left / right };
+    if (left == i16::MIN && right == -1_i16) {
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i16, Error]::Ok{ left / right };
 }
 
 @public
-func i16::checked_rem(left: i16, right: i16): Option$[i16] {
-    if (right == 0_i16 || (left == i16::MIN && right == -1_i16)) {
-        return Option$[i16]::None;
+func i16::checked_rem(left: i16, right: i16): Result$[i16, Error] {
+    if (right == 0_i16) {
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i16]::Some{ left % right };
+    if (left == i16::MIN && right == -1_i16) {
+        return Result$[i16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i16, Error]::Ok{ left % right };
 }
 
 @public
@@ -250,8 +259,8 @@ func i16::saturating_sub(left: i16, right: i16): i16 {
 @public
 func i16::saturating_mul(left: i16, right: i16): i16 {
     let checked = i16::checked_mul(left, right);
-    if (checked is Option$[i16]::Some) {
-        return checked as Option$[i16]::Some;
+    if (checked is Result$[i16, Error]::Ok) {
+        return checked as Result$[i16, Error]::Ok;
     }
     if ((left < 0_i16) == (right < 0_i16)) {
         return i16::MAX;
@@ -290,8 +299,8 @@ func i16::rotate_right(value: i16, shift: usize): i16 {
 }
 
 @public
-func i16::of_le_bytes(bytes: [2u]u8): i16 {
-    return @bitcast(i16, u16::of_le_bytes(bytes));
+func i16::from_le_bytes(bytes: [2u]u8): i16 {
+    return @bitcast(i16, u16::from_le_bytes(bytes));
 }
 
 @public
@@ -300,8 +309,8 @@ func i16::to_le_bytes(value: i16): [2u]u8 {
 }
 
 @public
-func i16::of_be_bytes(bytes: [2u]u8): i16 {
-    return @bitcast(i16, u16::of_be_bytes(bytes));
+func i16::from_be_bytes(bytes: [2u]u8): i16 {
+    return @bitcast(i16, u16::from_be_bytes(bytes));
 }
 
 @public
@@ -330,5 +339,26 @@ func i16::parse(s: String, spec: String): Result$[i16, Error] {
 
 @public
 func i16::random(r: &Random): i16 {
-    return Random::next_i16(r);
+    return @bitcast(i16, u16::random(r));
+}
+
+@public
+func i16::random_range(r: &Random, min: i16, max: i16): i16 {
+    if (min >= max) {
+        trap("i16::random_range: invalid argument: requires min < max");
+    }
+    let span = @bitcast(u16, max) - @bitcast(u16, min);
+    return @bitcast(i16, @bitcast(u16, min) + random_below_u16(r, span));
+}
+
+@public
+func i16::random_range_inclusive(r: &Random, min: i16, max: i16): i16 {
+    if (min > max) {
+        trap("i16::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = @bitcast(u16, max) - @bitcast(u16, min);
+    if (diff == u16::MAX) {
+        return i16::random(r);
+    }
+    return @bitcast(i16, @bitcast(u16, min) + random_below_u16(r, diff + 1_u16));
 }

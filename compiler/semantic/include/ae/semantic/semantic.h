@@ -167,7 +167,7 @@ typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_LEADING_ZEROS,
     SEMANTIC_INTRINSIC_TRAILING_ZEROS,
     SEMANTIC_INTRINSIC_BYTE_SWAP,
-    SEMANTIC_INTRINSIC_MUL_HI,
+    SEMANTIC_INTRINSIC_MUL_HIGH,
     SEMANTIC_INTRINSIC_SQRT,
     SEMANTIC_INTRINSIC_UNALIGNED_LOAD,
     SEMANTIC_INTRINSIC_UNALIGNED_STORE,
@@ -175,7 +175,7 @@ typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_VOLATILE_STORE,
     SEMANTIC_INTRINSIC_COPY_BYTES,
     SEMANTIC_INTRINSIC_MOVE_BYTES,
-    SEMANTIC_INTRINSIC_SET_BYTES,
+    SEMANTIC_INTRINSIC_FILL_BYTES,
     SEMANTIC_INTRINSIC_ATOMIC_LOAD,
     SEMANTIC_INTRINSIC_ATOMIC_STORE,
     SEMANTIC_INTRINSIC_ATOMIC_SWAP,
@@ -298,8 +298,8 @@ typedef struct SemanticCoreTypes {
     SemanticTypeId type_usize;
     SemanticTypeId type_f32;
     SemanticTypeId type_f64;
-    SemanticTypeId type_string;   /* core::String */
-    SemanticTypeId type_u8_slice; /* core::Slice$[u8] */
+    SemanticTypeId type_string;  /* core::String */
+    SemanticTypeId type_u8_view; /* core::View$[u8] */
 } SemanticCoreTypes;
 
 typedef struct SemanticRodata {

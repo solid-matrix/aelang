@@ -8,31 +8,6 @@ variant Ordering: u8 {
 }
 
 @public
-func Ordering::is_less(o: Ordering): bool {
-    return o is Ordering::Less;
-}
-
-@public
-func Ordering::is_equal(o: Ordering): bool {
-    return o is Ordering::Equal;
-}
-
-@public
-func Ordering::is_greater(o: Ordering): bool {
-    return o is Ordering::Greater;
-}
-
-@public
-func Ordering::is_less_or_equal(o: Ordering): bool {
-    return !(o is Ordering::Greater);
-}
-
-@public
-func Ordering::is_greater_or_equal(o: Ordering): bool {
-    return !(o is Ordering::Less);
-}
-
-@public
 func Ordering::reverse(o: Ordering): Ordering {
     if (o is Ordering::Less) {
         return Ordering::Greater;
@@ -44,11 +19,11 @@ func Ordering::reverse(o: Ordering): Ordering {
 }
 
 @public
-func Ordering::then(a: Ordering, b: Ordering): Ordering {
-    if (a is Ordering::Equal) {
-        return b;
+func Ordering::then(left: Ordering, right: Ordering): Ordering {
+    if (left is Ordering::Equal) {
+        return right;
     }
-    return a;
+    return left;
 }
 
 @public
@@ -93,7 +68,7 @@ func Ordering::hash(h: &Hasher, o: Ordering) {
 @public
 func Ordering::format(w: &Writer, o: Ordering, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (o is Ordering::Less) {
         return Writer::write_string(w, "Less");

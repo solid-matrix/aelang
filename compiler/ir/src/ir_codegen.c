@@ -117,11 +117,11 @@ static void emit_trap_with_reason(
     }
     char buf[512];
     int n = snprintf(
-        buf, sizeof(buf), "%s at %.*s@%zu:%zu",
-        reason,
+        buf, sizeof(buf), "%.*s[%zu,%zu]: %s",
         (int)qualified_name.length,
         qualified_name.data ? (const char *)qualified_name.data : "",
-        loc.line, loc.column
+        loc.line, loc.column,
+        reason
     );
     size_t len = (n > 0) ? ((size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1u) : 0u;
     StringView msg_sv = {(const uint8_t *)buf, len};
@@ -1440,7 +1440,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         return true;
     }
 
-    case SEMANTIC_INTRINSIC_MUL_HI: {
+    case SEMANTIC_INTRINSIC_MUL_HIGH: {
         LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
         unsigned bits = LLVMGetIntTypeWidth(tty);
         LLVMTypeRef wide_ty = LLVMIntTypeInContext(ctx->llvm_ctx, bits * 2u);
@@ -1512,7 +1512,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
 
     case SEMANTIC_INTRINSIC_COPY_BYTES:
     case SEMANTIC_INTRINSIC_MOVE_BYTES:
-    case SEMANTIC_INTRINSIC_SET_BYTES: {
+    case SEMANTIC_INTRINSIC_FILL_BYTES: {
         LLVMValueRef dst = LLVMGetParam(llvm_fn, 0);
         LLVMValueRef arg1 = LLVMGetParam(llvm_fn, 1);
         LLVMValueRef len = LLVMGetParam(llvm_fn, 2);

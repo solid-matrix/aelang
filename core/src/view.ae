@@ -1,0 +1,160 @@
+@public
+struct View$[T] {
+    data: &readonly T,
+    len: usize,
+}
+
+@public
+func View$[T]::empty(): View$[T] {
+    return View$[T]{ data = @null(&readonly T), len = 0u };
+}
+
+@public
+func View$[T]::make(data: &readonly T, len: usize): View$[T] {
+    if (len == 0u) {
+        return View$[T]::empty();
+    }
+    if (data == @null(&readonly T)) {
+        trap("View::make: invalid argument: requires non-null data when len > 0");
+    }
+    return View$[T]{ data = data, len = len };
+}
+
+@public
+func View$[T]::from_array$[N: usize](arr: &readonly [N]T): View$[T] {
+    return View$[T]{ data = arr[0u], len = N };
+}
+
+@public
+func View$[T]::is_empty(v: View$[T]): bool {
+    return v.len == 0u;
+}
+
+@public
+func View$[T]::at(v: View$[T], index: usize): &readonly T {
+    if (index >= v.len) {
+        trap("View::at: out of range: index out of bounds");
+    }
+    return @offset(v.data, @itoi(isize, index));
+}
+
+@public
+func View$[T]::get(v: View$[T], index: usize): Result$[T, Error] {
+    if (index >= v.len) {
+        return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+    }
+    return Result$[T, Error]::Ok{ *@offset(v.data, @itoi(isize, index)) };
+}
+
+@public
+func View$[T]::sub(v: View$[T], start: usize, count: usize): View$[T] {
+    if (start > v.len || count > v.len - start) {
+        trap("View::sub: out of range: range out of bounds");
+    }
+    if (count == 0u) {
+        return View$[T]::empty();
+    }
+    return View$[T]{
+        data = @offset(v.data, @itoi(isize, start)),
+        len = count,
+    };
+}
+
+@public
+func View$[T]::find(v: View$[T], needle: T): Option$[usize]
+    require T::equal(T, T): bool
+{
+    let idx = @var(0u);
+    while (*idx < v.len) {
+        if (T::equal(*@offset(v.data, @itoi(isize, *idx)), needle)) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@public
+func View$[T]::contain(v: View$[T], needle: T): bool
+    require T::equal(T, T): bool
+{
+    return View$[T]::find(v, needle) is Option$[usize]::Some;
+}
+
+@public
+func View$[T]::equal(left: View$[T], right: View$[T]): bool
+    require T::equal(T, T): bool
+{
+    if (left.len != right.len) {
+        return false;
+    }
+    let idx = @var(0u);
+    while (*idx < left.len) {
+        let offset = @itoi(isize, *idx);
+        if (!T::equal(*@offset(left.data, offset), *@offset(right.data, offset))) {
+            return false;
+        }
+        set idx = *idx + 1u;
+    }
+    return true;
+}
+
+@public
+func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
+    require T::compare(T, T): Ordering
+{
+    let min_len = @var(left.len);
+    if (right.len < *min_len) {
+        set min_len = right.len;
+    }
+    let idx = @var(0u);
+    while (*idx < *min_len) {
+        let offset = @itoi(isize, *idx);
+        let ord = T::compare(*@offset(left.data, offset), *@offset(right.data, offset));
+        if (!(ord is Ordering::Equal)) {
+            return ord;
+        }
+        set idx = *idx + 1u;
+    }
+    return usize::compare(left.len, right.len);
+}
+
+@public
+func View$[T]::hash(h: &Hasher, v: View$[T])
+    require T::hash(&Hasher, T)
+{
+    Hasher::write_usize(h, v.len);
+    let idx = @var(0u);
+    while (*idx < v.len) {
+        T::hash(h, *@offset(v.data, @itoi(isize, *idx)));
+        set idx = *idx + 1u;
+    }
+}
+
+@public
+func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
+    require T::format(&Writer, T, String): Status$[Error]
+{
+    if (spec.len != 0u) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    let st_open = Writer::write_byte(w, 91_u8); // '['
+    if (st_open is Status$[Error]::Err) {
+        return st_open;
+    }
+    let idx = @var(0u);
+    while (*idx < v.len) {
+        if (*idx > 0u) {
+            let st_sep = Writer::write_string(w, ", ");
+            if (st_sep is Status$[Error]::Err) {
+                return st_sep;
+            }
+        }
+        let st_el = T::format(w, *@offset(v.data, @itoi(isize, *idx)), "");
+        if (st_el is Status$[Error]::Err) {
+            return st_el;
+        }
+        set idx = *idx + 1u;
+    }
+    return Writer::write_byte(w, 93_u8); // ']'
+}

@@ -46,8 +46,8 @@ func f32::abs(value: f32): f32 {
 }
 
 @public
-func f32::copysign(mag: f32, sign: f32): f32 {
-    return @bitcast(f32, (@bitcast(u32, mag) & 0x7FFF_FFFF_u32) | (@bitcast(u32, sign) & 0x8000_0000_u32));
+func f32::copysign(value: f32, sign: f32): f32 {
+    return @bitcast(f32, (@bitcast(u32, value) & 0x7FFF_FFFF_u32) | (@bitcast(u32, sign) & 0x8000_0000_u32));
 }
 
 @public
@@ -179,18 +179,18 @@ func f32::max(left: f32, right: f32): f32 {
 }
 
 @public
-func f32::clamp(value: f32, lo: f32, hi: f32): f32 {
-    if (!(lo <= hi)) {
-        trap(@location("f32::clamp requires non-NaN lo <= hi"));
+func f32::clamp(value: f32, min: f32, max: f32): f32 {
+    if (!(min <= max)) {
+        trap("f32::clamp: invalid argument: requires non-NaN min <= max");
     }
     if (f32::is_nan(value)) {
         return value;
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
@@ -201,13 +201,13 @@ func f32::to_bits(value: f32): u32 {
 }
 
 @public
-func f32::of_bits(bits: u32): f32 {
+func f32::from_bits(bits: u32): f32 {
     return @bitcast(f32, bits);
 }
 
 @public
-func f32::of_le_bytes(bytes: [4u]u8): f32 {
-    return @bitcast(f32, u32::of_le_bytes(bytes));
+func f32::from_le_bytes(bytes: [4u]u8): f32 {
+    return @bitcast(f32, u32::from_le_bytes(bytes));
 }
 
 @public
@@ -216,8 +216,8 @@ func f32::to_le_bytes(value: f32): [4u]u8 {
 }
 
 @public
-func f32::of_be_bytes(bytes: [4u]u8): f32 {
-    return @bitcast(f32, u32::of_be_bytes(bytes));
+func f32::from_be_bytes(bytes: [4u]u8): f32 {
+    return @bitcast(f32, u32::from_be_bytes(bytes));
 }
 
 @public
@@ -227,19 +227,33 @@ func f32::to_be_bytes(value: f32): [4u]u8 {
 
 @public
 func f32::format(w: &Writer, value: f32, spec: String): Status$[Error] {
-    return fmt_float_core(w, @ftof(f64, value), 7u, 7_i32, spec);
+    return fmt_f32_core(w, value, spec);
 }
 
 @public
 func f32::parse(s: String, spec: String): Result$[f32, Error] {
-    let res = parse_f64_core(s, spec);
-    if (res is Result$[f64, Error]::Err) {
-        return Result$[f32, Error]::Err{ res as Result$[f64, Error]::Err };
-    }
-    return Result$[f32, Error]::Ok{ @ftof(f32, res as Result$[f64, Error]::Ok) };
+    return parse_f32_core(s, spec);
 }
 
 @public
 func f32::random(r: &Random): f32 {
-    return Random::next_f32(r);
+    return @itof(f32, u32::random(r) >> 8u) * (1.0_f32 / 16777216.0_f32);
+}
+
+@public
+func f32::random_range(r: &Random, min: f32, max: f32): f32 {
+    if (!(min < max) || !f32::is_finite(min) || !f32::is_finite(max)) {
+        trap("f32::random_range: invalid argument: requires finite min < max");
+    }
+    while (true) {
+        let t = f32::random(r);
+        let val = min * (1.0_f32 - t) + max * t;
+        if (val < min) {
+            return min;
+        }
+        if (val < max) {
+            return val;
+        }
+    }
+    return min;
 }

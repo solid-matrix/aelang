@@ -46,8 +46,8 @@ func f64::abs(value: f64): f64 {
 }
 
 @public
-func f64::copysign(mag: f64, sign: f64): f64 {
-    return @bitcast(f64, (@bitcast(u64, mag) & 0x7FFF_FFFF_FFFF_FFFF_u64) | (@bitcast(u64, sign) & 0x8000_0000_0000_0000_u64));
+func f64::copysign(value: f64, sign: f64): f64 {
+    return @bitcast(f64, (@bitcast(u64, value) & 0x7FFF_FFFF_FFFF_FFFF_u64) | (@bitcast(u64, sign) & 0x8000_0000_0000_0000_u64));
 }
 
 @public
@@ -179,18 +179,18 @@ func f64::max(left: f64, right: f64): f64 {
 }
 
 @public
-func f64::clamp(value: f64, lo: f64, hi: f64): f64 {
-    if (!(lo <= hi)) {
-        trap(@location("f64::clamp requires non-NaN lo <= hi"));
+func f64::clamp(value: f64, min: f64, max: f64): f64 {
+    if (!(min <= max)) {
+        trap("f64::clamp: invalid argument: requires non-NaN min <= max");
     }
     if (f64::is_nan(value)) {
         return value;
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
@@ -201,13 +201,13 @@ func f64::to_bits(value: f64): u64 {
 }
 
 @public
-func f64::of_bits(bits: u64): f64 {
+func f64::from_bits(bits: u64): f64 {
     return @bitcast(f64, bits);
 }
 
 @public
-func f64::of_le_bytes(bytes: [8u]u8): f64 {
-    return @bitcast(f64, u64::of_le_bytes(bytes));
+func f64::from_le_bytes(bytes: [8u]u8): f64 {
+    return @bitcast(f64, u64::from_le_bytes(bytes));
 }
 
 @public
@@ -216,8 +216,8 @@ func f64::to_le_bytes(value: f64): [8u]u8 {
 }
 
 @public
-func f64::of_be_bytes(bytes: [8u]u8): f64 {
-    return @bitcast(f64, u64::of_be_bytes(bytes));
+func f64::from_be_bytes(bytes: [8u]u8): f64 {
+    return @bitcast(f64, u64::from_be_bytes(bytes));
 }
 
 @public
@@ -227,7 +227,7 @@ func f64::to_be_bytes(value: f64): [8u]u8 {
 
 @public
 func f64::format(w: &Writer, value: f64, spec: String): Status$[Error] {
-    return fmt_float_core(w, value, 15u, 15_i32, spec);
+    return fmt_f64_core(w, value, spec);
 }
 
 @public
@@ -237,5 +237,23 @@ func f64::parse(s: String, spec: String): Result$[f64, Error] {
 
 @public
 func f64::random(r: &Random): f64 {
-    return Random::next_f64(r);
+    return @itof(f64, u64::random(r) >> 11u) * (1.0_f64 / 9007199254740992.0_f64);
+}
+
+@public
+func f64::random_range(r: &Random, min: f64, max: f64): f64 {
+    if (!(min < max) || !f64::is_finite(min) || !f64::is_finite(max)) {
+        trap("f64::random_range: invalid argument: requires finite min < max");
+    }
+    while (true) {
+        let t = f64::random(r);
+        let val = min * (1.0_f64 - t) + max * t;
+        if (val < min) {
+            return min;
+        }
+        if (val < max) {
+            return val;
+        }
+    }
+    return min;
 }

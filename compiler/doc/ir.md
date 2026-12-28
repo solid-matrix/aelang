@@ -1,6 +1,6 @@
 # COMPILER ir
 
-> 适用规范：[aelang 语义规范 0.1.3](../../doc/spec/semantic.md)、[COMPILER semantic](./semantic.md)
+> 适用规范：[aelang 语义规范 0.1.4](../../doc/spec/semantic.md)、[COMPILER semantic](./semantic.md)
 > 文档性质：LLVM 代码生成模块实现指南与验收契约
 
 `ae_ir`（CMake target：`ae_ir`）以纯内存方式消费 `ae_semantic` 产出的只读、完全单态化 `SemanticProgram`（Typed HIR），通过 **LLVM C API**（LLVM 18+，Opaque Pointers + New Pass Manager）执行目标 C ABI 分类与 IR 降低、模块校验及按构建模式选择的优化管线，并在 `result_arena` 中交付所请求的 LLVM IR 文本（`.ll`）、Bitcode（`.bc`）、目标文件（`.o` / `.obj`）或目标汇编（`.s`）。
@@ -342,7 +342,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 
 ### 7.2 运算符与 9 个 `SemanticBuiltinOp` 精确降低
 
-严格对齐 [aelang 语义规范 0.1.3](../../doc/spec/semantic.md)：
+严格对齐 [aelang 语义规范 0.1.4](../../doc/spec/semantic.md)：
 
 | 运算 / 内建 | 精确 LLVM IR 降低 |
 | --- | --- |
@@ -402,14 +402,14 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 | `TRAP` | 提取 `msg.data` 与 `msg.len`，调用 `@__ae_trap(ptr, usize)` 后接 `unreachable` |
 | `COUNT_ONES` / `LEADING_ZEROS` / `TRAILING_ZEROS` | `llvm.ctpop` / `llvm.ctlz(x, i1 false)` / `llvm.cttz(x, i1 false)`，转 `i32` 返回 |
 | `BYTE_SWAP` | `llvm.bswap` 返回 |
-| `MUL_HI` | `zext` 至双倍位宽相乘、无符号右移 `bits` 位后 `trunc` 返回（x86-64 下沉为 `mulq`、AArch64 下沉为 `umulh`，零外部运行期调用） |
+| `MUL_HIGH` | `zext` 至双倍位宽相乘、无符号右移 `bits` 位后 `trunc` 返回（x86-64 下沉为 `mulq`、AArch64 下沉为 `umulh`，零外部运行期调用） |
 | `SQRT` | `llvm.sqrt` 返回（全目标下沉为硬件指令 `sqrtss`/`sqrtsd`/`fsqrt`，无外部 `libm` 调用） |
 | `UNALIGNED_LOAD` / `UNALIGNED_STORE` | `load <T>, ptr %p, align 1` / `store <T> %v, ptr %p, align 1`（不检空） |
 | `VOLATILE_LOAD` / `VOLATILE_STORE` | `load volatile <T>, ptr %p, align T.align` / `store volatile <T> %v, ptr %p, align T.align`（不检空） |
-| `COPY_BYTES` / `MOVE_BYTES` / `SET_BYTES` | `len == 0` 时直接返回（兼容 ASan），否则发 `llvm.memcpy` / `llvm.memmove` / `llvm.memset`（`align 1`, `isvolatile = false`） |
+| `COPY_BYTES` / `MOVE_BYTES` / `FILL_BYTES` | `len == 0` 时直接返回（兼容 ASan），否则发 `llvm.memcpy` / `llvm.memmove` / `llvm.memset`（`align 1`, `isvolatile = false`） |
 | `ATOMIC_LOAD` / `ATOMIC_STORE` | `load atomic <T>, ptr %p <ord>, align T.size` / `store atomic <T> %v, ptr %p <ord>, align T.size`（支持标量与引用） |
 | `ATOMIC_SWAP` / `ATOMIC_FETCH_{ADD,SUB,AND,OR,XOR}` | `atomicrmw <op> ptr %p, <T> %v <ord>, align T.size` 返回旧值（`bool` 按 `i8` `0`/`1` 位逻辑自然成立；`swap` 支持引用） |
-| `ATOMIC_CAS` / `ATOMIC_CAS_WEAK` | `cmpxchg [weak] ptr %p, <T> %exp, <T> %des <succ> <fail>, align T.size` → 提取 `{ old, ok }`，按 `ok` 构造 `Result$[T, T]`（`Ok` tag `0` / `Err` tag `1` + `old` 载荷）返回（支持引用） |
+| `ATOMIC_CAS` / `ATOMIC_CAS_WEAK` | `cmpxchg [weak] ptr %p, <T> %exp, <T> %des <succ> <fail>, align T.size` → 提取 `{ old, ok }`，按 `ok` 构造 `Status$[T]`（`Ok` tag `0` / `Err` tag `1` + `old` 载荷）返回（支持引用） |
 | `ATOMIC_FENCE` | `fence <ord>` |
 | `COMPILER_FENCE` | `fence syncscope("singlethread") <ord>` |
 | `ATOMIC_SPIN_LOOP` | x86/x86_64 发射 `llvm.x86.sse2.pause()`；aarch64 发射 `llvm.aarch64.isb(15)` |
@@ -467,7 +467,7 @@ compiler/ir/
 | `IR-SAFETY-01` | `DEBUG` 下 `*r`、`set`、`p.field`/`p[i]` 投影与间接调用生成零地址检查（`p[i]` 先检空再检界）；`RELEASE` 跳过零地址检查但保留越界、`variant as`、除零、`: never` 保护与 `@__ae_trap` 位置消息；`@zeroed(Padded)` 生成全尺寸 `memset 0` | 精确匹配 `debug`/`release` 分层契约与 `@location` 格式 |
 | `IR-CTRL-01` | 复合字面量乱序字段保序求值；多层块中 `return`/`break`/`continue` 逆序 `defer` 展开；`: never` 末尾 `trap` 不跑最外层 `defer`；`@entry` 包装返回 `0` | 控制流与清理顺序精确无误 |
 | `IR-FFI-01` | `IMPORT_STATIC` vs `IMPORT_DYNAMIC`（Windows `dllimport`）；`EXPORT` 在 `EXECUTABLE`/`STATIC_LIB`/`DYNAMIC_LIB`（入口 vs 依赖项目）下的 `dllexport` / `hidden` / `default` 可见性隔离；`SEMANTIC_GLOBAL_EXTERNAL` 不设 `constant`；`@thread_local` 与零 `.init_array`/`.CRT$XCU` | 精准匹配三平台动态链接与符号隔离契约 |
-| `IR-INTRINSIC-01` | `core::trap`、无符号位操作、`Memory::{unaligned_*,volatile_*,copy_bytes,move_bytes,set_bytes}`、全部 `Atomic` 泛型原子操作（含 `bool`、引用与 `cas`/`cas_weak` 组装 `Result$[T, T]`）、内存/编译器屏障与 `spin_loop`（含 AArch64），含取函数引用 | 零 `switch` 直接发射对应 LLVM 原子/内建指令，全量 `core/src/**/*.ae` 在 `O0`/`O2` 下发射合法 `.ll`/`.bc`/`.o` 且零泄漏 |
+| `IR-INTRINSIC-01` | `core::trap`、无符号位操作、`Memory::{unaligned_*,volatile_*,copy_bytes,move_bytes,fill_bytes}`、全部 `Atomic` 泛型原子操作（含 `bool`、引用与 `cas`/`cas_weak` 组装 `Status$[T]`）、内存/编译器屏障与 `spin_loop`（含 AArch64），含取函数引用 | 零 `switch` 直接发射对应 LLVM 原子/内建指令，全量 `core/src/**/*.ae` 在 `O0`/`O2` 下发射合法 `.ll`/`.bc`/`.o` 且零泄漏 |
 | `IR-RUNTIME-01` | `emit_trap_runtime = true` 覆盖 Windows x64/x86 MSVC（含 `x86_stdcallcc` 与用户 `@import("WriteFile")` 共存）、Linux x64 GNU（`__errno_location`）与 macOS AArch64（`__error`），涵盖单模块 `internal` 与分项目 `hidden`/非导出 | 全平台 `LLVMVerifyModule` 与 `O0`/`O2` 目标码发射通过，零外部 `ae_rt` 依赖且零符号冲突 |
 | `IR-TEST-01` | `emit_test_runner = true` 覆盖 Windows x64/x86、Linux x64、macOS AArch64（含含用例项目与零用例项目） | 全平台 `LLVMVerifyModule` 与 `O0`/`O2` 目标码发射通过，正确发射 `__ae_test_fail`/`__ae_test_abort`/`__ae_test_log` 与调度 `main` |
 | `IR-PRUNE-01` | `prune_unreachable = true` 验证死函数/死全局/死 `rodata` 裁剪、直接调用 + `@const` 函数指针表 + `@export` 保留、测试构建裁剪未调用 `@entry` 及空依赖模块快速路径 | 死符号完全不进入 IR；全部可达链路与 `@export` 完整保留；无可达本地定义的拆分模块发射合法空对象文件 |

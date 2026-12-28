@@ -5,29 +5,6 @@ variant Option$[T]: u8 {
 }
 
 @public
-func Option$[T]::is_some(opt: Option$[T]): bool {
-    return opt is Option$[T]::Some;
-}
-
-@public
-func Option$[T]::is_none(opt: Option$[T]): bool {
-    return opt is Option$[T]::None;
-}
-
-@public
-func Option$[T]::unwrap(opt: Option$[T]): T {
-    return opt as Option$[T]::Some;
-}
-
-@public
-func Option$[T]::unwrap_or(opt: Option$[T], fallback: T): T {
-    if (opt is Option$[T]::Some) {
-        return opt as Option$[T]::Some;
-    }
-    return fallback;
-}
-
-@public
 func Option$[T]::equal(left: Option$[T], right: Option$[T]): bool
     require T::equal(T, T): bool
 {
@@ -73,17 +50,17 @@ func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Erro
     require T::format(&Writer, T, String): Status$[Error]
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (opt is Option$[T]::None) {
         return Writer::write_string(w, "None");
     }
     let st1 = Writer::write_string(w, "Some(");
-    if (Status$[Error]::is_err(st1)) {
+    if (st1 is Status$[Error]::Err) {
         return st1;
     }
     let st2 = T::format(w, opt as Option$[T]::Some, "");
-    if (Status$[Error]::is_err(st2)) {
+    if (st2 is Status$[Error]::Err) {
         return st2;
     }
     return Writer::write_byte(w, 41_u8); // ')'

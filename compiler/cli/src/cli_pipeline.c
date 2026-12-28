@@ -842,9 +842,10 @@ static int run_compile_pipeline(
         );
         size_t licnt = 0;
 
-        /* Order: graph->projects[0..count-1] (which is already topological: entry first, then deps), then core (pid=0) */
+        /* Order: when !entry_is_core, graph->projects[0..count-1] (topological: entry -> deps), then core (pid=0);
+         * when entry_is_core, total_projs == 1 and only core (pid=0) exists. */
         for (size_t step = 0; step < total_projs; ++step) {
-            size_t pid = (step < graph->projects.count) ? (step + 1u) : 0u;
+            size_t pid = (step + 1u < total_projs) ? (step + 1u) : 0u;
             const Project *p = proj_table[pid];
             if (proj_artifact_paths[pid] != NULL) {
                 linputs[licnt].kind = CLI_LINK_INPUT_FILE;

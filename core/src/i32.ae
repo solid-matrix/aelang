@@ -51,13 +51,13 @@ func i32::rem(left: i32, right: i32): i32 {
 }
 
 @public
-func i32::shift_left(left: i32, right: usize): i32 {
-    return left << right;
+func i32::shift_left(value: i32, shift: usize): i32 {
+    return value << shift;
 }
 
 @public
-func i32::shift_right(left: i32, right: usize): i32 {
-    return left >> right;
+func i32::shift_right(value: i32, shift: usize): i32 {
+    return value >> shift;
 }
 
 @public
@@ -113,89 +113,98 @@ func i32::max(left: i32, right: i32): i32 {
 }
 
 @public
-func i32::clamp(value: i32, lo: i32, hi: i32): i32 {
-    if (lo > hi) {
-        trap(@location("i32::clamp requires lo <= hi"));
+func i32::clamp(value: i32, min: i32, max: i32): i32 {
+    if (min > max) {
+        trap("i32::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func i32::checked_negate(value: i32): Option$[i32] {
+func i32::checked_negate(value: i32): Result$[i32, Error] {
     if (value == i32::MIN) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[i32]::Some{ -value };
+    return Result$[i32, Error]::Ok{ -value };
 }
 
 @public
-func i32::checked_abs(value: i32): Option$[i32] {
+func i32::checked_abs(value: i32): Result$[i32, Error] {
     if (value == i32::MIN) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0_i32) {
-        return Option$[i32]::Some{ -value };
+        return Result$[i32, Error]::Ok{ -value };
     }
-    return Option$[i32]::Some{ value };
+    return Result$[i32, Error]::Ok{ value };
 }
 
 @public
-func i32::checked_add(left: i32, right: i32): Option$[i32] {
+func i32::checked_add(left: i32, right: i32): Result$[i32, Error] {
     if (right > 0_i32 && left > i32::MAX - right) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0_i32 && left < i32::MIN - right) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i32]::Some{ left + right };
+    return Result$[i32, Error]::Ok{ left + right };
 }
 
 @public
-func i32::checked_sub(left: i32, right: i32): Option$[i32] {
+func i32::checked_sub(left: i32, right: i32): Result$[i32, Error] {
     if (right < 0_i32 && left > i32::MAX + right) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0_i32 && left < i32::MIN + right) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i32]::Some{ left - right };
+    return Result$[i32, Error]::Ok{ left - right };
 }
 
 @public
-func i32::checked_mul(left: i32, right: i32): Option$[i32] {
+func i32::checked_mul(left: i32, right: i32): Result$[i32, Error] {
     if (left == 0_i32 || right == 0_i32) {
-        return Option$[i32]::Some{ 0_i32 };
+        return Result$[i32, Error]::Ok{ 0_i32 };
     }
     if ((left == i32::MIN && right == -1_i32) || (left == -1_i32 && right == i32::MIN)) {
-        return Option$[i32]::None;
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Option$[i32]::None;
+        if ((left < 0_i32) == (right < 0_i32)) {
+            return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        }
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i32]::Some{ prod };
+    return Result$[i32, Error]::Ok{ prod };
 }
 
 @public
-func i32::checked_div(left: i32, right: i32): Option$[i32] {
-    if (right == 0_i32 || (left == i32::MIN && right == -1_i32)) {
-        return Option$[i32]::None;
+func i32::checked_div(left: i32, right: i32): Result$[i32, Error] {
+    if (right == 0_i32) {
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i32]::Some{ left / right };
+    if (left == i32::MIN && right == -1_i32) {
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i32, Error]::Ok{ left / right };
 }
 
 @public
-func i32::checked_rem(left: i32, right: i32): Option$[i32] {
-    if (right == 0_i32 || (left == i32::MIN && right == -1_i32)) {
-        return Option$[i32]::None;
+func i32::checked_rem(left: i32, right: i32): Result$[i32, Error] {
+    if (right == 0_i32) {
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i32]::Some{ left % right };
+    if (left == i32::MIN && right == -1_i32) {
+        return Result$[i32, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i32, Error]::Ok{ left % right };
 }
 
 @public
@@ -250,8 +259,8 @@ func i32::saturating_sub(left: i32, right: i32): i32 {
 @public
 func i32::saturating_mul(left: i32, right: i32): i32 {
     let checked = i32::checked_mul(left, right);
-    if (checked is Option$[i32]::Some) {
-        return checked as Option$[i32]::Some;
+    if (checked is Result$[i32, Error]::Ok) {
+        return checked as Result$[i32, Error]::Ok;
     }
     if ((left < 0_i32) == (right < 0_i32)) {
         return i32::MAX;
@@ -290,8 +299,8 @@ func i32::rotate_right(value: i32, shift: usize): i32 {
 }
 
 @public
-func i32::of_le_bytes(bytes: [4u]u8): i32 {
-    return @bitcast(i32, u32::of_le_bytes(bytes));
+func i32::from_le_bytes(bytes: [4u]u8): i32 {
+    return @bitcast(i32, u32::from_le_bytes(bytes));
 }
 
 @public
@@ -300,8 +309,8 @@ func i32::to_le_bytes(value: i32): [4u]u8 {
 }
 
 @public
-func i32::of_be_bytes(bytes: [4u]u8): i32 {
-    return @bitcast(i32, u32::of_be_bytes(bytes));
+func i32::from_be_bytes(bytes: [4u]u8): i32 {
+    return @bitcast(i32, u32::from_be_bytes(bytes));
 }
 
 @public
@@ -330,5 +339,26 @@ func i32::parse(s: String, spec: String): Result$[i32, Error] {
 
 @public
 func i32::random(r: &Random): i32 {
-    return Random::next_i32(r);
+    return @bitcast(i32, u32::random(r));
+}
+
+@public
+func i32::random_range(r: &Random, min: i32, max: i32): i32 {
+    if (min >= max) {
+        trap("i32::random_range: invalid argument: requires min < max");
+    }
+    let span = @bitcast(u32, max) - @bitcast(u32, min);
+    return @bitcast(i32, @bitcast(u32, min) + random_below_u32(r, span));
+}
+
+@public
+func i32::random_range_inclusive(r: &Random, min: i32, max: i32): i32 {
+    if (min > max) {
+        trap("i32::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = @bitcast(u32, max) - @bitcast(u32, min);
+    if (diff == u32::MAX) {
+        return i32::random(r);
+    }
+    return @bitcast(i32, @bitcast(u32, min) + random_below_u32(r, diff + 1_u32));
 }

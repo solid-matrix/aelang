@@ -1,6 +1,6 @@
 # aelang 语义规范
 
-> 版本：0.1.3
+> 版本：0.1.4
 
 本文档规定 aelang 的编译期、链接期与运行期语义，包括程序的合法性、实现必须报告的诊断、程序执行的可观察行为，以及程序员必须满足的操作前置条件。
 
@@ -1400,12 +1400,12 @@ let DEBUG: bool = @build_mode("debug");
 
 - `@line()` 和 `@column()` 分别返回行号与列号，均为从 `1` 开始的 `usize` 编译期常量。CRLF、单独的 CR 或 LF 各算一次换行。列号按行内 UTF-8 字节计数，制表符占一列，文件开头的 BOM 不计入列号。
 - `@function()` 返回当前函数在源码所属项目内的限定名称，依次以 `::` 连接命名空间、关联类型（如有）和函数名。省略空的根命名空间，不含项目名、依赖键、泛型形参与实参。
-- `@location()` 返回 `函数限定名称@行号:列号`，行号与列号用无前导零的十进制表示。
-- `@location(msg)` 仅接受一个直接写出的字符串字面量，依次拼接其解码后的内容、`" at "` 和当前位置。即使绑定的初值为字符串字面量，也不能用绑定名代替字面量。
+- `@location()` 返回 `函数限定名称[行号,列号]`，行号与列号用无前导零的十进制表示。
+- `@location(msg)` 仅接受一个直接写出的字符串字面量，依次拼接当前位置、`": "` 和其解码后的内容。即使绑定的初值为字符串字面量，也不能用绑定名代替字面量。
 
 `@function` 和 `@location` 仅可用于函数体内。结果为 `String`，内容在编译期确定，存储与静态初值规则同字符串字面量。结果不包含文件路径。
 
-例如，若下例的 `@` 位于 `json::Parser::parse` 的第 42 行第 9 列，传入的消息为 `"invalid input at json::Parser::parse@42:9"`。
+例如，若下例的 `@` 位于 `json::Parser::parse` 的第 42 行第 9 列，传入的消息为 `"json::Parser::parse[42,9]: invalid input"`。
 
 ```aelang
 trap(@location("invalid input"));
@@ -1413,7 +1413,7 @@ trap(@location("invalid input"));
 
 #### 静态资源嵌入
 
-`@embed("key")` 接受一个字符串字面量，按键取得当前项目本次构建生效的嵌入资源，返回 `Slice$[u8]`。键未声明或未生效时报编译错误。跨项目实例化泛型时，以使用该算子的源码所属项目为准。
+`@embed("key")` 接受一个字符串字面量，按键取得当前项目本次构建生效的嵌入资源，返回 `View$[u8]`。键未声明或未生效时报编译错误。跨项目实例化泛型时，以使用该算子的源码所属项目为准。
 
 资源保留原始字节，不要求 UTF-8 编码，末尾不自动补零。`len` 为编译期确定的字节数。空资源返回全零值。非空资源的 `data` 指向整个程序运行期间有效的静态只读存储，仅保证 1 字节对齐。
 
@@ -1752,7 +1752,7 @@ func is_ready(ready: &readonly bool): bool {
 
 #### 比较交换
 
-比较交换（CAS）依次接收目标引用、期望值和新值，返回 `Result$[T, T]`。成功时原子地写入新值，以 `Ok` 返回旧值。失败时只执行读取，以 `Err` 返回实际读到的值。`cas` 仅在实际值与期望值不相等时失败，`cas_weak` 允许二者相等时伪失败。
+比较交换（CAS）依次接收目标引用、期望值和新值，返回 `Status$[T]`。成功时原子地写入新值，返回 `Ok`。失败时只执行读取，以 `Err` 返回实际读到的值。`cas` 仅在实际值与期望值不相等时失败，`cas_weak` 允许二者相等时伪失败。
 
 函数名依次写出成功序和失败序，即使两者相同也不省略。强、弱两种形式均仅提供下列九种组合。
 
@@ -1765,7 +1765,7 @@ func is_ready(ready: &readonly bool): bool {
 | `seq_cst` | `relaxed`、`acquire`、`seq_cst` |
 
 ```aelang
-func replace(p: &u32, expected: u32, desired: u32): Result$[u32, u32] {
+func replace(p: &u32, expected: u32, desired: u32): Status$[u32] {
     return Atomic::cas_acq_rel_acquire$[u32](p, expected, desired);
 }
 ```
@@ -1854,7 +1854,7 @@ func main() {
 运行期检查失败或违反 `never` 返回约定时，由实现给出原因，按 `@location(msg)` 的格式附加位置。检查失败取触发检查的操作，`never` 函数执行到末尾取函数体的右花括号，调用意外返回取调用处。
 
 ```text
-division by zero at math::Vector::scale@12:5
+math::Vector::scale[12,5]: division by zero
 ```
 
 ## FFI
@@ -1999,23 +1999,23 @@ func setup() {
    }
 
    @public
-   struct Slice$[T] {
+   struct View$[T] {
        data: &readonly T,
        len: usize,
    }
 
    @public
-   variant Result$[T, E]: u8 {
-       Ok: T,
+   variant Status$[E]: u8 {
+       Ok,
        Err: E,
    }
    ```
    分别用于字符串字面量与 `trap`、`@embed`、以及 `Atomic::cas*`。
 4. **受信任内建函数清单（共 93 项）**：
    - `trap`（1 项）。
-   - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`set_bytes`。
+   - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`fill_bytes`。
    - `Atomic`（63 项）：`fence_{acquire,release,acq_rel,seq_cst}`、`compiler_fence_{acquire,release,acq_rel,seq_cst}`、`spin_loop`；以及泛型 `load_{3序}$[T]`、`store_{3序}$[T]`、`swap_{5序}$[T]`、`cas_{9序}$[T]`、`cas_weak_{9序}$[T]`（须声明 `require (@is_type(T, bool, i8..usize) || @is_ref(T))`）、`fetch_{add,sub}_{5序}$[T]`（仅整数）、`fetch_{and,or,xor}_{5序}$[T]`（`bool` 与整数）。
-   - 无符号位操作与宽乘法（20 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，`u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数），以及 `u64::mul_hi(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位）。
+   - 无符号位操作与宽乘法（20 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，`u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数），以及 `u64::mul_high(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位）。
    - 浮点硬件运算（2 项）：`f32::sqrt`、`f64::sqrt`（遵循 IEEE 754 精确舍入语义，不触发 `trap`；`-0.0` 返回 `-0.0`，小于 `-0.0` 的负数返回 `NaN`）。
-5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,set}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）。违反上述运行期前置条件属于未定义行为。
+5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,fill}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）。违反上述运行期前置条件属于未定义行为。
 

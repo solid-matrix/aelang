@@ -1,16 +1,27 @@
 @public
 struct Slice$[T] {
-    data: &readonly T,
+    data: &T,
     len: usize,
 }
 
 @public
 func Slice$[T]::empty(): Slice$[T] {
-    return Slice$[T]{ data = @null(&readonly T), len = 0u };
+    return Slice$[T]{ data = @null(&T), len = 0u };
 }
 
 @public
-func Slice$[T]::of_array$[N: usize](arr: &readonly [N]T): Slice$[T] {
+func Slice$[T]::make(data: &T, len: usize): Slice$[T] {
+    if (len == 0u) {
+        return Slice$[T]::empty();
+    }
+    if (data == @null(&T)) {
+        trap("Slice::make: invalid argument: requires non-null data when len > 0");
+    }
+    return Slice$[T]{ data = data, len = len };
+}
+
+@public
+func Slice$[T]::from_array$[N: usize](arr: &[N]T): Slice$[T] {
     return Slice$[T]{ data = arr[0u], len = N };
 }
 
@@ -20,17 +31,42 @@ func Slice$[T]::is_empty(s: Slice$[T]): bool {
 }
 
 @public
-func Slice$[T]::at(s: Slice$[T], index: usize): &readonly T {
+func Slice$[T]::at(s: Slice$[T], index: usize): &T {
     if (index >= s.len) {
-        trap(@location("slice index out of bounds"));
+        trap("Slice::at: out of range: index out of bounds");
     }
     return @offset(s.data, @itoi(isize, index));
 }
 
 @public
-func Slice$[T]::subslice(s: Slice$[T], start: usize, count: usize): Slice$[T] {
+func Slice$[T]::get(s: Slice$[T], index: usize): Result$[T, Error] {
+    if (index >= s.len) {
+        return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+    }
+    return Result$[T, Error]::Ok{ *@offset(s.data, @itoi(isize, index)) };
+}
+
+@public
+func Slice$[T]::put(s: Slice$[T], index: usize, value: T): Status$[Error] {
+    if (index >= s.len) {
+        return Status$[Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+    }
+    set @offset(s.data, @itoi(isize, index)) = value;
+    return Status$[Error]::Ok;
+}
+
+@public
+func Slice$[T]::replace(s: Slice$[T], index: usize, value: T): Result$[T, Error] {
+    if (index >= s.len) {
+        return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+    }
+    return Result$[T, Error]::Ok{ Memory::replace$[T](@offset(s.data, @itoi(isize, index)), value) };
+}
+
+@public
+func Slice$[T]::sub(s: Slice$[T], start: usize, count: usize): Slice$[T] {
     if (start > s.len || count > s.len - start) {
-        trap(@location("slice subslice out of bounds"));
+        trap("Slice::sub: out of range: range out of bounds");
     }
     if (count == 0u) {
         return Slice$[T]::empty();
@@ -42,174 +78,46 @@ func Slice$[T]::subslice(s: Slice$[T], start: usize, count: usize): Slice$[T] {
 }
 
 @public
-func Slice$[T]::index_of(s: Slice$[T], needle: T): Option$[usize]
+func Slice$[T]::as_view(s: Slice$[T]): View$[T] {
+    return View$[T]{ data = s.data, len = s.len };
+}
+
+@public
+func Slice$[T]::find(s: Slice$[T], needle: T): Option$[usize]
     require T::equal(T, T): bool
 {
-    let idx = @var(0u);
-    while (*idx < s.len) {
-        if (T::equal(*@offset(s.data, @itoi(isize, *idx)), needle)) {
-            return Option$[usize]::Some{ *idx };
-        }
-        set idx = *idx + 1u;
-    }
-    return Option$[usize]::None;
+    return View$[T]::find(Slice$[T]::as_view(s), needle);
 }
 
 @public
 func Slice$[T]::contain(s: Slice$[T], needle: T): bool
     require T::equal(T, T): bool
 {
-    return Slice$[T]::index_of(s, needle) is Option$[usize]::Some;
+    return View$[T]::contain(Slice$[T]::as_view(s), needle);
 }
 
 @public
-func Slice$[T]::equal(left: Slice$[T], right: Slice$[T]): bool
-    require T::equal(T, T): bool
-{
-    if (left.len != right.len) {
-        return false;
-    }
-    let idx = @var(0u);
-    while (*idx < left.len) {
-        let offset = @itoi(isize, *idx);
-        if (!T::equal(*@offset(left.data, offset), *@offset(right.data, offset))) {
-            return false;
-        }
-        set idx = *idx + 1u;
-    }
-    return true;
-}
-
-@public
-func Slice$[T]::compare(left: Slice$[T], right: Slice$[T]): Ordering
-    require T::compare(T, T): Ordering
-{
-    let min_len = @var(left.len);
-    if (right.len < *min_len) {
-        set min_len = right.len;
-    }
-    let idx = @var(0u);
-    while (*idx < *min_len) {
-        let offset = @itoi(isize, *idx);
-        let ord = T::compare(*@offset(left.data, offset), *@offset(right.data, offset));
-        if (!(ord is Ordering::Equal)) {
-            return ord;
-        }
-        set idx = *idx + 1u;
-    }
-    return usize::compare(left.len, right.len);
-}
-
-@public
-func Slice$[T]::hash(h: &Hasher, s: Slice$[T])
-    require T::hash(&Hasher, T)
-{
-    Hasher::write_usize(h, s.len);
-    let idx = @var(0u);
-    while (*idx < s.len) {
-        T::hash(h, *@offset(s.data, @itoi(isize, *idx)));
-        set idx = *idx + 1u;
-    }
-}
-
-@public
-func Slice$[T]::format(w: &Writer, s: Slice$[T], spec: String): Status$[Error]
-    require T::format(&Writer, T, String): Status$[Error]
-{
-    if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::make(ErrorKind::InvalidFormat) };
-    }
-    let st_open = Writer::write_byte(w, 91_u8); // '['
-    if (Status$[Error]::is_err(st_open)) {
-        return st_open;
-    }
-    let idx = @var(0u);
-    while (*idx < s.len) {
-        if (*idx > 0u) {
-            let st_sep = Writer::write_string(w, ", ");
-            if (Status$[Error]::is_err(st_sep)) {
-                return st_sep;
-            }
-        }
-        let st_el = T::format(w, *@offset(s.data, @itoi(isize, *idx)), "");
-        if (Status$[Error]::is_err(st_el)) {
-            return st_el;
-        }
-        set idx = *idx + 1u;
-    }
-    return Writer::write_byte(w, 93_u8); // ']'
-}
-
-@public
-struct MutSlice$[T] {
-    data: &T,
-    len: usize,
-}
-
-@public
-func MutSlice$[T]::empty(): MutSlice$[T] {
-    return MutSlice$[T]{ data = @null(&T), len = 0u };
-}
-
-@public
-func MutSlice$[T]::of_array$[N: usize](arr: &[N]T): MutSlice$[T] {
-    return MutSlice$[T]{ data = arr[0u], len = N };
-}
-
-@public
-func MutSlice$[T]::is_empty(s: MutSlice$[T]): bool {
-    return s.len == 0u;
-}
-
-@public
-func MutSlice$[T]::at(s: MutSlice$[T], index: usize): &T {
-    if (index >= s.len) {
-        trap(@location("mutable slice index out of bounds"));
-    }
-    return @offset(s.data, @itoi(isize, index));
-}
-
-@public
-func MutSlice$[T]::subslice(s: MutSlice$[T], start: usize, count: usize): MutSlice$[T] {
-    if (start > s.len || count > s.len - start) {
-        trap(@location("mutable slice subslice out of bounds"));
-    }
-    if (count == 0u) {
-        return MutSlice$[T]::empty();
-    }
-    return MutSlice$[T]{
-        data = @offset(s.data, @itoi(isize, start)),
-        len = count,
-    };
-}
-
-@public
-func MutSlice$[T]::as_readonly(s: MutSlice$[T]): Slice$[T] {
-    return Slice$[T]{ data = s.data, len = s.len };
-}
-
-@public
-func MutSlice$[T]::fill(dst: MutSlice$[T], value: T) {
+func Slice$[T]::fill(dst: Slice$[T], value: T) {
     Memory::fill$[T](dst.data, value, dst.len);
 }
 
 @public
-func MutSlice$[T]::zero(dst: MutSlice$[T]) {
-    Memory::zero_many$[T](dst.data, dst.len);
+func Slice$[T]::zero(dst: Slice$[T]) {
+    Memory::zero$[T](dst.data, dst.len);
 }
 
 @public
-func MutSlice$[T]::copy(dst: MutSlice$[T], src: Slice$[T]) {
+func Slice$[T]::copy_from_view(dst: Slice$[T], src: View$[T]) {
     if (dst.len != src.len) {
-        trap(@location("slice len mismatch in copy"));
+        trap("Slice::copy_from_view: invalid length: length mismatch");
     }
     Memory::move$[T](dst.data, src.data, dst.len);
 }
 
 @public
-func MutSlice$[T]::swap(s: MutSlice$[T], i: usize, j: usize) {
+func Slice$[T]::swap(s: Slice$[T], i: usize, j: usize) {
     if (i >= s.len || j >= s.len) {
-        trap(@location("mutable slice swap index out of bounds"));
+        trap("Slice::swap: out of range: index out of bounds");
     }
     if (i != j) {
         Memory::swap$[T](@offset(s.data, @itoi(isize, i)), @offset(s.data, @itoi(isize, j)));
@@ -217,7 +125,7 @@ func MutSlice$[T]::swap(s: MutSlice$[T], i: usize, j: usize) {
 }
 
 @public
-func MutSlice$[T]::reverse(s: MutSlice$[T]) {
+func Slice$[T]::reverse(s: Slice$[T]) {
     if (s.len <= 1u) {
         return;
     }
@@ -228,32 +136,4 @@ func MutSlice$[T]::reverse(s: MutSlice$[T]) {
         set lo = *lo + 1u;
         set hi = *hi - 1u;
     }
-}
-
-@public
-func MutSlice$[T]::equal(left: MutSlice$[T], right: MutSlice$[T]): bool
-    require T::equal(T, T): bool
-{
-    return Slice$[T]::equal(MutSlice$[T]::as_readonly(left), MutSlice$[T]::as_readonly(right));
-}
-
-@public
-func MutSlice$[T]::compare(left: MutSlice$[T], right: MutSlice$[T]): Ordering
-    require T::compare(T, T): Ordering
-{
-    return Slice$[T]::compare(MutSlice$[T]::as_readonly(left), MutSlice$[T]::as_readonly(right));
-}
-
-@public
-func MutSlice$[T]::hash(h: &Hasher, s: MutSlice$[T])
-    require T::hash(&Hasher, T)
-{
-    Slice$[T]::hash(h, MutSlice$[T]::as_readonly(s));
-}
-
-@public
-func MutSlice$[T]::format(w: &Writer, s: MutSlice$[T], spec: String): Status$[Error]
-    require T::format(&Writer, T, String): Status$[Error]
-{
-    return Slice$[T]::format(w, MutSlice$[T]::as_readonly(s), spec);
 }

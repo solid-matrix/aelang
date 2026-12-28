@@ -51,13 +51,13 @@ func i8::rem(left: i8, right: i8): i8 {
 }
 
 @public
-func i8::shift_left(left: i8, right: usize): i8 {
-    return left << right;
+func i8::shift_left(value: i8, shift: usize): i8 {
+    return value << shift;
 }
 
 @public
-func i8::shift_right(left: i8, right: usize): i8 {
-    return left >> right;
+func i8::shift_right(value: i8, shift: usize): i8 {
+    return value >> shift;
 }
 
 @public
@@ -113,89 +113,98 @@ func i8::max(left: i8, right: i8): i8 {
 }
 
 @public
-func i8::clamp(value: i8, lo: i8, hi: i8): i8 {
-    if (lo > hi) {
-        trap(@location("i8::clamp requires lo <= hi"));
+func i8::clamp(value: i8, min: i8, max: i8): i8 {
+    if (min > max) {
+        trap("i8::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func i8::checked_negate(value: i8): Option$[i8] {
+func i8::checked_negate(value: i8): Result$[i8, Error] {
     if (value == i8::MIN) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[i8]::Some{ -value };
+    return Result$[i8, Error]::Ok{ -value };
 }
 
 @public
-func i8::checked_abs(value: i8): Option$[i8] {
+func i8::checked_abs(value: i8): Result$[i8, Error] {
     if (value == i8::MIN) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0_i8) {
-        return Option$[i8]::Some{ -value };
+        return Result$[i8, Error]::Ok{ -value };
     }
-    return Option$[i8]::Some{ value };
+    return Result$[i8, Error]::Ok{ value };
 }
 
 @public
-func i8::checked_add(left: i8, right: i8): Option$[i8] {
+func i8::checked_add(left: i8, right: i8): Result$[i8, Error] {
     if (right > 0_i8 && left > i8::MAX - right) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0_i8 && left < i8::MIN - right) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i8]::Some{ left + right };
+    return Result$[i8, Error]::Ok{ left + right };
 }
 
 @public
-func i8::checked_sub(left: i8, right: i8): Option$[i8] {
+func i8::checked_sub(left: i8, right: i8): Result$[i8, Error] {
     if (right < 0_i8 && left > i8::MAX + right) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0_i8 && left < i8::MIN + right) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i8]::Some{ left - right };
+    return Result$[i8, Error]::Ok{ left - right };
 }
 
 @public
-func i8::checked_mul(left: i8, right: i8): Option$[i8] {
+func i8::checked_mul(left: i8, right: i8): Result$[i8, Error] {
     if (left == 0_i8 || right == 0_i8) {
-        return Option$[i8]::Some{ 0_i8 };
+        return Result$[i8, Error]::Ok{ 0_i8 };
     }
     if ((left == i8::MIN && right == -1_i8) || (left == -1_i8 && right == i8::MIN)) {
-        return Option$[i8]::None;
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Option$[i8]::None;
+        if ((left < 0_i8) == (right < 0_i8)) {
+            return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        }
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[i8]::Some{ prod };
+    return Result$[i8, Error]::Ok{ prod };
 }
 
 @public
-func i8::checked_div(left: i8, right: i8): Option$[i8] {
-    if (right == 0_i8 || (left == i8::MIN && right == -1_i8)) {
-        return Option$[i8]::None;
+func i8::checked_div(left: i8, right: i8): Result$[i8, Error] {
+    if (right == 0_i8) {
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i8]::Some{ left / right };
+    if (left == i8::MIN && right == -1_i8) {
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i8, Error]::Ok{ left / right };
 }
 
 @public
-func i8::checked_rem(left: i8, right: i8): Option$[i8] {
-    if (right == 0_i8 || (left == i8::MIN && right == -1_i8)) {
-        return Option$[i8]::None;
+func i8::checked_rem(left: i8, right: i8): Result$[i8, Error] {
+    if (right == 0_i8) {
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[i8]::Some{ left % right };
+    if (left == i8::MIN && right == -1_i8) {
+        return Result$[i8, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    }
+    return Result$[i8, Error]::Ok{ left % right };
 }
 
 @public
@@ -250,8 +259,8 @@ func i8::saturating_sub(left: i8, right: i8): i8 {
 @public
 func i8::saturating_mul(left: i8, right: i8): i8 {
     let checked = i8::checked_mul(left, right);
-    if (checked is Option$[i8]::Some) {
-        return checked as Option$[i8]::Some;
+    if (checked is Result$[i8, Error]::Ok) {
+        return checked as Result$[i8, Error]::Ok;
     }
     if ((left < 0_i8) == (right < 0_i8)) {
         return i8::MAX;
@@ -310,5 +319,26 @@ func i8::parse(s: String, spec: String): Result$[i8, Error] {
 
 @public
 func i8::random(r: &Random): i8 {
-    return Random::next_i8(r);
+    return @bitcast(i8, u8::random(r));
+}
+
+@public
+func i8::random_range(r: &Random, min: i8, max: i8): i8 {
+    if (min >= max) {
+        trap("i8::random_range: invalid argument: requires min < max");
+    }
+    let span = @bitcast(u8, max) - @bitcast(u8, min);
+    return @bitcast(i8, @bitcast(u8, min) + random_below_u8(r, span));
+}
+
+@public
+func i8::random_range_inclusive(r: &Random, min: i8, max: i8): i8 {
+    if (min > max) {
+        trap("i8::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = @bitcast(u8, max) - @bitcast(u8, min);
+    if (diff == u8::MAX) {
+        return i8::random(r);
+    }
+    return @bitcast(i8, @bitcast(u8, min) + random_below_u8(r, diff + 1_u8));
 }

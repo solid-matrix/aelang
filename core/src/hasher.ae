@@ -1,15 +1,3 @@
-// Concrete, zero-vtable, 64-bit streaming hasher (core::Hasher, backed by SipHash-1-3).
-//
-// Design invariants:
-// - 48-byte trivially copyable value struct (zero pointers, zero heap allocation).
-// - Suitable for in-memory hash tables (`HashMap`, `HashSet`) with both deterministic
-//   (`Hasher::make`) and HashDoS-resistant 128-bit keyed (`Hasher::make_with_key` /
-//   `Hasher::make_with_random`) modes.
-// - Output values are an internal implementation detail and must NOT be relied upon as a
-//   stable cross-version or wire-format digest (use dedicated crypto/checksum libraries
-//   streaming via `core::Writer` for SHA-256, BLAKE3, CRC32, etc.).
-// - `Hasher::finish` takes `&readonly Hasher` and does not mutate state.
-
 @internal
 let SIPHASH_INIT_V0: u64 = 0x736F_6D65_7073_6575_u64;
 @internal
@@ -74,7 +62,7 @@ func siphash_load_le_u64(p: &readonly u8): u64 {
 // =========================================================================
 
 @public
-func Hasher::make_with_key(k0: u64, k1: u64): Hasher {
+func Hasher::make(k0: u64, k1: u64): Hasher {
     return Hasher{
         v0 = SIPHASH_INIT_V0 ^ k0,
         v1 = SIPHASH_INIT_V1 ^ k1,
@@ -86,13 +74,13 @@ func Hasher::make_with_key(k0: u64, k1: u64): Hasher {
 }
 
 @public
-func Hasher::make(): Hasher {
-    return Hasher::make_with_key(0_u64, 0_u64);
+func Hasher::make_default(): Hasher {
+    return Hasher::make(0_u64, 0_u64);
 }
 
 @public
-func Hasher::make_with_random(r: &Random): Hasher {
-    return Hasher::make_with_key(Random::next_u64(r), Random::next_u64(r));
+func Hasher::with_random(r: &Random): Hasher {
+    return Hasher::make(u64::random(r), u64::random(r));
 }
 
 // =========================================================================
@@ -100,7 +88,7 @@ func Hasher::make_with_random(r: &Random): Hasher {
 // =========================================================================
 
 @public
-func Hasher::write(h: &Hasher, bytes: Slice$[u8]) {
+func Hasher::write(h: &Hasher, bytes: View$[u8]) {
     if (bytes.len == 0u) {
         return;
     }
@@ -149,39 +137,32 @@ func Hasher::write(h: &Hasher, bytes: Slice$[u8]) {
 
 @public
 func Hasher::write_u8(h: &Hasher, value: u8) {
-    let tmp = @var(value);
-    Hasher::write(h, Slice$[u8]{ data = tmp, len = 1u });
+    let bytes = @var([1u]u8{ value });
+    Hasher::write(h, View$[u8]::from_array$[1u](bytes));
 }
 
 @public
 func Hasher::write_u16(h: &Hasher, value: u16) {
-    let tmp = @var(value);
-    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 2u });
+    let bytes = @var(@bitcast([2u]u8, value));
+    Hasher::write(h, View$[u8]::from_array$[2u](bytes));
 }
 
 @public
 func Hasher::write_u32(h: &Hasher, value: u32) {
-    let tmp = @var(value);
-    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 4u });
+    let bytes = @var(@bitcast([4u]u8, value));
+    Hasher::write(h, View$[u8]::from_array$[4u](bytes));
 }
 
 @public
 func Hasher::write_u64(h: &Hasher, value: u64) {
-    let tmp = @var(value);
-    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = 8u });
+    let bytes = @var(@bitcast([8u]u8, value));
+    Hasher::write(h, View$[u8]::from_array$[8u](bytes));
 }
 
 @public
 func Hasher::write_usize(h: &Hasher, value: usize) {
-    let tmp = @var(value);
-    Hasher::write(h, Slice$[u8]{ data = @bitcast(&readonly u8, tmp), len = @sizeof(usize) });
-}
-
-@public
-func Hasher::hash$[T](h: &Hasher, value: T)
-    require T::hash(&Hasher, T)
-{
-    T::hash(h, value);
+    let bytes = @var(@bitcast([@sizeof(usize)]u8, value));
+    Hasher::write(h, View$[u8]::from_array$[@sizeof(usize)](bytes));
 }
 
 @public
@@ -197,31 +178,4 @@ func Hasher::finish(h: &readonly Hasher): u64 {
     siphash_round(v0, v1, v2, v3);
     siphash_round(v0, v1, v2, v3);
     return *v0 ^ *v1 ^ *v2 ^ *v3;
-}
-
-// =========================================================================
-// One-shot generic hashing
-// =========================================================================
-
-@public
-func Hasher::hash_with$[T](base: Hasher, value: T): u64
-    require T::hash(&Hasher, T)
-{
-    let h = @var(base);
-    T::hash(h, value);
-    return Hasher::finish(h);
-}
-
-@public
-func Hasher::hash_one$[T](value: T): u64
-    require T::hash(&Hasher, T)
-{
-    return Hasher::hash_with$[T](Hasher::make(), value);
-}
-
-@public
-func Hasher::hash_with_key$[T](k0: u64, k1: u64, value: T): u64
-    require T::hash(&Hasher, T)
-{
-    return Hasher::hash_with$[T](Hasher::make_with_key(k0, k1), value);
 }

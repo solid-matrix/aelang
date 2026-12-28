@@ -1,2 +1,5 @@
 [source]
 dir = "src"
+
+[test]
+dir = "test"

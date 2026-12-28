@@ -132,14 +132,14 @@ StringView sema_format_location_string(
     }
     if (has_prefix) {
         return sema_arena_printf(
-            arena, "%.*s at %.*s@%zu:%zu",
-            (int)prefix_msg.length, prefix_msg.data ? (const char *)prefix_msg.data : "",
+            arena, "%.*s[%zu,%zu]: %.*s",
             (int)qualified_name.length, qualified_name.data ? (const char *)qualified_name.data : "",
-            loc.line, loc.column
+            loc.line, loc.column,
+            (int)prefix_msg.length, prefix_msg.data ? (const char *)prefix_msg.data : ""
         );
     }
     return sema_arena_printf(
-        arena, "%.*s@%zu:%zu",
+        arena, "%.*s[%zu,%zu]",
         (int)qualified_name.length, qualified_name.data ? (const char *)qualified_name.data : "",
         loc.line, loc.column
     );

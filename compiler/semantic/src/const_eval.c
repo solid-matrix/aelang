@@ -2043,7 +2043,7 @@ static bool eval_expr_impl(
             const SemanticEmbedInputSlice embeds = ctx->projects[project_id].input->embeds;
             for (size_t i = 0; i < embeds.count; ++i) {
                 if (ae_string_view_equal(embeds.data[i].key, key)) {
-                    *out_val = make_string_or_slice_const(ctx, ctx->core_types.type_u8_slice, embeds.data[i].bytes);
+                    *out_val = make_string_or_slice_const(ctx, ctx->core_types.type_u8_view, embeds.data[i].bytes);
                     return true;
                 }
             }

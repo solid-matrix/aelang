@@ -46,13 +46,13 @@ func u64::rem(left: u64, right: u64): u64 {
 }
 
 @public
-func u64::shift_left(left: u64, right: usize): u64 {
-    return left << right;
+func u64::shift_left(value: u64, shift: usize): u64 {
+    return value << shift;
 }
 
 @public
-func u64::shift_right(left: u64, right: usize): u64 {
-    return left >> right;
+func u64::shift_right(value: u64, shift: usize): u64 {
+    return value >> shift;
 }
 
 @public
@@ -108,58 +108,58 @@ func u64::max(left: u64, right: u64): u64 {
 }
 
 @public
-func u64::clamp(value: u64, lo: u64, hi: u64): u64 {
-    if (lo > hi) {
-        trap(@location("u64::clamp requires lo <= hi"));
+func u64::clamp(value: u64, min: u64, max: u64): u64 {
+    if (min > max) {
+        trap("u64::clamp: invalid argument: requires min <= max");
     }
-    if (value < lo) {
-        return lo;
+    if (value < min) {
+        return min;
     }
-    if (value > hi) {
-        return hi;
+    if (value > max) {
+        return max;
     }
     return value;
 }
 
 @public
-func u64::checked_add(left: u64, right: u64): Option$[u64] {
+func u64::checked_add(left: u64, right: u64): Result$[u64, Error] {
     let sum = left + right;
     if (sum < left) {
-        return Option$[u64]::None;
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[u64]::Some{ sum };
+    return Result$[u64, Error]::Ok{ sum };
 }
 
 @public
-func u64::checked_sub(left: u64, right: u64): Option$[u64] {
+func u64::checked_sub(left: u64, right: u64): Result$[u64, Error] {
     if (left < right) {
-        return Option$[u64]::None;
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Option$[u64]::Some{ left - right };
+    return Result$[u64, Error]::Ok{ left - right };
 }
 
 @public
-func u64::checked_mul(left: u64, right: u64): Option$[u64] {
-    if (u64::mul_hi(left, right) != 0_u64) {
-        return Option$[u64]::None;
+func u64::checked_mul(left: u64, right: u64): Result$[u64, Error] {
+    if (u64::mul_high(left, right) != 0_u64) {
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[u64]::Some{ left * right };
+    return Result$[u64, Error]::Ok{ left * right };
 }
 
 @public
-func u64::checked_div(left: u64, right: u64): Option$[u64] {
+func u64::checked_div(left: u64, right: u64): Result$[u64, Error] {
     if (right == 0_u64) {
-        return Option$[u64]::None;
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[u64]::Some{ left / right };
+    return Result$[u64, Error]::Ok{ left / right };
 }
 
 @public
-func u64::checked_rem(left: u64, right: u64): Option$[u64] {
+func u64::checked_rem(left: u64, right: u64): Result$[u64, Error] {
     if (right == 0_u64) {
-        return Option$[u64]::None;
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Option$[u64]::Some{ left % right };
+    return Result$[u64, Error]::Ok{ left % right };
 }
 
 @public
@@ -182,10 +182,10 @@ func u64::saturating_sub(left: u64, right: u64): u64 {
 @public
 func u64::saturating_mul(left: u64, right: u64): u64 {
     let checked = u64::checked_mul(left, right);
-    if (checked is Option$[u64]::None) {
+    if (checked is Result$[u64, Error]::Err) {
         return u64::MAX;
     }
-    return checked as Option$[u64]::Some;
+    return checked as Result$[u64, Error]::Ok;
 }
 
 @public @intrinsic
@@ -201,7 +201,7 @@ func u64::trailing_zeros(value: u64): u32;
 func u64::byte_swap(value: u64): u64;
 
 @public @intrinsic
-func u64::mul_hi(left: u64, right: u64): u64;
+func u64::mul_high(left: u64, right: u64): u64;
 
 @public
 func u64::rotate_left(value: u64, shift: usize): u64 {
@@ -223,19 +223,19 @@ func u64::is_power_of_two(value: u64): bool {
 }
 
 @public
-func u64::next_power_of_two(value: u64): Option$[u64] {
+func u64::next_power_of_two(value: u64): Result$[u64, Error] {
     if (value <= 1_u64) {
-        return Option$[u64]::Some{ 1_u64 };
+        return Result$[u64, Error]::Ok{ 1_u64 };
     }
     let lz = u64::leading_zeros(value - 1_u64);
     if (lz == 0_u32) {
-        return Option$[u64]::None;
+        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Option$[u64]::Some{ 1_u64 << @itoi(usize, u64::BITS - lz) };
+    return Result$[u64, Error]::Ok{ 1_u64 << @itoi(usize, u64::BITS - lz) };
 }
 
 @public
-func u64::of_le_bytes(bytes: [8u]u8): u64 {
+func u64::from_le_bytes(bytes: [8u]u8): u64 {
     return @itoi(u64, bytes[0u])
         | (@itoi(u64, bytes[1u]) << 8u)
         | (@itoi(u64, bytes[2u]) << 16u)
@@ -261,7 +261,7 @@ func u64::to_le_bytes(value: u64): [8u]u8 {
 }
 
 @public
-func u64::of_be_bytes(bytes: [8u]u8): u64 {
+func u64::from_be_bytes(bytes: [8u]u8): u64 {
     return (@itoi(u64, bytes[0u]) << 56u)
         | (@itoi(u64, bytes[1u]) << 48u)
         | (@itoi(u64, bytes[2u]) << 40u)
@@ -303,5 +303,27 @@ func u64::parse(s: String, spec: String): Result$[u64, Error] {
 
 @public
 func u64::random(r: &Random): u64 {
-    return Random::next_u64(r);
+    let buffer = @var_uninit([8u]u8);
+    Random::fill(r, Slice$[u8]::from_array$[8u](buffer));
+    return u64::from_le_bytes(*buffer);
+}
+
+@public
+func u64::random_range(r: &Random, min: u64, max: u64): u64 {
+    if (min >= max) {
+        trap("u64::random_range: invalid argument: requires min < max");
+    }
+    return min + random_below_u64(r, max - min);
+}
+
+@public
+func u64::random_range_inclusive(r: &Random, min: u64, max: u64): u64 {
+    if (min > max) {
+        trap("u64::random_range_inclusive: invalid argument: requires min <= max");
+    }
+    let diff = max - min;
+    if (diff == u64::MAX) {
+        return u64::random(r);
+    }
+    return min + random_below_u64(r, diff + 1_u64);
 }

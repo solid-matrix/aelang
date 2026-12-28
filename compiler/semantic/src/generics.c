@@ -498,12 +498,14 @@ SemanticTypeId sema_instantiate_generic_type(
     SemaTypeOrigin origin = {t.id, template_sym, gidx};
     sema_type_origin_vec_push(&ctx->type_origins, origin);
 
-    /* 5. Push expansion frame and compute concrete layout (for complete generic types) */
-    SemaTypeExpandFrame frame = {template_sym, copied, arg_count};
-    sema_expand_stack_push(&ctx->type_expand_stack, frame);
+    /* 5. Defer layout if inside a reference/func-ref while an outer type layout is active,
+          otherwise compute concrete layout immediately (pushing type_expand_stack inside). */
+    if (ctx->ref_type_depth > 0 && ctx->layout_active_depth > 0) {
+        SemaPendingGInstLayout item = {gidx, use_project_id, use_unit_index, use_source, use_span};
+        sema_pending_ginst_vec_push(&ctx->pending_ginst_layouts, item);
+        return t.id;
+    }
     bool ok = sema_compute_generic_inst_layout(ctx, gidx, use_project_id, use_unit_index, use_source, use_span);
-    ctx->type_expand_stack.count -= 1;
-
     return ok ? t.id : SEMANTIC_INVALID_ID;
 }
 

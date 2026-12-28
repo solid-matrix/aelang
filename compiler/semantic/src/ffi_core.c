@@ -132,10 +132,10 @@ bool sema_classify_core_intrinsic_func(
                 out_info->kind = SEMANTIC_INTRINSIC_MOVE_BYTES;
                 return true;
             }
-            if (sv_eq_lit(func_name, "set_bytes") &&
+            if (sv_eq_lit(func_name, "fill_bytes") &&
                 decl->generic_parameters.count == 0 && decl->parameters.count == 3 &&
                 decl->return_kind == SYNTAX_RETURN_NONE) {
-                out_info->kind = SEMANTIC_INTRINSIC_SET_BYTES;
+                out_info->kind = SEMANTIC_INTRINSIC_FILL_BYTES;
                 return true;
             }
             return false;
@@ -295,9 +295,9 @@ bool sema_classify_core_intrinsic_func(
         out_info->target_type_id = otid;
         return true;
     }
-    if (sv_eq_lit(func_name, "mul_hi") && ot->kind == SEMANTIC_TYPE_U64 &&
+    if (sv_eq_lit(func_name, "mul_high") && ot->kind == SEMANTIC_TYPE_U64 &&
         decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        out_info->kind = SEMANTIC_INTRINSIC_MUL_HI;
+        out_info->kind = SEMANTIC_INTRINSIC_MUL_HIGH;
         out_info->target_type_id = otid;
         return true;
     }
@@ -326,7 +326,7 @@ static bool verify_non_generic_intrinsic_signature(
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
     case SEMANTIC_INTRINSIC_SQRT:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
-    case SEMANTIC_INTRINSIC_MUL_HI:
+    case SEMANTIC_INTRINSIC_MUL_HIGH:
         return ps.count == 2 && ps.data[0] == t && ps.data[1] == t &&
                rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_COPY_BYTES:
@@ -336,7 +336,7 @@ static bool verify_non_generic_intrinsic_signature(
                ps.data[1] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8) &&
                ps.data[2] == ctx->core_types.type_usize &&
                rk == SEMANTIC_RETURN_NONE;
-    case SEMANTIC_INTRINSIC_SET_BYTES:
+    case SEMANTIC_INTRINSIC_FILL_BYTES:
         return ps.count == 3 &&
                ps.data[0] == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ctx->core_types.type_u8) &&
                ps.data[1] == ctx->core_types.type_u8 &&
@@ -491,7 +491,7 @@ static bool verify_generic_assoc_intrinsic_signature(
     }
     case SEMANTIC_INTRINSIC_ATOMIC_CAS:
     case SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK: {
-        if (fd->parameters.count != 3 || fd->return_kind != SYNTAX_RETURN_TYPE || ctx->core_result_sym == NULL) {
+        if (fd->parameters.count != 3 || fd->return_kind != SYNTAX_RETURN_TYPE || ctx->core_status_sym == NULL) {
             return false;
         }
         const SyntaxCallParameter *p0 = (const SyntaxCallParameter *)fd->parameters.data[0];
@@ -501,11 +501,10 @@ static bool verify_generic_assoc_intrinsic_signature(
         SemanticTypeId p1_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p1->type, false, &subst, NULL);
         SemanticTypeId p2_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, p2->type, false, &subst, NULL);
         SemanticTypeId ret_tid = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, &subst, NULL);
-        SemaGenericArg rargs[2] = {
-            {.is_const = false, .type_id = tparam},
+        SemaGenericArg sargs[1] = {
             {.is_const = false, .type_id = tparam},
         };
-        SemanticTypeId exp_ret = sema_intern_sym_generic_app(ctx, ctx->core_result_sym, rargs, 2);
+        SemanticTypeId exp_ret = sema_intern_sym_generic_app(ctx, ctx->core_status_sym, sargs, 1);
         if (!sema_types_equal(ctx, p0_tid, rw_t, true) ||
             !sema_types_equal(ctx, p1_tid, tparam, true) ||
             !sema_types_equal(ctx, p2_tid, tparam, true) ||
@@ -616,7 +615,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
     require_core_assoc_intrinsic(ctx, core_root, mem_sym, "volatile_store", true, SEMANTIC_INTRINSIC_VOLATILE_STORE);
     require_core_assoc_intrinsic(ctx, core_root, mem_sym, "copy_bytes", false, SEMANTIC_INTRINSIC_COPY_BYTES);
     require_core_assoc_intrinsic(ctx, core_root, mem_sym, "move_bytes", false, SEMANTIC_INTRINSIC_MOVE_BYTES);
-    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "set_bytes", false, SEMANTIC_INTRINSIC_SET_BYTES);
+    require_core_assoc_intrinsic(ctx, core_root, mem_sym, "fill_bytes", false, SEMANTIC_INTRINSIC_FILL_BYTES);
 
     /* 2. Atomic::* (8 fences + spin_loop + 54 generic atomic ops) */
     const SemaSymbol *atomic_sym = require_core_incomplete_struct(ctx, core_root, "Atomic");
@@ -682,7 +681,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
     }
-    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_U64], "mul_hi", false, SEMANTIC_INTRINSIC_MUL_HI);
+    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_U64], "mul_high", false, SEMANTIC_INTRINSIC_MUL_HIGH);
 
     /* 4. 2 floating-point hardware operations */
     require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F32], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);
@@ -787,65 +786,64 @@ void sema_verify_core_contract(SemaContext *ctx) {
             "invalid core::String layout contract");
     }
 
-    /* Verify Slice$[T] */
-    bool slice_ok = false;
-    if (ctx->core_slice_sym != NULL && ctx->core_slice_sym->kind == SEMA_SYM_TYPE &&
-        ctx->core_slice_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_slice_sym->is_generic &&
-        !ctx->core_slice_sym->anns.is_intrinsic && !ctx->core_slice_sym->anns.has_align &&
-        ctx->core_slice_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) {
-        const SyntaxStructDecl *sd = (const SyntaxStructDecl *)ctx->core_slice_sym->ast_decl;
-        const SemanticType *st = sema_get_type(ctx, ctx->core_types.type_u8_slice);
+    /* Verify View$[T] */
+    bool view_ok = false;
+    if (ctx->core_view_sym != NULL && ctx->core_view_sym->kind == SEMA_SYM_TYPE &&
+        ctx->core_view_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_view_sym->is_generic &&
+        !ctx->core_view_sym->anns.is_intrinsic && !ctx->core_view_sym->anns.has_align &&
+        ctx->core_view_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) {
+        const SyntaxStructDecl *sd = (const SyntaxStructDecl *)ctx->core_view_sym->ast_decl;
+        const SemanticType *st = sema_get_type(ctx, ctx->core_types.type_u8_view);
         SemanticTypeId ro_u8 = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
         if (sd->generic_parameters.count == 1 && st != NULL && st->kind == SEMANTIC_TYPE_STRUCT &&
             st->data.record.fields.count == 2 &&
             sv_eq_lit(st->data.record.fields.data[0].name, "data") &&
             st->data.record.fields.data[0].type_id == ro_u8 &&
-            sema_field_visible_from(ctx, ctx->core_types.type_u8_slice, 0, UINT32_MAX) &&
+            sema_field_visible_from(ctx, ctx->core_types.type_u8_view, 0, UINT32_MAX) &&
             sv_eq_lit(st->data.record.fields.data[1].name, "len") &&
             st->data.record.fields.data[1].type_id == ctx->core_types.type_usize &&
-            sema_field_visible_from(ctx, ctx->core_types.type_u8_slice, 1, UINT32_MAX)) {
-            slice_ok = true;
+            sema_field_visible_from(ctx, ctx->core_types.type_u8_view, 1, UINT32_MAX)) {
+            view_ok = true;
         }
     }
-    if (!slice_ok) {
+    if (!view_ok) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
-            ctx->core_slice_sym ? ctx->core_slice_sym->source : NULL,
-            ctx->core_slice_sym ? ctx->core_slice_sym->span : (Span){0, 0},
-            "invalid core::Slice$[T] layout contract");
+            ctx->core_view_sym ? ctx->core_view_sym->source : NULL,
+            ctx->core_view_sym ? ctx->core_view_sym->span : (Span){0, 0},
+            "invalid core::View$[T] layout contract");
     }
 
-    /* Verify Result$[T, E]: u8 { Ok: T, Err: E } */
-    bool result_ok = false;
-    if (ctx->core_result_sym != NULL && ctx->core_result_sym->kind == SEMA_SYM_TYPE &&
-        ctx->core_result_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_result_sym->is_generic &&
-        !ctx->core_result_sym->anns.is_intrinsic &&
-        ctx->core_result_sym->ast_decl->kind == SYNTAX_KIND_VARIANT_DECL) {
-        const SyntaxVariantDecl *vd = (const SyntaxVariantDecl *)ctx->core_result_sym->ast_decl;
-        if (vd->generic_parameters.count == 2 && vd->has_body && vd->cases.count == 2) {
-            SemaGenericArg rargs[2] = {
-                {.is_const = false, .type_id = ctx->core_types.type_u8},
+    /* Verify Status$[E]: u8 { Ok, Err: E } */
+    bool status_ok = false;
+    if (ctx->core_status_sym != NULL && ctx->core_status_sym->kind == SEMA_SYM_TYPE &&
+        ctx->core_status_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_status_sym->is_generic &&
+        !ctx->core_status_sym->anns.is_intrinsic &&
+        ctx->core_status_sym->ast_decl->kind == SYNTAX_KIND_VARIANT_DECL) {
+        const SyntaxVariantDecl *vd = (const SyntaxVariantDecl *)ctx->core_status_sym->ast_decl;
+        if (vd->generic_parameters.count == 1 && vd->has_body && vd->cases.count == 2) {
+            SemaGenericArg sargs[1] = {
                 {.is_const = false, .type_id = ctx->core_types.type_u32},
             };
-            SemanticTypeId rtid = sema_instantiate_generic_type(
-                ctx, ctx->core_result_sym, rargs, 2, cp, 0, ctx->core_result_sym->source, ctx->core_result_sym->span
+            SemanticTypeId stid = sema_instantiate_generic_type(
+                ctx, ctx->core_status_sym, sargs, 1, cp, 0, ctx->core_status_sym->source, ctx->core_status_sym->span
             );
-            const SemanticType *rt = sema_get_type(ctx, rtid);
-            if (rt != NULL && rt->kind == SEMANTIC_TYPE_VARIANT &&
-                rt->data.variant_info.tag_type_id == ctx->core_types.type_u8 &&
-                rt->data.variant_info.cases.count == 2 &&
-                sv_eq_lit(rt->data.variant_info.cases.data[0].name, "Ok") &&
-                rt->data.variant_info.cases.data[0].payload_type_id == ctx->core_types.type_u8 &&
-                sv_eq_lit(rt->data.variant_info.cases.data[1].name, "Err") &&
-                rt->data.variant_info.cases.data[1].payload_type_id == ctx->core_types.type_u32) {
-                result_ok = true;
+            const SemanticType *st = sema_get_type(ctx, stid);
+            if (st != NULL && st->kind == SEMANTIC_TYPE_VARIANT &&
+                st->data.variant_info.tag_type_id == ctx->core_types.type_u8 &&
+                st->data.variant_info.cases.count == 2 &&
+                sv_eq_lit(st->data.variant_info.cases.data[0].name, "Ok") &&
+                st->data.variant_info.cases.data[0].payload_type_id == SEMANTIC_INVALID_ID &&
+                sv_eq_lit(st->data.variant_info.cases.data[1].name, "Err") &&
+                st->data.variant_info.cases.data[1].payload_type_id == ctx->core_types.type_u32) {
+                status_ok = true;
             }
         }
     }
-    if (!result_ok) {
+    if (!status_ok) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
-            ctx->core_result_sym ? ctx->core_result_sym->source : NULL,
-            ctx->core_result_sym ? ctx->core_result_sym->span : (Span){0, 0},
-            "invalid core::Result$[T, E] layout contract");
+            ctx->core_status_sym ? ctx->core_status_sym->source : NULL,
+            ctx->core_status_sym ? ctx->core_status_sym->span : (Span){0, 0},
+            "invalid core::Status$[E] layout contract");
     }
 
     /* Validate every @intrinsic declaration in core & require all 90 trusted intrinsics exist */

@@ -1,0 +1,142 @@
+// Tests for core format.ae (2-digit LUT int + Ryu float) and parse.ae (int + Eisel-Lemire + exact decimal fallback).
+
+@internal
+func t_assert_f64_parse_bits(s: String, expected_bits: u64, msg: String) {
+    let res = f64::parse(s, "");
+    if (res is Result$[f64, Error]::Err) {
+        t_abort(msg);
+    }
+    t_assert_eq$[u64](f64::to_bits(res as Result$[f64, Error]::Ok), expected_bits, msg);
+}
+
+@internal
+func t_assert_f32_parse_bits(s: String, expected_bits: u32, msg: String) {
+    let res = f32::parse(s, "");
+    if (res is Result$[f32, Error]::Err) {
+        t_abort(msg);
+    }
+    t_assert_eq$[u32](f32::to_bits(res as Result$[f32, Error]::Ok), expected_bits, msg);
+}
+
+@test
+func test_format_parse_integers() {
+    t_assert_fmt$[u64](0_u64, "0", "fmt u64 0");
+    t_assert_fmt$[u64](7_u64, "7", "fmt u64 7");
+    t_assert_fmt$[u64](10_u64, "10", "fmt u64 10");
+    t_assert_fmt$[u64](99_u64, "99", "fmt u64 99");
+    t_assert_fmt$[u64](100_u64, "100", "fmt u64 100");
+    t_assert_fmt$[u64](10_005_u64, "10005", "fmt u64 10005");
+    t_assert_fmt$[u64](u64::MAX, "18446744073709551615", "fmt u64 MAX");
+    t_assert_fmt$[i64](i64::MIN, "-9223372036854775808", "fmt i64 MIN");
+    t_assert_fmt$[i64](i64::MAX, "9223372036854775807", "fmt i64 MAX");
+    t_assert_fmt$[i8](i8::MIN, "-128", "fmt i8 MIN");
+    t_assert_fmt$[u8](u8::MAX, "255", "fmt u8 MAX");
+
+    let p1 = i64::parse("-9223372036854775808", "");
+    t_assert(p1 is Result$[i64, Error]::Ok && (p1 as Result$[i64, Error]::Ok) == i64::MIN, "parse i64 MIN");
+    let p2 = u64::parse("+18446744073709551615", "");
+    t_assert(p2 is Result$[u64, Error]::Ok && (p2 as Result$[u64, Error]::Ok) == u64::MAX, "parse +u64 MAX");
+    let p3 = i8::parse("-0", "");
+    t_assert(p3 is Result$[i8, Error]::Ok && (p3 as Result$[i8, Error]::Ok) == 0_i8, "parse -0");
+
+    let e_ov = u8::parse("256", "");
+    t_assert(e_ov is Result$[u8, Error]::Err && (e_ov as Result$[u8, Error]::Err).kind == ErrorKind::Overflow, "u8 overflow");
+    let e_un = i8::parse("-129", "");
+    t_assert(e_un is Result$[i8, Error]::Err && (e_un as Result$[i8, Error]::Err).kind == ErrorKind::Underflow, "i8 underflow");
+    let e_syn = u32::parse("12a", "");
+    t_assert(e_syn is Result$[u32, Error]::Err && (e_syn as Result$[u32, Error]::Err).kind == ErrorKind::InvalidSyntax, "u32 bad syntax");
+    let e_empty = i32::parse("-", "");
+    t_assert(e_empty is Result$[i32, Error]::Err && (e_empty as Result$[i32, Error]::Err).kind == ErrorKind::InvalidSyntax, "i32 bare minus");
+    let e_fmt = u32::parse("1", "x");
+    t_assert(e_fmt is Result$[u32, Error]::Err && (e_fmt as Result$[u32, Error]::Err).kind == ErrorKind::InvalidFormat, "u32 bad spec");
+}
+
+@test
+func test_format_parse_f64_exact_and_roundtrip() {
+    t_assert_fmt$[f64](0.0_f64, "0", "f64 +0");
+    t_assert_fmt$[f64](-0.0_f64, "-0", "f64 -0");
+    t_assert_fmt$[f64](f64::INF, "inf", "f64 inf");
+    t_assert_fmt$[f64](f64::NEG_INF, "-inf", "f64 -inf");
+    t_assert_fmt$[f64](f64::NAN, "NaN", "f64 NaN");
+    t_assert_fmt$[f64](0.1_f64, "0.1", "f64 0.1");
+    t_assert_fmt$[f64](0.3_f64, "0.3", "f64 0.3");
+    t_assert_fmt$[f64](1.0_f64 + f64::EPSILON, "1.0000000000000002", "f64 1+eps");
+    t_assert_fmt$[f64](f64::from_bits(1_u64), "5e-324", "f64 min subnormal");
+    t_assert_fmt$[f64](f64::MIN_POSITIVE, "2.2250738585072014e-308", "f64 MIN_POSITIVE");
+    t_assert_fmt$[f64](f64::MAX, "1.7976931348623157e308", "f64 MAX");
+    t_assert_fmt$[f64](0.0001_f64, "0.0001", "f64 fixed lower bound");
+    t_assert_fmt$[f64](0.00001_f64, "1e-5", "f64 sci lower bound");
+    t_assert_fmt$[f64](1.0e14_f64, "100000000000000", "f64 fixed upper bound");
+    t_assert_fmt$[f64](1.0e15_f64, "1e15", "f64 sci upper bound");
+
+    // Halfway & subnormal torture cases (exercises Eisel-Lemire + 800-digit exact decimal fallback)
+    t_assert_f64_parse_bits("2.2250738585072011e-308", 0x000F_FFFF_FFFF_FFFF_u64, "f64 max subnormal");
+    t_assert_f64_parse_bits("2.2250738585072012e-308", 0x0010_0000_0000_0000_u64, "f64 subnormal->normal");
+    t_assert_f64_parse_bits("1.7976931348623157e308", 0x7FEF_FFFF_FFFF_FFFF_u64, "f64 MAX");
+    t_assert_f64_parse_bits("1.7976931348623159e308", 0x7FF0_0000_0000_0000_u64, "f64 overflow->inf");
+    t_assert_f64_parse_bits("2.4703282292062327e-324", 0_u64, "f64 below half min subnormal");
+    t_assert_f64_parse_bits("2.4703282292062328e-324", 1_u64, "f64 above half min subnormal");
+    t_assert_f64_parse_bits("9007199254740993.0", 0x4340_0000_0000_0000_u64, "f64 2^53+1 even down");
+    t_assert_f64_parse_bits("9007199254740995.0", 0x4340_0000_0000_0002_u64, "f64 2^53+3 odd up");
+    t_assert_f64_parse_bits("9007199254740993.000000000000000000001", 0x4340_0000_0000_0001_u64, "f64 2^53+1+eps up");
+    t_assert_f64_parse_bits("-0.0", 0x8000_0000_0000_0000_u64, "f64 -0.0");
+    t_assert_f64_parse_bits("-Infinity", 0xFFF0_0000_0000_0000_u64, "f64 -Infinity");
+    let p_nan = f64::parse("NaN", "");
+    t_assert(p_nan is Result$[f64, Error]::Ok && f64::is_nan(p_nan as Result$[f64, Error]::Ok), "f64 parse NaN");
+    let p_bad = f64::parse("1e+", "");
+    t_assert(p_bad is Result$[f64, Error]::Err && (p_bad as Result$[f64, Error]::Err).kind == ErrorKind::InvalidSyntax, "f64 bad exp");
+
+    // 4,000 random f64 bit patterns: 100% bit-exact round-trip
+    let rng = @var(TestRng{ state = 0x1234_5678_9ABC_DEF0_u64 });
+    let buf = @var_uninit([64u]u8);
+    let i = @var(0u);
+    while (*i < 4000u) {
+        let bits = test_rng_next_u64(rng);
+        if (((bits >> 52u) & 0x7FF_u64) != 0x7FF_u64) {
+            let w = @var(Writer::from_array$[64u](buf));
+            let st = f64::format(w, f64::from_bits(bits), "");
+            t_assert(st is Status$[Error]::Ok, "f64 rt format");
+            t_assert_f64_parse_bits(Writer::buffered_string(w), bits, "f64 rt bits");
+        }
+        set i = *i + 1u;
+    }
+}
+
+@test
+func test_format_parse_f32_exact_and_roundtrip() {
+    t_assert_fmt$[f32](0.0_f32, "0", "f32 +0");
+    t_assert_fmt$[f32](-0.0_f32, "-0", "f32 -0");
+    t_assert_fmt$[f32](f32::INF, "inf", "f32 inf");
+    t_assert_fmt$[f32](f32::NEG_INF, "-inf", "f32 -inf");
+    t_assert_fmt$[f32](f32::NAN, "NaN", "f32 NaN");
+    t_assert_fmt$[f32](0.1_f32, "0.1", "f32 0.1");
+    t_assert_fmt$[f32](1.0_f32 / 3.0_f32, "0.33333334", "f32 1/3");
+    t_assert_fmt$[f32](f32::from_bits(1_u32), "1e-45", "f32 min subnormal");
+    t_assert_fmt$[f32](f32::MAX, "3.4028235e38", "f32 MAX");
+
+    // f32 double-rounding torture cases
+    t_assert_f32_parse_bits("7.038531e-26", 0x15AE_43FD_u32, "f32 double-round 1");
+    t_assert_f32_parse_bits("8.589973e9", 0x5000_0026_u32, "f32 double-round 2");
+    t_assert_f32_parse_bits("16777217.0", 0x4B80_0000_u32, "f32 2^24+1 even down");
+    t_assert_f32_parse_bits("16777219.0", 0x4B80_0002_u32, "f32 2^24+3 odd up");
+    t_assert_f32_parse_bits("16777217.000000000000000001", 0x4B80_0001_u32, "f32 2^24+1+eps up");
+    t_assert_f32_parse_bits("3.4028235677973366e38", 0x7F7F_FFFF_u32, "f32 just below inf");
+    t_assert_f32_parse_bits("3.4028235677973367e38", 0x7F80_0000_u32, "f32 above halfway->inf");
+    t_assert_f32_parse_bits("7.0064923216240853546186479164495e-46", 0_u32, "f32 exact 2^-150->0");
+    t_assert_f32_parse_bits("7.0064923216240853546186479164496e-46", 1_u32, "f32 above 2^-150->1");
+
+    // 4,000 random f32 bit patterns: 100% bit-exact round-trip
+    let rng = @var(TestRng{ state = 0xDEAD_BEEF_CAFE_BABE_u64 });
+    let buf = @var_uninit([64u]u8);
+    let i = @var(0u);
+    while (*i < 4000u) {
+        let bits = @itoi(u32, test_rng_next_u64(rng));
+        if (((bits >> 23u) & 0xFF_u32) != 0xFF_u32) {
+            let w = @var(Writer::from_array$[64u](buf));
+            let st = f32::format(w, f32::from_bits(bits), "");
+            t_assert(st is Status$[Error]::Ok, "f32 rt format");
+            t_assert_f32_parse_bits(Writer::buffered_string(w), bits, "f32 rt bits");
+        }
+        set i = *i + 1u;
+    }
+}
