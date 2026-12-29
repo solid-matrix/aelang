@@ -161,12 +161,11 @@ jobs:
                 Add-Content -Path $env:GITHUB_PATH -Value $ninjaDir
                 $env:PATH = "$ninjaDir;$env:PATH"
               }
-              if ("${{ matrix.platform }}" -eq "windows-aarch64") {
-                $armClangDir = Join-Path $vsPath "VC\Tools\Llvm\ARM64\bin"
-                if (Test-Path (Join-Path $armClangDir "clang.exe")) {
-                  Add-Content -Path $env:GITHUB_PATH -Value $armClangDir
-                  $env:PATH = "$armClangDir;$env:PATH"
-                }
+              $vsLlvmSub = if ("${{ matrix.platform }}" -eq "windows-aarch64") { "VC\Tools\Llvm\ARM64\bin" } else { "VC\Tools\Llvm\x64\bin" }
+              $vsClangDir = Join-Path $vsPath $vsLlvmSub
+              if (Test-Path (Join-Path $vsClangDir "clang.exe")) {
+                Add-Content -Path $env:GITHUB_PATH -Value $vsClangDir
+                $env:PATH = "$vsClangDir;$env:PATH"
               }
             }
           }

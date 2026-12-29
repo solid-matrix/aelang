@@ -170,6 +170,7 @@ target_include_directories(ae_ir
         ${AE_LLD_INCLUDE_DIRS}
 )
 
+target_compile_definitions(ae_ir PRIVATE AE_LLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR})
 if("X86" IN_LIST LLVM_TARGETS_TO_BUILD)
     target_compile_definitions(ae_ir PRIVATE AE_LLVM_HAS_X86=1)
 endif()

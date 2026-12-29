@@ -59,6 +59,14 @@ static void apply_global_linkage_and_vis(
     }
 }
 
+static LLVMValueRef ir_const_bytes(LLVMContextRef llvm_ctx, const uint8_t *data, size_t length) {
+#if defined(AE_LLVM_VERSION_MAJOR) && AE_LLVM_VERSION_MAJOR >= 19
+    return LLVMConstStringInContext2(llvm_ctx, (const char *)data, length, 1 /* DontNullTerminate */);
+#else
+    return LLVMConstStringInContext(llvm_ctx, (const char *)data, (unsigned)length, 1 /* DontNullTerminate */);
+#endif
+}
+
 LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid) {
     if (rid >= ctx->program->rodata.count) {
         ir_emit_error(ctx, IR_ERROR_UNSUPPORTED_CONSTRUCT, NULL, (Span){0, 0}, "invalid SemanticRodataId");
@@ -69,12 +77,7 @@ LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid) {
     }
 
     const SemanticRodata *rd = &ctx->program->rodata.data[rid];
-    LLVMValueRef init = LLVMConstStringInContext2(
-        ctx->llvm_ctx,
-        (const char *)rd->bytes.data,
-        rd->bytes.length,
-        1 /* DontNullTerminate */
-    );
+    LLVMValueRef init = ir_const_bytes(ctx->llvm_ctx, rd->bytes.data, rd->bytes.length);
     char name[64];
     snprintf(name, sizeof(name), ".rodata.%u", (unsigned)rid);
     LLVMValueRef g = LLVMAddGlobal(ctx->module, LLVMTypeOf(init), name);
@@ -98,12 +101,7 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
         return LLVMConstPointerNull(ctx->ptr_ty);
     }
 
-    LLVMValueRef init = LLVMConstStringInContext2(
-        ctx->llvm_ctx,
-        (const char *)bytes.data,
-        bytes.length,
-        1 /* DontNullTerminate */
-    );
+    LLVMValueRef init = ir_const_bytes(ctx->llvm_ctx, bytes.data, bytes.length);
     char name[64];
     snprintf(name, sizeof(name), ".str.%zu", ctx->string_cache.count);
     LLVMValueRef g = LLVMAddGlobal(ctx->module, LLVMTypeOf(init), name);
@@ -262,11 +260,10 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
         return ctx->functions[cv->data.func_id];
 
     case SEMANTIC_CONST_UNION_BYTES: {
-        LLVMValueRef raw = LLVMConstStringInContext2(
+        LLVMValueRef raw = ir_const_bytes(
             ctx->llvm_ctx,
-            (const char *)cv->data.union_bytes.data,
-            cv->data.union_bytes.length,
-            1 /* DontNullTerminate */
+            cv->data.union_bytes.data,
+            cv->data.union_bytes.length
         );
         return LLVMConstStructInContext(ctx->llvm_ctx, &raw, 1, 1);
     }

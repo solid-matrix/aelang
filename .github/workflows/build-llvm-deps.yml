@@ -87,12 +87,11 @@ jobs:
                 Add-Content -Path $env:GITHUB_PATH -Value $ninjaDir
                 $env:PATH = "$ninjaDir;$env:PATH"
               }
-              if ("${{ matrix.platform }}" -eq "windows-aarch64") {
-                $armClangDir = Join-Path $vsPath "VC\Tools\Llvm\ARM64\bin"
-                if (Test-Path (Join-Path $armClangDir "clang.exe")) {
-                  Add-Content -Path $env:GITHUB_PATH -Value $armClangDir
-                  $env:PATH = "$armClangDir;$env:PATH"
-                }
+              $vsLlvmSub = if ("${{ matrix.platform }}" -eq "windows-aarch64") { "VC\Tools\Llvm\ARM64\bin" } else { "VC\Tools\Llvm\x64\bin" }
+              $vsClangDir = Join-Path $vsPath $vsLlvmSub
+              if (Test-Path (Join-Path $vsClangDir "clang.exe")) {
+                Add-Content -Path $env:GITHUB_PATH -Value $vsClangDir
+                $env:PATH = "$vsClangDir;$env:PATH"
               }
             }
           }
@@ -109,7 +108,7 @@ jobs:
           PLAT="${{ matrix.platform }}"
           WORK_DIR="${RUNNER_TEMP}/llvm-work/${PLAT}"
           INSTALL_DIR="${PWD}/compiler/.deps/llvm-${LLVM_VER}-static/${PLAT}"
-          ./compiler/scripts/build-llvm.sh \
+          bash ./compiler/scripts/build-llvm.sh \
             --version "${LLVM_VER}" \
             --work-dir "${WORK_DIR}" \
             --install-dir "${INSTALL_DIR}"
@@ -147,7 +146,7 @@ jobs:
           retention-days: 7
 
   publish-deps:
-    name: Publish ${{ inputs.release_tag }} release
+    name: Publish Prebuilt Static LLVM Release
     needs: build-llvm
     runs-on: ubuntu-24.04
     steps:
