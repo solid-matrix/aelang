@@ -1,5 +1,6 @@
 #include "ir_internal.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static bool is_aggregate_type(SemanticTypeKind k) {
@@ -37,6 +38,46 @@ static bool has_explicit_overalign_gt4(const SemanticProgram *prog, SemanticType
         }
     }
     return false;
+}
+
+/* Unadjusted (natural) alignment of a struct/union ignoring explicit @align on the record itself.
+ * Matches Clang ASTContext::getTypeUnadjustedAlign used by Linux AAPCS64 §6.8.2 (Rules C.8 / C.12). */
+static uint64_t record_unadjusted_align(const SemanticProgram *prog, SemanticTypeId tid) {
+    const SemanticType *t = &prog->types.data[tid];
+    if (t->kind != SEMANTIC_TYPE_STRUCT && t->kind != SEMANTIC_TYPE_UNION) {
+        return t->align;
+    }
+    uint64_t max_align = 1u;
+    for (size_t i = 0; i < t->data.record.fields.count; ++i) {
+        uint64_t fa = prog->types.data[t->data.record.fields.data[i].type_id].align;
+        if (fa > max_align) max_align = fa;
+    }
+    return max_align;
+}
+
+/* Windows x86-32 MinGW (GNU) returns single-element float/double aggregates in x87 ST(0)
+ * instead of EAX/EAX:EDX, provided there is no extra padding beyond the scalar element. */
+static LLVMTypeRef x86_mingw_single_float_return_type(IrContext *ctx, SemanticTypeId tid) {
+    const SemanticProgram *prog = ctx->program;
+    const SemanticType *t = &prog->types.data[tid];
+    switch (t->kind) {
+    case SEMANTIC_TYPE_F32:
+        return ctx->f32_ty;
+    case SEMANTIC_TYPE_F64:
+        return ctx->f64_ty;
+    case SEMANTIC_TYPE_ARRAY:
+        if (t->data.array_info.length != 1u) return NULL;
+        return x86_mingw_single_float_return_type(ctx, t->data.array_info.element_type_id);
+    case SEMANTIC_TYPE_STRUCT:
+    case SEMANTIC_TYPE_UNION: {
+        if (t->data.record.fields.count != 1u) return NULL;
+        SemanticTypeId ftid = t->data.record.fields.data[0].type_id;
+        if (prog->types.data[ftid].size != t->size) return NULL;
+        return x86_mingw_single_float_return_type(ctx, ftid);
+    }
+    default:
+        return NULL;
+    }
 }
 
 /* ========================================================================= */
@@ -294,6 +335,14 @@ static IrAbiArgInfo classify_value_c_abi(
             if (target.os == SEMANTIC_OS_WINDOWS) {
                 LLVMTypeRef ity = int_type_for_pow2_size(ctx, t->size);
                 if (ity != NULL) {
+                    if (target.abi == SEMANTIC_ABI_GNU) {
+                        LLVMTypeRef fty = x86_mingw_single_float_return_type(ctx, tid);
+                        if (fty != NULL) {
+                            info.kind = IR_ABI_ARG_DIRECT;
+                            info.coerced_ty = fty;
+                            return info;
+                        }
+                    }
                     info.kind = IR_ABI_ARG_DIRECT;
                     info.coerced_ty = ity;
                     return info;
@@ -322,7 +371,8 @@ static IrAbiArgInfo classify_value_c_abi(
             info.kind = IR_ABI_ARG_DIRECT;
             info.coerced_ty = LLVMArrayType2(fty, (uint64_t)hfa_cnt);
             if (!is_return && target.os == SEMANTIC_OS_LINUX) {
-                info.alignstack = 8u;
+                uint64_t unadj = record_unadjusted_align(ctx->program, tid);
+                info.alignstack = (unadj >= 16u) ? 16u : 8u;
             }
             return info;
         }
@@ -331,7 +381,10 @@ static IrAbiArgInfo classify_value_c_abi(
             return info;
         }
         info.kind = IR_ABI_ARG_DIRECT;
-        if (t->size == 16u && t->align >= 16u) {
+        uint64_t aarch64_align = (!is_return && target.os == SEMANTIC_OS_LINUX)
+            ? record_unadjusted_align(ctx->program, tid)
+            : t->align;
+        if (t->size == 16u && aarch64_align >= 16u) {
             info.coerced_ty = LLVMIntTypeInContext(ctx->llvm_ctx, 128u);
         } else if (t->size <= 8u) {
             if (!is_return) {
@@ -494,6 +547,54 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     sig->llvm_fn_type = LLVMFunctionType(llvm_ret_ty, llvm_ptys, (unsigned)llvm_pcnt, 0);
     ctx->abi_sigs[func_tid] = sig;
     return sig;
+}
+
+static bool sig_needs_win32_msvc_stdcall_mangle(const IrContext *ctx, const IrAbiFnSig *sig) {
+    const SemanticTarget target = ctx->program->target.target;
+    if (sig->llvm_call_conv != LLVMX86StdcallCallConv ||
+        target.os != SEMANTIC_OS_WINDOWS ||
+        target.arch != SEMANTIC_ARCH_X86 ||
+        target.abi != SEMANTIC_ABI_MSVC) {
+        return false;
+    }
+    for (size_t i = 0; i < sig->param_count; ++i) {
+        if (sig->params[i].kind == IR_ABI_ARG_INDIRECT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* On windows-x86-msvc, __stdcall functions with over-aligned (>4B) struct params pass them
+ * indirectly via a 4-byte pointer (callee pops 4 bytes), yet MSVC decorates the symbol using
+ * the source-level parameter byte sum (@N, excluding sret). Emit an explicit \01_<name>@<N>
+ * literal COFF name so LLVM's x86_stdcallcc mangler does not miscompute @4 from the pointer. */
+char *ir_abi_llvm_func_name(IrContext *ctx, StringView link_name, const IrAbiFnSig *sig) {
+    if (!sig_needs_win32_msvc_stdcall_mangle(ctx, sig)) {
+        return ir_sv_to_cstr(ctx->scratch_arena, link_name);
+    }
+    uint64_t arg_bytes = 0u;
+    for (size_t i = 0; i < sig->param_count; ++i) {
+        uint64_t sz = ctx->program->types.data[sig->params[i].orig_tid].size;
+        uint64_t aligned = ((sz + 3u) / 4u) * 4u;
+        if (aligned < 4u) aligned = 4u;
+        arg_bytes += aligned;
+    }
+    char suffix[32];
+    int n = snprintf(suffix, sizeof(suffix), "@%llu", (unsigned long long)arg_bytes);
+    size_t slen = (n > 0) ? (size_t)n : 0u;
+    size_t total = 2u + link_name.length + slen;
+    char *buf = (char *)ae_arena_calloc(ctx->scratch_arena, total + 1u, 1u);
+    buf[0] = '\x01';
+    buf[1] = '_';
+    if (link_name.length > 0u) {
+        memcpy(buf + 2u, link_name.data, link_name.length);
+    }
+    if (slen > 0u) {
+        memcpy(buf + 2u + link_name.length, suffix, slen);
+    }
+    buf[total] = '\0';
+    return buf;
 }
 
 static void add_attr_target(

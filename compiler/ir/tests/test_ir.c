@@ -2160,6 +2160,288 @@ static void test_ir_simd_and_cpu_profiles(void) {
     }
 }
 
+/* ========================================================================= */
+/* 13. IR-ABI-03: Cross-target C ABI regressions (COMP-15 / COMP-16 / COMP-17) */
+/* ========================================================================= */
+static void test_ir_abi_03_cross_target_regressions(void) {
+    char line[1024];
+
+    /* 1. COMP-15: Linux AAPCS64 @align(16u) 16B records use unadjusted align ([2 x i64]),
+     * while Darwin & Windows ARM64 use effective align (i128), and nested align-16 fields use i128. */
+    {
+        const char *arm64_src =
+            "@align(16u) struct Align16Pair { a: u64, b: u64 }\n"
+            "@align(16u) union Align16Union { a: u64, b: u64 }\n"
+            "struct WrapAlign16 { inner: Align16Pair }\n"
+            "@align(16u) struct HfaAlign16 { a: f32, b: f32, c: f32, d: f32 }\n"
+            "struct WrapHfaAlign16 { inner: HfaAlign16 }\n"
+            "@export(\"reg_a16\") func reg_a16(a0: u64, v: Align16Pair) cdecl: u64 { return a0 + v.a + v.b; }\n"
+            "@export(\"spill_a16\") func spill_a16(\n"
+            "    a0: u64, a1: u64, a2: u64, a3: u64,\n"
+            "    a4: u64, a5: u64, a6: u64, a7: u64,\n"
+            "    a8: u64, v: Align16Pair\n"
+            ") cdecl: u64 { return a0 + a8 + v.a + v.b; }\n"
+            "@export(\"reg_u16\") func reg_u16(a0: u64, v: Align16Union) cdecl: u64 { return a0 + v.a; }\n"
+            "@export(\"reg_wrap16\") func reg_wrap16(a0: u64, v: WrapAlign16) cdecl: u64 { return a0 + v.inner.a + v.inner.b; }\n"
+            "@export(\"reg_hfa16\") func reg_hfa16(a0: u64, v: HfaAlign16) cdecl: f32 { return v.a + v.d; }\n"
+            "@export(\"reg_wrap_hfa16\") func reg_wrap_hfa16(a0: u64, v: WrapHfaAlign16) cdecl: f32 { return v.inner.a + v.inner.d; }\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* Linux AArch64 GNU & musl: unadjusted align -> [2 x i64] for Align16Pair/Union, i128 for WrapAlign16 */
+        const SemanticAbi kLinAbis[2] = {SEMANTIC_ABI_GNU, SEMANTIC_ABI_MUSL};
+        for (size_t i = 0; i < 2; ++i) {
+            CompiledIr ci = compile_single_app(
+                arm64_src,
+                make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, kLinAbis[i], SEMANTIC_BUILD_MODE_RELEASE),
+                ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@reg_a16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "[2 x i64]"), line);
+            TEST_ASSERT_NULL_MESSAGE(strstr(line, "i128"), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@spill_a16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "[2 x i64]"), line);
+            TEST_ASSERT_NULL_MESSAGE(strstr(line, "i128"), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@reg_u16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "[2 x i64]"), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@reg_wrap16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i128"), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@reg_hfa16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "[4 x float] alignstack(8)"), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@reg_wrap_hfa16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "[4 x float] alignstack(16)"), line);
+
+            /* Verify generated AAPCS64 assembly reads stack spill from [sp, #8] rather than [sp, #16] */
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "[sp, #8]"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "[sp, #16]"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* macOS Darwin & Windows ARM64 (MSVC / GNU): effective align -> i128 for Align16Pair */
+        const struct {
+            SemanticOs os;
+            SemanticAbi abi;
+        } kEffTargets[3] = {
+            {SEMANTIC_OS_MACOS, SEMANTIC_ABI_DARWIN},
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ABI_MSVC},
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ABI_GNU},
+        };
+        IrEmitOptions ir_only = default_ir_opts();
+        ir_only.emit_flags = IR_EMIT_LLVM_IR;
+        ir_only.opt_level = IR_OPT_O0;
+        ir_only.verify_module = true;
+        ir_only.emit_entry_wrapper = false;
+
+        for (size_t i = 0; i < 3; ++i) {
+            CompiledIr ci = compile_single_app(
+                arm64_src,
+                make_sem_opts(kEffTargets[i].os, SEMANTIC_ARCH_AARCH64, kEffTargets[i].abi, SEMANTIC_BUILD_MODE_DEBUG),
+                ir_only
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_extract_line(ci.ir.output.llvm_ir, "@reg_a16(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i128"), line);
+            destroy_compiled_ir(&ci);
+        }
+    }
+
+    /* 2. COMP-16: windows-x86-gnu returns unpadded single-element float/double aggregates in ST(0),
+     * whereas multi-field, padded, and windows-x86-msvc return in integer registers (i32 / i64). */
+    {
+        const char *x86_float_src =
+            "struct SFloat { x: f32 }\n"
+            "struct SDouble { x: f64 }\n"
+            "struct NestedSF { s: SFloat }\n"
+            "struct ArrF1 { a: [1u]f32 }\n"
+            "union UFloat { x: f32 }\n"
+            "union UFloat2 { a: f32, b: f32 }\n"
+            "union UFloatInt { a: f32, b: u32 }\n"
+            "@align(8u) struct SFloatPad { x: f32 }\n"
+            "@align(8u) struct SDoubleA8 { x: f64 }\n"
+            "struct PairF32 { x: f32, y: f32 }\n"
+            "@export(\"r_sf\") func r_sf(v: SFloat) cdecl: SFloat { return v; }\n"
+            "@export(\"r_sd\") func r_sd(v: SDouble) cdecl: SDouble { return v; }\n"
+            "@export(\"r_nsf\") func r_nsf(v: NestedSF) cdecl: NestedSF { return v; }\n"
+            "@export(\"r_af1\") func r_af1(v: ArrF1) cdecl: ArrF1 { return v; }\n"
+            "@export(\"r_uf\") func r_uf(v: UFloat) cdecl: UFloat { return v; }\n"
+            "@export(\"r_uf2\") func r_uf2(v: UFloat2) cdecl: UFloat2 { return v; }\n"
+            "@export(\"r_ufi\") func r_ufi(v: UFloatInt) cdecl: UFloatInt { return v; }\n"
+            "@export(\"r_sfpad\") func r_sfpad(v: SFloatPad) cdecl: SFloatPad { return v; }\n"
+            "@export(\"r_sda8\") func r_sda8(v: SDoubleA8) cdecl: SDoubleA8 { return v; }\n"
+            "@export(\"r_pair\") func r_pair(v: PairF32) cdecl: PairF32 { return v; }\n"
+            "@export(\"r_std_sf\") func r_std_sf(v: SFloat) system: SFloat { return v; }\n"
+            "@export(\"r_std_sd\") func r_std_sd(v: SDouble) system: SDouble { return v; }\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* windows-x86-gnu */
+        {
+            CompiledIr ci = compile_single_app(
+                x86_float_src,
+                make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+                ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sf(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "float @r_sf("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sd(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "double @r_sd("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_nsf(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "float @r_nsf("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_af1(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "float @r_af1("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_uf(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "float @r_uf("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sda8(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "double @r_sda8("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_std_sf(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc float @r_std_sf("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_std_sd(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc double @r_std_sd("), line);
+
+            /* Multi-field / padded cases must stay integer */
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_uf2(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i32 @r_uf2("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_ufi(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i32 @r_ufi("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sfpad(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i64 @r_sfpad("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_pair(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i64 @r_pair("), line);
+            destroy_compiled_ir(&ci);
+        }
+
+        /* windows-x86-msvc: single float/double structs still return in i32 / i64 */
+        {
+            CompiledIr ci = compile_single_app(
+                x86_float_src,
+                make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG),
+                ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sf(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i32 @r_sf("), line);
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@r_sd(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i64 @r_sd("), line);
+            destroy_compiled_ir(&ci);
+        }
+    }
+
+    /* 3. COMP-17: windows-x86-msvc system (__stdcall) over-aligned struct params emit explicit
+     * \01_<name>@<source_bytes> while preserving 4-byte indirect pointer stack cleanup (retl). */
+    {
+        const char *msvc_stdcall_src =
+            "@align(8u) struct A8 { a: u32 }\n"
+            "@align(16u) struct A16 { a: u64, b: u64 }\n"
+            "struct S3 { a: u8, b: u8, c: u8 }\n"
+            "@import(\"imp_stdcall_a8\") func imp_stdcall_a8(v: A8) system: A8;\n"
+            "@export(\"msvc_stdcall_a8\") func msvc_stdcall_a8(v: A8) system: A8 {\n"
+            "    return imp_stdcall_a8(A8{ a = v.a + 1u32 });\n"
+            "}\n"
+            "@export(\"msvc_stdcall_a16\") func msvc_stdcall_a16(v: A16) system: A16 {\n"
+            "    return A16{ a = v.a + 1u64, b = v.b + 2u64 };\n"
+            "}\n"
+            "@export(\"msvc_stdcall_mix\") func msvc_stdcall_mix(v: A8, b: u8, s: S3) system: u32 {\n"
+            "    return v.a + @itoi(u32, b) + @itoi(u32, s.c);\n"
+            "}\n"
+            "@export(\"msvc_stdcall_plain\") func msvc_stdcall_plain(x: i32) system: i32 {\n"
+            "    return x + 1;\n"
+            "}\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* windows-x86-msvc */
+        {
+            CompiledIr ci = compile_single_app(
+                msvc_stdcall_src,
+                make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE),
+                ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+            StringView ir = ci.ir.output.llvm_ir;
+            StringView as = ci.ir.output.assembly;
+
+            /* IR checks */
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@\"\\01_imp_stdcall_a8@8\"(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+            TEST_ASSERT_NULL_MESSAGE(strstr(line, "byval("), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@\"\\01_msvc_stdcall_a8@8\"(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i64 @\"\\01_msvc_stdcall_a8@8\"(ptr"), line);
+            TEST_ASSERT_NULL_MESSAGE(strstr(line, "byval("), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@\"\\01_msvc_stdcall_a16@16\"(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "sret("), line);
+            TEST_ASSERT_NULL_MESSAGE(strstr(line, "byval("), line);
+
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@\"\\01_msvc_stdcall_mix@16\"(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "byval("), line);
+
+            /* Plain stdcall without indirect params keeps undecorated IR name */
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@msvc_stdcall_plain(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+
+            /* Assembly checks: COFF symbols match MSVC cl.exe, and callee retl pops actual stack args */
+            TEST_ASSERT_TRUE(sv_contains(as, "_msvc_stdcall_a8@8:"));
+            TEST_ASSERT_TRUE(sv_contains(as, "_imp_stdcall_a8@8"));
+            TEST_ASSERT_TRUE(sv_contains(as, "_msvc_stdcall_a16@16:"));
+            TEST_ASSERT_TRUE(sv_contains(as, "_msvc_stdcall_mix@16:"));
+            TEST_ASSERT_TRUE(sv_contains(as, "_msvc_stdcall_plain@4:"));
+            TEST_ASSERT_FALSE(sv_contains(as, "_msvc_stdcall_a8@4"));
+            TEST_ASSERT_FALSE(sv_contains(as, "_msvc_stdcall_a16@4"));
+            TEST_ASSERT_FALSE(sv_contains(as, "_msvc_stdcall_a16@8"));
+            TEST_ASSERT_TRUE(sv_contains(as, "retl\t$4"));
+            TEST_ASSERT_TRUE(sv_contains(as, "retl\t$8"));
+            TEST_ASSERT_TRUE(sv_contains(as, "retl\t$12"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* windows-x86-gnu: over-aligned params stay byval (not indirect, no \01_ mangle override) */
+        {
+            CompiledIr ci = compile_single_app(
+                msvc_stdcall_src,
+                make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+                ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+            TEST_ASSERT_TRUE(sv_extract_line(ir, "@msvc_stdcall_a8(", line, sizeof(line)));
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x86_stdcallcc"), line);
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "byval("), line);
+            TEST_ASSERT_FALSE(sv_contains(ir, "\\01_msvc_stdcall_a8"));
+            destroy_compiled_ir(&ci);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -2170,6 +2452,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_api_01_header_and_preconditions);
     RUN_TEST(test_ir_type_01_five_targets_and_layouts);
     RUN_TEST(test_ir_abi_01_four_c_abis_signatures);
+    RUN_TEST(test_ir_abi_03_cross_target_regressions);
     RUN_TEST(test_ir_op_01_arithmetic_shifts_floats_casts);
     RUN_TEST(test_ir_safety_01_debug_vs_release_and_zeroed);
     RUN_TEST(test_ir_ctrl_01_eval_order_defer_never_entry);

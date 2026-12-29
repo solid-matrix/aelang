@@ -36,7 +36,11 @@ typedef struct Hfa4F32 { float v[4]; } Hfa4F32;
 typedef struct Hfa3F64 { double x; double y; double z; } Hfa3F64;
 typedef struct Mixed8 { int32_t a; float b; } Mixed8;
 typedef struct Mixed16 { int64_t a; double b; } Mixed16;
-typedef struct Aligned16 { _Alignas(16) uint64_t a; uint32_t b; } Aligned16;
+#if defined(_MSC_VER) && !defined(__clang__)
+typedef struct __declspec(align(16)) Aligned16 { uint64_t a; uint32_t b; } Aligned16;
+#else
+typedef struct __attribute__((aligned(16))) Aligned16 { uint64_t a; uint32_t b; } Aligned16;
+#endif
 typedef union Union8 { uint64_t i; double f; uint8_t b[8]; } Union8;
 typedef union Union16 { S16 pair; uint8_t bytes[16]; } Union16;
 

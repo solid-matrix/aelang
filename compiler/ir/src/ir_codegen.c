@@ -2622,7 +2622,7 @@ bool ir_declare_functions(IrContext *ctx) {
 
         bool is_def = (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) ||
                       (fn->body != NULL && ir_project_is_local(ctx, fn->project_id));
-        char *lname = ir_sv_to_cstr(ctx->scratch_arena, fn->link_name);
+        char *lname = ir_abi_llvm_func_name(ctx, fn->link_name, sig);
 
         LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, lname);
         if (existing != NULL) {
@@ -2636,7 +2636,7 @@ bool ir_declare_functions(IrContext *ctx) {
                 lfn = LLVMAddFunction(ctx->module, "", sig->llvm_fn_type);
                 LLVMReplaceAllUsesWith(existing, lfn);
                 LLVMDeleteFunction(existing);
-                LLVMSetValueName2(lfn, (const char *)fn->link_name.data, fn->link_name.length);
+                LLVMSetValueName2(lfn, lname, strlen(lname));
                 for (size_t k = 0; k < i; ++k) {
                     if (ctx->functions[k] == existing) ctx->functions[k] = lfn;
                 }

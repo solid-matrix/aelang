@@ -161,6 +161,7 @@ LLVMTypeRef ir_get_llvm_type(const IrContext *ctx, SemanticTypeId tid);
 /* ir_abi.c                                                                  */
 /* ========================================================================= */
 const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid);
+char *ir_abi_llvm_func_name(IrContext *ctx, StringView link_name, const IrAbiFnSig *sig);
 void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_never);
 void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_never);
 LLVMValueRef ir_abi_create_entry_alloca(
