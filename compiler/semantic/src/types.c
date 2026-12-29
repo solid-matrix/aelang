@@ -1158,6 +1158,9 @@ static bool compute_record_or_variant_layout(
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_VARIANT_TAG_TYPE, sym->project_id, sym->unit_index, sym->source, vd->tag_type->span);
             return false;
         }
+        /* Copy tag layout before resolving payload types, which may grow ctx->types and invalidate tag_t. */
+        uint64_t tag_size = tag_t->size;
+        uint64_t tag_align = tag_t->align;
         uint64_t max_tag = sema_type_int_mask(ctx, tag_tid);
         if ((uint64_t)(vd->cases.count - 1u) > max_tag) {
             sema_emit_error(ctx, SEMANTIC_ERROR_VARIANT_TAG_OVERFLOW, sym->project_id, sym->unit_index, sym->source, vd->header.span);
@@ -1203,8 +1206,8 @@ static bool compute_record_or_variant_layout(
             }
         }
         bool overflow = false;
-        uint64_t payload_offset = align_up_u64(tag_t->size, payload_align, &overflow);
-        uint64_t total_align = tag_t->align > payload_align ? tag_t->align : payload_align;
+        uint64_t payload_offset = align_up_u64(tag_size, payload_align, &overflow);
+        uint64_t total_align = tag_align > payload_align ? tag_align : payload_align;
         if (payload_offset > ctx->target.max_type_size ||
             payload_size > ctx->target.max_type_size - payload_offset) {
             overflow = true;

@@ -32,7 +32,15 @@ typedef struct IrStructFieldMap {
     uint32_t *llvm_indices; /* Length = fields.count */
     uint32_t llvm_elem_count;
     bool is_packed;
+    bool has_explicit_pad;
 } IrStructFieldMap;
+
+typedef struct IrVariantLayoutInfo {
+    bool is_direct_payload; /* Non-packed { tag_ty, P (, [tail x i8]) } shared by all payload cases */
+    bool is_unit_only;      /* Non-packed { tag_ty (, [tail x i8]) } with zero payload cases */
+    bool has_explicit_pad;  /* Lowered struct contains explicit [pad x i8] element(s) */
+    uint32_t payload_index; /* Element index of payload when is_direct_payload is true */
+} IrVariantLayoutInfo;
 
 /* ========================================================================= */
 /* C ABI classification (ir_abi.c)                                           */
@@ -100,6 +108,7 @@ typedef struct IrContext {
     /* Indexed by SemanticTypeId */
     LLVMTypeRef *llvm_types;
     IrStructFieldMap *struct_maps;
+    IrVariantLayoutInfo *variant_info;
     IrAbiFnSig **abi_sigs; /* Cached per SEMANTIC_TYPE_FUNCTION SemanticTypeId */
 
     /* Indexed by SemanticRodataId (lazy in split-project mode, eager in whole-program mode) */

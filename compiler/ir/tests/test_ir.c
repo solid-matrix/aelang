@@ -2442,6 +2442,258 @@ static void test_ir_abi_03_cross_target_regressions(void) {
     }
 }
 
+/* ========================================================================= */
+/* 15. COMP-01 + COMP-19: Natural variant/union layout, SSA variant, NRVO    */
+/* ========================================================================= */
+static void test_ir_variant_layout_and_nrvo(void) {
+    /* 1. Natural non-packed variant/union layouts, outer struct non-packed preservation,
+     *    pure SSA Option/Atomic::cas construction, and zero <=16B byte-shredding. */
+    {
+        const char *layout_src =
+            "union U8 { a: u64, b: f64 }\n"
+            "variant OptU64: u8 { None, Some: u64 }\n"
+            "variant OptF64: u8 { None, Some: f64 }\n"
+            "variant Res16: u8 { Ok: u64, Err: u32 }\n"
+            "variant Res24: u8 { Ok: u64, Err: [2u]u64 }\n"
+            "variant ExitSt: u8 { Exited: i32, Signaled: i32 }\n"
+            "variant UnitOnly: u8 { A, B }\n"
+            "@align(32u) struct OverPay { v: u64 }\n"
+            "variant OverOpt: u8 { None, Some: OverPay }\n"
+            "@align(8u) struct Align8Byte { b: u8 }\n"
+            "variant SmallAlign: u8 { A: Align8Byte, B: [3u]u8 }\n"
+            "variant PaddedTail: u32 { None, Some: u8 }\n"
+            "struct Outer { flag: u8, opt: OptU64, res: Res24, u: U8, ex: ExitSt }\n"
+            "let G_VAL: &readonly u64 = @const(42u64);\n"
+            "variant OptPtr: u8 { None, Some: &readonly u64 }\n"
+            "let G_OPT_PTR: &readonly OptPtr = @const(OptPtr::Some{ G_VAL });\n"
+            "let G_OPT_NONE: &readonly OptPtr = @const(OptPtr::None);\n"
+            "func mk_opt_u64(x: u64): OptU64 {\n"
+            "    if (x == 0u64) { return OptU64::None; }\n"
+            "    return OptU64::Some{ x + 9u64 };\n"
+            "}\n"
+            "func mk_opt_f64(x: f64): OptF64 {\n"
+            "    return OptF64::Some{ x };\n"
+            "}\n"
+            "func mk_res16(x: u64): Res16 {\n"
+            "    if (x == 0u64) { return Res16::Err{ 7u32 }; }\n"
+            "    return Res16::Ok{ x };\n"
+            "}\n"
+            "func unwrap_opt_u64(o: OptU64): u64 {\n"
+            "    if (o is OptU64::Some) { return o as OptU64::Some; }\n"
+            "    return 0u64;\n"
+            "}\n"
+            "func use_outer(o: Outer): u64 {\n"
+            "    let a = unwrap_opt_u64(o.opt);\n"
+            "    let b = o.u.a;\n"
+            "    let c = @itoi(u64, o.ex as ExitSt::Exited);\n"
+            "    let d = *(*G_OPT_PTR as OptPtr::Some);\n"
+            "    let _n = *G_OPT_NONE;\n"
+            "    let _oo = OverOpt::Some{ OverPay{ v = a } };\n"
+            "    let _sa = SmallAlign::A{ Align8Byte{ b = 1u8 } };\n"
+            "    let _pt = PaddedTail::Some{ 2u8 };\n"
+            "    let _uo = UnitOnly::B;\n"
+            "    return a + b + c + d;\n"
+            "}\n"
+            "func cas_probe(p: &u64, exp: u64, des: u64): core::Status$[u64] {\n"
+            "    return core::Atomic::cas_acq_rel_acquire$[u64](p, exp, des);\n"
+            "}\n"
+            "@export(\"entry_layout\") func entry_layout(x: u64, p: &u64) cdecl: u64 {\n"
+            "    let o = mk_opt_u64(x);\n"
+            "    let _f = mk_opt_f64(1.5);\n"
+            "    let _r = mk_res16(x);\n"
+            "    let _c = cas_probe(p, 0u64, 1u64);\n"
+            "    let out = Outer{\n"
+            "        flag = 1u8,\n"
+            "        opt = o,\n"
+            "        res = Res24::Ok{ x },\n"
+            "        u = U8{ a = x },\n"
+            "        ex = ExitSt::Exited{ 3 },\n"
+            "    };\n"
+            "    return use_outer(out);\n"
+            "}\n";
+
+        /* Unoptimized O0 IR checks on Linux x86_64 */
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            layout_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            ir_opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        StringView ir = ci.ir.output.llvm_ir;
+
+        /* Option$[u64], Option$[f64], and Res16 lower to clean non-packed { i8, i64 } / { i8, double } */
+        StringView opt_fn = sv_extract_func_ir(ir, "mk_opt_u64(");
+        TEST_ASSERT_TRUE(opt_fn.length > 0u);
+        TEST_ASSERT_TRUE(sv_contains(opt_fn, "{ i8, i64 }"));
+        TEST_ASSERT_FALSE(sv_contains(opt_fn, "<{ i8, [7 x i8], [8 x i8] }>"));
+        /* Pure SSA construction: zero %var.lit stack alloca */
+        TEST_ASSERT_FALSE(sv_contains(opt_fn, "alloca"));
+
+        StringView optf_fn = sv_extract_func_ir(ir, "mk_opt_f64(");
+        TEST_ASSERT_TRUE(sv_contains(optf_fn, "{ i8, double }"));
+        TEST_ASSERT_FALSE(sv_contains(optf_fn, "alloca"));
+
+        StringView res16_fn = sv_extract_func_ir(ir, "mk_res16(");
+        TEST_ASSERT_TRUE(sv_contains(res16_fn, "{ i8, i64 }"));
+        TEST_ASSERT_FALSE(sv_contains(res16_fn, "<{ i8, [7 x i8], [8 x i8] }>"));
+
+        /* Single-payload `as` uses direct extractvalue with zero %var.tmp stack alloca */
+        StringView unwrap_fn = sv_extract_func_ir(ir, "unwrap_opt_u64(");
+        TEST_ASSERT_TRUE(sv_contains(unwrap_fn, "extractvalue { i8, i64 }"));
+        TEST_ASSERT_FALSE(sv_contains(unwrap_fn, "var.tmp"));
+
+        /* Outer struct embedding OptU64, Res24, U8, ExitSt stays NON-PACKED */
+        TEST_ASSERT_FALSE(sv_contains(ir, "= type <{ i8, [7 x i8],"));
+
+        /* Atomic::cas returns pure SSA Status$[u64] = { i8, i64 } with zero %cas.res alloca */
+        StringView cas_fn = sv_extract_func_ir(ir, "cas_acq_rel_acquire");
+        TEST_ASSERT_TRUE(cas_fn.length > 0u);
+        TEST_ASSERT_TRUE(sv_contains(cas_fn, "{ i8, i64 }"));
+        TEST_ASSERT_FALSE(sv_contains(cas_fn, "cas.res"));
+        destroy_compiled_ir(&ci);
+
+        /* Cross-target O2 assembly & verifier check: x86_64, aarch64, linux-x86, windows-x86-msvc */
+        const struct {
+            SemanticOs os;
+            SemanticArch arch;
+            SemanticAbi abi;
+        } kTargets[4] = {
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU},
+            {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU},
+            {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU},
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC},
+        };
+        IrEmitOptions rel_opts = default_ir_opts();
+        rel_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        rel_opts.opt_level = IR_OPT_O2;
+        rel_opts.verify_module = true;
+        rel_opts.emit_entry_wrapper = false;
+
+        for (size_t i = 0; i < 4; ++i) {
+            CompiledIr rci = compile_single_app(
+                layout_src,
+                make_sem_opts(kTargets[i].os, kTargets[i].arch, kTargets[i].abi, SEMANTIC_BUILD_MODE_RELEASE),
+                rel_opts
+            );
+            TEST_ASSERT_TRUE(rci.ir.ok);
+            TEST_ASSERT_TRUE(rci.ir.output.object.count > 0u);
+            destroy_compiled_ir(&rci);
+        }
+    }
+
+    /* 2. COMP-19: sret NRVO for LOCAL_INIT / nested composites / internal return,
+     *    while strictly preserving temp-slot copy on SEMANTIC_STMT_SET (aliasing safety). */
+    {
+        const char *nrvo_src =
+            "struct Big32 { a: u64, b: u64, c: u64, d: u64 }\n"
+            "struct Wrap64 { first: Big32, second: Big32 }\n"
+            "func make_big(x: u64): Big32 {\n"
+            "    return Big32{ a = x, b = x + 1u64, c = x + 2u64, d = x + 3u64 };\n"
+            "}\n"
+            "func forward_big(x: u64): Big32 {\n"
+            "    return make_big(x + 10u64);\n"
+            "}\n"
+            "func transform_big(p: &readonly Big32): Big32 {\n"
+            "    return Big32{ a = *(p.d), b = *(p.c), c = *(p.b), d = *(p.a) };\n"
+            "}\n"
+            "func nrvo_local(x: u64): u64 {\n"
+            "    let v = make_big(x);\n"
+            "    return v.a + v.d;\n"
+            "}\n"
+            "func nrvo_nested(x: u64): u64 {\n"
+            "    let w = @var(Wrap64{ second = make_big(x + 1u64), first = make_big(x) });\n"
+            "    return *(w.first.a) + *(w.second.d);\n"
+            "}\n"
+            "func nrvo_return_defer(p: &u64): Big32 {\n"
+            "    defer { set p = 999u64; }\n"
+            "    return make_big(*p);\n"
+            "}\n"
+            "func set_overlap_safe(p: &Big32, w: &Wrap64) {\n"
+            "    set p = transform_big(p);\n"
+            "    set w = Wrap64{ first = *(w.second), second = *(w.first) };\n"
+            "}\n"
+            "@export(\"entry_nrvo\") func entry_nrvo(x: u64) cdecl: u64 {\n"
+            "    let acc = @var(x);\n"
+            "    let b = @var(forward_big(x));\n"
+            "    let w = @var(Wrap64{ first = make_big(x), second = nrvo_return_defer(acc) });\n"
+            "    set_overlap_safe(b, w);\n"
+            "    return nrvo_local(x) + nrvo_nested(x) + *(b.a) + *(w.first.a) + *acc;\n"
+            "}\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            nrvo_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            ir_opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        StringView ir = ci.ir.output.llvm_ir;
+
+        /* make_big writes directly into caller's sret (zero %comp.agg, zero llvm.memcpy) */
+        StringView mk_fn = sv_extract_func_ir(ir, "make_big(");
+        TEST_ASSERT_TRUE(mk_fn.length > 0u);
+        TEST_ASSERT_FALSE(sv_contains(mk_fn, "comp.agg"));
+        TEST_ASSERT_FALSE(sv_contains(mk_fn, "llvm.memcpy"));
+
+        /* forward_big forwards caller sret directly to make_big (zero %call.sret, zero llvm.memcpy) */
+        StringView fwd_fn = sv_extract_func_ir(ir, "forward_big(");
+        TEST_ASSERT_TRUE(fwd_fn.length > 0u);
+        TEST_ASSERT_FALSE(sv_contains(fwd_fn, "call.sret"));
+        TEST_ASSERT_FALSE(sv_contains(fwd_fn, "llvm.memcpy"));
+
+        /* nrvo_local initializes v directly via sret (zero %call.sret, zero llvm.memcpy) */
+        StringView loc_fn = sv_extract_func_ir(ir, "nrvo_local(");
+        TEST_ASSERT_TRUE(loc_fn.length > 0u);
+        TEST_ASSERT_FALSE(sv_contains(loc_fn, "call.sret"));
+        TEST_ASSERT_FALSE(sv_contains(loc_fn, "llvm.memcpy"));
+
+        /* nrvo_nested writes both nested calls directly into w sub-fields (zero %call.sret, zero llvm.memcpy)
+         * and strictly evaluates second (x + 1) before first (x) in source order. */
+        StringView nest_fn = sv_extract_func_ir(ir, "nrvo_nested(");
+        TEST_ASSERT_TRUE(nest_fn.length > 0u);
+        TEST_ASSERT_FALSE(sv_contains(nest_fn, "call.sret"));
+        TEST_ASSERT_FALSE(sv_contains(nest_fn, "comp.agg"));
+        TEST_ASSERT_FALSE(sv_contains(nest_fn, "llvm.memcpy"));
+        const char *c1 = sv_find(nest_fn, "make_big(");
+        TEST_ASSERT_NOT_NULL(c1);
+        const char *c2 = strstr(c1 + 9, "make_big(");
+        TEST_ASSERT_NOT_NULL(c2);
+        const char *add1 = sv_find(nest_fn, "add i64");
+        TEST_ASSERT_NOT_NULL(add1);
+        TEST_ASSERT_TRUE_MESSAGE(add1 < c1 && c1 < c2, "nested composite must evaluate fields in source order");
+
+        /* nrvo_return_defer evaluates make_big(*p) directly into sret BEFORE defer writes 999 */
+        StringView def_fn = sv_extract_func_ir(ir, "nrvo_return_defer(");
+        TEST_ASSERT_TRUE(def_fn.length > 0u);
+        TEST_ASSERT_FALSE(sv_contains(def_fn, "call.sret"));
+        const char *call_pos = sv_find(def_fn, "make_big(");
+        const char *defer_store = sv_find(def_fn, "i64 999");
+        TEST_ASSERT_NOT_NULL(call_pos);
+        TEST_ASSERT_NOT_NULL(defer_store);
+        TEST_ASSERT_TRUE_MESSAGE(call_pos < defer_store, "return expr must run before defer");
+
+        /* set_overlap_safe MUST NOT alias lhs directly as sret or comp.agg (keeps temp + memcpy) */
+        StringView set_fn = sv_extract_func_ir(ir, "set_overlap_safe(");
+        TEST_ASSERT_TRUE(set_fn.length > 0u);
+        TEST_ASSERT_TRUE(sv_contains(set_fn, "call.sret"));
+        TEST_ASSERT_TRUE(sv_contains(set_fn, "comp.agg"));
+        TEST_ASSERT_TRUE(sv_contains(set_fn, "llvm.memcpy"));
+
+        destroy_compiled_ir(&ci);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -2463,6 +2715,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_test_runner_01_all_targets);
     RUN_TEST(test_ir_prune_unreachable_01);
     RUN_TEST(test_ir_simd_and_cpu_profiles);
+    RUN_TEST(test_ir_variant_layout_and_nrvo);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

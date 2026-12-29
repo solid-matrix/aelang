@@ -261,7 +261,7 @@ static void emit_defers_down_to(IrFnGen *fg, size_t target_defer_count) {
     fg->defer_count = saved_count;
 }
 
-static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
+static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef direct_sret_dst) {
     IrContext *ctx = fg->ctx;
     const SemanticExpr *callee_expr = expr->data.call.callee;
 
@@ -285,8 +285,10 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
 
     size_t acnt = expr->data.call.arguments.count;
     LLVMValueRef *raw_args = NULL;
+    bool *arg_in_slot = NULL;
     if (acnt > 0) {
         raw_args = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(LLVMValueRef));
+        arg_in_slot = (bool *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(bool));
         for (size_t i = 0; i < acnt; ++i) {
             const SemanticExpr *aexpr = expr->data.call.arguments.data[i];
             const IrAbiArgInfo *pinfo = &csig->params[i];
@@ -294,6 +296,18 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
                 (pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT ||
                  (pinfo->kind == IR_ABI_ARG_DIRECT && pinfo->coerced_ty != pinfo->orig_ty))) {
                 raw_args[i] = NULL;
+                continue;
+            }
+            if ((pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT) &&
+                ir_is_mem_agg(ctx, pinfo->orig_tid)) {
+                /* Materialize large indirect/byval argument directly into its call slot (zero double-copy). */
+                LLVMValueRef slot = ir_abi_create_entry_alloca(
+                    ctx, fg->llvm_fn, pinfo->orig_ty, pinfo->align, "call.arg"
+                );
+                lower_expr_into(fg, aexpr, slot, pinfo->align);
+                if (block_is_terminated(ctx) || ctx->has_error) return NULL;
+                raw_args[i] = slot;
+                arg_in_slot[i] = true;
                 continue;
             }
             raw_args[i] = lower_expr(fg, aexpr);
@@ -315,13 +329,21 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
     }
     size_t out_i = 0;
     if (csig->has_sret) {
-        sret_slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, csig->ret.orig_ty, csig->ret.align, "call.sret");
+        if (direct_sret_dst != NULL && ir_is_mem_agg(ctx, csig->ret.orig_tid)) {
+            sret_slot = direct_sret_dst;
+        } else {
+            sret_slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, csig->ret.orig_ty, csig->ret.align, "call.sret");
+        }
         llvm_args[out_i++] = sret_slot;
     }
     for (size_t i = 0; i < acnt; ++i) {
         const IrAbiArgInfo *pinfo = &csig->params[i];
         bool arg_zeroed = is_direct_zeroed_expr(expr->data.call.arguments.data[i]);
         if (pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT) {
+            if (arg_in_slot[i]) {
+                llvm_args[out_i++] = raw_args[i];
+                continue;
+            }
             LLVMValueRef tmp = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, pinfo->orig_ty, pinfo->align, "call.arg");
             if (arg_zeroed) {
                 const SemanticType *at = &ctx->program->types.data[pinfo->orig_tid];
@@ -383,6 +405,10 @@ static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
         return hslot;
     }
     return ir_abi_unpack_value(ctx, fg->llvm_fn, &csig->ret, call_inst);
+}
+
+static LLVMValueRef lower_call_expr(IrFnGen *fg, const SemanticExpr *expr) {
+    return lower_call_expr_into(fg, expr, NULL);
 }
 
 static LLVMValueRef lower_builtin_expr(IrFnGen *fg, const SemanticExpr *expr) {
@@ -898,6 +924,11 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
                               "variant tag mismatch", expr->data.variant_op.op_span);
 
         LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
+        if (!v_is_mem && ctx->variant_info[vtid].is_direct_payload) {
+            return LLVMBuildExtractValue(
+                ctx->builder, base, ctx->variant_info[vtid].payload_index, "var.payload"
+            );
+        }
         LLVMValueRef vptr = base;
         if (!v_is_mem) {
             vptr = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "var.tmp");
@@ -942,7 +973,10 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         }
 
         if (t->kind == SEMANTIC_TYPE_STRUCT) {
-            LLVMValueRef agg = LLVMGetUndef(lty);
+            /* Zero-initialize explicit [pad x i8] elements so undef bytes are never loaded into FCAs. */
+            LLVMValueRef agg = ctx->struct_maps[expr->type_id].has_explicit_pad
+                                   ? LLVMConstNull(lty)
+                                   : LLVMGetUndef(lty);
             for (size_t i = 0; i < icnt; ++i) {
                 uint32_t fidx = expr->data.composite.items.data[i].target_index;
                 uint32_t lidx = ctx->struct_maps[expr->type_id].llvm_indices[fidx];
@@ -965,9 +999,13 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             if (is_direct_zeroed_expr(expr->data.composite.items.data[0].value)) {
                 LLVMBuildMemSet(
                     ctx->builder, slot, LLVMConstInt(ctx->i8_ty, 0, 0),
-                    LLVMConstInt(ctx->usize_ty, ft->size, 0), ir_align_u(ft->align)
+                    LLVMConstInt(ctx->usize_ty, t->size, 0), ir_align_u(t->align)
                 );
             } else {
+                if (ft->size < t->size) {
+                    LLVMValueRef zst = LLVMBuildStore(ctx->builder, LLVMConstNull(lty), slot);
+                    LLVMSetAlignment(zst, ir_align_u(t->align));
+                }
                 LLVMValueRef st = LLVMBuildStore(ctx->builder, vals[0], slot);
                 LLVMSetAlignment(st, ir_align_u(ft->align));
             }
@@ -980,8 +1018,21 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             const SemanticVariantCaseLayout *vc = &t->data.variant_info.cases.data[cidx];
             const SemanticType *tag_t = &ctx->program->types.data[t->data.variant_info.tag_type_id];
             LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, t->data.variant_info.tag_type_id);
+            const IrVariantLayoutInfo *vinfo = &ctx->variant_info[expr->type_id];
+
+            if (vinfo->is_unit_only || vinfo->is_direct_payload) {
+                /* Pure SSA construction on zeroinitializer: zero stack spill, zero undef padding. */
+                LLVMValueRef agg = LLVMConstNull(lty);
+                agg = LLVMBuildInsertValue(ctx->builder, agg, LLVMConstInt(tag_ty, vc->tag_value, 0), 0, "var.tag");
+                if (icnt == 1 && vinfo->is_direct_payload) {
+                    agg = LLVMBuildInsertValue(ctx->builder, agg, vals[0], vinfo->payload_index, "var.pay");
+                }
+                return agg;
+            }
 
             LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, lty, ir_align_u(t->align), "var.lit");
+            LLVMValueRef zst = LLVMBuildStore(ctx->builder, LLVMConstNull(lty), slot);
+            LLVMSetAlignment(zst, ir_align_u(t->align));
             LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), slot);
             LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
             if (icnt == 1) {
@@ -1042,27 +1093,30 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
         return;
     }
 
-    if (expr->kind == SEMANTIC_EXPR_COMPOSITE) {
-        size_t icnt = expr->data.composite.items.count;
-        LLVMValueRef *vals = NULL;
-        bool *is_zeroed = NULL;
-        if (icnt > 0) {
-            vals = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, icnt, sizeof(LLVMValueRef));
-            is_zeroed = (bool *)ae_arena_calloc(ctx->scratch_arena, icnt, sizeof(bool));
-            for (size_t i = 0; i < icnt; ++i) {
-                const SemanticExpr *item_expr = expr->data.composite.items.data[i].value;
-                if (is_direct_zeroed_expr(item_expr)) {
-                    is_zeroed[i] = true;
-                } else {
-                    vals[i] = lower_expr(fg, item_expr);
-                    if (vals[i] == NULL || ctx->has_error) return;
-                }
-            }
+    if (expr->kind == SEMANTIC_EXPR_CALL) {
+        /* NRVO / direct sret destination forwarding (ONLY called on guaranteed-unaliased fresh dst_ptr,
+         * never on SEMANTIC_STMT_SET lhs). */
+        const IrAbiFnSig *csig = ir_abi_get_fn_sig(ctx, expr->data.call.callee->type_id);
+        if (csig != NULL && csig->has_sret && ir_is_mem_agg(ctx, csig->ret.orig_tid)) {
+            (void)lower_call_expr_into(fg, expr, dst_ptr);
+            return;
         }
+        LLVMValueRef src_ptr = lower_call_expr_into(fg, expr, NULL);
+        if (src_ptr != NULL && !ctx->has_error) {
+            emit_memcpy_typed(ctx, dst_ptr, dal, src_ptr, tal, t->size);
+        }
+        return;
+    }
+
+    if (expr->kind == SEMANTIC_EXPR_COMPOSITE) {
+        /* dst_ptr is guaranteed fresh and unaliased; evaluate & materialize every element
+         * strictly in source order directly into its sub-slot (recursive NRVO for >16B children). */
+        size_t icnt = expr->data.composite.items.count;
 
         if (t->kind == SEMANTIC_TYPE_STRUCT) {
             for (size_t i = 0; i < icnt; ++i) {
                 uint32_t fidx = expr->data.composite.items.data[i].target_index;
+                const SemanticExpr *item_expr = expr->data.composite.items.data[i].value;
                 const SemanticFieldLayout *fl = &t->data.record.fields.data[fidx];
                 const SemanticType *ft = &ctx->program->types.data[fl->type_id];
                 LLVMValueRef fptr = dst_ptr;
@@ -1071,13 +1125,19 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
                     fptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &off_v, 1, "comp.fld");
                 }
                 unsigned fal = ir_align_u(ft->align);
-                if (is_zeroed[i]) {
+                if (is_direct_zeroed_expr(item_expr)) {
                     LLVMBuildMemSet(
                         ctx->builder, fptr, LLVMConstInt(ctx->i8_ty, 0, 0),
                         LLVMConstInt(ctx->usize_ty, ft->size, 0), fal
                     );
+                } else if (ir_is_mem_agg(ctx, fl->type_id)) {
+                    lower_expr_into(fg, item_expr, fptr, fal);
+                    if (block_is_terminated(ctx) || ctx->has_error) return;
                 } else {
-                    store_val_into_slot(fg, fl->type_id, vals[i], fptr, fal);
+                    LLVMValueRef v = lower_expr(fg, item_expr);
+                    if (v == NULL || ctx->has_error) return;
+                    LLVMValueRef st = LLVMBuildStore(ctx->builder, v, fptr);
+                    LLVMSetAlignment(st, fal);
                 }
             }
             return;
@@ -1089,31 +1149,44 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
             unsigned eal = ir_align_u(et->align);
             for (size_t i = 0; i < icnt; ++i) {
                 uint32_t idx = expr->data.composite.items.data[i].target_index;
+                const SemanticExpr *item_expr = expr->data.composite.items.data[i].value;
                 LLVMValueRef idx_v = LLVMConstInt(ctx->usize_ty, idx, 0);
                 LLVMValueRef eptr = LLVMBuildGEP2(ctx->builder, ety, dst_ptr, &idx_v, 1, "comp.elem");
-                if (is_zeroed[i]) {
+                if (is_direct_zeroed_expr(item_expr)) {
                     LLVMBuildMemSet(
                         ctx->builder, eptr, LLVMConstInt(ctx->i8_ty, 0, 0),
                         LLVMConstInt(ctx->usize_ty, et->size, 0), eal
                     );
+                } else if (ir_is_mem_agg(ctx, etid)) {
+                    lower_expr_into(fg, item_expr, eptr, eal);
+                    if (block_is_terminated(ctx) || ctx->has_error) return;
                 } else {
-                    store_val_into_slot(fg, etid, vals[i], eptr, eal);
+                    LLVMValueRef v = lower_expr(fg, item_expr);
+                    if (v == NULL || ctx->has_error) return;
+                    LLVMValueRef st = LLVMBuildStore(ctx->builder, v, eptr);
+                    LLVMSetAlignment(st, eal);
                 }
             }
             return;
         }
         if (t->kind == SEMANTIC_TYPE_UNION) {
             uint32_t fidx = expr->data.composite.items.data[0].target_index;
+            const SemanticExpr *item_expr = expr->data.composite.items.data[0].value;
             SemanticTypeId ftid = t->data.record.fields.data[fidx].type_id;
             const SemanticType *ft = &ctx->program->types.data[ftid];
             unsigned fal = ir_align_u(ft->align);
-            if (is_zeroed[0]) {
+            if (is_direct_zeroed_expr(item_expr)) {
                 LLVMBuildMemSet(
                     ctx->builder, dst_ptr, LLVMConstInt(ctx->i8_ty, 0, 0),
                     LLVMConstInt(ctx->usize_ty, ft->size, 0), fal
                 );
+            } else if (ir_is_mem_agg(ctx, ftid)) {
+                lower_expr_into(fg, item_expr, dst_ptr, fal);
             } else {
-                store_val_into_slot(fg, ftid, vals[0], dst_ptr, fal);
+                LLVMValueRef v = lower_expr(fg, item_expr);
+                if (v == NULL || ctx->has_error) return;
+                LLVMValueRef st = LLVMBuildStore(ctx->builder, v, dst_ptr);
+                LLVMSetAlignment(st, fal);
             }
             return;
         }
@@ -1122,22 +1195,29 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
             const SemanticVariantCaseLayout *vc = &t->data.variant_info.cases.data[cidx];
             const SemanticType *tag_t = &ctx->program->types.data[t->data.variant_info.tag_type_id];
             LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, t->data.variant_info.tag_type_id);
-            LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst_ptr);
-            LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
             if (icnt == 1) {
+                const SemanticExpr *item_expr = expr->data.composite.items.data[0].value;
                 LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, t->data.variant_info.payload_offset, 0);
                 LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &poff, 1, "var.pptr");
                 const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
                 unsigned pal = ir_align_u(pt->align);
-                if (is_zeroed[0]) {
+                if (is_direct_zeroed_expr(item_expr)) {
                     LLVMBuildMemSet(
                         ctx->builder, pptr, LLVMConstInt(ctx->i8_ty, 0, 0),
                         LLVMConstInt(ctx->usize_ty, pt->size, 0), pal
                     );
+                } else if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                    lower_expr_into(fg, item_expr, pptr, pal);
+                    if (block_is_terminated(ctx) || ctx->has_error) return;
                 } else {
-                    store_val_into_slot(fg, vc->payload_type_id, vals[0], pptr, pal);
+                    LLVMValueRef v = lower_expr(fg, item_expr);
+                    if (v == NULL || ctx->has_error) return;
+                    LLVMValueRef st = LLVMBuildStore(ctx->builder, v, pptr);
+                    LLVMSetAlignment(st, pal);
                 }
             }
+            LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst_ptr);
+            LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
             return;
         }
         ir_emit_error(ctx, IR_ERROR_UNSUPPORTED_CONSTRUCT, fg->sem_fn->source, expr->span, "unexpected composite type");
@@ -1316,11 +1396,19 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
     }
 
     case SEMANTIC_STMT_RETURN: {
+        const SemanticType *fn_ft = &ctx->program->types.data[fg->sem_fn->signature_type_id];
+        bool can_direct_sret = fg->sig->has_sret &&
+                               stmt->data.return_stmt.value != NULL &&
+                               ir_is_mem_agg(ctx, fg->sig->ret.orig_tid) &&
+                               fn_ft->data.func_info.call_conv == SEMANTIC_CALL_CONV_DEFAULT;
         LLVMValueRef rval = NULL;
         bool ret_is_zeroed = false;
         if (stmt->data.return_stmt.value != NULL) {
             ret_is_zeroed = is_direct_zeroed_expr(stmt->data.return_stmt.value);
-            if (!(fg->sig->has_sret && ret_is_zeroed)) {
+            if (can_direct_sret) {
+                lower_expr_into(fg, stmt->data.return_stmt.value, fg->sret_ptr, fg->sig->ret.align);
+                if (block_is_terminated(ctx) || ctx->has_error) return;
+            } else if (!(fg->sig->has_sret && ret_is_zeroed)) {
                 rval = lower_expr(fg, stmt->data.return_stmt.value);
                 if (rval == NULL || ctx->has_error) return;
             }
@@ -1332,16 +1420,18 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
         if (fg->sig->ret.kind == IR_ABI_ARG_IGNORE) {
             LLVMBuildRetVoid(ctx->builder);
         } else if (fg->sig->has_sret) {
-            if (ret_is_zeroed) {
-                const SemanticType *rt = &ctx->program->types.data[fg->sig->ret.orig_tid];
-                LLVMBuildMemSet(
-                    ctx->builder, fg->sret_ptr,
-                    LLVMConstInt(ctx->i8_ty, 0, 0),
-                    LLVMConstInt(ctx->usize_ty, rt->size, 0),
-                    fg->sig->ret.align
-                );
-            } else {
-                store_val_into_slot(fg, fg->sig->ret.orig_tid, rval, fg->sret_ptr, fg->sig->ret.align);
+            if (!can_direct_sret) {
+                if (ret_is_zeroed) {
+                    const SemanticType *rt = &ctx->program->types.data[fg->sig->ret.orig_tid];
+                    LLVMBuildMemSet(
+                        ctx->builder, fg->sret_ptr,
+                        LLVMConstInt(ctx->i8_ty, 0, 0),
+                        LLVMConstInt(ctx->usize_ty, rt->size, 0),
+                        fg->sig->ret.align
+                    );
+                } else {
+                    store_val_into_slot(fg, fg->sig->ret.orig_tid, rval, fg->sret_ptr, fg->sig->ret.align);
+                }
             }
             LLVMBuildRetVoid(ctx->builder);
         } else if (ret_is_zeroed && fg->sig->ret.kind == IR_ABI_ARG_DIRECT &&
@@ -2545,7 +2635,17 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
             ctx->builder, ok_v, LLVMConstInt(tag_ty, 0, 0), LLVMConstInt(tag_ty, 1, 0), "cas.tag"
         );
 
+        if (ctx->variant_info[res_tid].is_direct_payload) {
+            LLVMValueRef agg = LLVMConstNull(res_ty);
+            agg = LLVMBuildInsertValue(ctx->builder, agg, tag, 0, "cas.r0");
+            agg = LLVMBuildInsertValue(ctx->builder, agg, old_v, ctx->variant_info[res_tid].payload_index, "cas.r1");
+            LLVMBuildRet(ctx->builder, agg);
+            return true;
+        }
+
         LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, llvm_fn, res_ty, ir_align_u(res_t->align), "cas.res");
+        LLVMValueRef zst = LLVMBuildStore(ctx->builder, LLVMConstNull(res_ty), slot);
+        LLVMSetAlignment(zst, ir_align_u(res_t->align));
         LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, tag, slot);
         LLVMSetAlignment(st_tag, ir_align_u(ctx->program->types.data[res_t->data.variant_info.tag_type_id].align));
         LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, res_t->data.variant_info.payload_offset, 0);

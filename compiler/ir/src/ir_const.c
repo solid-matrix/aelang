@@ -358,6 +358,37 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
             LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, tag_tid);
             uint64_t tag_sz = ctx->program->types.data[tag_tid].size;
             uint64_t poff = t->data.variant_info.payload_offset;
+            const IrVariantLayoutInfo *vinfo = &ctx->variant_info[cv->type_id];
+
+            LLVMValueRef pv = NULL;
+            if (cv->data.composite.elements.count == 1) {
+                pv = ir_lower_const_value(ctx, &cv->data.composite.elements.data[0]);
+                if (pv == NULL) return NULL;
+            }
+
+            /* Emit non-packed constant matching lty directly when layout & payload type match */
+            if (vinfo->is_unit_only) {
+                unsigned ecnt = LLVMCountStructElementTypes(lty);
+                LLVMValueRef parts[2];
+                parts[0] = LLVMConstInt(tag_ty, vc->tag_value, 0);
+                for (unsigned k = 1u; k < ecnt; ++k) {
+                    parts[k] = LLVMConstNull(LLVMStructGetTypeAtIndex(lty, k));
+                }
+                return LLVMConstStructInContext(ctx->llvm_ctx, parts, ecnt, 0);
+            }
+            if (vinfo->is_direct_payload) {
+                LLVMTypeRef expected_pty = LLVMStructGetTypeAtIndex(lty, vinfo->payload_index);
+                if (pv == NULL || LLVMTypeOf(pv) == expected_pty) {
+                    unsigned ecnt = LLVMCountStructElementTypes(lty);
+                    LLVMValueRef parts[3];
+                    parts[0] = LLVMConstInt(tag_ty, vc->tag_value, 0);
+                    parts[vinfo->payload_index] = (pv != NULL) ? pv : LLVMConstNull(expected_pty);
+                    for (unsigned k = vinfo->payload_index + 1u; k < ecnt; ++k) {
+                        parts[k] = LLVMConstNull(LLVMStructGetTypeAtIndex(lty, k));
+                    }
+                    return LLVMConstStructInContext(ctx->llvm_ctx, parts, ecnt, 0);
+                }
+            }
 
             LLVMValueRef parts[4];
             unsigned pcnt = 0;
@@ -366,9 +397,7 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
                 parts[pcnt++] = LLVMConstNull(LLVMArrayType2(ctx->i8_ty, poff - tag_sz));
             }
             uint64_t cur = poff;
-            if (cv->data.composite.elements.count == 1) {
-                LLVMValueRef pv = ir_lower_const_value(ctx, &cv->data.composite.elements.data[0]);
-                if (pv == NULL) return NULL;
+            if (pv != NULL) {
                 parts[pcnt++] = pv;
                 cur += LLVMABISizeOfType(ctx->target_data, LLVMTypeOf(pv));
             }

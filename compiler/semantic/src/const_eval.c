@@ -803,6 +803,7 @@ static bool eval_enum_member(
 ) {
     const SyntaxEnumDecl *ed = (const SyntaxEnumDecl *)enum_sym->ast_decl;
     SemanticType *t = &ctx->types.data[enum_sym->type_id];
+    SemanticTypeId utid = t->data.enum_info.underlying_type_id;
     SemanticEnumMemberValue *mv = (SemanticEnumMemberValue *)(uintptr_t)t->data.enum_info.members.data;
     if (member_states[member_idx] == 2) {
         *out_bits = mv[member_idx].raw_bits;
@@ -831,7 +832,6 @@ static bool eval_enum_member(
         member_states[member_idx] = 3;
         return false;
     }
-    SemanticTypeId utid = t->data.enum_info.underlying_type_id;
     if (val.type_id != utid && val.type_id != enum_sym->type_id) {
         sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, enum_sym->project_id, enum_sym->unit_index, enum_sym->source, m->value->span);
         member_states[member_idx] = 3;
