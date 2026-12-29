@@ -69,7 +69,7 @@ def check_repo(repo_root: Path) -> list[str]:
             if pattern.search(text):
                 errors.append(f"{path.relative_to(repo_root)}: {desc}")
 
-    doc_dirs = [repo_root / "doc" / "spec", repo_root / "compiler" / "doc"]
+    doc_dirs = [repo_root / "doc" / "spec", repo_root / "doc" / "dev"]
     spec_ver_re = re.compile(r"^>\s*版本：[0-9]+\.[0-9]+\.[0-9]+", re.MULTILINE)
     link_ver_re = re.compile(r"\[aelang [^\]]+ [0-9]+\.[0-9]+\.[0-9]+\]")
     for d in doc_dirs:

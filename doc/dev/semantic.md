@@ -1,6 +1,6 @@
 # COMPILER semantic
 
-> 适用规范：[aelang 语义规范](../../doc/spec/semantic.md)、[aelang 项目规范](../../doc/spec/project.md)
+> 适用规范：[aelang 语义规范](../spec/semantic.md)、[aelang 项目规范](../spec/project.md)
 > 文档性质：语义分析模块实现指南与验收契约
 
 `ae_semantic`（CMake target：`ae_semantic`）以纯内存方式消费调度层（`cli` 或单元测试）提供的多项目 Parser AST、构建选项与生效资源/库映射，执行名称解析、可见性校验、类型与目标布局计算、编译期求值、控制流与可达性分析、泛型定义阶段检查与按需单态化、FFI 边界校验及 `core` 内建契约验证，输出完全单态化的只读 **`SemanticProgram`（Typed HIR）**。
