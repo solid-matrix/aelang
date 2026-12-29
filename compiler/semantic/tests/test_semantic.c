@@ -604,15 +604,48 @@ static void test_semantic_type_01_layouts_and_align(void) {
         ae_source_manager_destroy(sm);
     }
 
-    /* Alignment exceeding COFF 8192 and Mach-O 32768 -> 211; layout overflow -> 212 */
+    /* Alignment exceeding Windows PE 4096 and Mach-O 32768 -> 211; layout overflow -> 212 */
     {
         SourceManager *sm = ae_source_manager_create();
         Arena *ast = ae_arena_create();
         Arena *out = ae_arena_create();
+        /* 4096 is valid on Windows PE (1 page) */
+        SemanticAnalyzeResult r4k = run_single_app(
+            sm, ast, out, "@align(4096u) struct Ok4K { a: u8 }\n",
+            make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)
+        );
+        assert_ok_res(r4k, "TYPE-01 Windows PE 4096 align ok");
+        const SemanticType *t4k = find_type_by_name(r4k.program, "Ok4K");
+        TEST_ASSERT_NOT_NULL(t4k);
+        TEST_ASSERT_EQUAL_UINT64(4096u, t4k->size);
+        TEST_ASSERT_EQUAL_UINT64(4096u, t4k->align);
+
+        /* COMP-03: 8192 exceeds Windows PE runtime 4096 section alignment -> 211 on both MSVC & GNU */
+        assert_err_res(
+            run_single_app(sm, ast, out, "@align(8192u) struct Bad8K { a: u8 }\n",
+                           make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
+            SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "TYPE-01 Windows PE 8192 msvc limit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "@align(8192u) struct Bad8K { a: u8 }\n",
+                           make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
+            SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "TYPE-01 Windows PE 8192 gnu limit"
+        );
         assert_err_res(
             run_single_app(sm, ast, out, "@align(16384u) struct Big { a: u8 }\n",
                            make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
-            SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "TYPE-01 COFF align limit"
+            SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "TYPE-01 Windows PE 16384 limit"
+        );
+        /* 8192 remains valid on ELF Linux and Mach-O macOS */
+        assert_ok_res(
+            run_single_app(sm, ast, out, "@align(8192u) struct Ok8K { a: u8 }\n",
+                           make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
+            "TYPE-01 Linux ELF 8192 ok"
+        );
+        assert_ok_res(
+            run_single_app(sm, ast, out, "@align(8192u) struct Ok8K { a: u8 }\n",
+                           make_opts(SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
+            "TYPE-01 macOS Mach-O 8192 ok"
         );
         assert_err_res(
             run_single_app(sm, ast, out, "@align(65536u) struct Big { a: u8 }\n",
@@ -1867,6 +1900,64 @@ static void test_semantic_audit_regressions(void) {
         assert_err_res(
             run_projects(sm, ast, out, projs_bad, 3, default_opts()),
             SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "IMPL-12 non-forwarded @internal still -> 103"
+        );
+    }
+
+    /* COMP-04: Generic associated @static/@const self-ref & mutual-ref addresses allowed;
+     * generic @thread_local static-init and pure constant cycles still rejected. */
+    {
+        const char *ok_src =
+            "struct GenNode$[T] {\n"
+            "    val: T,\n"
+            "    next: &GenNode$[T],\n"
+            "}\n"
+            "let GenNode$[T]::SELF: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "    val = @zeroed(T),\n"
+            "    next = GenNode$[T]::SELF,\n"
+            "});\n"
+            "let GenNode$[T]::PTR_ALIAS: &GenNode$[T] = GenNode$[T]::SELF;\n"
+            "let GenNode$[T]::A: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "    val = @zeroed(T),\n"
+            "    next = GenNode$[T]::B,\n"
+            "});\n"
+            "let GenNode$[T]::B: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "    val = @zeroed(T),\n"
+            "    next = GenNode$[T]::A,\n"
+            "});\n"
+            "struct GenConstNode$[T] {\n"
+            "    val: T,\n"
+            "    next: &readonly GenConstNode$[T],\n"
+            "}\n"
+            "let GenConstNode$[T]::CSELF: &readonly GenConstNode$[T] = @const(GenConstNode$[T]{\n"
+            "    val = @zeroed(T),\n"
+            "    next = GenConstNode$[T]::CSELF,\n"
+            "});\n"
+            "func use_all(): bool {\n"
+            "    let p = GenNode$[i32]::SELF;\n"
+            "    let q = GenNode$[i32]::PTR_ALIAS;\n"
+            "    let a = GenNode$[u64]::A;\n"
+            "    let c = GenConstNode$[i32]::CSELF;\n"
+            "    return p == q && *(a.next) == GenNode$[u64]::B && *(c.next) == c;\n"
+            "}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, default_opts()), "COMP-04 generic assoc @static/@const self & mutual ref");
+
+        const char *tls_src =
+            "struct GenTls$[T] { val: T, next: &GenTls$[T] }\n"
+            "let GenTls$[T]::SELF: &GenTls$[T] = @thread_local(GenTls$[T]{ val = @zeroed(T), next = GenTls$[T]::SELF });\n"
+            "func use_tls(): &GenTls$[i32] { return GenTls$[i32]::SELF; }\n";
+        assert_err_res(
+            run_single_app(sm, ast, out, tls_src, default_opts()),
+            SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, "COMP-04 generic @thread_local self-ref -> 303"
+        );
+
+        const char *cycle_src =
+            "struct GenCyc$[T] { x: T }\n"
+            "let GenCyc$[T]::C1: i32 = GenCyc$[T]::C2;\n"
+            "let GenCyc$[T]::C2: i32 = GenCyc$[T]::C1;\n"
+            "func use_cyc(): i32 { return GenCyc$[u8]::C1; }\n";
+        assert_err_res(
+            run_single_app(sm, ast, out, cycle_src, default_opts()),
+            SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, "COMP-04 generic pure const cycle -> 301"
         );
     }
 

@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -2057,6 +2058,119 @@ static void test_cli_fmt(void) {
             "}\n",
             read_stream_file(a, out_path)
         );
+    }
+
+    /* 5. COMP-06: Real subprocess `ae fmt --stdin` over OS pipes must stay strictly binary
+     * (no CRLF translation on Windows and no silent EOF truncation on comment byte 0x1A). */
+    {
+        static const uint8_t kRawIn[] =
+            "// before\x1A" "after\n"
+            "func main(){return;}\n";
+        static const uint8_t kRawExp[] =
+            "// before\x1A" "after\n"
+            "func main() {\n"
+            "    return;\n"
+            "}\n";
+        const size_t in_len = sizeof(kRawIn) - 1u;
+        const size_t exp_len = sizeof(kRawExp) - 1u;
+        uint8_t got[256];
+        size_t got_len = 0u;
+        int proc_rc = -1;
+
+#ifdef _WIN32
+        char ae_bin[512];
+        snprintf(ae_bin, sizeof(ae_bin), "%s/bin/ae.exe", AE_BUILD_ROOT_DIR);
+        char cmdline[640];
+        snprintf(cmdline, sizeof(cmdline), "\"%s\" fmt --stdin", ae_bin);
+
+        SECURITY_ATTRIBUTES sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+
+        HANDLE in_rd = NULL, in_wr = NULL, out_rd = NULL, out_wr = NULL;
+        TEST_ASSERT_TRUE(CreatePipe(&in_rd, &in_wr, &sa, 0) != 0);
+        TEST_ASSERT_TRUE(CreatePipe(&out_rd, &out_wr, &sa, 0) != 0);
+        TEST_ASSERT_TRUE(SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0) != 0);
+        TEST_ASSERT_TRUE(SetHandleInformation(out_rd, HANDLE_FLAG_INHERIT, 0) != 0);
+
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        memset(&pi, 0, sizeof(pi));
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = in_rd;
+        si.hStdOutput = out_wr;
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+
+        BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, ws, &si, &pi);
+        CloseHandle(in_rd);
+        CloseHandle(out_wr);
+        TEST_ASSERT_TRUE_MESSAGE(ok != 0, cmdline);
+
+        DWORD nw = 0;
+        TEST_ASSERT_TRUE(WriteFile(in_wr, kRawIn, (DWORD)in_len, &nw, NULL) != 0);
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)in_len, (uint32_t)nw);
+        CloseHandle(in_wr);
+
+        for (;;) {
+            DWORD nr = 0;
+            if (!ReadFile(out_rd, got + got_len, (DWORD)(sizeof(got) - got_len), &nr, NULL) || nr == 0) {
+                break;
+            }
+            got_len += (size_t)nr;
+        }
+        CloseHandle(out_rd);
+
+        WaitForSingleObject(pi.hProcess, 10000);
+        DWORD exit_code = 1;
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        proc_rc = (int)exit_code;
+#else
+        char ae_bin[512];
+        snprintf(ae_bin, sizeof(ae_bin), "%s/bin/ae", AE_BUILD_ROOT_DIR);
+        int in_pipe[2], out_pipe[2];
+        TEST_ASSERT_EQUAL_INT(0, pipe(in_pipe));
+        TEST_ASSERT_EQUAL_INT(0, pipe(out_pipe));
+        pid_t pid = fork();
+        TEST_ASSERT_TRUE(pid >= 0);
+        if (pid == 0) {
+            dup2(in_pipe[0], STDIN_FILENO);
+            dup2(out_pipe[1], STDOUT_FILENO);
+            close(in_pipe[0]);
+            close(in_pipe[1]);
+            close(out_pipe[0]);
+            close(out_pipe[1]);
+            char arg_fmt[] = "fmt";
+            char arg_stdin[] = "--stdin";
+            char *const cargv[] = {ae_bin, arg_fmt, arg_stdin, NULL};
+            execv(ae_bin, cargv);
+            _exit(127);
+        }
+        close(in_pipe[0]);
+        close(out_pipe[1]);
+        ssize_t nw = write(in_pipe[1], kRawIn, in_len);
+        TEST_ASSERT_EQUAL_INT((int)in_len, (int)nw);
+        close(in_pipe[1]);
+        for (;;) {
+            ssize_t nr = read(out_pipe[0], got + got_len, sizeof(got) - got_len);
+            if (nr <= 0) break;
+            got_len += (size_t)nr;
+        }
+        close(out_pipe[0]);
+        int st = 0;
+        waitpid(pid, &st, 0);
+        proc_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+#endif
+        TEST_ASSERT_EQUAL_INT(0, proc_rc);
+        TEST_ASSERT_EQUAL_size_t(exp_len, got_len);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(kRawExp, got, exp_len);
+        for (size_t i = 0; i < got_len; ++i) {
+            TEST_ASSERT_NOT_EQUAL_UINT8(0x0Du, got[i]);
+        }
     }
 
     ae_arena_destroy(a);

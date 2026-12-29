@@ -35,9 +35,9 @@
 | `linux-x86-gnu` / `musl` | 小端 | 4 / 4 | 2 | 4 | **4** | `2^31 - 1` | `2^29`（ELF） | 8（1/2/4/8B） |
 | `linux-x86_64-gnu` / `musl` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `2^29`（ELF） | 8（1/2/4/8B） |
 | `linux-aarch64-gnu` / `musl` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `2^29`（ELF） | 8（1/2/4/8B） |
-| `windows-x86-msvc` / `gnu` | 小端 | 4 / 4 | 2 | 4 | **8** | `2^31 - 1` | `8192`（COFF `2^13`） | 8（1/2/4/8B） |
-| `windows-x86_64-msvc` / `gnu` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `8192`（COFF `2^13`） | 8（1/2/4/8B） |
-| `windows-aarch64-msvc` / `gnu` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `8192`（COFF `2^13`） | 8（1/2/4/8B） |
+| `windows-x86-msvc` / `gnu` | 小端 | 4 / 4 | 2 | 4 | **8** | `2^31 - 1` | `4096`（Windows PE 默认节对齐 `2^12`） | 8（1/2/4/8B） |
+| `windows-x86_64-msvc` / `gnu` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `4096`（Windows PE 默认节对齐 `2^12`） | 8（1/2/4/8B） |
+| `windows-aarch64-msvc` / `gnu` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `4096`（Windows PE 默认节对齐 `2^12`） | 8（1/2/4/8B） |
 | `macos-x86_64-darwin` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `32768`（Mach-O `2^15`） | 8（1/2/4/8B） |
 | `macos-aarch64-darwin` | 小端 | 8 / 8 | 2 | 4 | 8 | `2^63 - 1` | `32768`（Mach-O `2^15`） | 8（1/2/4/8B） |
 
@@ -867,7 +867,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 | `SEMANTIC-API-02` | 空指针、非法枚举、不支持的三元组（如 `macos-x86-msvc`）、缺少 `is_core`/`is_entry`、`project_id` 错位、非测试构建传 `is_test_unit = true`、空/重复 `library`/`embed` 键 | Debug 与 Release 均触发 `abort()` |
 | `SEMANTIC-NS-01` | 目录命名空间、`core` 仅挂载含公开后代子命名空间、生产与测试源码共享命名空间、`@public`/`@internal` 跨项目边界、非传递类型值允许访问公开字段但禁止直接命名类型 | 合法访问通过；越权访问报 `103`；直接命名未依赖类型报 `102` |
 | `SEMANTIC-NS-02` | 同作用域重名、依赖键/根子目录/`core` 挂载名冲突、局部/形参/子命名空间遮蔽根级或外层可见名称、`@public` 签名泄露 `@internal` 类型 | 分别报 `100`、`101`、`104` |
-| `SEMANTIC-TYPE-01` | `linux-x86-gnu`（`i64` 4B 对齐）、`windows-x86-msvc`（`i64` 8B 对齐）、`linux-x86_64-gnu` 下 `struct`/`union`/`variant`/`enum`/`[N]T` 布局；`@align(N)` 合法与超 COFF `8192` / Mach-O `32768` 上限 | 布局字段与目标表完全一致；超目标对齐报 `211`；超 `isize::MAX` 报 `212` |
+| `SEMANTIC-TYPE-01` | `linux-x86-gnu`（`i64` 4B 对齐）、`windows-x86-msvc`（`i64` 8B 对齐）、`linux-x86_64-gnu` 下 `struct`/`union`/`variant`/`enum`/`[N]T` 布局；`@align(N)` 合法与超 Windows PE `4096` / Mach-O `32768` 上限 | 布局字段与目标表完全一致；超目标对齐报 `211`；超 `isize::MAX` 报 `212` |
 | `SEMANTIC-TYPE-02` | 空 `struct {}`/`union {}`/`variant {}`、无定义体 `union U;`/`variant V: u8;`/`enum E: u32;`、不完整 `struct` 误用与作泛型实参、按值包含环、`variant` 标签溢出 | 分别报 `200`、`201`、`202`、`203`、`204`、`206`（`enum E: u32 {}` 与 `Option$[&Opaque]` 合法） |
 | `SEMANTIC-CONST-01` | 顶层/关联常量、枚举前向引用与依赖环、静态对象相互取址、`@thread_local` 地址禁入静态初值、局部 `let` 常量链与短路右侧非法构成、非零 `@bitcast` MMIO 地址与零地址投影禁令 | 合法场景通过且纯值绑定不入 `globals`；环报 `301`；零地址投影报 `302`；非法静初值报 `303` |
 | `SEMANTIC-CONST-02` | 精确十进制浮点舍入（次正规数、溢出无穷、非零下溢零）、算术 NaN 标为位未确定、`@bitcast` 与 `union` 字节序列化、`@zeroed(Padded)` 直接 `@bitcast` 合法但绑定至 `let` 后填充未确定报 `309` | 精确命中 `402` 与 `309`，`float_bits` 无损保留确定位模式 |

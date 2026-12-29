@@ -43,7 +43,7 @@ bool sema_resolve_target_layout(SemanticTarget target, SemanticTargetLayout *out
         if (target.abi != SEMANTIC_ABI_MSVC && target.abi != SEMANTIC_ABI_GNU) {
             return false;
         }
-        l.max_align = 8192u; /* PE/COFF IMAGE_SCN_ALIGN_8192BYTES (2^13) */
+        l.max_align = 4096u; /* Windows PE default SectionAlignment is 4096 (1 page); COFF 8192 is not guaranteed at runtime */
         switch (target.arch) {
         case SEMANTIC_ARCH_X86:
             l.pointer_size = 4;
