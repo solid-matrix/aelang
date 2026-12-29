@@ -1206,6 +1206,193 @@ static void test_cli_e2e_cross_compile_matrix(void) {
     ae_arena_destroy(a);
 }
 
+static bool bytes_contain_str(const uint8_t *haystack, size_t haystack_len, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (nlen == 0u || haystack == NULL || haystack_len < nlen) return false;
+    for (size_t i = 0u; i + nlen <= haystack_len; ++i) {
+        if (memcmp(haystack + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+static void test_set_env_var(const char *name, const char *value) {
+#ifdef _WIN32
+    _putenv_s(name, value != NULL ? value : "");
+#else
+    if (value != NULL) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+
+/* ========================================================================= */
+/* CLI-MACOS-SDK-01: macOS Frameworks rpath + AE_MACOS_SDK / SDKROOT linking */
+/* ========================================================================= */
+static void test_cli_macos_sdk_and_rpath(void) {
+    Arena *a = ae_arena_create();
+
+    /* Save existing env vars so we never pollute host environment */
+    const char *orig_ae_sdk_raw = getenv("AE_MACOS_SDK");
+    const char *orig_sdkroot_raw = getenv("SDKROOT");
+    char *orig_ae_sdk = orig_ae_sdk_raw ? cli_arena_strdup(a, orig_ae_sdk_raw) : NULL;
+    char *orig_sdkroot = orig_sdkroot_raw ? cli_arena_strdup(a, orig_sdkroot_raw) : NULL;
+
+    /* Build a minimal synthetic macOS SDK with chained framework re-export + system dylib TBD */
+    char sdk_dir[512], cocoa_tbd[512], appkit_tbd[512], objc_tbd[512];
+    make_path(sdk_dir, sizeof(sdk_dir), g_test_root, "mock_macos_sdk");
+    make_path(cocoa_tbd, sizeof(cocoa_tbd), sdk_dir, "System/Library/Frameworks/MockCocoa.framework/MockCocoa.tbd");
+    make_path(appkit_tbd, sizeof(appkit_tbd), sdk_dir, "System/Library/Frameworks/MockAppKit.framework/Versions/C/MockAppKit.tbd");
+    make_path(objc_tbd, sizeof(objc_tbd), sdk_dir, "usr/lib/libmockobjc.tbd");
+
+    write_text_file(
+        cocoa_tbd,
+        "--- !tapi-tbd\n"
+        "tbd-version: 4\n"
+        "targets: [ x86_64-macos, arm64-macos ]\n"
+        "install-name: '/System/Library/Frameworks/MockCocoa.framework/Versions/A/MockCocoa'\n"
+        "reexported-libraries:\n"
+        "  - targets: [ x86_64-macos, arm64-macos ]\n"
+        "    libraries: [ '/System/Library/Frameworks/MockAppKit.framework/Versions/C/MockAppKit' ]\n"
+        "...\n"
+    );
+    write_text_file(
+        appkit_tbd,
+        "--- !tapi-tbd\n"
+        "tbd-version: 4\n"
+        "targets: [ x86_64-macos, arm64-macos ]\n"
+        "install-name: '/System/Library/Frameworks/MockAppKit.framework/Versions/C/MockAppKit'\n"
+        "exports:\n"
+        "  - targets: [ x86_64-macos, arm64-macos ]\n"
+        "    symbols: [ _mock_appkit_window_create ]\n"
+        "...\n"
+    );
+    write_text_file(
+        objc_tbd,
+        "--- !tapi-tbd\n"
+        "tbd-version: 4\n"
+        "targets: [ x86_64-macos, arm64-macos ]\n"
+        "install-name: '/usr/lib/libmockobjc.A.dylib'\n"
+        "exports:\n"
+        "  - targets: [ x86_64-macos, arm64-macos ]\n"
+        "    symbols: [ _mock_objc_msgSend ]\n"
+        "...\n"
+    );
+
+    char pdir[512], cfg[512], src[512];
+    make_path(pdir, sizeof(pdir), g_test_root, "e2e_macos_sdk");
+    make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+    make_path(src, sizeof(src), pdir, "src/main.ae");
+    write_text_file(
+        cfg,
+        "[build]\n"
+        "output = \"macgui\"\n"
+        "[source]\n"
+        "dir = \"src\"\n"
+        "[library]\n"
+        "select = [\n"
+        "    { key = \"cocoa\", kind = \"framework\", system = \"MockCocoa\", when = { os = \"macos\" } },\n"
+        "    { key = \"objc\",  kind = \"dynamic\",   system = \"mockobjc\",  when = { os = \"macos\" } },\n"
+        "]\n"
+    );
+    write_text_file(
+        src,
+        "@import(cocoa, \"mock_appkit_window_create\")\n"
+        "func mock_appkit_window_create() cdecl: i32;\n"
+        "@import(objc, \"mock_objc_msgSend\")\n"
+        "func mock_objc_msgSend(v: i32) cdecl: i32;\n"
+        "@entry func main() {\n"
+        "    let w = mock_appkit_window_create();\n"
+        "    let _ = mock_objc_msgSend(w);\n"
+        "}\n"
+    );
+
+    /* 1. Without AE_MACOS_SDK / SDKROOT: linking MockCocoa fails (and hints AE_MACOS_SDK on non-Apple hosts) */
+    test_set_env_var("AE_MACOS_SDK", NULL);
+    test_set_env_var("SDKROOT", NULL);
+    {
+        const char *argv[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "macos-aarch64-darwin",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+#ifndef __APPLE__
+        assert_contains(c.err_text, "AE_MACOS_SDK", "missing macOS SDK hint");
+#endif
+    }
+
+    /* 2. With AE_MACOS_SDK: macos-aarch64-darwin resolves framework, re-export, syslib, libSystem, and both rpaths */
+    test_set_env_var("AE_MACOS_SDK", sdk_dir);
+    test_set_env_var("SDKROOT", NULL);
+    {
+        const char *argv[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "macos-aarch64-darwin",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+
+        char out_path[512];
+        snprintf(out_path, sizeof(out_path), "%s/build/macos-aarch64-darwin/debug/out/macgui", pdir);
+        size_t len = 0u;
+        uint8_t *bytes = cli_read_file_bytes(a, out_path, &len);
+        TEST_ASSERT_NOT_NULL(bytes);
+        TEST_ASSERT_TRUE(len >= 4u);
+        static const uint8_t kMachO64[4] = {0xCFu, 0xFAu, 0xEDu, 0xFEu};
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(kMachO64, bytes, 4u);
+        TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(bytes, len, "@loader_path"), "missing @loader_path rpath");
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(bytes, len, "@loader_path/../Frameworks"),
+            "missing @loader_path/../Frameworks rpath"
+        );
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(bytes, len, "/System/Library/Frameworks/MockCocoa.framework/Versions/A/MockCocoa"),
+            "missing linked MockCocoa framework"
+        );
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(bytes, len, "/usr/lib/libmockobjc.A.dylib"),
+            "missing linked libmockobjc dylib"
+        );
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(bytes, len, "/usr/lib/libSystem.B.dylib"),
+            "missing linked libSystem"
+        );
+    }
+
+    /* 3. With SDKROOT fallback (AE_MACOS_SDK unset): macos-x86_64-darwin links cleanly */
+    test_set_env_var("AE_MACOS_SDK", NULL);
+    test_set_env_var("SDKROOT", sdk_dir);
+    {
+        const char *argv[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "macos-x86_64-darwin",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+
+        char out_path[512];
+        snprintf(out_path, sizeof(out_path), "%s/build/macos-x86_64-darwin/debug/out/macgui", pdir);
+        size_t len = 0u;
+        uint8_t *bytes = cli_read_file_bytes(a, out_path, &len);
+        TEST_ASSERT_NOT_NULL(bytes);
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(bytes, len, "@loader_path/../Frameworks"),
+            "missing @loader_path/../Frameworks rpath on x86_64"
+        );
+    }
+
+    /* Restore original environment */
+    test_set_env_var("AE_MACOS_SDK", orig_ae_sdk);
+    test_set_env_var("SDKROOT", orig_sdkroot);
+
+    ae_arena_destroy(a);
+}
+
 /* ========================================================================= */
 /* CLI-CLEAN-01: Clean existing, non-existent, and invalid config            */
 /* ========================================================================= */
@@ -2188,6 +2375,7 @@ int main(void) {
     RUN_TEST(test_cli_e2e_library_modes_and_not_runnable);
     RUN_TEST(test_cli_e2e_dynamic_library_interop_and_gui);
     RUN_TEST(test_cli_e2e_cross_compile_matrix);
+    RUN_TEST(test_cli_macos_sdk_and_rpath);
     RUN_TEST(test_cli_e2e_test_framework);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();

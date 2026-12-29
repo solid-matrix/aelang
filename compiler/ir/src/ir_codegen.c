@@ -1821,6 +1821,68 @@ bool ir_lower_functions(IrContext *ctx) {
     return true;
 }
 
+static void set_rt_hook_visibility(IrContext *ctx, LLVMValueRef gv_or_fn) {
+    bool is_windows = (ctx->program->target.target.os == SEMANTIC_OS_WINDOWS);
+    if (!ir_is_split_module(ctx)) {
+        LLVMSetLinkage(gv_or_fn, LLVMInternalLinkage);
+        LLVMSetVisibility(gv_or_fn, LLVMDefaultVisibility);
+        LLVMSetDLLStorageClass(gv_or_fn, LLVMDefaultStorageClass);
+    } else {
+        LLVMSetLinkage(gv_or_fn, LLVMExternalLinkage);
+        LLVMSetVisibility(gv_or_fn, is_windows ? LLVMDefaultVisibility : LLVMHiddenVisibility);
+        LLVMSetDLLStorageClass(gv_or_fn, LLVMDefaultStorageClass);
+    }
+}
+
+static LLVMValueRef get_or_define_rt_global(
+    IrContext *ctx,
+    const char *name,
+    LLVMTypeRef ty,
+    LLVMValueRef init_val,
+    unsigned align
+) {
+    LLVMValueRef g = LLVMGetNamedGlobal(ctx->module, name);
+    if (g != NULL && LLVMGlobalGetValueType(g) != ty) {
+        LLVMValueRef fresh = LLVMAddGlobal(ctx->module, ty, "");
+        LLVMReplaceAllUsesWith(g, fresh);
+        LLVMDeleteGlobal(g);
+        LLVMSetValueName2(fresh, name, strlen(name));
+        g = fresh;
+    }
+    if (g == NULL) {
+        g = LLVMAddGlobal(ctx->module, ty, name);
+    }
+    if (LLVMGetInitializer(g) == NULL) {
+        LLVMSetInitializer(g, init_val);
+    }
+    LLVMSetGlobalConstant(g, 0);
+    LLVMSetAlignment(g, align);
+    set_rt_hook_visibility(ctx, g);
+    return g;
+}
+
+static void ensure_rt_arg_globals(IrContext *ctx, LLVMValueRef *out_argc, LLVMValueRef *out_argv) {
+    LLVMValueRef argc_g = get_or_define_rt_global(
+        ctx, "__ae_argc", ctx->i32_ty, LLVMConstInt(ctx->i32_ty, 0, 0), 4u
+    );
+    LLVMValueRef argv_g = get_or_define_rt_global(
+        ctx, "__ae_argv", ctx->ptr_ty, LLVMConstPointerNull(ctx->ptr_ty),
+        (unsigned)ctx->program->target.pointer_align
+    );
+    if (out_argc != NULL) *out_argc = argc_g;
+    if (out_argv != NULL) *out_argv = argv_g;
+}
+
+static void emit_rt_store_main_args(IrContext *ctx, LLVMValueRef main_fn) {
+    LLVMValueRef argc_g = NULL;
+    LLVMValueRef argv_g = NULL;
+    ensure_rt_arg_globals(ctx, &argc_g, &argv_g);
+    LLVMValueRef st_argc = LLVMBuildStore(ctx->builder, LLVMGetParam(main_fn, 0), argc_g);
+    LLVMSetAlignment(st_argc, 4u);
+    LLVMValueRef st_argv = LLVMBuildStore(ctx->builder, LLVMGetParam(main_fn, 1), argv_g);
+    LLVMSetAlignment(st_argv, (unsigned)ctx->program->target.pointer_align);
+}
+
 bool ir_emit_entry_wrapper(IrContext *ctx) {
     if (!ctx->program->has_entry || !ctx->options->emit_entry_wrapper) {
         return true;
@@ -1838,6 +1900,7 @@ bool ir_emit_entry_wrapper(IrContext *ctx) {
 
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "entry");
     LLVMPositionBuilderAtEnd(ctx->builder, entry);
+    emit_rt_store_main_args(ctx, main_fn);
 
     const IrAbiFnSig *esig = ir_abi_get_fn_sig(ctx, efn->signature_type_id);
     LLVMValueRef call_inst = LLVMBuildCall2(
@@ -2153,24 +2216,12 @@ static LLVMValueRef get_or_emit_rt_terminate(IrContext *ctx, LLVMTypeRef *out_ty
     return fn;
 }
 
-static void set_rt_hook_visibility(IrContext *ctx, LLVMValueRef fn) {
-    bool is_windows = (ctx->program->target.target.os == SEMANTIC_OS_WINDOWS);
-    if (!ir_is_split_module(ctx)) {
-        LLVMSetLinkage(fn, LLVMInternalLinkage);
-        LLVMSetVisibility(fn, LLVMDefaultVisibility);
-        LLVMSetDLLStorageClass(fn, LLVMDefaultStorageClass);
-    } else {
-        LLVMSetLinkage(fn, LLVMExternalLinkage);
-        LLVMSetVisibility(fn, is_windows ? LLVMDefaultVisibility : LLVMHiddenVisibility);
-        LLVMSetDLLStorageClass(fn, LLVMDefaultStorageClass);
-    }
-}
-
 bool ir_emit_trap_runtime(IrContext *ctx) {
     if (!ctx->options->emit_trap_runtime) {
         return true;
     }
 
+    ensure_rt_arg_globals(ctx, NULL, NULL);
     ensure_trap_decl(ctx);
     LLVMValueRef fn = ctx->trap_fn;
     if (LLVMCountBasicBlocks(fn) > 0u) {
@@ -2511,6 +2562,7 @@ bool ir_emit_test_runner(IrContext *ctx) {
     if (test_count == 0u) {
         LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "entry");
         LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        emit_rt_store_main_args(ctx, main_fn);
         LLVMBuildRet(ctx->builder, LLVMConstInt(ctx->i32_ty, 0, 0));
         return true;
     }
@@ -2564,8 +2616,9 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMBasicBlockRef def_done_bb   = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "def_done");
     LLVMBasicBlockRef bad_arg_bb    = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "bad_arg");
 
-    /* entry: if argc >= 3 -> check_opt else def_init */
+    /* entry: store argc/argv, then if argc >= 3 -> check_opt else def_init */
     LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+    emit_rt_store_main_args(ctx, main_fn);
     LLVMValueRef any_fail_slot = LLVMBuildAlloca(ctx->builder, ctx->i32_ty, "any_fail");
     LLVMSetAlignment(any_fail_slot, 4);
     LLVMValueRef st_af0 = LLVMBuildStore(ctx->builder, LLVMConstInt(ctx->i32_ty, 0, 0), any_fail_slot);

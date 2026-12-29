@@ -147,7 +147,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
     - `linux-{x86,x86_64,aarch64}-musl`：静态链接 musl 1.2.5 + `compiler-rt`，产物零动态库依赖；
     - `linux-{x86,x86_64,aarch64}-gnu`：动态链接至固定版本基线 **glibc 2.28** 的版本化桩 DSO（`libc.so.6` 等），产物可在全部现代 Linux 发行版直接运行；
     - `windows-{x86,x86_64,aarch64}-gnu`：基于 MinGW-w64 UCRT CRT 与 Win32 系统导入库，产物仅依赖 Windows 系统内置 `ucrtbase.dll` 与对应 Win32 系统 DLL（零 `libgcc` / `libwinpthread` / `vcruntime` 额外依赖）；
-    - `macos-{aarch64,x86_64}-darwin`：基于 `libSystem.tbd` + `compiler-rt`，产物仅链接系统 `/usr/lib/libSystem.B.dylib`；
+    - `macos-{aarch64,x86_64}-darwin`：基于 `libSystem.tbd` + `compiler-rt`，默认仅链接系统 `/usr/lib/libSystem.B.dylib`；若项目显式声明 `kind = "framework"` 或其他系统库（如 `objc`），则自动按 `AE_MACOS_SDK` → `SDKROOT` → macOS 宿主机 SDK（CommandLineTools / Xcode / `xcrun`）叠加第二个 `-syslibroot` 以解析框架与系统 `.tbd` 桩；
   - `windows-{x86,x86_64,aarch64}-msvc` 使用内置 `lld-link`，并自动探测本机 MSVC / Windows SDK（或通过 `AE_MSVC_SYSROOT` / `LIB` 指定）完成最终链接；若缺失所需 sysroot 或 MSVC SDK，报清晰的 `LINK` 阶段错误，绝不静默回退为宿主机目标。
 
 ### 4.2 `AE_HOME` 目录布局与路径定位
@@ -189,6 +189,7 @@ $AE_HOME/
 | `AE_HOME` | 指定工具链根目录，用于统一解析 `core/`、`sysroot/` 与默认 `repo/`（未设置时按可执行文件位置自动回退） |
 | `NO_COLOR` | 遵循社区约定：非空且命令行未指定 `--color=always` 时禁用 `text` 格式的 ANSI 颜色 |
 | `AE_MSVC_SYSROOT` | 可选（仅 `windows-*-msvc` 链接时使用）：显式指定 MSVC/WinSDK 库根目录，优先级高于标准 `LIB` 与本机 VS/WinSDK 自动探测 |
+| `AE_MACOS_SDK` | 可选（仅 `macos-*-darwin` 链接 `framework` 或非 `System` 系统库时使用）：显式指定 macOS SDK 根目录（如 `MacOSX.sdk`），优先级高于 `SDKROOT` 与 macOS 本机 SDK 自动探测 |
 
 ---
 
@@ -269,7 +270,7 @@ $AE_HOME/
 | 目标平台 | 动态库构建参数（直接 LLD 参数） | 运行目录相对加载契约 | Windows 子系统（仅普通可执行产物） |
 | --- | --- | --- | --- |
 | `linux-*-*` | `-shared -soname lib<output>.so`；非入口 `@export` 已标记 `hidden` | 链接可执行文件与动态库时写入 `-rpath $ORIGIN` | 不适用 |
-| `macos-*-darwin` | `-dylib -install_name @rpath/lib<output>.dylib`；非入口 `@export` 已标记 `hidden` | 链接可执行文件与动态库时写入 `-rpath @loader_path` | 不适用 |
+| `macos-*-darwin` | `-dylib -install_name @rpath/lib<output>.dylib`；非入口 `@export` 已标记 `hidden` | 链接可执行文件与动态库时写入 `-rpath @loader_path` 与 `-rpath @loader_path/../Frameworks`（同时兼容平铺运行目录与 `.app/Contents/Frameworks/`） | 不适用 |
 | `windows-*-msvc` | `/DLL`（有导出符号时附加 `/IMPLIB:<out>/<output>.lib`）；仅入口 `@export` 启用 `dllexport` | Windows 装载器原生优先搜索可执行文件同目录（`out/`） | `console` → `/SUBSYSTEM:CONSOLE`；`gui` → `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`（测试产物固定 `console`） |
 | `windows-*-gnu` | `-shared`（MinGW `lld` 链接器直接按 `-m i386pep`/`i386pe`/`arm64pe` 驱动）；仅入口 `@export` 启用 `dllexport` | 同上 | `console` → `--subsystem console`；`gui` → `--subsystem windows`（测试产物固定 `console`） |
 
@@ -282,16 +283,16 @@ $AE_HOME/
 编译器后端（`ae_ir`）直接按目标平台在 LLVM IR 中内嵌生成极简底层运行期符号（无需外部预编译运行时静态库），严守**零隐式堆分配**与**零运行期全局构造函数**（绝不写入 `.init_array`、`.fini_array` 或 `.CRT$XCU`）：
 
 1. **链接边界与导出隔离**：
-   - 可执行文件与动态链接库在入口目标文件中发射 `__ae_trap` 定义（ELF/Mach-O 标记 `hidden`，Windows 不加 `dllexport`），供入口与全部 `dep/` 静态归档库解析，绝不污染动态库对外导出表；
-   - 静态库产物（`--static`）作为全程序单模块发射，其内部 `__ae_trap` 标记为 `internal` 私有链接，保证自包含且与外部宿主零符号冲突。
+   - 可执行文件与动态链接库在入口目标文件中发射 `__ae_trap` 以及进程参数静态槽位 `__ae_argc`（`int32_t`，初值 `0`）与 `__ae_argv`（`char **`，初值 `NULL`）定义（ELF/Mach-O 标记 `hidden`，Windows 不加 `dllexport`），供入口与全部 `dep/` 静态归档库解析，绝不污染动态库对外导出表；
+   - 静态库产物（`--static`）作为全程序单模块发射，其内部 `__ae_trap`、`__ae_argc` 与 `__ae_argv` 标记为 `internal` 私有链接，保证自包含且与外部宿主零符号冲突。
 2. **统一 `trap` 终止实现（`debug` 与 `release` 一致）**：
    - 在全部托管操作系统目标（Linux / Windows / macOS）的 `debug` 与 `release` 构建中，均提供：
      ```c
      void __ae_trap(const uint8_t *msg_ptr, size_t msg_len);
      ```
    - 行为严格对齐语义规范：直接经底层系统调用（Linux/macOS `write(STDERR_FILENO, ...)` 遇 `EINTR` 重试 + `_exit(134)`；Windows `GetStdHandle(STD_ERROR_HANDLE)` + `WriteFile` + `TerminateProcess(GetCurrentProcess(), 134)`）将 `msg_ptr[0..msg_len)` 原始字节（可含零字节、不依赖 `stdio` 锁与堆分配）写入 `stderr` 并补换行，随后立即中止进程（输出失败不得阻止中止），不展开栈、不执行 `defer`。
-3. **入口衔接与浮点环境**：
-   - 入口项目的普通可执行文件由后端生成标准 C 入口包装 `int main(int argc, char **argv)`，在符合规范的默认 IEEE 754 浮点环境（最近值中点取偶、保留次正规数）下调用无参 `@entry` 函数：
+3. **入口衔接、参数保存与浮点环境**：
+   - 入口项目的普通可执行文件由后端生成标准 C 入口包装 `int main(int argc, char **argv)`，先将 `argc` 与 `argv` 写入 `__ae_argc` / `__ae_argv`（测试调度器 `main` 同理），随后在符合规范的默认 IEEE 754 浮点环境（最近值中点取偶、保留次正规数）下调用无参 `@entry` 函数：
      - 省略返回说明的 `@entry` 正常返回后，向宿主返回退出状态 `0`；
      - `: never` 入口若意外返回，立即经 `__ae_trap` 中止。
 

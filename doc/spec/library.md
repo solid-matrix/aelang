@@ -42,6 +42,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 | `bind` / `connect` | `unbind` / `disconnect` | 网络端点的绑定与连接 |
 | `acquire` / `reserve` | `release` / `unreserve` | 许可获取与虚拟空间预留 |
 | `commit` / `map` / `lock` | `decommit` / `unmap` / `unlock` | 虚拟页提交、映射与同步锁 |
+| `spawn` | `join` | 执行体（子进程、线程）的派生与汇合回收 |
 | `create` / `enable` | `remove` / `disable` | 外部实体的创建与开关 |
 
 **移入 / 移出对偶**（线性所有权转移 `R1 ⊸ R2`，不创生亦不销毁底层资源，总债务守恒）：
@@ -62,7 +63,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 **常用非对偶谓词**：
 - **值构造**：`make`
 - **流游标**：`peek`、`take`、`skip`、`consume`、`flush`
-- **原地操作**：`fill`、`copy`、`move`、`zero`、`swap`、`replace`、`rename`、`sync`、`seek`、`protect`
+- **原地操作**：`fill`、`copy`、`move`、`zero`、`swap`、`replace`、`rename`、`sync`、`seek`、`protect`、`shutdown`
 - **算术与位运算**：`add`、`sub`、`mul`、`div`、`rem`、`negate`、`shift_left`、`shift_right`、`bit_and`、`bit_or`、`bit_xor`、`bit_not`
 - **布尔谓词**：`is_*`、`has_*`、`start_with`、`end_with`、`contain`（使用动词原形）
 - **比较与数学**：`equal`、`compare`、`min`、`max`、`clamp`、`abs`
@@ -76,7 +77,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 
 - **大小写**：类型用 `PascalCase`，命名空间与函数用 `snake_case`，常量用 `SCREAMING_SNAKE_CASE`（平台原生 FFI 逃生舱保留平台官方符号名，不受此限）。
 - **固有属性**：直接用名词，不加无意义 `get_` 前缀。
-- **标准词表**：统一使用 `len`、`cap`、`size`、`pos`、`ctx`、`buffer`、`allocator`、`string`、`view`、`slice`、`array`、`seconds`、`milliseconds`、`microseconds`、`nanoseconds`、`id`、`handle`、`path`；仅允许强共识系统短词（`io`、`vt`、`utf8`、`utf16`、`env`、`exe`、`temp`、`meta`、`raw`、`ref`、`le` / `be`、`min` / `max`、`cas`、`acq_rel` / `seq_cst`、`fn`）。
+- **标准词表**：统一使用 `len`、`cap`、`size`、`pos`、`ctx`、`buffer`、`allocator`、`string`、`view`、`slice`、`array`、`seconds`、`milliseconds`、`microseconds`、`nanoseconds`、`id`、`handle`、`path`；仅允许强共识系统短词（`io`、`vt`、`utf8`、`utf16`、`cmd`、`env`、`dir`、`exe`、`temp`、`meta`、`raw`、`ref`、`le` / `be`、`min` / `max`、`cas`、`acq_rel` / `seq_cst`、`fn`）。
 - **前置副词**：`checked_*`（返回 `Result`）、`saturating_*`（饱和）、`try_*`（非阻塞尝试）、`volatile_*` / `unaligned_*`（特殊访存）。
 - **后置副词**：`*_raw`（无类型裸字节与对齐原语）、`*_all`（循环/递归完成）、`*_exact`（精确字节或容量）、`*_zeroed`（分配并清零）、`*_weak`（弱 CAS）、`*_relaxed` / `*_acquire` / `*_release` / `*_acq_rel` / `*_seq_cst`（内存序）。
 
@@ -101,6 +102,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 | `T::to_*(x)` | 0 | 独立值转换或编码（脱离 `x`），无需释放 |
 | `T::new*(...)` | +1 | 创生拥有型复合资源，必须配对 `T::destroy` |
 | `T::open*(...)` | +1 | 打开外部 OS 句柄，必须配对 `T::close` |
+| `T::spawn*(...)` | +1 | 派生执行体（子进程、线程），必须配对 `T::join`（或成功的 `T::try_join`） |
 | `Allocator::alloc*` | +1 | 分配裸内存，必须配对 `free*` |
 | `T::own_from_*(src)` | 来源 -1 / 主体 +1 | 所有权移入：接管 `src` 的所有权，此后由主体 `close` / `destroy` 终结 |
 | `T::disown_to_*(x)` | 主体 -1 / 目标 +1 | 所有权移出：交出 `x` 的所有权（`x` 置空、不销毁底层），此后由目标终结 |

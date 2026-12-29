@@ -358,6 +358,88 @@ static void collect_msvc_libpaths(
 }
 
 /* ========================================================================= */
+/* macOS SDK root discovery (for Apple frameworks & non-libSystem syslibs)   */
+/* ========================================================================= */
+static bool is_valid_macos_sdk_dir(Arena *arena, const char *dir) {
+    if (dir == NULL || dir[0] == '\0') return false;
+    /* ld64.lld treats a trailing `-syslibroot /` as clearing all syslibroots */
+    bool all_slash = true;
+    for (const char *p = dir; *p != '\0'; ++p) {
+        if (*p != '/' && *p != '\\') {
+            all_slash = false;
+            break;
+        }
+    }
+    if (all_slash || !cli_dir_exists(dir)) return false;
+    char *usr_lib = cli_path_join(arena, dir, "usr/lib");
+    char *fw_dir = cli_path_join(arena, dir, "System/Library/Frameworks");
+    return cli_dir_exists(usr_lib) || cli_dir_exists(fw_dir);
+}
+
+static char *normalize_sdk_path(Arena *arena, const char *raw) {
+    size_t len = strlen(raw);
+    while (len > 1u && (raw[len - 1u] == '/' || raw[len - 1u] == '\\')) {
+        --len;
+    }
+    char *out = ae_arena_strndup(arena, raw, len);
+#ifdef _WIN32
+    for (size_t i = 0u; i < len; ++i) {
+        if (out[i] == '\\') out[i] = '/';
+    }
+#endif
+    return out;
+}
+
+static char *find_macos_sdk_root(Arena *arena) {
+    /* 1. Explicit AE_MACOS_SDK (works on all hosts, including cross-compilation) */
+    const char *env_ae = getenv("AE_MACOS_SDK");
+    if (is_valid_macos_sdk_dir(arena, env_ae)) {
+        return normalize_sdk_path(arena, env_ae);
+    }
+
+    /* 2. Standard SDKROOT environment variable */
+    const char *env_sdkroot = getenv("SDKROOT");
+    if (is_valid_macos_sdk_dir(arena, env_sdkroot)) {
+        return normalize_sdk_path(arena, env_sdkroot);
+    }
+
+#ifdef __APPLE__
+    /* 3. Standard Apple SDK paths on macOS hosts (zero external subprocess cost) */
+    static const char *const kMacOsSdkPaths[] = {
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+    };
+    for (size_t i = 0u; i < sizeof(kMacOsSdkPaths) / sizeof(kMacOsSdkPaths[0]); ++i) {
+        if (is_valid_macos_sdk_dir(arena, kMacOsSdkPaths[i])) {
+            return normalize_sdk_path(arena, kMacOsSdkPaths[i]);
+        }
+    }
+
+    /* 4. Fallback to xcrun for custom xcode-select installations */
+    if (cli_file_exists("/usr/bin/xcrun")) {
+        const char *xc_argv[] = {"/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"};
+        CliProcessResult pr = cli_run_process(arena, xc_argv, 4u, NULL, true);
+        if (pr.spawned && pr.exit_code == 0 && pr.captured_output != NULL && pr.captured_len > 0u) {
+            size_t len = pr.captured_len;
+            while (len > 0u && (pr.captured_output[len - 1u] == '\n' ||
+                                pr.captured_output[len - 1u] == '\r' ||
+                                pr.captured_output[len - 1u] == ' ' ||
+                                pr.captured_output[len - 1u] == '\t')) {
+                --len;
+            }
+            if (len > 0u) {
+                char *cand = ae_arena_strndup(arena, pr.captured_output, len);
+                if (is_valid_macos_sdk_dir(arena, cand)) {
+                    return normalize_sdk_path(arena, cand);
+                }
+            }
+        }
+    }
+#endif
+    return NULL;
+}
+
+/* ========================================================================= */
 /* Unified LLD runner: in-process embedded LLD first, external lld fallback  */
 /* ========================================================================= */
 static bool invoke_lld(
@@ -744,6 +826,20 @@ bool cli_link_artifact(
         }
 
         bool is_arm64 = (pt.arch == PROJECT_ARCH_AARCH64);
+        bool needs_macos_sdk = false;
+        for (size_t i = 0u; i < req->input_count; ++i) {
+            if (req->inputs[i].kind == CLI_LINK_INPUT_FRAMEWORK) {
+                needs_macos_sdk = true;
+                break;
+            }
+            if (req->inputs[i].kind == CLI_LINK_INPUT_SYSTEM_LIB &&
+                strcmp(req->inputs[i].value, "System") != 0) {
+                needs_macos_sdk = true;
+                break;
+            }
+        }
+        char *macos_sdk = needs_macos_sdk ? find_macos_sdk_root(arena) : NULL;
+
         push_arg(&argv, &argc, &cap, "-arch");
         push_arg(&argv, &argc, &cap, is_arm64 ? "arm64" : "x86_64");
         push_arg(&argv, &argc, &cap, "-platform_version");
@@ -752,8 +848,14 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "14.0.0");
         push_arg(&argv, &argc, &cap, "-syslibroot");
         push_arg(&argv, &argc, &cap, target_sysroot);
+        if (macos_sdk != NULL) {
+            push_arg(&argv, &argc, &cap, "-syslibroot");
+            push_arg(&argv, &argc, &cap, macos_sdk);
+        }
         push_arg(&argv, &argc, &cap, "-rpath");
         push_arg(&argv, &argc, &cap, "@loader_path");
+        push_arg(&argv, &argc, &cap, "-rpath");
+        push_arg(&argv, &argc, &cap, "@loader_path/../Frameworks");
         push_arg(&argv, &argc, &cap, "-dead_strip");
         if (is_arm64) {
             push_arg(&argv, &argc, &cap, "-adhoc_codesign");
@@ -775,6 +877,14 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-lSystem");
 
         ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
+        if (!ok && needs_macos_sdk && macos_sdk == NULL) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_LINK, DIAGNOSTIC_SEVERITY_INFO,
+                CLI_ERROR_SYSROOT_NOT_FOUND,
+                "no macOS SDK found for Apple frameworks or non-System libraries; "
+                "set AE_MACOS_SDK or SDKROOT (or install Xcode Command Line Tools on macOS)"
+            );
+        }
     }
 
     ae_free(argv);
