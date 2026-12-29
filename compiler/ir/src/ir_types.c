@@ -56,10 +56,12 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
             idx_map[i] = (uint32_t)i;
         }
         unsigned elem_cnt = (unsigned)fc;
+        bool has_tail_pad = false;
         if (nat_abi_sz < t->size) {
             uint64_t pad = t->size - nat_off;
             if (pad > 0u) {
                 elems[elem_cnt++] = LLVMArrayType2(ctx->i8_ty, pad);
+                has_tail_pad = true;
             }
         }
         LLVMStructSetBody(st, elems, elem_cnt, 0);
@@ -87,6 +89,7 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
         ctx->struct_maps[t->id].llvm_indices = idx_map;
         ctx->struct_maps[t->id].llvm_elem_count = elem_cnt;
         ctx->struct_maps[t->id].is_packed = false;
+        ctx->struct_maps[t->id].has_explicit_pad = has_tail_pad;
         return st;
     }
 
@@ -149,7 +152,237 @@ static LLVMTypeRef lower_complete_struct(IrContext *ctx, const SemanticType *t) 
     ctx->struct_maps[t->id].llvm_indices = idx_map;
     ctx->struct_maps[t->id].llvm_elem_count = elem_cnt;
     ctx->struct_maps[t->id].is_packed = true;
+    ctx->struct_maps[t->id].has_explicit_pad = true;
     return st;
+}
+
+/* Pick an aligned chunk element type matching desired_align on the target DataLayout so
+ * multi-payload variants and unions preserve natural ABI alignment and avoid packed-struct
+ * cascading into outer structs. Vector chunks (16B/32B) are only used when allow_vec is true
+ * (mem-agg types > 16B) so <= 16B internal FCAs remain in integer registers across all targets. */
+static LLVMTypeRef pick_aligned_chunk_type(
+    IrContext *ctx,
+    uint64_t desired_align,
+    uint64_t region_size,
+    bool allow_vec
+) {
+    if (allow_vec && desired_align >= 32u && region_size >= 32u) {
+        LLVMTypeRef v32 = LLVMVectorType(ctx->i64_ty, 4);
+        if (LLVMABIAlignmentOfType(ctx->target_data, v32) == 32u &&
+            LLVMABISizeOfType(ctx->target_data, v32) == 32u) {
+            return v32;
+        }
+    }
+    if (allow_vec && desired_align >= 16u && region_size >= 16u) {
+        LLVMTypeRef v16 = LLVMVectorType(ctx->i64_ty, 2);
+        if (LLVMABIAlignmentOfType(ctx->target_data, v16) == 16u &&
+            LLVMABISizeOfType(ctx->target_data, v16) == 16u) {
+            return v16;
+        }
+    }
+    if (desired_align >= 8u && region_size >= 8u &&
+        LLVMABIAlignmentOfType(ctx->target_data, ctx->i64_ty) == 8u) {
+        return ctx->i64_ty;
+    }
+    if (desired_align >= 4u && region_size >= 4u &&
+        LLVMABIAlignmentOfType(ctx->target_data, ctx->i32_ty) == 4u) {
+        return ctx->i32_ty;
+    }
+    if (desired_align >= 2u && region_size >= 2u &&
+        LLVMABIAlignmentOfType(ctx->target_data, ctx->i16_ty) == 2u) {
+        return ctx->i16_ty;
+    }
+    return ctx->i8_ty;
+}
+
+static LLVMTypeRef lower_union_type(IrContext *ctx, const SemanticType *t) {
+    /* Lower all member types so nested types are registered and verified. */
+    for (size_t i = 0; i < t->data.record.fields.count; ++i) {
+        if (lower_type_recursive(ctx, t->data.record.fields.data[i].type_id) == NULL || ctx->has_error) {
+            return NULL;
+        }
+    }
+
+    LLVMTypeRef chunk_ty = pick_aligned_chunk_type(ctx, t->align, t->size, t->size > 16u);
+    uint64_t chunk_sz = LLVMABISizeOfType(ctx->target_data, chunk_ty);
+    if (chunk_sz > 0u) {
+        uint64_t words = t->size / chunk_sz;
+        uint64_t rem = t->size % chunk_sz;
+        LLVMTypeRef elems[2];
+        unsigned cnt = 0;
+        if (words == 1u) {
+            elems[cnt++] = chunk_ty;
+        } else if (words > 1u) {
+            elems[cnt++] = LLVMArrayType2(chunk_ty, words);
+        }
+        if (rem > 0u) {
+            elems[cnt++] = LLVMArrayType2(ctx->i8_ty, rem);
+        }
+        if (cnt > 0u) {
+            LLVMTypeRef cand = LLVMStructTypeInContext(ctx->llvm_ctx, elems, cnt, 0);
+            if (LLVMABISizeOfType(ctx->target_data, cand) == t->size) {
+                return cand;
+            }
+        }
+    }
+
+    /* Exact packed fallback */
+    LLVMTypeRef bytes_arr = LLVMArrayType2(ctx->i8_ty, t->size);
+    LLVMTypeRef ty = LLVMStructTypeInContext(ctx->llvm_ctx, &bytes_arr, 1, 1);
+    uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
+    if (abi_sz != t->size) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "union type %u size mismatch: LLVM=%llu semantic=%llu",
+                 (unsigned)t->id, (unsigned long long)abi_sz, (unsigned long long)t->size);
+        ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
+        return NULL;
+    }
+    return ty;
+}
+
+static LLVMTypeRef lower_variant_type(IrContext *ctx, const SemanticType *t) {
+    LLVMTypeRef tag_ty = lower_type_recursive(ctx, t->data.variant_info.tag_type_id);
+    if (tag_ty == NULL) return NULL;
+    uint64_t tag_sz = ctx->program->types.data[t->data.variant_info.tag_type_id].size;
+    uint64_t poff = t->data.variant_info.payload_offset;
+
+    /* Lower all payload types and determine whether every payload case shares a single LLVM type. */
+    size_t payload_cases = 0;
+    bool same_payload_ty = true;
+    LLVMTypeRef common_pty = NULL;
+    uint64_t common_psz = 0u;
+    uint64_t max_payload_align = 1u;
+
+    for (size_t i = 0; i < t->data.variant_info.cases.count; ++i) {
+        SemanticTypeId ptid = t->data.variant_info.cases.data[i].payload_type_id;
+        if (ptid == SEMANTIC_INVALID_ID) continue;
+        LLVMTypeRef pty = lower_type_recursive(ctx, ptid);
+        if (pty == NULL || ctx->has_error) return NULL;
+        const SemanticType *pt = &ctx->program->types.data[ptid];
+        if (pt->align > max_payload_align) max_payload_align = pt->align;
+        if (payload_cases == 0u) {
+            common_pty = pty;
+            common_psz = pt->size;
+        } else if (pty != common_pty) {
+            same_payload_ty = false;
+        }
+        payload_cases += 1u;
+    }
+
+    /* Case 1: Unit-only variant (zero payload cases) -> non-packed { tag_ty (, [tail x i8]) } */
+    if (payload_cases == 0u) {
+        LLVMTypeRef elems[2];
+        elems[0] = tag_ty;
+        LLVMTypeRef cand1 = LLVMStructTypeInContext(ctx->llvm_ctx, elems, 1, 0);
+        uint64_t sz1 = LLVMABISizeOfType(ctx->target_data, cand1);
+        if (sz1 == t->size && LLVMOffsetOfElement(ctx->target_data, cand1, 0) == 0u) {
+            ctx->variant_info[t->id].is_unit_only = true;
+            ctx->variant_info[t->id].has_explicit_pad = false;
+            return cand1;
+        }
+        if (sz1 < t->size && t->size > tag_sz) {
+            elems[1] = LLVMArrayType2(ctx->i8_ty, t->size - tag_sz);
+            LLVMTypeRef cand2 = LLVMStructTypeInContext(ctx->llvm_ctx, elems, 2, 0);
+            if (LLVMABISizeOfType(ctx->target_data, cand2) == t->size &&
+                LLVMOffsetOfElement(ctx->target_data, cand2, 0) == 0u) {
+                ctx->variant_info[t->id].is_unit_only = true;
+                ctx->variant_info[t->id].has_explicit_pad = true;
+                return cand2;
+            }
+        }
+    }
+
+    /* Case 2: Single-type-payload variant (e.g. Option$[T], Status$[E], ExitStatus) ->
+     * non-packed { tag_ty, P (, [tail x i8]) }. Preserves natural alignment, prevents
+     * outer struct packed cascading, and eliminates <=16B FCA byte shredding (COMP-01). */
+    if (payload_cases > 0u && same_payload_ty && common_pty != NULL) {
+        LLVMTypeRef elems[3];
+        elems[0] = tag_ty;
+        elems[1] = common_pty;
+        LLVMTypeRef cand2 = LLVMStructTypeInContext(ctx->llvm_ctx, elems, 2, 0);
+        uint64_t sz2 = LLVMABISizeOfType(ctx->target_data, cand2);
+        if (sz2 == t->size &&
+            LLVMOffsetOfElement(ctx->target_data, cand2, 0) == 0u &&
+            LLVMOffsetOfElement(ctx->target_data, cand2, 1) == poff) {
+            ctx->variant_info[t->id].is_direct_payload = true;
+            ctx->variant_info[t->id].has_explicit_pad = false;
+            ctx->variant_info[t->id].payload_index = 1u;
+            return cand2;
+        }
+        uint64_t end_off = poff + common_psz;
+        if (sz2 < t->size && end_off < t->size) {
+            elems[2] = LLVMArrayType2(ctx->i8_ty, t->size - end_off);
+            LLVMTypeRef cand3 = LLVMStructTypeInContext(ctx->llvm_ctx, elems, 3, 0);
+            if (LLVMABISizeOfType(ctx->target_data, cand3) == t->size &&
+                LLVMOffsetOfElement(ctx->target_data, cand3, 0) == 0u &&
+                LLVMOffsetOfElement(ctx->target_data, cand3, 1) == poff) {
+                ctx->variant_info[t->id].is_direct_payload = true;
+                ctx->variant_info[t->id].has_explicit_pad = true;
+                ctx->variant_info[t->id].payload_index = 1u;
+                return cand3;
+            }
+        }
+    }
+
+    /* Case 3: Multi-payload variant (e.g. Result$[T, E]) -> non-packed { tag_ty, [words x chunk_ty] (, [rem x i8]) } */
+    if (t->size > poff) {
+        uint64_t payload_region = t->size - poff;
+        uint64_t target_align = max_payload_align;
+        if (t->align > target_align) target_align = t->align;
+        /* A field at offset poff cannot exceed poff's own power-of-two alignment */
+        uint64_t poff_align = poff & (~poff + 1u);
+        if (poff_align > 0u && target_align > poff_align) {
+            target_align = poff_align;
+        }
+        LLVMTypeRef chunk_ty = pick_aligned_chunk_type(ctx, target_align, payload_region, t->size > 16u);
+        uint64_t chunk_sz = LLVMABISizeOfType(ctx->target_data, chunk_ty);
+        if (chunk_sz > 0u) {
+            uint64_t words = payload_region / chunk_sz;
+            uint64_t rem = payload_region % chunk_sz;
+            LLVMTypeRef elems[3];
+            unsigned cnt = 0;
+            elems[cnt++] = tag_ty;
+            if (words == 1u) {
+                elems[cnt++] = chunk_ty;
+            } else if (words > 1u) {
+                elems[cnt++] = LLVMArrayType2(chunk_ty, words);
+            }
+            if (rem > 0u) {
+                elems[cnt++] = LLVMArrayType2(ctx->i8_ty, rem);
+            }
+            if (cnt >= 2u) {
+                LLVMTypeRef cand = LLVMStructTypeInContext(ctx->llvm_ctx, elems, cnt, 0);
+                if (LLVMABISizeOfType(ctx->target_data, cand) == t->size &&
+                    LLVMOffsetOfElement(ctx->target_data, cand, 0) == 0u &&
+                    LLVMOffsetOfElement(ctx->target_data, cand, 1) == poff) {
+                    ctx->variant_info[t->id].has_explicit_pad = (rem > 0u);
+                    return cand;
+                }
+            }
+        }
+    }
+
+    /* Exact packed fallback (e.g. exotic explicit @align pushing payload_offset beyond chunk align) */
+    LLVMTypeRef elems[3];
+    unsigned cnt = 0;
+    elems[cnt++] = tag_ty;
+    if (poff > tag_sz) {
+        elems[cnt++] = LLVMArrayType2(ctx->i8_ty, poff - tag_sz);
+    }
+    if (t->size > poff) {
+        elems[cnt++] = LLVMArrayType2(ctx->i8_ty, t->size - poff);
+    }
+    LLVMTypeRef ty = LLVMStructTypeInContext(ctx->llvm_ctx, elems, cnt, 1);
+    uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
+    if (abi_sz != t->size) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "variant type %u size mismatch: LLVM=%llu semantic=%llu",
+                 (unsigned)t->id, (unsigned long long)abi_sz, (unsigned long long)t->size);
+        ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
+        return NULL;
+    }
+    ctx->variant_info[t->id].has_explicit_pad = true;
+    return ty;
 }
 
 static LLVMTypeRef lower_type_recursive(IrContext *ctx, SemanticTypeId tid) {
@@ -252,44 +485,14 @@ static LLVMTypeRef lower_type_recursive(IrContext *ctx, SemanticTypeId tid) {
         }
         break;
     }
-    case SEMANTIC_TYPE_UNION: {
-        LLVMTypeRef bytes_arr = LLVMArrayType2(ctx->i8_ty, t->size);
-        ty = LLVMStructTypeInContext(ctx->llvm_ctx, &bytes_arr, 1, 1);
-        uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
-        if (abi_sz != t->size) {
-            char msg[256];
-            snprintf(msg, sizeof(msg), "union type %u size mismatch: LLVM=%llu semantic=%llu",
-                     (unsigned)tid, (unsigned long long)abi_sz, (unsigned long long)t->size);
-            ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
-            return NULL;
-        }
+    case SEMANTIC_TYPE_UNION:
+        ty = lower_union_type(ctx, t);
+        if (ty == NULL) return NULL;
         break;
-    }
-    case SEMANTIC_TYPE_VARIANT: {
-        LLVMTypeRef tag_ty = lower_type_recursive(ctx, t->data.variant_info.tag_type_id);
-        if (tag_ty == NULL) return NULL;
-        uint64_t tag_sz = ctx->program->types.data[t->data.variant_info.tag_type_id].size;
-        uint64_t poff = t->data.variant_info.payload_offset;
-        LLVMTypeRef elems[3];
-        unsigned cnt = 0;
-        elems[cnt++] = tag_ty;
-        if (poff > tag_sz) {
-            elems[cnt++] = LLVMArrayType2(ctx->i8_ty, poff - tag_sz);
-        }
-        if (t->size > poff) {
-            elems[cnt++] = LLVMArrayType2(ctx->i8_ty, t->size - poff);
-        }
-        ty = LLVMStructTypeInContext(ctx->llvm_ctx, elems, cnt, 1);
-        uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
-        if (abi_sz != t->size) {
-            char msg[256];
-            snprintf(msg, sizeof(msg), "variant type %u size mismatch: LLVM=%llu semantic=%llu",
-                     (unsigned)tid, (unsigned long long)abi_sz, (unsigned long long)t->size);
-            ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
-            return NULL;
-        }
+    case SEMANTIC_TYPE_VARIANT:
+        ty = lower_variant_type(ctx, t);
+        if (ty == NULL) return NULL;
         break;
-    }
     case SEMANTIC_TYPE_STRUCT:
         /* Already pre-created in pass 1 */
         return lower_complete_struct(ctx, t);
@@ -305,6 +508,7 @@ bool ir_lower_types(IrContext *ctx) {
 
     ctx->llvm_types = (LLVMTypeRef *)ae_arena_calloc(ctx->scratch_arena, n, sizeof(LLVMTypeRef));
     ctx->struct_maps = (IrStructFieldMap *)ae_arena_calloc(ctx->scratch_arena, n, sizeof(IrStructFieldMap));
+    ctx->variant_info = (IrVariantLayoutInfo *)ae_arena_calloc(ctx->scratch_arena, n, sizeof(IrVariantLayoutInfo));
     ctx->abi_sigs = (IrAbiFnSig **)ae_arena_calloc(ctx->scratch_arena, n, sizeof(IrAbiFnSig *));
 
     /* Pass 1: pre-create named opaque structs so cyclic &Struct references resolve cleanly */
