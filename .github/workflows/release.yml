@@ -10,10 +10,6 @@ on:
         description: "Release version without leading 'v' (defaults to VERSION file)"
         required: false
         default: ""
-      ae_ref:
-        description: "Branch or tag of solid-matrix/ae to verify against"
-        required: false
-        default: "main"
 
 permissions:
   contents: write
@@ -76,24 +72,22 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Checkout solid-matrix/ae standard libraries
-        uses: actions/checkout@v4
-        with:
-          repository: solid-matrix/ae
-          ref: ${{ inputs.ae_ref || 'main' }}
-          path: _ci_repo/ae
-
-      - name: Resolve release version
+      - name: Resolve & verify release version
         id: ver
         shell: bash
         run: |
           set -euo pipefail
+          FILE_VER="$(tr -d ' \t\r\n' < VERSION)"
           if [[ -n "${{ inputs.version }}" ]]; then
             VER="${{ inputs.version }}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
+            if [[ "${VER}" != "${FILE_VER}" ]]; then
+              echo "::error::Tag 'v${VER}' does not match VERSION file ('${FILE_VER}'). Update VERSION before tagging."
+              exit 1
+            fi
           else
-            VER="$(tr -d ' \t\r\n' < VERSION)"
+            VER="${FILE_VER}"
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${VER}"
@@ -194,17 +188,17 @@ jobs:
 
           AE_BIN="${PWD}/compiler/build/${PLAT}/release-static/bin/ae"
           if [[ "${{ matrix.run_lint_and_cross }}" == "true" ]]; then
+            python3 compiler/scripts/bump-version.py --check
             python3 compiler/scripts/ci-test.py lint \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --repo-dir "${PWD}/_ci_repo" --include-core
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --include-core
             python3 compiler/scripts/ci-test.py cross \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --repo-dir "${PWD}/_ci_repo" --include-core --mode release
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --include-core --mode release
           fi
 
           python3 compiler/scripts/ci-test.py test \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
             --sysroot-dir "${PWD}/sysroot" \
-            --repo-dir "${PWD}/_ci_repo" \
             --include-core \
             --targets "${{ matrix.test_targets }}" \
             --modes "debug,release" \
@@ -248,7 +242,6 @@ jobs:
             --ae $ae `
             --core-dir (Join-Path $PWD "core") `
             --sysroot-dir (Join-Path $PWD "sysroot") `
-            --repo-dir (Join-Path $PWD "_ci_repo") `
             --include-core `
             --targets "${{ matrix.test_targets }}" `
             --modes "debug,release" `
@@ -316,10 +309,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/* --clobber
+          EXTRA_ARGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* --clobber
           else
-            gh release create "${TAG}" release-assets/* \
+            gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* \
               --title "aelang ${TAG}" \
-              --generate-notes
+              --generate-notes \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
           fi
