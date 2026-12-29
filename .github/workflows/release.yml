@@ -10,10 +10,6 @@ on:
         description: "Release version without leading 'v' (defaults to VERSION file)"
         required: false
         default: ""
-      ae_ref:
-        description: "Branch or tag of solid-matrix/ae to verify against"
-        required: false
-        default: "main"
 
 permissions:
   contents: write
@@ -75,13 +71,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      - name: Checkout solid-matrix/ae standard libraries
-        uses: actions/checkout@v4
-        with:
-          repository: solid-matrix/ae
-          ref: ${{ inputs.ae_ref || 'main' }}
-          path: _ci_repo/ae
 
       - name: Resolve & verify release version
         id: ver
@@ -201,16 +190,15 @@ jobs:
           if [[ "${{ matrix.run_lint_and_cross }}" == "true" ]]; then
             python3 compiler/scripts/bump-version.py --check
             python3 compiler/scripts/ci-test.py lint \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --repo-dir "${PWD}/_ci_repo" --include-core
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --include-core
             python3 compiler/scripts/ci-test.py cross \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --repo-dir "${PWD}/_ci_repo" --include-core --mode release
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --include-core --mode release
           fi
 
           python3 compiler/scripts/ci-test.py test \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
             --sysroot-dir "${PWD}/sysroot" \
-            --repo-dir "${PWD}/_ci_repo" \
             --include-core \
             --targets "${{ matrix.test_targets }}" \
             --modes "debug,release" \
@@ -254,7 +242,6 @@ jobs:
             --ae $ae `
             --core-dir (Join-Path $PWD "core") `
             --sysroot-dir (Join-Path $PWD "sysroot") `
-            --repo-dir (Join-Path $PWD "_ci_repo") `
             --include-core `
             --targets "${{ matrix.test_targets }}" `
             --modes "debug,release" `
