@@ -159,7 +159,7 @@ cmake -G Ninja \
     -DLLVM_ENABLE_HTTPLIB=OFF \
     -DLLVM_ENABLE_TERMINFO=OFF \
     -DLLVM_ENABLE_Z3_SOLVER=OFF \
-    "${EXTRA_FLAGS[@]}"
+    ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}
 
 echo "==> Building and installing static LLVM (${JOBS} parallel jobs)..."
 cmake --build "${BUILD_DIR}" --target install -j "${JOBS}"
