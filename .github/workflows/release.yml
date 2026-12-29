@@ -83,17 +83,22 @@ jobs:
           ref: ${{ inputs.ae_ref || 'main' }}
           path: _ci_repo/ae
 
-      - name: Resolve release version
+      - name: Resolve & verify release version
         id: ver
         shell: bash
         run: |
           set -euo pipefail
+          FILE_VER="$(tr -d ' \t\r\n' < VERSION)"
           if [[ -n "${{ inputs.version }}" ]]; then
             VER="${{ inputs.version }}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
+            if [[ "${VER}" != "${FILE_VER}" ]]; then
+              echo "::error::Tag 'v${VER}' does not match VERSION file ('${FILE_VER}'). Update VERSION before tagging."
+              exit 1
+            fi
           else
-            VER="$(tr -d ' \t\r\n' < VERSION)"
+            VER="${FILE_VER}"
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${VER}"
@@ -194,6 +199,7 @@ jobs:
 
           AE_BIN="${PWD}/compiler/build/${PLAT}/release-static/bin/ae"
           if [[ "${{ matrix.run_lint_and_cross }}" == "true" ]]; then
+            python3 compiler/scripts/bump-version.py --check
             python3 compiler/scripts/ci-test.py lint \
               --ae "${AE_BIN}" --core-dir "${PWD}/core" --repo-dir "${PWD}/_ci_repo" --include-core
             python3 compiler/scripts/ci-test.py cross \
@@ -316,10 +322,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber
           else
             gh release create "${TAG}" release-assets/* \
               --title "aelang ${TAG}" \
-              --generate-notes
+              --generate-notes \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
           fi
