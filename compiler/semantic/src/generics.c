@@ -552,6 +552,12 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
         if (gi->assoc_decl == assoc_decl && gi->owner_arg_count == owner_arg_count &&
             generic_args_equal(gi->owner_args, owner_args, owner_arg_count)) {
             if (gi->eval_state == 1) {
+                /* Taking the symbol address of an already-registered static/const storage object
+                 * does not depend on its initializer value (allows self/mutual address references,
+                 * matching non-generic static objects; @thread_local is rejected by const_eval). */
+                if (gi->is_storage_obj && gi->global_id != SEMANTIC_INVALID_ID) {
+                    return gi;
+                }
                 sema_emit_error(ctx, SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, use_project_id, use_unit_index, use_source, use_span);
                 return NULL;
             }

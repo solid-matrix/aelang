@@ -1,5 +1,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #else
 #include <dirent.h>
@@ -162,6 +164,16 @@ int cli_run_fmt_cmd(
     /* Mode 1: --stdin */
     if (opts->fmt_stdin) {
         FILE *in = (env->in_stream != NULL) ? env->in_stream : stdin;
+#ifdef _WIN32
+        int prev_in_mode = -1;
+        int prev_out_mode = -1;
+        if (in == stdin) {
+            prev_in_mode = _setmode(_fileno(stdin), _O_BINARY);
+        }
+        if (out == stdout) {
+            prev_out_mode = _setmode(_fileno(stdout), _O_BINARY);
+        }
+#endif
         size_t len = 0u;
         uint8_t *bytes = read_all_stream(arena, in, &len);
         SourceManager *sm = ae_source_manager_create();
@@ -171,20 +183,26 @@ int cli_run_fmt_cmd(
         dctx->display_map_count = 1u;
 
         FmtResult fr = ae_fmt_source(src, arena);
+        int rc = 0;
         if (!fr.ok) {
             cli_diag_emit_slice(dctx, fr.diagnostics);
-            dctx->display_map = NULL;
-            dctx->display_map_count = 0u;
-            ae_source_manager_destroy(sm);
-            return 1;
-        }
-        if (fr.formatted.length > 0u && fr.formatted.data != NULL) {
+            rc = 1;
+        } else if (fr.formatted.length > 0u && fr.formatted.data != NULL) {
             (void)fwrite(fr.formatted.data, 1u, fr.formatted.length, out);
+            (void)fflush(out);
         }
+#ifdef _WIN32
+        if (prev_out_mode != -1) {
+            (void)_setmode(_fileno(stdout), prev_out_mode);
+        }
+        if (prev_in_mode != -1) {
+            (void)_setmode(_fileno(stdin), prev_in_mode);
+        }
+#endif
         dctx->display_map = NULL;
         dctx->display_map_count = 0u;
         ae_source_manager_destroy(sm);
-        return 0;
+        return rc;
     }
 
     const char *cwd = (env->cwd != NULL && env->cwd[0] != '\0') ? env->cwd : ".";
