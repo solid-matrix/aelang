@@ -632,6 +632,47 @@ func test_intrinsics_hw_vs_soft_exact() {
         f64::to_bits(Intrinsics::fma_f64_soft(f64::MAX, 2.0_f64, -f64::MAX)),
         "fma_f64 hw == soft overflow cancel"
     );
+    // Regression: finite a*b overflow with opposite-sign Inf c must return c (not NaN)
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64_soft(1.0e200_f64, 1.0e200_f64, f64::NEG_INF)),
+        f64::to_bits(f64::NEG_INF),
+        "fma_f64_soft finite*finite + (-Inf) == -Inf"
+    );
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64(1.0e200_f64, 1.0e200_f64, f64::NEG_INF)),
+        f64::to_bits(Intrinsics::fma_f64_soft(1.0e200_f64, 1.0e200_f64, f64::NEG_INF)),
+        "fma_f64 hw == soft finite*finite + (-Inf)"
+    );
+    // Regression: TwoProd exact cancellation leaving r_hi == 0 and bit 63 of r_lo == 1 (lz == 0)
+    let tp_a1 = f64::from_bits(0x3FF0_FE13_F24E_5112_u64);
+    let tp_b1 = f64::from_bits(0x3FF4_BA05_F0DD_AF79_u64);
+    let tp_c1 = f64::from_bits(0xBFF6_0328_E5F7_8A7F_u64);
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64_soft(tp_a1, tp_b1, tp_c1)),
+        0xBC07_C098_3303_F000_u64,
+        "fma_f64_soft r_hi==0 lz==0 exact"
+    );
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64(tp_a1, tp_b1, tp_c1)),
+        f64::to_bits(Intrinsics::fma_f64_soft(tp_a1, tp_b1, tp_c1)),
+        "fma_f64 hw == soft r_hi==0 lz==0"
+    );
+    // Sweep 2048 pseudorandom TwoProd pairs across hw vs soft
+    let f64_st = @var(0x1234_5678_9ABC_DEF1_u64);
+    let f64_k = @var(0u);
+    while (*f64_k < 2048u) {
+        set f64_st = *f64_st * 6364136223846793005_u64 + 1442695040888963407_u64;
+        let sa = f64::from_bits(0x3FF0_0000_0000_0000_u64 | (*f64_st & 0x000F_FFFF_FFFF_FFFF_u64));
+        set f64_st = *f64_st * 6364136223846793005_u64 + 1442695040888963407_u64;
+        let sb = f64::from_bits(0x3FF0_0000_0000_0000_u64 | (*f64_st & 0x000F_FFFF_FFFF_FFFF_u64));
+        let sp = sa * sb;
+        t_assert_eq$[u64](
+            f64::to_bits(Intrinsics::fma_f64(sa, sb, -sp)),
+            f64::to_bits(Intrinsics::fma_f64_soft(sa, sb, -sp)),
+            "fma_f64 hw == soft TwoProd sweep"
+        );
+        set f64_k = *f64_k + 1u;
+    }
 
     let a32 = 1.0_f32 + f32::EPSILON;
     let p32 = a32 * a32;
@@ -648,6 +689,78 @@ func test_intrinsics_hw_vs_soft_exact() {
         f32::to_bits(Intrinsics::fma_f32_soft(tr_a, tr_b, tr_c)),
         "fma_f32 hw == soft double-rounding trap"
     );
+
+    // STD-12: Subnormal & underflow f32 double-rounding regressions (baseline soft == exact == hw FMA3)
+    let sub_a = [8u]u32{
+        0x1A00_0020_u32,
+        0x9A00_0020_u32,
+        0x1A00_0000_u32,
+        0x1A00_0000_u32,
+        0x1A00_0020_u32,
+        0x1A00_0020_u32,
+        0x1A00_0020_u32,
+        0x9A00_0020_u32,
+    };
+    let sub_b = [8u]u32{
+        0x19FF_FFC0_u32,
+        0x19FF_FFC0_u32,
+        0x1A00_0000_u32,
+        0x1A00_0000_u32,
+        0x1A00_0020_u32,
+        0x19FF_FFC0_u32,
+        0x1A00_0020_u32,
+        0x19FF_FFC0_u32,
+    };
+    let sub_c = [8u]u32{
+        0x0040_0001_u32,
+        0x8040_0001_u32,
+        0x0040_0001_u32,
+        0x0040_0000_u32,
+        0x0040_0000_u32,
+        0x0000_0000_u32,
+        0x0000_0000_u32,
+        0x8000_0000_u32,
+    };
+    let sub_exp = [8u]u32{
+        0x0040_0001_u32,
+        0x8040_0001_u32,
+        0x0040_0002_u32,
+        0x0040_0000_u32,
+        0x0040_0001_u32,
+        0x0000_0000_u32,
+        0x0000_0001_u32,
+        0x8000_0000_u32,
+    };
+    set i = 0u;
+    while (*i < 8u) {
+        let sa = f32::from_bits(sub_a[*i]);
+        let sb = f32::from_bits(sub_b[*i]);
+        let sc = f32::from_bits(sub_c[*i]);
+        let got_hw = f32::to_bits(Intrinsics::fma_f32(sa, sb, sc));
+        let got_soft = f32::to_bits(Intrinsics::fma_f32_soft(sa, sb, sc));
+        t_assert_eq$[u32](got_soft, sub_exp[*i], "fma_f32_soft subnormal exact");
+        t_assert_eq$[u32](got_hw, sub_exp[*i], "fma_f32 hw subnormal exact");
+        set i = *i + 1u;
+    }
+
+    // Sweep all 24 subnormal/min-normal bit positions for hw == soft parity
+    let bit = @var(0u);
+    while (*bit < 24u) {
+        let c_odd = f32::from_bits((1_u32 << *bit) | 1_u32);
+        let a_lo = f32::from_bits(0x1A00_0020_u32);
+        let b_lo = f32::from_bits(0x19FF_FFC0_u32);
+        t_assert_eq$[u32](
+            f32::to_bits(Intrinsics::fma_f32(a_lo, b_lo, c_odd)),
+            f32::to_bits(Intrinsics::fma_f32_soft(a_lo, b_lo, c_odd)),
+            "fma_f32 subnormal sweep below midpoint"
+        );
+        t_assert_eq$[u32](
+            f32::to_bits(Intrinsics::fma_f32(a_lo, a_lo, c_odd)),
+            f32::to_bits(Intrinsics::fma_f32_soft(a_lo, a_lo, c_odd)),
+            "fma_f32 subnormal sweep above midpoint"
+        );
+        set bit = *bit + 1u;
+    }
 }
 
 @test

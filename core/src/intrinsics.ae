@@ -183,7 +183,17 @@ func Intrinsics::fma_f32_soft(a: f32, b: f32, c: f32): f32 {
     let res = xy + cd;
     let u = @var(@bitcast(u64, res));
     let e = (*u >> 52u) & 0x7FF_u64;
-    if ((*u & 0x1FFF_FFFF_u64) == 0x1000_0000_u64 && e != 0x7FF_u64) {
+    let need_fix = @var(false);
+    if (e >= 897_u64) {
+        if ((*u & 0x1FFF_FFFF_u64) == 0x1000_0000_u64 && e != 0x7FF_u64) {
+            set need_fix = true;
+        }
+    } else if (e >= 873_u64 && (*u & 1_u64) == 0_u64) {
+        // Subnormal f32 or 2^-150 underflow boundary: apply Boldo-Melquiond round-to-odd
+        // in f64 whenever the rounded sum is even and has a non-zero TwoSum remainder.
+        set need_fix = true;
+    }
+    if (*need_fix) {
         let err = @var(0.0_f64);
         if (f64::abs(xy) >= f64::abs(cd)) {
             set err = (xy - res) + cd;
@@ -223,6 +233,9 @@ func f64_decode_nonzero(x: f64): F64FmaParts {
 @internal
 func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     if (!f64::is_finite(a) || !f64::is_finite(b) || !f64::is_finite(c)) {
+        if (f64::is_finite(a) && f64::is_finite(b) && f64::is_infinite(c)) {
+            return c;
+        }
         return a * b + c;
     }
     if (a == 0.0_f64 || b == 0.0_f64 || c == 0.0_f64) {
@@ -350,6 +363,10 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
             set r_hi = (*r_hi << su) | (*r_lo >> (64u - su));
             set r_lo = *r_lo << su;
             set r_exp = *r_exp - sh;
+        } else if (sh < 0_i32) {
+            set r_lo = *r_hi << 63u;
+            set r_hi = *r_hi >> 1u;
+            set r_exp = *r_exp + 1_i32;
         }
     }
 
