@@ -101,6 +101,37 @@ COMPILER_RT_GENERIC = [
     "umoddi3.c", "umodsi3.c", "umodti3.c",
 ]
 
+# IEEE 754 binary128 (TFmode / long double on Linux AArch64) soft-float builtins.
+# Required by musl's vfprintf/frexpl and any AArch64 Linux code using long double.
+COMPILER_RT_TF = [
+    "addtf3.c",
+    "comparetf2.c",
+    "divtc3.c",
+    "divtf3.c",
+    "extenddftf2.c",
+    "extendhftf2.c",
+    "extendsftf2.c",
+    "fixtfdi.c",
+    "fixtfsi.c",
+    "fixtfti.c",
+    "fixunstfdi.c",
+    "fixunstfsi.c",
+    "fixunstfti.c",
+    "floatditf.c",
+    "floatsitf.c",
+    "floattitf.c",
+    "floatunditf.c",
+    "floatunsitf.c",
+    "floatuntitf.c",
+    "multc3.c",
+    "multf3.c",
+    "powitf2.c",
+    "subtf3.c",
+    "trunctfdf2.c",
+    "trunctfhf2.c",
+    "trunctfsf2.c",
+]
+
 # Minimal PIE startup assembly for glibc 2.28+ (calls __libc_start_main with main, argc, argv).
 GLIBC_SCRT1_X86_64 = r"""
 .text
@@ -261,10 +292,20 @@ def build_compiler_rt_builtins(
     obj_dir.mkdir(parents=True, exist_ok=True)
 
     sources: list[Path] = []
+    use_aarch64_fp_mode = (arch == "aarch64" and (builtins_dir / "aarch64" / "fp_mode.c").exists())
     for name in COMPILER_RT_GENERIC:
+        if name == "fp_mode.c" and use_aarch64_fp_mode:
+            sources.append(builtins_dir / "aarch64" / "fp_mode.c")
+            continue
         p = builtins_dir / name
         if p.exists():
             sources.append(p)
+
+    if arch == "aarch64" and not is_windows and not is_macos:
+        for name in COMPILER_RT_TF:
+            p = builtins_dir / name
+            if p.exists():
+                sources.append(p)
 
     if is_windows:
         if arch == "x86_64":
