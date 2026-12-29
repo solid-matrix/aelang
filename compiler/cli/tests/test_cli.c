@@ -275,7 +275,7 @@ static void test_cli_args_parsing_and_validation(void) {
         const char *a3[] = {"ae", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "ae 0.1.4", "--version");
+        assert_contains(c3.out_text, "ae 0.1.5", "--version");
     }
 
     ae_arena_destroy(a);
@@ -292,7 +292,7 @@ static void test_cli_env_and_version(void) {
         const char *argv[] = {"ae", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "ae 0.1.4", "version header");
+        assert_contains(c.out_text, "ae 0.1.5", "version header");
         assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
@@ -638,25 +638,25 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let vneg_64: f64 = Memory::volatile_load$[f64](pneg_64);\n"
             "    let vsub_32: f32 = Memory::volatile_load$[f32](psub_32);\n"
             "    let vsub_64: f64 = Memory::volatile_load$[f64](psub_64);\n"
-            "    if (f32::sqrt(4.0_f32) != 2.0_f32 || f64::sqrt(9.0_f64) != 3.0_f64) {\n"
+            "    if (Intrinsics::sqrt_f32(4.0_f32) != 2.0_f32 || Intrinsics::sqrt_f64(9.0_f64) != 3.0_f64) {\n"
             "        trap(@location(\"sqrt basic mismatch\"));\n"
             "    }\n"
-            "    if (f32::to_bits(f32::sqrt(v2_32)) != 0x3FB5_04F3_u32 ||\n"
-            "        f64::to_bits(f64::sqrt(v2_64)) != 0x3FF6_A09E_667F_3BCD_u64) {\n"
+            "    if (f32::to_bits(Intrinsics::sqrt_f32(v2_32)) != 0x3FB5_04F3_u32 ||\n"
+            "        f64::to_bits(Intrinsics::sqrt_f64(v2_64)) != 0x3FF6_A09E_667F_3BCD_u64) {\n"
             "        trap(@location(\"sqrt ulp mismatch\"));\n"
             "    }\n"
-            "    if (f32::to_bits(f32::sqrt(vnz_32)) != 0x8000_0000_u32 ||\n"
-            "        f64::to_bits(f64::sqrt(vnz_64)) != 0x8000_0000_0000_0000_u64 ||\n"
-            "        f64::to_bits(f64::sqrt(0.0_f64)) != 0_u64) {\n"
+            "    if (f32::to_bits(Intrinsics::sqrt_f32(vnz_32)) != 0x8000_0000_u32 ||\n"
+            "        f64::to_bits(Intrinsics::sqrt_f64(vnz_64)) != 0x8000_0000_0000_0000_u64 ||\n"
+            "        f64::to_bits(Intrinsics::sqrt_f64(0.0_f64)) != 0_u64) {\n"
             "        trap(@location(\"sqrt zero sign mismatch\"));\n"
             "    }\n"
-            "    if (f64::sqrt(f64::INF) != f64::INF || f32::sqrt(f32::INF) != f32::INF ||\n"
-            "        !f64::is_nan(f64::sqrt(vneg_64)) || !f32::is_nan(f32::sqrt(vneg_32)) ||\n"
-            "        !f64::is_nan(f64::sqrt(f64::NAN)) || !f32::is_nan(f32::sqrt(f32::NAN))) {\n"
+            "    if (Intrinsics::sqrt_f64(f64::INF) != f64::INF || Intrinsics::sqrt_f32(f32::INF) != f32::INF ||\n"
+            "        !f64::is_nan(Intrinsics::sqrt_f64(vneg_64)) || !f32::is_nan(Intrinsics::sqrt_f32(vneg_32)) ||\n"
+            "        !f64::is_nan(Intrinsics::sqrt_f64(f64::NAN)) || !f32::is_nan(Intrinsics::sqrt_f32(f32::NAN))) {\n"
             "        trap(@location(\"sqrt special mismatch\"));\n"
             "    }\n"
-            "    if (f32::to_bits(f32::sqrt(vsub_32)) != 0x1A80_0000_u32 ||\n"
-            "        f64::to_bits(f64::sqrt(vsub_64)) != 0x1E60_0000_0000_0000_u64) {\n"
+            "    if (f32::to_bits(Intrinsics::sqrt_f32(vsub_32)) != 0x1A80_0000_u32 ||\n"
+            "        f64::to_bits(Intrinsics::sqrt_f64(vsub_64)) != 0x1E60_0000_0000_0000_u64) {\n"
             "        trap(@location(\"sqrt subnormal mismatch\"));\n"
             "    }\n"
             "    check_core_primitives();\n"
@@ -675,13 +675,13 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let vm_hi3: u64 = Memory::volatile_load$[u64](pm_hi3);\n"
             "    let vm_zero: u64 = Memory::volatile_load$[u64](pm_zero);\n"
             "    let vm_two: u64 = Memory::volatile_load$[u64](pm_two);\n"
-            "    if (u64::mul_high(vm_zero, vm_max) != 0_u64 ||\n"
-            "        u64::mul_high(vm_max, 1_u64) != 0_u64 ||\n"
-            "        u64::mul_high(vm_max, vm_max) != 0xFFFF_FFFF_FFFF_FFFE_u64 ||\n"
-            "        u64::mul_high(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
-            "        u64::mul_high(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
-            "        u64::mul_high(vm_hi1, vm_two) != 1_u64) {\n"
-            "        trap(@location(\"u64::mul_high mismatch\"));\n"
+            "    if (Intrinsics::mul_high_u64(vm_zero, vm_max) != 0_u64 ||\n"
+            "        Intrinsics::mul_high_u64(vm_max, 1_u64) != 0_u64 ||\n"
+            "        Intrinsics::mul_high_u64(vm_max, vm_max) != 0xFFFF_FFFF_FFFF_FFFE_u64 ||\n"
+            "        Intrinsics::mul_high_u64(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
+            "        Intrinsics::mul_high_u64(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
+            "        Intrinsics::mul_high_u64(vm_hi1, vm_two) != 1_u64) {\n"
+            "        trap(@location(\"Intrinsics::mul_high_u64 mismatch\"));\n"
             "    }\n"
             "    let cm_ok = u64::checked_mul(0xFFFF_FFFF_u64, 0x1_0000_0001_u64);\n"
             "    if (!(cm_ok is Result$[u64, Error]::Ok) || (cm_ok as Result$[u64, Error]::Ok) != u64::MAX) {\n"
@@ -2352,6 +2352,70 @@ static void test_cli_doc(void) {
     ae_arena_destroy(a);
 }
 
+static void test_cli_cpu_option(void) {
+    Arena *a = ae_arena_create();
+    char pdir[512], cfg[512], src[512];
+    make_path(pdir, sizeof(pdir), g_test_root, "cpu_opt_proj");
+    make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+    make_path(src, sizeof(src), pdir, "src/lib.ae");
+    write_text_file(cfg, "[build]\noutput = \"cpulib\"\n[source]\ndir = \"src\"\n");
+    write_text_file(
+        src,
+        "@export(\"fma8\")\n"
+        "func fma8(pa: &readonly f32, pb: &readonly f32, pc: &readonly f32, out: &writeonly f32) cdecl {\n"
+        "    let a = Simd$[f32, 8u]::unaligned_load(pa);\n"
+        "    let b = Simd$[f32, 8u]::unaligned_load(pb);\n"
+        "    let c = Simd$[f32, 8u]::unaligned_load(pc);\n"
+        "    Simd$[f32, 8u]::unaligned_store(out, Simd$[f32, 8u]::mul_add(a, b, c));\n"
+        "}\n"
+    );
+
+    /* Valid --cpu baseline and --cpu x86-64-v3 */
+    {
+        const char *argv[] = {"ae", "check", "-p", pdir, "--static", "--target", "linux-x86_64-musl", "--cpu", "baseline", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 11, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    {
+        const char *argv[] = {"ae", "build", "-p", pdir, "--static", "--mode", "release", "--target", "linux-x86_64-musl", "--cpu=x86-64-v3", "--emit", "asm", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 14, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+        char asm_path[512];
+        snprintf(asm_path, sizeof(asm_path), "%s/build/linux-x86_64-musl/release/obj/cpulib.s", pdir);
+        char *asm_txt = read_stream_file(a, asm_path);
+        assert_contains(asm_txt, "vfmadd", "x86-64-v3 emits vfmadd");
+        assert_contains(asm_txt, "%ymm", "x86-64-v3 emits ymm");
+    }
+
+    /* Invalid CPU rejected at DRIVER stage */
+    {
+        const char *argv[] = {"ae", "check", "-p", pdir, "--static", "--target", "linux-x86_64-musl", "--cpu", "bogus-cpu", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 11, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        assert_contains(c.err_text, "unsupported CPU", "invalid cpu diagnostic");
+    }
+
+    /* Duplicate --cpu rejected */
+    {
+        const char *argv[] = {"ae", "check", "-p", pdir, "--cpu", "baseline", "--cpu", "x86-64-v3", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 10, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        assert_contains(c.err_text, "duplicate option '--cpu'", "duplicate cpu diagnostic");
+    }
+
+#if defined(__x86_64__) || defined(_M_X64)
+    /* Cross-arch --cpu native rejected */
+    {
+        const char *argv[] = {"ae", "check", "-p", pdir, "--static", "--target", "linux-aarch64-musl", "--cpu", "native", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 11, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        assert_contains(c.err_text, "native", "cross-arch native cpu diagnostic");
+    }
+#endif
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -2377,6 +2441,7 @@ int main(void) {
     RUN_TEST(test_cli_e2e_cross_compile_matrix);
     RUN_TEST(test_cli_macos_sdk_and_rpath);
     RUN_TEST(test_cli_e2e_test_framework);
+    RUN_TEST(test_cli_cpu_option);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

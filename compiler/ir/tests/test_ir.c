@@ -1301,10 +1301,10 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let c1: u32 = fp(val) + u8::count_ones(0x55u8) + u64::count_ones(v64);\n"
         "    let lz: u32 = u32::leading_zeros(val) + u32::trailing_zeros(val);\n"
         "    let sw: u32 = u32::byte_swap(val) + @itoi(u32, u16::byte_swap(v16));\n"
-        "    let mh_fp: &func(u64, u64): u64 = u64::mul_high;\n"
+        "    let mh_fp: &func(u64, u64): u64 = Intrinsics::mul_high_u64;\n"
         "    let mh: u32 = @itoi(u32, mh_fp(v64, u64::MAX));\n"
-        "    let sq_fp: &func(f64): f64 = f64::sqrt;\n"
-        "    let sq_sum: u32 = @ftoi(u32, f32::sqrt(4.0_f32)) + @ftoi(u32, sq_fp(9.0_f64));\n"
+        "    let sq_fp: &func(f64): f64 = Intrinsics::sqrt_f64;\n"
+        "    let sq_sum: u32 = @ftoi(u32, Intrinsics::sqrt_f32(4.0_f32)) + @ftoi(u32, sq_fp(9.0_f64));\n"
         "    // Unaligned, volatile & raw byte-block ops\n"
         "    let ul: u32 = Memory::unaligned_load$[u32](raw);\n"
         "    Memory::unaligned_store$[u32](raw, ul + 1u32);\n"
@@ -1462,8 +1462,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
     /* Hardware sqrt zero-libm assembly verification across x86_64, x86 (+sse2), and aarch64 */
     {
         const char *sqrt_src =
-            "@export(\"ae_sqrt32\") func ae_sqrt32(x: f32) cdecl: f32 { return f32::sqrt(x); }\n"
-            "@export(\"ae_sqrt64\") func ae_sqrt64(x: f64) cdecl: f64 { return f64::sqrt(x); }\n";
+            "@export(\"ae_sqrt32\") func ae_sqrt32(x: f32) cdecl: f32 { return Intrinsics::sqrt_f32(x); }\n"
+            "@export(\"ae_sqrt64\") func ae_sqrt64(x: f64) cdecl: f64 { return Intrinsics::sqrt_f64(x); }\n";
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
         ir_opts.opt_level = IR_OPT_O2;
@@ -1481,6 +1481,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtsd"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f32_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f64_soft"));
             destroy_compiled_ir(&ci);
         }
 
@@ -1494,6 +1496,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtsd"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "calll"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f32_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f64_soft"));
             destroy_compiled_ir(&ci);
         }
 
@@ -1507,14 +1511,16 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fsqrt\td0, d0"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
             TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f32_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "sqrt_f64_soft"));
             destroy_compiled_ir(&ci);
         }
     }
 
-    /* Hardware u64::mul_high zero-runtime-helper assembly + volatile_zero_bytes DSE-resistance verification */
+    /* Hardware Intrinsics::mul_high_u64 zero-runtime-helper assembly + volatile_zero_bytes DSE-resistance verification */
     {
         const char *crypto_prim_src =
-            "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return u64::mul_high(a, b); }\n"
+            "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return Intrinsics::mul_high_u64(a, b); }\n"
             "@export(\"ae_wipe16\") func ae_wipe16(seed: u8) cdecl {\n"
             "    let buf = @var([16u]u8{ seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed });\n"
             "    Memory::volatile_zero_bytes(buf[0u], 16u);\n"
@@ -1955,6 +1961,205 @@ static void test_ir_prune_unreachable_01(void) {
     }
 }
 
+/* ========================================================================= */
+/* 12. SIMD 128b/256b/512b lowering, zero-libm & --cpu microarchitecture     */
+/* ========================================================================= */
+static void test_ir_simd_and_cpu_profiles(void) {
+    /* 1. CPU validation matrix */
+    {
+        char err[256];
+        SemanticTarget x64_lin = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU};
+        SemanticTarget arm_lin = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU};
+        TEST_ASSERT_TRUE(ae_ir_validate_cpu(x64_lin, (StringView){NULL, 0}, err, sizeof(err)));
+        TEST_ASSERT_TRUE(ae_ir_validate_cpu(x64_lin, AE_STRING_VIEW_LIT("baseline"), err, sizeof(err)));
+        TEST_ASSERT_TRUE(ae_ir_validate_cpu(x64_lin, AE_STRING_VIEW_LIT("x86-64-v3"), err, sizeof(err)));
+        TEST_ASSERT_TRUE(ae_ir_validate_cpu(arm_lin, AE_STRING_VIEW_LIT("neoverse-n1"), err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(x64_lin, AE_STRING_VIEW_LIT("nonexistent-cpu-xyz"), err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(x64_lin, AE_STRING_VIEW_LIT("apple-m1"), err, sizeof(err)));
+#if defined(__x86_64__) || defined(_M_X64)
+        TEST_ASSERT_TRUE(ae_ir_validate_cpu(x64_lin, AE_STRING_VIEW_LIT("native"), err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(arm_lin, AE_STRING_VIEW_LIT("native"), err, sizeof(err)));
+#endif
+    }
+
+    /* 2. Zero-libm & instruction selection across baseline SSE2, x86-64-v3 AVX2+FMA+pshufb, AArch64 NEON+tbl */
+    {
+        const char *simd_src =
+            "@export(\"ae_simd_fma8\") func ae_simd_fma8(pa: &readonly f32, pb: &readonly f32, pc: &readonly f32, out: &writeonly f32) cdecl {\n"
+            "    let a = Simd$[f32, 8u]::unaligned_load(pa);\n"
+            "    let b = Simd$[f32, 8u]::unaligned_load(pb);\n"
+            "    let c = Simd$[f32, 8u]::unaligned_load(pc);\n"
+            "    let r = Simd$[f32, 8u]::sqrt(Simd$[f32, 8u]::min(Simd$[f32, 8u]::mul_add(a, b, c), c));\n"
+            "    Simd$[f32, 8u]::unaligned_store(out, r);\n"
+            "}\n"
+            "@export(\"ae_simd_swz\") func ae_simd_swz(pt: &readonly u8, pi: &readonly u8, out: &writeonly u8) cdecl {\n"
+            "    let t = Simd$[u8, 16u]::unaligned_load(pt);\n"
+            "    let i = Simd$[u8, 16u]::unaligned_load(pi);\n"
+            "    Simd$[u8, 16u]::unaligned_store(out, Simd$[u8, 16u]::swizzle(t, i));\n"
+            "}\n"
+            "@export(\"ae_simd_512\") func ae_simd_512(pa: &readonly i32, pb: &readonly i32, out: &writeonly i32) cdecl {\n"
+            "    let a = Simd$[i32, 16u]::unaligned_load(pa);\n"
+            "    let b = Simd$[i32, 16u]::unaligned_load(pb);\n"
+            "    let m = Simd$[i32, 16u]::lanes_less_than(a, b);\n"
+            "    let r = Simd$[i32, 16u]::select(m, Simd$[i32, 16u]::add(a, b), Simd$[i32, 16u]::sub(a, b));\n"
+            "    Simd$[i32, 16u]::unaligned_store(out, r);\n"
+            "}\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* x86_64 baseline (SSE2): zero libm calls, zero AVX/FMA instructions */
+        {
+            CompiledIr ci = compile_single_app(
+                simd_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtps"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "vfmadd"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "%ymm"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86_64 --cpu x86-64-v3: real 256-bit AVX2 ymm, hardware FMA3 vfmadd, hardware vpshufb, zero libm */
+        {
+            IrEmitOptions v3_opts = ir_opts;
+            v3_opts.cpu = AE_STRING_VIEW_LIT("x86-64-v3");
+            CompiledIr ci = compile_single_app(
+                simd_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), v3_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "%ymm"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vfmadd"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vsqrtps"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vpshufb"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* AArch64 baseline: real NEON fmla, fsqrt, tbl, zero libm */
+        {
+            CompiledIr ci = compile_single_app(
+                simd_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fmla"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fsqrt"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "tbl"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86-32 (i686 +sse2) object emission with 128b/256b/512b vectors (no libm / PLT calls) */
+        {
+            CompiledIr ci = compile_single_app(
+                simd_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "sqrtps"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "@PLT"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "sqrtf"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "fmaf"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "fminf"));
+            destroy_compiled_ir(&ci);
+        }
+    }
+
+    /* 3. Hardware FMA & Rounding dispatch + dead-code pruning of software fallbacks + zero-libm */
+    {
+        const char *hw_fp_src =
+            "@export(\"ae_fp_fma64\") func ae_fp_fma64(a: f64, b: f64, c: f64) cdecl: f64 { return Intrinsics::fma_f64(a, b, c); }\n"
+            "@export(\"ae_fp_rnd64\") func ae_fp_rnd64(x: f64) cdecl: f64 {\n"
+            "    return Intrinsics::floor_f64(x) + Intrinsics::ceil_f64(x) + Intrinsics::trunc_f64(x) + Intrinsics::round_even_f64(x);\n"
+            "}\n"
+            "@export(\"ae_simd_hw\") func ae_simd_hw(pa: &readonly f32, pb: &readonly f32, pc: &readonly f32, out: &writeonly f32) cdecl {\n"
+            "    let a = Simd$[f32, 8u]::unaligned_load(pa);\n"
+            "    let b = Simd$[f32, 8u]::unaligned_load(pb);\n"
+            "    let c = Simd$[f32, 8u]::unaligned_load(pc);\n"
+            "    let r = Simd$[f32, 8u]::round_even(Simd$[f32, 8u]::floor(Simd$[f32, 8u]::fma(a, b, c)));\n"
+            "    Simd$[f32, 8u]::unaligned_store(out, r);\n"
+            "}\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        /* x86_64 baseline (SSE2): pure-ae fallbacks inlined, ZERO libm calls */
+        {
+            CompiledIr ci = compile_single_app(
+                hw_fp_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "fma@PLT"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "fmaf@PLT"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "floor@PLT"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "floorf@PLT"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "roundeven"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "roundsd"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "vfmadd"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86_64 --cpu x86-64-v2 (SSE4.1, no FMA3): hardware roundsd/roundps + floor_soft pruned, fma_soft fallback */
+        {
+            IrEmitOptions v2_opts = ir_opts;
+            v2_opts.cpu = AE_STRING_VIEW_LIT("x86-64-v2");
+            CompiledIr ci = compile_single_app(
+                hw_fp_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), v2_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "roundsd"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "roundps"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "floor_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "fma@PLT"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86_64 --cpu x86-64-v3 (AVX2 + FMA3 + SSE4.1): hardware vfmadd + vround*, ALL *_soft pruned, ZERO callq */
+        {
+            IrEmitOptions v3_opts = ir_opts;
+            v3_opts.cpu = AE_STRING_VIEW_LIT("x86-64-v3");
+            CompiledIr ci = compile_single_app(
+                hw_fp_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), v3_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vfmadd"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vroundsd"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "vroundps"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "fma_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "floor_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "callq"));
+            destroy_compiled_ir(&ci);
+        }
+
+        /* AArch64 baseline: hardware fmadd/fmla + frintm/frintp/frintz/frintn, ALL *_soft pruned, ZERO bl */
+        {
+            CompiledIr ci = compile_single_app(
+                hw_fp_src, make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fmadd"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "fmla"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "frintm"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "frintp"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "frintz"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.assembly, "frintn"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "fma_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "floor_soft"));
+            TEST_ASSERT_FALSE(sv_contains(ci.ir.output.assembly, "\tbl\t"));
+            destroy_compiled_ir(&ci);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -1974,6 +2179,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_runtime_01_embedded_trap_all_targets);
     RUN_TEST(test_ir_test_runner_01_all_targets);
     RUN_TEST(test_ir_prune_unreachable_01);
+    RUN_TEST(test_ir_simd_and_cpu_profiles);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

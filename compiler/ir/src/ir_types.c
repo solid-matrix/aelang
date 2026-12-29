@@ -196,6 +196,41 @@ static LLVMTypeRef lower_type_recursive(IrContext *ctx, SemanticTypeId tid) {
     case SEMANTIC_TYPE_F64:
         ty = ctx->f64_ty;
         break;
+    case SEMANTIC_TYPE_SIMD: {
+        LLVMTypeRef elem = lower_type_recursive(ctx, t->data.simd_info.element_type_id);
+        if (elem == NULL) return NULL;
+        ty = LLVMVectorType(elem, t->data.simd_info.lane_count);
+        uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
+        uint64_t abi_al = LLVMABIAlignmentOfType(ctx->target_data, ty);
+        if (abi_sz != t->size || abi_al != t->align) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "simd type %u layout mismatch: LLVM=(%llu,%llu) semantic=(%llu,%llu)",
+                     (unsigned)tid, (unsigned long long)abi_sz, (unsigned long long)abi_al,
+                     (unsigned long long)t->size, (unsigned long long)t->align);
+            ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
+            return NULL;
+        }
+        break;
+    }
+    case SEMANTIC_TYPE_SIMD_MASK: {
+        const SemanticType *et = &ctx->program->types.data[t->data.simd_info.element_type_id];
+        LLVMTypeRef lane_ty = ctx->i8_ty;
+        if (et->size == 2u) lane_ty = ctx->i16_ty;
+        else if (et->size == 4u) lane_ty = ctx->i32_ty;
+        else if (et->size == 8u) lane_ty = ctx->i64_ty;
+        ty = LLVMVectorType(lane_ty, t->data.simd_info.lane_count);
+        uint64_t abi_sz = LLVMABISizeOfType(ctx->target_data, ty);
+        uint64_t abi_al = LLVMABIAlignmentOfType(ctx->target_data, ty);
+        if (abi_sz != t->size || abi_al != t->align) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "simd mask type %u layout mismatch: LLVM=(%llu,%llu) semantic=(%llu,%llu)",
+                     (unsigned)tid, (unsigned long long)abi_sz, (unsigned long long)abi_al,
+                     (unsigned long long)t->size, (unsigned long long)t->align);
+            ir_emit_error(ctx, IR_ERROR_LAYOUT_MISMATCH, NULL, (Span){0, 0}, msg);
+            return NULL;
+        }
+        break;
+    }
     case SEMANTIC_TYPE_ENUM:
         ty = lower_type_recursive(ctx, t->data.enum_info.underlying_type_id);
         break;

@@ -1,0 +1,752 @@
+// Comprehensive tests for core::Simd$[T, N] and core::SimdMask$[T, N]
+// across 128-bit, 256-bit, and 512-bit widths.
+
+@internal
+let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = @const(@bitcast(
+    Simd$[u8, 16u],
+    [16u]u8{
+        10_u8,
+        11_u8,
+        12_u8,
+        13_u8,
+        14_u8,
+        15_u8,
+        16_u8,
+        17_u8,
+        18_u8,
+        19_u8,
+        20_u8,
+        21_u8,
+        22_u8,
+        23_u8,
+        24_u8,
+        25_u8,
+    }
+));
+
+@internal
+let CONST_MASK_U32_4: &readonly SimdMask$[u32, 4u] = @const(@bitcast(
+    SimdMask$[u32, 4u],
+    [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0xFFFF_FFFF_u32, 0_u32 }
+));
+
+@internal
+func simd_axpy$[N: usize](a: f32, x: Simd$[f32, N], y: Simd$[f32, N]): Simd$[f32, N] {
+    return Simd$[f32, N]::mul_add(Simd$[f32, N]::splat(a), x, y);
+}
+
+@internal
+func simd_add_generic$[V](a: V, b: V): V
+    require V::add(V, V): V
+{
+    return V::add(a, b);
+}
+
+@test
+func test_simd_layout_and_const() {
+    t_assert_eq$[usize](@sizeof(Simd$[u8, 16u]), 16u, "u8x16 size");
+    t_assert_eq$[usize](@alignof(Simd$[u8, 16u]), 16u, "u8x16 align");
+    t_assert_eq$[usize](@sizeof(Simd$[f32, 4u]), 16u, "f32x4 size");
+    t_assert_eq$[usize](@alignof(Simd$[f32, 4u]), 16u, "f32x4 align");
+    t_assert_eq$[usize](@sizeof(Simd$[f32, 8u]), 32u, "f32x8 size");
+    t_assert_eq$[usize](@alignof(Simd$[f32, 8u]), 32u, "f32x8 align");
+    t_assert_eq$[usize](@sizeof(Simd$[f64, 8u]), 64u, "f64x8 size");
+    t_assert_eq$[usize](@alignof(Simd$[f64, 8u]), 64u, "f64x8 align");
+    t_assert_eq$[usize](@sizeof(Simd$[u8, 64u]), 64u, "u8x64 size");
+    t_assert_eq$[usize](@alignof(Simd$[u8, 64u]), 64u, "u8x64 align");
+
+    t_assert_eq$[usize](@sizeof(SimdMask$[i16, 8u]), 16u, "m16x8 size");
+    t_assert_eq$[usize](@alignof(SimdMask$[i16, 8u]), 16u, "m16x8 align");
+    t_assert_eq$[usize](@sizeof(SimdMask$[u32, 8u]), 32u, "m32x8 size");
+    t_assert_eq$[usize](@sizeof(SimdMask$[u8, 64u]), 64u, "m8x64 size");
+    t_assert_eq$[usize](Simd$[f32, 8u]::LANES, 8u, "LANES const");
+    t_assert_eq$[usize](SimdMask$[u8, 64u]::LANES, 64u, "mask LANES const");
+    t_assert(!@is_scalar(Simd$[f32, 4u]), "Simd not scalar");
+    t_assert(!@is_scalar(SimdMask$[f32, 4u]), "SimdMask not scalar");
+
+    let lut = *CONST_LUT_U8_16;
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(lut, 0u), 10_u8, "const lut[0]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(lut, 15u), 25_u8, "const lut[15]");
+
+    let cm = *CONST_MASK_U32_4;
+    t_assert_eq$[u64](SimdMask$[u32, 4u]::to_bitmask(cm), 0b0101_u64, "const mask bitmask");
+
+    let z = Simd$[i32, 8u]::zero();
+    t_assert_eq$[i32](Simd$[i32, 8u]::reduce_add(z), 0_i32, "zero sum");
+    let zm = @zeroed(SimdMask$[f32, 4u]);
+    t_assert(SimdMask$[f32, 4u]::none(zm), "zeroed mask none");
+}
+
+@test
+func test_simd_load_store_array_bitcast() {
+    // 128-bit aligned & unaligned load/store
+    let raw = @var([20u]u8{
+        0_u8,
+        1_u8,
+        2_u8,
+        3_u8,
+        4_u8,
+        5_u8,
+        6_u8,
+        7_u8,
+        8_u8,
+        9_u8,
+        10_u8,
+        11_u8,
+        12_u8,
+        13_u8,
+        14_u8,
+        15_u8,
+        16_u8,
+        17_u8,
+        18_u8,
+        19_u8,
+    });
+    let unaligned_ptr = @offset(raw[0u], 3i);
+    let vu = Simd$[u8, 16u]::unaligned_load(unaligned_ptr);
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 0u), 3_u8, "uload[0]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 15u), 18_u8, "uload[15]");
+
+    let out_buf = @var([20u]u8{
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+        0_u8,
+    });
+    Simd$[u8, 16u]::unaligned_store(@offset(out_buf[0u], 1i), vu);
+    t_assert_eq$[u8](*out_buf[0u], 0_u8, "ustore guard[0]");
+    t_assert_eq$[u8](*out_buf[1u], 3_u8, "ustore[1]");
+    t_assert_eq$[u8](*out_buf[16u], 18_u8, "ustore[16]");
+    t_assert_eq$[u8](*out_buf[17u], 0_u8, "ustore guard[17]");
+
+    // Aligned load/store via @var(Simd) backing
+    let aligned_slot = @var(Simd$[f32, 8u]::from_array([8u]f32{
+        1.0_f32,
+        2.0_f32,
+        3.0_f32,
+        4.0_f32,
+        5.0_f32,
+        6.0_f32,
+        7.0_f32,
+        8.0_f32,
+    }));
+    let loaded = Simd$[f32, 8u]::load(@bitcast(&readonly f32, aligned_slot));
+    let arr8 = Simd$[f32, 8u]::to_array(loaded);
+    t_assert_eq$[f32](arr8[0u], 1.0_f32, "256b load[0]");
+    t_assert_eq$[f32](arr8[7u], 8.0_f32, "256b load[7]");
+
+    let dst_slot = @var(@zeroed(Simd$[f32, 8u]));
+    Simd$[f32, 8u]::store(@bitcast(&writeonly f32, dst_slot), loaded);
+    t_assert(Simd$[f32, 8u]::equal(*dst_slot, loaded), "256b aligned store");
+
+    // 512-bit from_array / to_array & mem_agg <-> vector @bitcast
+    let a16 = [16u]i32{
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+    };
+    let v16 = Simd$[i32, 16u]::from_array(a16);
+    let v16_bc = @bitcast(Simd$[i32, 16u], a16);
+    t_assert(Simd$[i32, 16u]::equal(v16, v16_bc), "512b array->simd bitcast");
+    let a16_back = @bitcast([16u]i32, v16);
+    t_assert_eq$[i32](a16_back[0u], 1, "512b simd->array bitcast[0]");
+    t_assert_eq$[i32](a16_back[15u], 16, "512b simd->array bitcast[15]");
+
+    // Register vector <-> vector @bitcast
+    let fv = Simd$[f32, 4u]::splat(-1.0_f32);
+    let uv = @bitcast(Simd$[u32, 4u], fv);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 2u), 0xBF80_0000_u32, "f32x4->u32x4 bitcast");
+}
+
+@test
+func test_simd_int_arith_bitwise_shifts() {
+    // Signed i32x4 arithmetic, wrapping, saturating, bitwise, shifts
+    let a = Simd$[i32, 4u]::from_array([4u]i32{ -10, 0, 10, i32::MIN });
+    let b = Simd$[i32, 4u]::from_array([4u]i32{ 3, -5, 20, -1 });
+
+    let sum = Simd$[i32, 4u]::add(a, b);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(sum, 0u), -7, "i32 add[0]");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(sum, 3u), i32::MAX, "i32 add wrap MIN-1");
+
+    let ssum = Simd$[i32, 4u]::saturating_add(a, b);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(ssum, 3u), i32::MIN, "i32 sat_add clamp MIN");
+
+    let ssub = Simd$[i32, 4u]::saturating_sub(Simd$[i32, 4u]::splat(i32::MAX), Simd$[i32, 4u]::splat(-10));
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(ssub, 0u), i32::MAX, "i32 sat_sub clamp MAX");
+
+    let av = Simd$[i32, 4u]::abs(a);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(av, 0u), 10, "i32 abs(-10)");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(av, 3u), i32::MIN, "i32 abs(MIN) wraps");
+
+    let nv = Simd$[i32, 4u]::negate(a);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(nv, 0u), 10, "i32 negate(-10)");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(nv, 3u), i32::MIN, "i32 negate(MIN) wraps");
+
+    let mn = Simd$[i32, 4u]::min(a, b);
+    let mx = Simd$[i32, 4u]::max(a, b);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(mn, 0u), -10, "i32 min[0]");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(mx, 0u), 3, "i32 max[0]");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(mn, 3u), i32::MIN, "i32 min[3]");
+
+    // Arithmetic right shift preserves sign on signed i32
+    let asr = Simd$[i32, 4u]::shift_right(Simd$[i32, 4u]::splat(-16), 2u);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(asr, 1u), -4, "i32 ashr");
+
+    // Logical right shift zero-fills on unsigned u32
+    let lsr = Simd$[u32, 4u]::shift_right(Simd$[u32, 4u]::splat(0x8000_0000_u32), 1u);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(lsr, 0u), 0x4000_0000_u32, "u32 lshr");
+
+    // Lane-varying shifts mask by BITS - 1 (no UB for counts >= BITS)
+    let lv = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 1_u32, 0x80_u32, 0x80_u32 });
+    let cnt = Simd$[u32, 4u]::from_array([4u]u32{ 4_u32, 33_u32, 3_u32, 34_u32 });
+    let shl_l = Simd$[u32, 4u]::shift_left_lanes(lv, cnt);
+    let shr_l = Simd$[u32, 4u]::shift_right_lanes(lv, cnt);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(shl_l, 0u), 16_u32, "shl_lanes[0]");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(shl_l, 1u), 2_u32, "shl_lanes[1] masked 33->1");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(shr_l, 2u), 16_u32, "shr_lanes[2]");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(shr_l, 3u), 32_u32, "shr_lanes[3] masked 34->2");
+
+    // Bitwise & unsigned saturation on u8x32 (256-bit)
+    let u1 = Simd$[u8, 32u]::splat(200_u8);
+    let u2 = Simd$[u8, 32u]::splat(100_u8);
+    let usat_add = Simd$[u8, 32u]::saturating_add(u1, u2);
+    let usat_sub = Simd$[u8, 32u]::saturating_sub(u2, u1);
+    t_assert_eq$[u8](Simd$[u8, 32u]::extract(usat_add, 31u), 255_u8, "u8x32 sat_add");
+    t_assert_eq$[u8](Simd$[u8, 32u]::extract(usat_sub, 17u), 0_u8, "u8x32 sat_sub");
+
+    let ba = Simd$[u32, 4u]::splat(0x0F0F_00FF_u32);
+    let bb = Simd$[u32, 4u]::splat(0x00FF_0F0F_u32);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(Simd$[u32, 4u]::bit_and(ba, bb), 0u), 0x000F_000F_u32, "bit_and");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(Simd$[u32, 4u]::bit_or(ba, bb), 0u), 0x0FFF_0FFF_u32, "bit_or");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(Simd$[u32, 4u]::bit_xor(ba, bb), 0u), 0x0FF0_0FF0_u32, "bit_xor");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(Simd$[u32, 4u]::bit_not(ba), 0u), 0xF0F0_FF00_u32, "bit_not");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(Simd$[u32, 4u]::bit_and_not(ba, bb), 0u), 0x0F00_00F0_u32, "bit_and_not");
+}
+
+@test
+func test_simd_float_ieee_semantics() {
+    let a = Simd$[f32, 4u]::from_array([4u]f32{ 4.0_f32, 9.0_f32, 16.0_f32, 25.0_f32 });
+    let s = Simd$[f32, 4u]::sqrt(a);
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 0u), 2.0_f32, "sqrt[0]");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 3u), 5.0_f32, "sqrt[3]");
+
+    let q = Simd$[f32, 4u]::div(a, s);
+    t_assert(Simd$[f32, 4u]::equal(q, s), "div exact");
+
+    let fma = Simd$[f32, 4u]::mul_add(
+        Simd$[f32, 4u]::from_array([4u]f32{ 2.0_f32, 3.0_f32, 4.0_f32, 5.0_f32 }),
+        Simd$[f32, 4u]::from_array([4u]f32{ 10.0_f32, 20.0_f32, 30.0_f32, 40.0_f32 }),
+        Simd$[f32, 4u]::splat(1.0_f32)
+    );
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(fma, 0u), 21.0_f32, "mul_add[0]");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(fma, 3u), 201.0_f32, "mul_add[3]");
+
+    // NaN, INF, -0.0 / +0.0 semantics for min/max/predicates/comparisons
+    let lhs = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, 3.0_f32, -0.0_f32, f32::INF });
+    let rhs = Simd$[f32, 4u]::from_array([4u]f32{ 5.0_f32, f32::NAN, 0.0_f32, -2.0_f32 });
+
+    let mn = Simd$[f32, 4u]::min(lhs, rhs);
+    let mx = Simd$[f32, 4u]::max(lhs, rhs);
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mn, 0u), 5.0_f32, "min(NaN, 5)=5");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mn, 1u), 3.0_f32, "min(3, NaN)=3");
+    t_assert_eq$[u32](@bitcast(u32, Simd$[f32, 4u]::extract(mn, 2u)), 0x8000_0000_u32, "min(-0, +0)=-0");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mn, 3u), -2.0_f32, "min(INF, -2)=-2");
+
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mx, 0u), 5.0_f32, "max(NaN, 5)=5");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mx, 1u), 3.0_f32, "max(3, NaN)=3");
+    t_assert_eq$[u32](@bitcast(u32, Simd$[f32, 4u]::extract(mx, 2u)), 0x0000_0000_u32, "max(-0, +0)=+0");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(mx, 3u), f32::INF, "max(INF, -2)=INF");
+
+    t_assert_eq$[u64](SimdMask$[f32, 4u]::to_bitmask(Simd$[f32, 4u]::is_nan(lhs)), 0b0001_u64, "is_nan");
+    t_assert_eq$[u64](SimdMask$[f32, 4u]::to_bitmask(Simd$[f32, 4u]::is_finite(lhs)), 0b0110_u64, "is_finite");
+
+    // NaN != NaN is true, NaN == NaN is false
+    let eq_self = Simd$[f32, 4u]::lanes_equal(lhs, lhs);
+    let ne_self = Simd$[f32, 4u]::lanes_not_equal(lhs, lhs);
+    t_assert_eq$[u64](SimdMask$[f32, 4u]::to_bitmask(eq_self), 0b1110_u64, "NaN == NaN false");
+    t_assert_eq$[u64](SimdMask$[f32, 4u]::to_bitmask(ne_self), 0b0001_u64, "NaN != NaN true");
+
+    // Clamp & f64x4 (256-bit)
+    let d = Simd$[f64, 4u]::from_array([4u]f64{ -5.0_f64, 0.5_f64, 1.5_f64, 10.0_f64 });
+    let dc = Simd$[f64, 4u]::clamp(d, Simd$[f64, 4u]::splat(0.0_f64), Simd$[f64, 4u]::splat(2.0_f64));
+    t_assert_eq$[f64](Simd$[f64, 4u]::extract(dc, 0u), 0.0_f64, "f64 clamp[0]");
+    t_assert_eq$[f64](Simd$[f64, 4u]::extract(dc, 1u), 0.5_f64, "f64 clamp[1]");
+    t_assert_eq$[f64](Simd$[f64, 4u]::extract(dc, 3u), 2.0_f64, "f64 clamp[3]");
+}
+
+@test
+func test_simd_masks_and_select() {
+    let a = Simd$[i32, 4u]::from_array([4u]i32{ 1, 5, 3, 8 });
+    let b = Simd$[i32, 4u]::from_array([4u]i32{ 2, 5, 1, 9 });
+    let m_lt = Simd$[i32, 4u]::lanes_less_than(a, b);
+    let m_le = Simd$[i32, 4u]::lanes_less_equal(a, b);
+    let m_gt = Simd$[i32, 4u]::lanes_greater_than(a, b);
+    let m_ge = Simd$[i32, 4u]::lanes_greater_equal(a, b);
+
+    t_assert_eq$[u64](SimdMask$[i32, 4u]::to_bitmask(m_lt), 0b1001_u64, "lt bitmask");
+    t_assert_eq$[u64](SimdMask$[i32, 4u]::to_bitmask(m_le), 0b1011_u64, "le bitmask");
+    t_assert_eq$[u64](SimdMask$[i32, 4u]::to_bitmask(m_gt), 0b0100_u64, "gt bitmask");
+    t_assert_eq$[u64](SimdMask$[i32, 4u]::to_bitmask(m_ge), 0b0110_u64, "ge bitmask");
+    t_assert(SimdMask$[i32, 4u]::any(m_lt), "any");
+    t_assert(!SimdMask$[i32, 4u]::all(m_lt), "not all");
+    t_assert_eq$[usize](SimdMask$[i32, 4u]::count_true(m_le), 3u, "count_true");
+
+    let ft = SimdMask$[i32, 4u]::first_true(m_gt);
+    t_assert(ft is Option$[usize]::Some, "first_true Some");
+    t_assert_eq$[usize](ft as Option$[usize]::Some, 2u, "first_true == 2");
+    t_assert(SimdMask$[i32, 4u]::first_true(SimdMask$[i32, 4u]::splat(false)) is Option$[usize]::None, "first_true None");
+
+    // Cross-type mask cast i32 -> f32 + select
+    let mf = SimdMask$[i32, 4u]::cast$[f32](m_lt);
+    let sel = Simd$[f32, 4u]::select(
+        mf,
+        Simd$[f32, 4u]::splat(100.0_f32),
+        Simd$[f32, 4u]::splat(-1.0_f32)
+    );
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(sel, 0u), 100.0_f32, "select[0]");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(sel, 1u), -1.0_f32, "select[1]");
+    t_assert_eq$[f32](Simd$[f32, 4u]::extract(sel, 3u), 100.0_f32, "select[3]");
+
+    // Mask array round-trip for small (N=2) and 512-bit (N=64, >16B sret!)
+    let m2 = SimdMask$[f64, 2u]::from_array([2u]bool{ true, false });
+    let m2_arr = SimdMask$[f64, 2u]::to_array(m2);
+    t_assert(m2_arr[0u] && !m2_arr[1u], "m2 array roundtrip");
+
+    let bits64 = 0x8000_0001_0000_0005_u64;
+    let m64 = SimdMask$[u8, 64u]::from_bitmask(bits64);
+    t_assert_eq$[u64](SimdMask$[u8, 64u]::to_bitmask(m64), bits64, "m64 bitmask roundtrip");
+    t_assert_eq$[usize](SimdMask$[u8, 64u]::count_true(m64), 4u, "m64 count_true");
+    t_assert(SimdMask$[u8, 64u]::extract(m64, 63u), "m64 extract[63]");
+    t_assert(!SimdMask$[u8, 64u]::extract(m64, 62u), "m64 extract[62]");
+
+    let m64_arr = SimdMask$[u8, 64u]::to_array(m64);
+    t_assert(m64_arr[0u] && !m64_arr[1u] && m64_arr[2u] && m64_arr[32u] && m64_arr[63u], "m64 to_array");
+    let m64_back = SimdMask$[u8, 64u]::from_array(m64_arr);
+    t_assert(SimdMask$[u8, 64u]::equal(m64, m64_back), "m64 from_array roundtrip");
+
+    let m64_lo = SimdMask$[u8, 64u]::low_half(m64);
+    let m64_hi = SimdMask$[u8, 64u]::high_half(m64);
+    t_assert_eq$[u64](SimdMask$[u8, 32u]::to_bitmask(m64_lo), 0x0000_0005_u64, "m64 low_half");
+    t_assert_eq$[u64](SimdMask$[u8, 32u]::to_bitmask(m64_hi), 0x8000_0001_u64, "m64 high_half");
+    let m64_re = SimdMask$[u8, 64u]::from_halves(m64_lo, m64_hi);
+    t_assert(SimdMask$[u8, 64u]::equal(m64, m64_re), "m64 from_halves");
+
+    // Mask replace & logical ops
+    let m4 = SimdMask$[u32, 4u]::from_bitmask(0b0101_u64);
+    let m4_rep = SimdMask$[u32, 4u]::replace(m4, 1u, true);
+    t_assert_eq$[u64](SimdMask$[u32, 4u]::to_bitmask(m4_rep), 0b0111_u64, "mask replace");
+    let m4_an = SimdMask$[u32, 4u]::bit_and_not(m4_rep, m4);
+    t_assert_eq$[u64](SimdMask$[u32, 4u]::to_bitmask(m4_an), 0b0010_u64, "mask bit_and_not");
+}
+
+@test
+func test_simd_reductions_shuffles_swizzle_halves() {
+    // Reductions
+    let vi = Simd$[i32, 8u]::from_array([8u]i32{ 1, -2, 3, -4, 5, -6, 7, 8 });
+    t_assert_eq$[i32](Simd$[i32, 8u]::reduce_add(vi), 12, "i32x8 reduce_add");
+    t_assert_eq$[i32](Simd$[i32, 8u]::reduce_min(vi), -6, "i32x8 reduce_min");
+    t_assert_eq$[i32](Simd$[i32, 8u]::reduce_max(vi), 8, "i32x8 reduce_max");
+
+    let vb = Simd$[u32, 4u]::from_array([4u]u32{ 0b1110_u32, 0b1101_u32, 0b1011_u32, 0b0111_u32 });
+    t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_and(vb), 0b0000_u32, "reduce_bit_and");
+    t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_or(vb), 0b1111_u32, "reduce_bit_or");
+    t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_xor(vb), 0b1111_u32, "reduce_bit_xor");
+
+    let vf = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, -0.0_f32, 0.0_f32, 4.5_f32 });
+    t_assert_eq$[u32](@bitcast(u32, Simd$[f32, 4u]::reduce_min(vf)), 0x8000_0000_u32, "f32 reduce_min -0.0");
+    t_assert_eq$[f32](Simd$[f32, 4u]::reduce_max(vf), 4.5_f32, "f32 reduce_max");
+    let vf_sum = Simd$[f32, 4u]::from_array([4u]f32{ 1.5_f32, 2.5_f32, 3.0_f32, 4.0_f32 });
+    t_assert_eq$[f32](Simd$[f32, 4u]::reduce_add(vf_sum), 11.0_f32, "f32 reduce_add");
+
+    // Shuffles
+    let x = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
+    let y = Simd$[u32, 4u]::from_array([4u]u32{ 10_u32, 20_u32, 30_u32, 40_u32 });
+
+    let il = Simd$[u32, 4u]::interleave_low(x, y);
+    let ih = Simd$[u32, 4u]::interleave_high(x, y);
+    t_assert(Simd$[u32, 4u]::equal(il, Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 10_u32, 2_u32, 20_u32 })), "interleave_low");
+    t_assert(Simd$[u32, 4u]::equal(ih, Simd$[u32, 4u]::from_array([4u]u32{ 3_u32, 30_u32, 4_u32, 40_u32 })), "interleave_high");
+
+    let de = Simd$[u32, 4u]::deinterleave_even(il, ih);
+    let do_ = Simd$[u32, 4u]::deinterleave_odd(il, ih);
+    t_assert(Simd$[u32, 4u]::equal(de, x), "deinterleave_even");
+    t_assert(Simd$[u32, 4u]::equal(do_, y), "deinterleave_odd");
+
+    let rev = Simd$[u32, 4u]::reverse(x);
+    t_assert(Simd$[u32, 4u]::equal(rev, Simd$[u32, 4u]::from_array([4u]u32{ 4_u32, 3_u32, 2_u32, 1_u32 })), "reverse");
+
+    let sl = Simd$[u32, 4u]::splat_lane$[2u](x);
+    t_assert(Simd$[u32, 4u]::equal(sl, Simd$[u32, 4u]::splat(3_u32)), "splat_lane");
+
+    let rot = Simd$[u32, 4u]::rotate_left$[1u](x);
+    t_assert(Simd$[u32, 4u]::equal(rot, Simd$[u32, 4u]::from_array([4u]u32{ 2_u32, 3_u32, 4_u32, 1_u32 })), "rotate_left");
+
+    // 16-byte swizzle (including >= 16 -> 0 across 16, 127, 128, 255)
+    let tbl = *CONST_LUT_U8_16;
+    let idx = Simd$[u8, 16u]::from_array([16u]u8{
+        15_u8,
+        0_u8,
+        5_u8,
+        16_u8,
+        127_u8,
+        128_u8,
+        255_u8,
+        1_u8,
+        2_u8,
+        3_u8,
+        4_u8,
+        17_u8,
+        9_u8,
+        10_u8,
+        14_u8,
+        200_u8,
+    });
+    let sw = Simd$[u8, 16u]::swizzle(tbl, idx);
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 0u), 25_u8, "swizzle[0]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 1u), 10_u8, "swizzle[1]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 2u), 15_u8, "swizzle[2]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 3u), 0_u8, "swizzle idx=16 -> 0");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 4u), 0_u8, "swizzle idx=127 -> 0");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 5u), 0_u8, "swizzle idx=128 -> 0");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 6u), 0_u8, "swizzle idx=255 -> 0");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 14u), 24_u8, "swizzle[14]");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 15u), 0_u8, "swizzle idx=200 -> 0");
+
+    // 256-bit <-> 128-bit and 512-bit <-> 256-bit halves
+    let v8 = Simd$[u32, 8u]::from_halves(x, y);
+    t_assert(Simd$[u32, 4u]::equal(Simd$[u32, 8u]::low_half(v8), x), "256b low_half");
+    t_assert(Simd$[u32, 4u]::equal(Simd$[u32, 8u]::high_half(v8), y), "256b high_half");
+
+    let v16 = Simd$[u32, 16u]::from_halves(v8, Simd$[u32, 8u]::reverse(v8));
+    t_assert(Simd$[u32, 8u]::equal(Simd$[u32, 16u]::low_half(v16), v8), "512b low_half");
+    t_assert_eq$[u32](Simd$[u32, 16u]::extract(v16, 8u), 40_u32, "512b high_half[0]");
+    t_assert_eq$[u32](Simd$[u32, 16u]::extract(v16, 15u), 1_u32, "512b high_half[7]");
+}
+
+@test
+func test_simd_cast_and_generics() {
+    // Float -> Int saturating casts (UB-free on NaN, INF, out-of-range)
+    let fv = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, f32::INF, f32::NEG_INF, -42.75_f32 });
+    let iv = Simd$[f32, 4u]::cast$[i32](fv);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 0u), 0, "f32->i32 NaN -> 0");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 1u), i32::MAX, "f32->i32 +INF -> MAX");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 2u), i32::MIN, "f32->i32 -INF -> MIN");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 3u), -42, "f32->i32 -42.75 -> -42");
+
+    let uv = Simd$[f32, 4u]::cast$[u32](fv);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 0u), 0_u32, "f32->u32 NaN -> 0");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 1u), u32::MAX, "f32->u32 +INF -> MAX");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 2u), 0_u32, "f32->u32 -INF -> 0");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 3u), 0_u32, "f32->u32 neg -> 0");
+
+    // Widening & narrowing casts across widths (128b -> 256b -> 512b -> 128b)
+    let f64v = Simd$[f32, 4u]::cast$[f64](Simd$[f32, 4u]::from_array([4u]f32{ 1.5_f32, -2.5_f32, 3.25_f32, 0.0_f32 }));
+    t_assert_eq$[f64](Simd$[f64, 4u]::extract(f64v, 2u), 3.25_f64, "f32x4 -> f64x4 widen");
+
+    let b16 = *CONST_LUT_U8_16;
+    let w16 = Simd$[u8, 16u]::cast$[u16](b16);
+    let w32 = Simd$[u16, 16u]::cast$[u32](w16);
+    let back8 = Simd$[u32, 16u]::cast$[u8](w32);
+    t_assert(Simd$[u8, 16u]::equal(b16, back8), "u8x16 -> u16x16 -> u32x16 -> u8x16");
+
+    // Width-generic SIMD function instantiated at 128b, 256b, 512b
+    let r4 = simd_axpy$[4u](2.0_f32, Simd$[f32, 4u]::splat(3.0_f32), Simd$[f32, 4u]::splat(1.0_f32));
+    let r8 = simd_axpy$[8u](2.0_f32, Simd$[f32, 8u]::splat(3.0_f32), Simd$[f32, 8u]::splat(1.0_f32));
+    let r16 = simd_axpy$[16u](2.0_f32, Simd$[f32, 16u]::splat(3.0_f32), Simd$[f32, 16u]::splat(1.0_f32));
+    t_assert_eq$[f32](Simd$[f32, 4u]::reduce_add(r4), 28.0_f32, "axpy 128b");
+    t_assert_eq$[f32](Simd$[f32, 8u]::reduce_add(r8), 56.0_f32, "axpy 256b");
+    t_assert_eq$[f32](Simd$[f32, 16u]::reduce_add(r16), 112.0_f32, "axpy 512b");
+
+    // Capability constraint & t_assert_eq_val
+    let gsum = simd_add_generic$[Simd$[i32, 4u]](Simd$[i32, 4u]::splat(7), Simd$[i32, 4u]::splat(5));
+    t_assert_eq_val$[Simd$[i32, 4u]](gsum, Simd$[i32, 4u]::splat(12), "capability require V::add");
+}
+
+@test
+func test_intrinsics_hw_vs_soft_exact() {
+    // 1. sqrt_f32 / sqrt_f64: hardware vs pure-ae *_soft bit-exact cross-check
+    let f32_cases = [18u]f32{
+        0.0_f32,
+        -0.0_f32,
+        1.0_f32,
+        2.0_f32,
+        3.0_f32,
+        4.0_f32,
+        9.0_f32,
+        0.25_f32,
+        0.5_f32,
+        12345.678_f32,
+        1.0e-30_f32,
+        1.0e30_f32,
+        f32::MAX,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1_u32),
+        f32::from_bits(2_u32),
+        f32::from_bits(0x007F_FFFF_u32),
+        f32::INF,
+    };
+    let i = @var(0u);
+    while (*i < 18u) {
+        let x = f32_cases[*i];
+        t_assert_eq$[u32](
+            f32::to_bits(Intrinsics::sqrt_f32(x)),
+            f32::to_bits(Intrinsics::sqrt_f32_soft(x)),
+            "sqrt_f32 hw == soft"
+        );
+        set i = *i + 1u;
+    }
+    t_assert(f32::is_nan(Intrinsics::sqrt_f32(-1.0_f32)), "sqrt_f32(-1) NaN");
+    t_assert(f32::is_nan(Intrinsics::sqrt_f32_soft(-1.0_f32)), "sqrt_f32_soft(-1) NaN");
+    t_assert(f32::is_nan(Intrinsics::sqrt_f32_soft(f32::NEG_INF)), "sqrt_f32_soft(-Inf) NaN");
+    t_assert(f32::is_nan(Intrinsics::sqrt_f32_soft(f32::NAN)), "sqrt_f32_soft(NaN) NaN");
+
+    let f64_cases = [18u]f64{
+        0.0_f64,
+        -0.0_f64,
+        1.0_f64,
+        2.0_f64,
+        3.0_f64,
+        4.0_f64,
+        9.0_f64,
+        0.25_f64,
+        0.5_f64,
+        123456789.987654_f64,
+        1.0e-300_f64,
+        1.0e300_f64,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1_u64),
+        f64::from_bits(2_u64),
+        f64::from_bits(0x000F_FFFF_FFFF_FFFF_u64),
+        f64::INF,
+    };
+    set i = 0u;
+    while (*i < 18u) {
+        let x = f64_cases[*i];
+        t_assert_eq$[u64](
+            f64::to_bits(Intrinsics::sqrt_f64(x)),
+            f64::to_bits(Intrinsics::sqrt_f64_soft(x)),
+            "sqrt_f64 hw == soft"
+        );
+        set i = *i + 1u;
+    }
+    t_assert(f64::is_nan(Intrinsics::sqrt_f64(-1.0_f64)), "sqrt_f64(-1) NaN");
+    t_assert(f64::is_nan(Intrinsics::sqrt_f64_soft(-1.0_f64)), "sqrt_f64_soft(-1) NaN");
+    t_assert(f64::is_nan(Intrinsics::sqrt_f64_soft(f64::NEG_INF)), "sqrt_f64_soft(-Inf) NaN");
+    t_assert(f64::is_nan(Intrinsics::sqrt_f64_soft(f64::NAN)), "sqrt_f64_soft(NaN) NaN");
+
+    // 2. floor / ceil / trunc / round_even: hardware vs *_soft bit-exact cross-check
+    let r64_cases = [16u]f64{
+        0.0_f64,
+        -0.0_f64,
+        0.5_f64,
+        -0.5_f64,
+        1.5_f64,
+        -1.5_f64,
+        2.5_f64,
+        -2.5_f64,
+        3.5_f64,
+        -3.7_f64,
+        0.25_f64,
+        -0.25_f64,
+        4503599627370495.5_f64,
+        -4503599627370495.5_f64,
+        f64::INF,
+        f64::NEG_INF,
+    };
+    set i = 0u;
+    while (*i < 16u) {
+        let x = r64_cases[*i];
+        t_assert_eq$[u64](f64::to_bits(Intrinsics::floor_f64(x)), f64::to_bits(Intrinsics::floor_f64_soft(x)), "floor_f64 hw == soft");
+        t_assert_eq$[u64](f64::to_bits(Intrinsics::ceil_f64(x)), f64::to_bits(Intrinsics::ceil_f64_soft(x)), "ceil_f64 hw == soft");
+        t_assert_eq$[u64](f64::to_bits(Intrinsics::trunc_f64(x)), f64::to_bits(Intrinsics::trunc_f64_soft(x)), "trunc_f64 hw == soft");
+        t_assert_eq$[u64](f64::to_bits(Intrinsics::round_even_f64(x)), f64::to_bits(Intrinsics::round_even_f64_soft(x)), "round_even_f64 hw == soft");
+        set i = *i + 1u;
+    }
+
+    let r32_cases = [14u]f32{
+        0.0_f32,
+        -0.0_f32,
+        0.5_f32,
+        -0.5_f32,
+        1.5_f32,
+        -1.5_f32,
+        2.5_f32,
+        -2.5_f32,
+        3.5_f32,
+        -3.7_f32,
+        0.25_f32,
+        -0.25_f32,
+        f32::INF,
+        f32::NEG_INF,
+    };
+    set i = 0u;
+    while (*i < 14u) {
+        let x = r32_cases[*i];
+        t_assert_eq$[u32](f32::to_bits(Intrinsics::floor_f32(x)), f32::to_bits(Intrinsics::floor_f32_soft(x)), "floor_f32 hw == soft");
+        t_assert_eq$[u32](f32::to_bits(Intrinsics::ceil_f32(x)), f32::to_bits(Intrinsics::ceil_f32_soft(x)), "ceil_f32 hw == soft");
+        t_assert_eq$[u32](f32::to_bits(Intrinsics::trunc_f32(x)), f32::to_bits(Intrinsics::trunc_f32_soft(x)), "trunc_f32 hw == soft");
+        t_assert_eq$[u32](f32::to_bits(Intrinsics::round_even_f32(x)), f32::to_bits(Intrinsics::round_even_f32_soft(x)), "round_even_f32 hw == soft");
+        set i = *i + 1u;
+    }
+
+    // 3. fma_f32 / fma_f64: hardware vs *_soft bit-exact cross-check
+    let a64 = 1.0_f64 + f64::EPSILON;
+    let p64 = a64 * a64;
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64(a64, a64, -p64)),
+        f64::to_bits(Intrinsics::fma_f64_soft(a64, a64, -p64)),
+        "fma_f64 hw == soft TwoProd"
+    );
+    t_assert_eq$[u64](
+        f64::to_bits(Intrinsics::fma_f64(f64::MAX, 2.0_f64, -f64::MAX)),
+        f64::to_bits(Intrinsics::fma_f64_soft(f64::MAX, 2.0_f64, -f64::MAX)),
+        "fma_f64 hw == soft overflow cancel"
+    );
+
+    let a32 = 1.0_f32 + f32::EPSILON;
+    let p32 = a32 * a32;
+    t_assert_eq$[u32](
+        f32::to_bits(Intrinsics::fma_f32(a32, a32, -p32)),
+        f32::to_bits(Intrinsics::fma_f32_soft(a32, a32, -p32)),
+        "fma_f32 hw == soft TwoProd"
+    );
+    let tr_a = f32::from_bits(0x3980_0001_u32);
+    let tr_b = f32::from_bits(0x397F_FFFE_u32);
+    let tr_c = f32::from_bits(0x3F80_0001_u32);
+    t_assert_eq$[u32](
+        f32::to_bits(Intrinsics::fma_f32(tr_a, tr_b, tr_c)),
+        f32::to_bits(Intrinsics::fma_f32_soft(tr_a, tr_b, tr_c)),
+        "fma_f32 hw == soft double-rounding trap"
+    );
+}
+
+@test
+func test_float_fma_and_rounding_scalar_and_simd() {
+    // Scalar exact TwoProd single-rounding FMA (catastrophic cancellation test)
+    let a64 = 1.0_f64 + f64::EPSILON;
+    let b64 = 1.0_f64 + f64::EPSILON;
+    let prod64 = a64 * b64;
+    // Exact (1 + eps)^2 - (1 + 2*eps) == eps^2 == 2^-104 (would be 0.0 under two-rounding mul+add!)
+    let err64 = Intrinsics::fma_f64(a64, b64, -prod64);
+    t_assert_eq$[u64](f64::to_bits(err64), f64::to_bits(f64::EPSILON * f64::EPSILON), "Intrinsics::fma_f64 exact TwoProd");
+
+    let a32 = 1.0_f32 + f32::EPSILON;
+    let b32 = 1.0_f32 + f32::EPSILON;
+    let prod32 = a32 * b32;
+    let err32 = Intrinsics::fma_f32(a32, b32, -prod32);
+    t_assert_eq$[u32](f32::to_bits(err32), f32::to_bits(f32::EPSILON * f32::EPSILON), "Intrinsics::fma_f32 exact TwoProd");
+
+    t_assert_eq$[f64](Intrinsics::mul_add_f64(2.0_f64, 3.0_f64, 4.0_f64), 10.0_f64, "Intrinsics::mul_add_f64");
+    t_assert_eq$[f32](Intrinsics::mul_add_f32(2.0_f32, 3.0_f32, 4.0_f32), 10.0_f32, "Intrinsics::mul_add_f32");
+
+    // Scalar rounding: floor, ceil, trunc, round_even (incl. -0.0 and halfway ties)
+    t_assert_eq$[f64](Intrinsics::floor_f64(2.7_f64), 2.0_f64, "floor_f64(2.7)");
+    t_assert_eq$[f64](Intrinsics::floor_f64(-2.1_f64), -3.0_f64, "floor_f64(-2.1)");
+    t_assert_eq$[u64](f64::to_bits(Intrinsics::floor_f64(-0.0_f64)), 0x8000_0000_0000_0000_u64, "floor_f64(-0.0)");
+    t_assert_eq$[f64](Intrinsics::ceil_f64(2.1_f64), 3.0_f64, "ceil_f64(2.1)");
+    t_assert_eq$[u64](f64::to_bits(Intrinsics::ceil_f64(-0.5_f64)), 0x8000_0000_0000_0000_u64, "ceil_f64(-0.5)=-0.0");
+    t_assert_eq$[f64](Intrinsics::trunc_f64(2.9_f64), 2.0_f64, "trunc_f64(2.9)");
+    t_assert_eq$[f64](Intrinsics::trunc_f64(-2.9_f64), -2.0_f64, "trunc_f64(-2.9)");
+    t_assert_eq$[u64](f64::to_bits(Intrinsics::trunc_f64(-0.9_f64)), 0x8000_0000_0000_0000_u64, "trunc_f64(-0.9)=-0.0");
+    t_assert_eq$[f64](Intrinsics::round_even_f64(2.5_f64), 2.0_f64, "round_even_f64(2.5)=2");
+    t_assert_eq$[f64](Intrinsics::round_even_f64(3.5_f64), 4.0_f64, "round_even_f64(3.5)=4");
+    t_assert_eq$[u64](f64::to_bits(Intrinsics::round_even_f64(-0.5_f64)), 0x8000_0000_0000_0000_u64, "round_even_f64(-0.5)=-0.0");
+    t_assert_eq$[f64](Intrinsics::round_even_f64(-1.5_f64), -2.0_f64, "round_even_f64(-1.5)=-2");
+    t_assert(f64::is_nan(Intrinsics::floor_f64(f64::NAN)), "floor_f64(NaN)");
+
+    t_assert_eq$[f32](Intrinsics::floor_f32(-2.1_f32), -3.0_f32, "floor_f32(-2.1)");
+    t_assert_eq$[u32](f32::to_bits(Intrinsics::ceil_f32(-0.5_f32)), 0x8000_0000_u32, "ceil_f32(-0.5)=-0.0");
+    t_assert_eq$[f32](Intrinsics::trunc_f32(-2.9_f32), -2.0_f32, "trunc_f32(-2.9)");
+    t_assert_eq$[f32](Intrinsics::round_even_f32(2.5_f32), 2.0_f32, "round_even_f32(2.5)=2");
+    t_assert_eq$[f32](Intrinsics::round_even_f32(3.5_f32), 4.0_f32, "round_even_f32(3.5)=4");
+
+    // Vector exact FMA (256-bit f64x4 + 128-bit f32x4)
+    let va64 = Simd$[f64, 4u]::splat(a64);
+    let vb64 = Simd$[f64, 4u]::splat(b64);
+    let vp64 = Simd$[f64, 4u]::splat(-prod64);
+    let verr64 = Simd$[f64, 4u]::fma(va64, vb64, vp64);
+    t_assert_eq$[u64](f64::to_bits(Simd$[f64, 4u]::extract(verr64, 3u)), f64::to_bits(f64::EPSILON * f64::EPSILON), "Simd f64x4::fma exact");
+
+    let va32 = Simd$[f32, 4u]::splat(a32);
+    let vb32 = Simd$[f32, 4u]::splat(b32);
+    let vp32 = Simd$[f32, 4u]::splat(-prod32);
+    let verr32 = Simd$[f32, 4u]::fma(va32, vb32, vp32);
+    t_assert_eq$[u32](f32::to_bits(Simd$[f32, 4u]::extract(verr32, 2u)), f32::to_bits(f32::EPSILON * f32::EPSILON), "Simd f32x4::fma exact");
+
+    // Vector rounding (256-bit f32x8 + 128-bit f64x2)
+    let v8 = Simd$[f32, 8u]::from_array([8u]f32{
+        -2.5_f32,
+        -1.5_f32,
+        -0.5_f32,
+        0.5_f32,
+        1.5_f32,
+        2.5_f32,
+        3.7_f32,
+        -3.7_f32,
+    });
+    let fl8 = Simd$[f32, 8u]::floor(v8);
+    let ce8 = Simd$[f32, 8u]::ceil(v8);
+    let tr8 = Simd$[f32, 8u]::trunc(v8);
+    let re8 = Simd$[f32, 8u]::round_even(v8);
+
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(fl8, 0u), -3.0_f32, "v8 floor[-2.5]");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(fl8, 6u), 3.0_f32, "v8 floor[3.7]");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(fl8, 7u), -4.0_f32, "v8 floor[-3.7]");
+    t_assert_eq$[u32](f32::to_bits(Simd$[f32, 8u]::extract(ce8, 2u)), 0x8000_0000_u32, "v8 ceil[-0.5]=-0.0");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(ce8, 6u), 4.0_f32, "v8 ceil[3.7]");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(tr8, 7u), -3.0_f32, "v8 trunc[-3.7]");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 0u), -2.0_f32, "v8 round_even[-2.5]=-2");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 1u), -2.0_f32, "v8 round_even[-1.5]=-2");
+    t_assert_eq$[u32](f32::to_bits(Simd$[f32, 8u]::extract(re8, 2u)), 0x8000_0000_u32, "v8 round_even[-0.5]=-0.0");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 3u), 0.0_f32, "v8 round_even[0.5]=0");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 4u), 2.0_f32, "v8 round_even[1.5]=2");
+    t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 5u), 2.0_f32, "v8 round_even[2.5]=2");
+}
+
+@test @expect_trap
+func test_simd_extract_oob_traps() {
+    let v = Simd$[i32, 4u]::splat(1);
+    let _x = Simd$[i32, 4u]::extract(v, 4u);
+}
+
+@test @expect_trap
+func test_simd_mask_extract_oob_traps() {
+    let m = SimdMask$[u8, 16u]::splat(true);
+    let _b = SimdMask$[u8, 16u]::extract(m, 16u);
+}
+
+@test @expect_trap
+func test_simd_shift_oob_traps() {
+    let v = Simd$[u32, 4u]::splat(1_u32);
+    let _r = Simd$[u32, 4u]::shift_left(v, 32u);
+}

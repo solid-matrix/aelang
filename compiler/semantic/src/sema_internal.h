@@ -521,7 +521,12 @@ typedef struct SemaContext {
     SemaSymbol *core_view_sym;
     SemaSymbol *core_string_sym;
     SemaSymbol *core_trap_sym;
+    SemaSymbol *core_simd_sym;
+    SemaSymbol *core_simd_mask_sym;
     SemaSymbol *core_prim_syms[13]; /* Indexed by SemanticTypeKind 0..12 */
+    /* Pure-ae software fallback SemanticFunctionIds: 0=sqrt, 1=fma, 2=floor, 3=ceil, 4=trunc, 5=round_even */
+    SemanticFunctionId core_f32_soft[6];
+    SemanticFunctionId core_f64_soft[6];
 
     bool has_entry;
     SemanticFunctionId entry_func_id;

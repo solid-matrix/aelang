@@ -143,9 +143,9 @@ func pow5_128(q: i32): FmtU128 {
     }
     let p = *(POW5_SMALL[r]);
     let lo_lo = cl * p;
-    let lo_hi = u64::mul_high(cl, p);
+    let lo_hi = Intrinsics::mul_high_u64(cl, p);
     let hi_lo = ch * p;
-    let hi_hi = u64::mul_high(ch, p);
+    let hi_hi = Intrinsics::mul_high_u64(ch, p);
     let w1 = hi_lo + lo_hi;
     let carry = @var(0_u64);
     if (w1 < hi_lo) {
@@ -300,9 +300,9 @@ func ryu_pow5_split(i: i32): FmtU128 {
 
 @internal
 func ryu_mul_shift_64(m: u64, mul: FmtU128, j: i32): u64 {
-    let b0_hi = u64::mul_high(m, mul.lo);
+    let b0_hi = Intrinsics::mul_high_u64(m, mul.lo);
     let b2_lo = m * mul.hi;
-    let b2_hi = u64::mul_high(m, mul.hi);
+    let b2_hi = Intrinsics::mul_high_u64(m, mul.hi);
     let s1 = b0_hi + b2_lo;
     let c1 = @var(0_u64);
     if (s1 < b0_hi) {

@@ -215,7 +215,7 @@ def download(url: str, dest: Path, retries: int = 6) -> None:
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     for attempt in range(1, retries + 1):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "aelang-sysroot-builder/0.1.4"})
+            req = urllib.request.Request(url, headers={"User-Agent": "aelang-sysroot-builder/0.1.5"})
             with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
                 shutil.copyfileobj(r, f)
             tmp.replace(dest)

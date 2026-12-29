@@ -344,6 +344,16 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
             return LLVMConstStructInContext(ctx->llvm_ctx, elems, (unsigned)len, 1);
         }
 
+        if (t->kind == SEMANTIC_TYPE_SIMD || t->kind == SEMANTIC_TYPE_SIMD_MASK) {
+            size_t len = cv->data.composite.elements.count;
+            LLVMValueRef *elems = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, len, sizeof(LLVMValueRef));
+            for (size_t i = 0; i < len; ++i) {
+                elems[i] = ir_lower_const_value(ctx, &cv->data.composite.elements.data[i]);
+                if (elems[i] == NULL) return NULL;
+            }
+            return LLVMConstVector(elems, (unsigned)len);
+        }
+
         if (t->kind == SEMANTIC_TYPE_VARIANT) {
             uint32_t cidx = cv->data.composite.variant_case_index;
             const SemanticVariantCaseLayout *vc = &t->data.variant_info.cases.data[cidx];

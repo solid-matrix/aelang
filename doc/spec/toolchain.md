@@ -1,6 +1,6 @@
 # aelang 工具链规范
 
-> 版本：0.1.4
+> 版本：0.1.5
 
 本文档规定 aelang 统一命令行工具链 **`ae`** 的外部可观察行为，包括子命令体系、选项语法、目标平台与安装布局、构建流水线与产物管理、三平台链接与动态库加载契约、内嵌最小目标运行期支撑、诊断输出格式、环境变量及进程退出码。
 
@@ -97,6 +97,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | `-p, --project <path>` | `doc` / `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
 | `--mode <debug\|release>` | `doc` / `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
 | `--target <os>-<arch>-<abi>` | `doc` / `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
+| `--cpu <profile>` | `check` / `build` / `run` / `test` | `baseline` | 指定目标 CPU 微架构配置：`baseline`（平台基线）、`native`（仅当目标架构与宿主机一致时启用本机全部指令集）或目标后端支持的合法 LLVM CPU 名称（如 `x86-64-v3`、`neoverse-n1`、`apple-m1`） |
 | `--static` | `check` / `build` | 关闭 | 仅对无 `@entry` 入口项目生效：指定产出静态库而非默认动态链接库；用于有 `@entry` 项目时报 `DRIVER` 错误 |
 | `--emit <kind>[,<kind>...]` | `build` | 无 | 额外保留调试产物，取值集合 `{ir, bc, obj, asm}`（逗号分隔，禁止空项与未知项），落盘至 `obj/` |
 | `--filter <substr>` | `test` | 无 | 仅选择完全限定名包含 `<substr>` 的测试用例 |
@@ -141,6 +142,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
   - Windows：`windows-<arch>-gnu`（如 `windows-x86_64-gnu`，基于随附开源 MinGW-w64 UCRT sysroot，无需安装 Visual Studio / Windows SDK 即可开箱编译运行，且产物仅依赖系统自带 `ucrtbase.dll` 与 Win32 系统 DLL）；需对接 MSVC 静态库/生态时可显式指定 `--target windows-<arch>-msvc`；
   - Linux：`linux-<arch>-gnu`（musl 宿主为 `linux-<arch>-musl`）；
   - macOS：`macos-<arch>-darwin`（Apple Silicon 为 `macos-aarch64-darwin`）。
+- **目标 CPU 微架构（`--cpu`）**：省略或传入 `--cpu baseline` 时使用各目标的最低通用基线（Windows/Linux `x86` 为 `i686` + `SSE2`，Windows/Linux `x86_64` 为 `x86-64` [SSE2]，macOS `x86_64` 为 `core2`，Windows/Linux `aarch64` 为 `generic` [ARMv8.0 NEON]，macOS `aarch64` 为 `apple-m1`）；传入 `--cpu native` 时探测当前宿主机 CPU 与特性（仅允许在目标架构与宿主机架构一致时使用）；也可传入对应架构的合法 LLVM CPU 名称（如 `x86-64-v2`、`x86-64-v3`、`x86-64-v4`、`znver4`、`neoverse-n1` 等）以解锁更宽 SIMD 指令（如 AVX2 / AVX-512 / FMA3 / SSSE3 / LSE 原子指令）。非法或与目标架构不匹配的 `--cpu` 值在驱动前置阶段报 `DRIVER` 错误中止。
 - **零外部工具链依赖与开箱交叉编译**：
   - 静态发行版 `ae(.exe)` 内置裁剪 LLVM 后端、进程内归档器（`LLVM ArchiveWriter`）与进程内多格式链接器（`LLD`：COFF / ELF / MinGW / Mach-O），**宿主机无需安装任何外部 LLVM、Clang、GCC、`ar` 或系统链接器**；
   - 配合 `$AE_HOME/sysroot/` 随附的 11 组开源目标 sysroot，可在任意宿主机（Windows / Linux / macOS）上对全部 11 组开源目标开箱完成端到端交叉编译与链接（即使宿主机 `PATH` 为空）：

@@ -1,6 +1,6 @@
 # COMPILER syntax
 
-> 适用规范：[aelang 语法规范 0.1.4](../../doc/spec/syntax.md)
+> 适用规范：[aelang 语法规范 0.1.5](../../doc/spec/syntax.md)
 > 文档性质：语法分析模块实现指南与验收契约
 
 `ae_syntax` 将单个源文件解析为保留源码位置的只读 AST。语法规范决定哪些输入合法，本文规定如何表示解析结果、如何定位错误，以及如何验收模块。实现只依赖 [COMPILER common](./common.md) 提供的公共类型和服务，模块边界遵循 [COMPILER overview](./overview.md)。

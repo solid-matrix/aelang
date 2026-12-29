@@ -305,6 +305,33 @@ static SemaEvalVal make_typed_zero_no_padding(SemaContext *ctx, SemanticTypeId t
         }
         return r;
     }
+    case SEMANTIC_TYPE_SIMD: {
+        size_t n = (size_t)t->data.simd_info.lane_count;
+        r.kind = SEMA_EVAL_ARRAY;
+        r.data.seq.count = n;
+        r.data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        for (size_t i = 0; i < n; ++i) {
+            r.data.seq.items[i] = make_typed_zero_no_padding(ctx, t->data.simd_info.element_type_id);
+        }
+        return r;
+    }
+    case SEMANTIC_TYPE_SIMD_MASK: {
+        size_t n = (size_t)t->data.simd_info.lane_count;
+        const SemanticType *et = sema_get_type(ctx, t->data.simd_info.element_type_id);
+        SemanticTypeId mask_lane_tid = ctx->core_types.type_u8;
+        if (et != NULL) {
+            if (et->size == 2u) mask_lane_tid = ctx->core_types.type_u16;
+            else if (et->size == 4u) mask_lane_tid = ctx->core_types.type_u32;
+            else if (et->size == 8u) mask_lane_tid = ctx->core_types.type_u64;
+        }
+        r.kind = SEMA_EVAL_ARRAY;
+        r.data.seq.count = n;
+        r.data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        for (size_t i = 0; i < n; ++i) {
+            r.data.seq.items[i] = make_typed_zero_no_padding(ctx, mask_lane_tid);
+        }
+        return r;
+    }
     case SEMANTIC_TYPE_VARIANT: {
         r.kind = SEMA_EVAL_VARIANT;
         r.data.variant.case_index = 0;
@@ -412,8 +439,16 @@ static bool serialize_eval_to_bytes(
         }
         return true;
     case SEMA_EVAL_ARRAY: {
-        const SemanticType *et = sema_get_type(ctx, t->data.array_info.element_type_id);
-        size_t esz = (size_t)et->size;
+        size_t esz = 0;
+        if (t->kind == SEMANTIC_TYPE_ARRAY) {
+            const SemanticType *et = sema_get_type(ctx, t->data.array_info.element_type_id);
+            esz = (size_t)et->size;
+        } else if (t->kind == SEMANTIC_TYPE_SIMD || t->kind == SEMANTIC_TYPE_SIMD_MASK) {
+            const SemanticType *et = sema_get_type(ctx, t->data.simd_info.element_type_id);
+            esz = (size_t)et->size;
+        } else {
+            return false;
+        }
         for (size_t i = 0; i < v->data.seq.count; ++i) {
             if (!serialize_eval_to_bytes(ctx, &v->data.seq.items[i], bytes + i * esz, known + i * esz)) {
                 return false;
@@ -543,6 +578,48 @@ static bool deserialize_bytes_to_eval(
                 )) {
                 return false;
             }
+        }
+        return true;
+    }
+    case SEMANTIC_TYPE_SIMD: {
+        size_t n = (size_t)t->data.simd_info.lane_count;
+        const SemanticType *et = sema_get_type(ctx, t->data.simd_info.element_type_id);
+        size_t esz = (size_t)et->size;
+        out_val->kind = SEMA_EVAL_ARRAY;
+        out_val->data.seq.count = n;
+        out_val->data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        for (size_t i = 0; i < n; ++i) {
+            if (!deserialize_bytes_to_eval(
+                    ctx, t->data.simd_info.element_type_id,
+                    bytes + i * esz, known + i * esz, &out_val->data.seq.items[i]
+                )) {
+                return false;
+            }
+        }
+        return true;
+    }
+    case SEMANTIC_TYPE_SIMD_MASK: {
+        size_t n = (size_t)t->data.simd_info.lane_count;
+        const SemanticType *et = sema_get_type(ctx, t->data.simd_info.element_type_id);
+        size_t esz = (size_t)et->size;
+        SemanticTypeId mask_lane_tid = ctx->core_types.type_u8;
+        if (esz == 2u) mask_lane_tid = ctx->core_types.type_u16;
+        else if (esz == 4u) mask_lane_tid = ctx->core_types.type_u32;
+        else if (esz == 8u) mask_lane_tid = ctx->core_types.type_u64;
+        out_val->kind = SEMA_EVAL_ARRAY;
+        out_val->data.seq.count = n;
+        out_val->data.seq.items = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, n, sizeof(SemaEvalVal));
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t first = bytes[i * esz];
+            if (first != 0x00u && first != 0xFFu) return false;
+            uint64_t acc = 0;
+            for (size_t b = 0; b < esz; ++b) {
+                if (known[i * esz + b] == 0u || bytes[i * esz + b] != first) return false;
+                acc |= ((uint64_t)first) << (b * 8u);
+            }
+            out_val->data.seq.items[i].kind = SEMA_EVAL_INT;
+            out_val->data.seq.items[i].type_id = mask_lane_tid;
+            out_val->data.seq.items[i].data.int_bits = acc;
         }
         return true;
     }

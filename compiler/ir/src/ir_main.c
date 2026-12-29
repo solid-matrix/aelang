@@ -362,6 +362,35 @@ static void compute_reachability(IrContext *ctx) {
             if (fn->body != NULL) {
                 reach_walk_stmt(&st, fn->body);
             }
+            if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC &&
+                fn->intrinsic.fallback_func_id != SEMANTIC_INVALID_ID) {
+                bool need_fb = false;
+                switch (fn->intrinsic.kind) {
+                case SEMANTIC_INTRINSIC_SQRT:
+                case SEMANTIC_INTRINSIC_SIMD_SQRT:
+                    need_fb = !ctx->has_hw_sqrt;
+                    break;
+                case SEMANTIC_INTRINSIC_FMA:
+                case SEMANTIC_INTRINSIC_SIMD_FMA:
+                    need_fb = !ctx->has_fma;
+                    break;
+                case SEMANTIC_INTRINSIC_FLOOR:
+                case SEMANTIC_INTRINSIC_CEIL:
+                case SEMANTIC_INTRINSIC_TRUNC:
+                case SEMANTIC_INTRINSIC_ROUND_EVEN:
+                case SEMANTIC_INTRINSIC_SIMD_FLOOR:
+                case SEMANTIC_INTRINSIC_SIMD_CEIL:
+                case SEMANTIC_INTRINSIC_SIMD_TRUNC:
+                case SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN:
+                    need_fb = !ctx->has_hw_round;
+                    break;
+                default:
+                    break;
+                }
+                if (need_fb) {
+                    reach_mark_fn(&st, fn->intrinsic.fallback_func_id);
+                }
+            }
         }
         while (glob_head < st.glob_q_tail) {
             SemanticGlobalId gid = st.glob_q[glob_head++];
@@ -448,6 +477,124 @@ static bool resolve_target_spec(SemanticTarget t, IrTargetTripleSpec *out) {
         }
     }
     return false;
+}
+
+static bool host_arch_matches_target(SemanticTarget t) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return t.arch == SEMANTIC_ARCH_X86_64;
+#elif defined(__i386__) || defined(_M_IX86)
+    return t.arch == SEMANTIC_ARCH_X86;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return t.arch == SEMANTIC_ARCH_AARCH64;
+#else
+    (void)t;
+    return false;
+#endif
+}
+
+static bool cpu_sv_eq(StringView sv, const char *lit) {
+    size_t n = strlen(lit);
+    return sv.length == n && (n == 0u || memcmp(sv.data, lit, n) == 0);
+}
+
+static void write_cpu_err(char *err_buf, size_t err_cap, const char *msg) {
+    if (err_buf == NULL || err_cap == 0u) return;
+    snprintf(err_buf, err_cap, "%s", msg);
+}
+
+static bool resolve_effective_cpu(
+    SemanticTarget target,
+    const IrTargetTripleSpec *base_spec,
+    StringView cpu_opt,
+    Arena *arena,
+    const char **out_cpu,
+    const char **out_features,
+    char *err_buf,
+    size_t err_cap
+) {
+    *out_cpu = base_spec->cpu;
+    *out_features = base_spec->features;
+
+    if (cpu_opt.length == 0u || cpu_sv_eq(cpu_opt, "baseline")) {
+        return true;
+    }
+
+    /* Reject whitespace or control characters in CPU names */
+    for (size_t i = 0; i < cpu_opt.length; ++i) {
+        unsigned char c = cpu_opt.data[i];
+        if (c <= 0x20u || c >= 0x7Fu) {
+            write_cpu_err(err_buf, err_cap, "invalid characters in --cpu value");
+            return false;
+        }
+    }
+
+    if (cpu_sv_eq(cpu_opt, "native")) {
+        if (!host_arch_matches_target(target)) {
+            write_cpu_err(err_buf, err_cap, "'--cpu native' requires target architecture to match host");
+            return false;
+        }
+        if (arena != NULL) {
+            char *hcpu = LLVMGetHostCPUName();
+            char *hfeat = LLVMGetHostCPUFeatures();
+            if (hcpu != NULL && hcpu[0] != '\0') {
+                *out_cpu = ae_arena_strndup(arena, hcpu, strlen(hcpu));
+            }
+            if (hfeat != NULL && hfeat[0] != '\0') {
+                if (target.arch == SEMANTIC_ARCH_X86) {
+                    size_t flen = strlen(hfeat);
+                    const char *extra = ",+cx8,+sse2";
+                    size_t elen = strlen(extra);
+                    char *comb = (char *)ae_arena_calloc(arena, flen + elen + 1u, 1u);
+                    memcpy(comb, hfeat, flen);
+                    memcpy(comb + flen, extra, elen);
+                    *out_features = comb;
+                } else {
+                    *out_features = ae_arena_strndup(arena, hfeat, strlen(hfeat));
+                }
+            }
+            if (hcpu != NULL) LLVMDisposeMessage(hcpu);
+            if (hfeat != NULL) LLVMDisposeMessage(hfeat);
+        }
+        return true;
+    }
+
+    char cpu_buf[128];
+    if (cpu_opt.length >= sizeof(cpu_buf)) {
+        write_cpu_err(err_buf, err_cap, "CPU name exceeds maximum length");
+        return false;
+    }
+    memcpy(cpu_buf, cpu_opt.data, cpu_opt.length);
+    cpu_buf[cpu_opt.length] = '\0';
+
+    if (!ir_llvm_is_cpu_valid(base_spec->triple, cpu_buf)) {
+        if (err_buf != NULL && err_cap > 0u) {
+            snprintf(err_buf, err_cap, "unsupported CPU '%s' for target '%s'", cpu_buf, base_spec->triple);
+        }
+        return false;
+    }
+
+    if (arena != NULL) {
+        *out_cpu = ae_arena_strndup(arena, cpu_buf, cpu_opt.length);
+        *out_features = (target.arch == SEMANTIC_ARCH_X86) ? "+cx8,+sse2" : "";
+    }
+    return true;
+}
+
+bool ae_ir_validate_cpu(
+    SemanticTarget target,
+    StringView cpu,
+    char *err_buf,
+    size_t err_cap
+) {
+    ensure_llvm_targets_initialized();
+    IrTargetTripleSpec tspec;
+    if (!resolve_target_spec(target, &tspec)) {
+        write_cpu_err(err_buf, err_cap, "unsupported target triple");
+        return false;
+    }
+    const char *eff_cpu = NULL;
+    const char *eff_features = NULL;
+    return resolve_effective_cpu(target, &tspec, cpu, NULL, &eff_cpu, &eff_features, err_buf, err_cap);
 }
 
 static void validate_inputs_or_abort(
@@ -597,12 +744,23 @@ IrEmitResult ae_ir_emit(
         goto cleanup;
     }
 
+    const char *eff_cpu = tspec.cpu;
+    const char *eff_features = tspec.features;
+    char cpu_err[256];
+    if (!resolve_effective_cpu(
+            program->target.target, &tspec, options->cpu, scratch,
+            &eff_cpu, &eff_features, cpu_err, sizeof(cpu_err)
+        )) {
+        ir_emit_error(&ctx, IR_ERROR_TARGET_MACHINE_FAILED, NULL, (Span){0, 0}, cpu_err);
+        goto cleanup;
+    }
+
     IrOptLevel eff_opt = effective_opt_level(program, options->opt_level);
     ctx.target_machine = LLVMCreateTargetMachine(
         llvm_target,
         tspec.triple,
-        tspec.cpu,
-        tspec.features,
+        eff_cpu,
+        eff_features,
         to_llvm_codegen_opt(eff_opt),
         to_llvm_reloc(program->target.target, options->reloc_mode),
         to_llvm_code_model(options->code_model)
@@ -610,6 +768,18 @@ IrEmitResult ae_ir_emit(
     if (ctx.target_machine == NULL) {
         ir_emit_error(&ctx, IR_ERROR_TARGET_MACHINE_FAILED, NULL, (Span){0, 0}, "LLVMCreateTargetMachine returned NULL");
         goto cleanup;
+    }
+
+    if (program->target.target.arch == SEMANTIC_ARCH_X86 ||
+        program->target.target.arch == SEMANTIC_ARCH_X86_64) {
+        ctx.has_ssse3 = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "ssse3");
+        ctx.has_hw_sqrt = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "sse2");
+        ctx.has_hw_round = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "sse4.1");
+        ctx.has_fma = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "fma");
+    } else if (program->target.target.arch == SEMANTIC_ARCH_AARCH64) {
+        ctx.has_hw_sqrt = true;
+        ctx.has_hw_round = true;
+        ctx.has_fma = true;
     }
 
     ctx.target_data = LLVMCreateTargetDataLayout(ctx.target_machine);

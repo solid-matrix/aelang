@@ -90,8 +90,8 @@ func test_unsigned_integers() {
     t_assert_eq$[u32](u32::byte_swap(0x1234_5678_u32), 0x7856_3412_u32, "u32 bswap");
     t_assert_eq$[u16](u16::byte_swap(0x1234_u16), 0x3412_u16, "u16 bswap");
     t_assert_eq$[u8](u8::byte_swap(0xAB_u8), 0xAB_u8, "u8 bswap");
-    t_assert_eq$[u64](u64::mul_high(u64::MAX, u64::MAX), u64::MAX - 1_u64, "u64 mul_high MAX*MAX");
-    t_assert_eq$[u64](u64::mul_high(1_u64 << 63u, 4_u64), 2_u64, "u64 mul_high pow2");
+    t_assert_eq$[u64](Intrinsics::mul_high_u64(u64::MAX, u64::MAX), u64::MAX - 1_u64, "mul_high_u64 MAX*MAX");
+    t_assert_eq$[u64](Intrinsics::mul_high_u64(1_u64 << 63u, 4_u64), 2_u64, "mul_high_u64 pow2");
     t_assert_eq$[u32](u32::rotate_left(0x8000_0001_u32, 1u), 0x0000_0003_u32, "u32 rotl");
     t_assert_eq$[u32](u32::rotate_right(0x8000_0001_u32, 1u), 0xC000_0000_u32, "u32 rotr");
 
@@ -170,9 +170,6 @@ func test_floats() {
     t_assert(f32::equal(f32::one(), 1.0_f32), "f32 one");
     t_assert(f64::equal(f64::zero(), 0.0_f64), "f64 zero");
     t_assert(f64::equal(f64::one(), 1.0_f64), "f64 one");
-    t_assert(f64::equal(f64::sqrt(9.0_f64), 3.0_f64), "f64 sqrt");
-    t_assert(f32::equal(f32::sqrt(4.0_f32), 2.0_f32), "f32 sqrt");
-    t_assert(f64::is_nan(f64::sqrt(-1.0_f64)), "f64 sqrt(-1) NaN");
 
     // Classification
     t_assert(f64::is_nan(f64::NAN), "f64 is_nan");

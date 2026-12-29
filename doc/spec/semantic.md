@@ -1,6 +1,6 @@
 # aelang 语义规范
 
-> 版本：0.1.4
+> 版本：0.1.5
 
 本文档规定 aelang 的编译期、链接期与运行期语义，包括程序的合法性、实现必须报告的诊断、程序执行的可观察行为，以及程序员必须满足的操作前置条件。
 
@@ -355,6 +355,7 @@ func main() {
 | `u64`、`i64`、`f64` | 8                        | 目标 ABI     |
 | `usize`、`isize`    | 目标指针宽度对应的字节数 | 目标 ABI     |
 | 数据引用、函数引用  | 目标指针宽度对应的字节数 | 目标指针对齐 |
+| `Simd$[T, N]`、`SimdMask$[T, N]` | `@sizeof(T) * N`（16、32 或 64） | `@sizeof(T) * N`（自然向量对齐） |
 
 类型的对齐值不一定等于其大小。例如，在部分 32 位目标平台上，`u64` 的大小为 8 字节，对齐值为 4 字节。
 
@@ -538,6 +539,8 @@ aelang 保证所有完整值类型的全零位模式均为有效表示。
 | `enum`             | 底层整数值为零                           |
 | `union`            | 任一字段均可按其全零表示解释             |
 | 固定数组           | 各元素均为全零表示                       |
+| `Simd$[T, N]`      | 各通道均为零（浮点为正零）               |
+| `SimdMask$[T, N]`  | 各通道均为 `false`（全 0 位模式）        |
 
 全零表示的有效性不保证满足用户定义的业务不变量或操作前置条件。
 
@@ -1951,6 +1954,7 @@ func scale(p: Point, k: f32) cdecl: Point;
 
 - 固定数组不得直接作为形参或返回类型，不自动退化为指针。聚合类型可以按值包含固定数组。
 - `variant` 及直接或间接按值包含 `variant` 的聚合类型不得按值传参或返回。检查沿字段、联合体成员和数组元素递归进行，包括不可见字段，遇到引用即停止。允许通过数据引用传递 `variant`。
+- `Simd$[T, N]`、`SimdMask$[T, N]` 及直接或间接按值包含它们的聚合类型不得按值传参或返回。允许通过数据引用或同布局固定数组 `[N]T` 跨外部 ABI 传递。
 - 默认内部调用约定的函数引用，以及直接或间接按值包含该类函数引用的聚合类型，均不得作为外部回调参数或返回类型。检查沿字段、联合体成员和数组元素递归进行，包括不可见字段，遇到数据引用即停止。
 
 不支持 C 可变参数函数。语言不执行隐式字符串转换。调用要求零字节结尾的接口时，调用方须显式提供符合要求的缓冲区。
@@ -1988,7 +1992,7 @@ func setup() {
 
 核心库 `core` 由工具链隐式加载并挂载至所有项目的根命名空间，不得声明外部依赖。仅 `core` 可使用 `@intrinsic` 注解。编译器按项目身份、限定名称、声明类别与完整签名/约束识别受信任声明；缺失、篡改或出现未知 `@intrinsic` 均报编译错误。
 
-1. **基础类型与布尔常量**：`core` 根命名空间以无定义体 `@public @intrinsic struct` 声明 `bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`（均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。
+1. **基础类型、SIMD 类型与布尔常量**：`core` 根命名空间以无定义体 `@public @intrinsic struct` 声明 13 种标量基础类型（`bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`）与 2 种泛型向量基础类型（`Simd$[T, N: usize]` 与 `SimdMask$[T, N: usize]`，均须满足 `@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64)`、`N` 为 2 的幂且 `@sizeof(T) * N` 为 16、32 或 64 字节，均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。`Simd$[T, N]` 接受全部位模式；`SimdMask$[T, N]` 每个通道须为全 0（`false`）或全 1（`true`）位模式。两者不支持内置运算符，全部向量操作通过关联函数显式表达。
 2. **终止原语**：`@public @intrinsic func trap(message: String): never;`。求值 `message` 一次后立即触发不可恢复终止（行为见「不可恢复终止」）。
 3. **语言识别的布局契约**（普通名义类型，不标注 `@intrinsic`，字段/分支顺序与类型须严格匹配）：
    ```aelang
@@ -2011,11 +2015,13 @@ func setup() {
    }
    ```
    分别用于字符串字面量与 `trap`、`@embed`、以及 `Atomic::cas*`。
-4. **受信任内建函数清单（共 93 项）**：
+4. **受信任内建函数清单（共 185 项）**：
    - `trap`（1 项）。
    - `Memory`（7 项）：`volatile_load$[T]` / `volatile_store$[T]`（须声明 `require (@is_scalar(T))`）、`unaligned_load$[T]` / `unaligned_store$[T]`、`copy_bytes`、`move_bytes`、`fill_bytes`。
    - `Atomic`（63 项）：`fence_{acquire,release,acq_rel,seq_cst}`、`compiler_fence_{acquire,release,acq_rel,seq_cst}`、`spin_loop`；以及泛型 `load_{3序}$[T]`、`store_{3序}$[T]`、`swap_{5序}$[T]`、`cas_{9序}$[T]`、`cas_weak_{9序}$[T]`（须声明 `require (@is_type(T, bool, i8..usize) || @is_ref(T))`）、`fetch_{add,sub}_{5序}$[T]`（仅整数）、`fetch_{and,or,xor}_{5序}$[T]`（`bool` 与整数）。
-   - 无符号位操作与宽乘法（20 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，`u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数），以及 `u64::mul_high(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位）。
-   - 浮点硬件运算（2 项）：`f32::sqrt`、`f64::sqrt`（遵循 IEEE 754 精确舍入语义，不触发 `trap`；`-0.0` 返回 `-0.0`，小于 `-0.0` 的负数返回 `NaN`）。
-5. **底层访存前置条件**：`Memory::unaligned_*` 仅免除 `T` 的对齐要求，按目标字节序读写 `@sizeof(T)` 字节；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,fill}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）。违反上述运行期前置条件属于未定义行为。
+   - 无符号位操作（19 项）：`u8`/`u16`/`u32`/`u64`/`usize` 的 `count_ones`、`leading_zeros`、`trailing_zeros`，以及 `u16`/`u32`/`u64`/`usize` 的 `byte_swap`（`u8::byte_swap` 为普通函数）。
+   - `Intrinsics` 标量硬件运算（15 项）：`mul_high_u64(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位），以及 `{sqrt,mul_add,fma,floor,ceil,trunc,round_even}_{f32,f64}`；其中 `sqrt`（IEEE 754 0.5 ULP 精确舍入，`-0.0` 返回 `-0.0`，负数返回 `NaN`）、`fma`（严格 IEEE 754 单次舍入融合乘加）及 `floor`/`ceil`/`trunc`/`round_even`（IEEE 754 精确取整）在目标无对应硬件指令时透明回退至 `core` 内置精确软件实现（`Intrinsics::*_soft`），`mul_add` 允许硬件 FMA 或先乘后加，全目标零 `libm` 依赖。
+   - `Simd$[T, N]` 向量原语（62 项）：构造与访存（`splat`、`from_array`、`to_array`、`load`、`unaligned_load`、`store`、`unaligned_store`、`extract`、`replace`）；通用算术与最值（`add`、`sub`、`mul`、`min`、`max`）；有符号与浮点算术（`negate`、`abs`）；浮点算术、取整与谓词（`div`、`sqrt`、`mul_add`、`fma`、`floor`、`ceil`、`trunc`、`round_even`、`is_nan`、`is_finite`）；整型位运算、移位与饱和算术（`bit_and`、`bit_or`、`bit_xor`、`bit_not`、`bit_and_not`、`shift_left`、`shift_right`、`shift_left_lanes`、`shift_right_lanes`、`saturating_add`、`saturating_sub`）；逐通道比较与选择（`lanes_{equal,not_equal,less_than,less_equal,greater_than,greater_equal}`、`select`）；水平归约（`reduce_{add,min,max}` 与整型 `reduce_bit_{and,or,xor}`）；重排与拆分（`interleave_{low,high}`、`deinterleave_{even,odd}`、`reverse`、`splat_lane$[IDX]`、`rotate_left$[AMOUNT]`、16 字节 `swizzle`、`low_half`、`high_half`、`from_halves`）；跨元素数值转换（`cast$[U]`，浮点转整型按饱和截断语义无 UB）。
+   - `SimdMask$[T, N]` 掩码原语（18 项）：构造与位掩码互转（`splat`、`from_array`、`to_array`、`from_bitmask`、`to_bitmask`、`cast$[U]`）；通道读写（`extract`、`replace`）；按位逻辑（`bit_and`、`bit_or`、`bit_xor`、`bit_not`、`bit_and_not`）；水平谓词（`any`、`all`）；拆分与拼接（`low_half`、`high_half`、`from_halves`）。
+5. **底层访存与向量前置条件**：`Memory::unaligned_*` 与 `Simd::unaligned_{load,store}` 仅免除目标对齐要求（`Simd::load`/`store` 要求按 `@alignof(Simd$[T, N])` 对齐）；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,fill}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）；`Simd`/`SimdMask` 的 `extract`/`replace` 越界（`index >= N`）与 `Simd::shift_{left,right}` 移位量越界（`shift >= BITS`）在运行期触发 `trap`；`Simd::shift_{left,right}_lanes` 按 `BITS - 1` 掩码；`Simd::mul_add` 允许使用硬件 FMA 融合乘加或等价先乘后加，零 `libm` 依赖。违反访存对齐、有效地址或掩码位表示前置条件属于未定义行为。
 

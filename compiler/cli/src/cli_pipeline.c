@@ -306,6 +306,14 @@ static int run_compile_pipeline(
         return 1;
     }
 
+    if (opts->cpu_str != NULL) {
+        char cpu_err[256];
+        if (!ae_ir_validate_cpu(target.sem_target, ae_string_view_from_cstr(opts->cpu_str), cpu_err, sizeof(cpu_err))) {
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_INVALID_ARGS, cpu_err);
+            return 1;
+        }
+    }
+
     /* 2. Resolve AE_HOME, core, repo */
     CliResolvedPaths paths;
     char err_buf[512];
@@ -682,6 +690,7 @@ static int run_compile_pipeline(
             IrEmitOptions ir_opts;
             memset(&ir_opts, 0, sizeof(ir_opts));
             ir_opts.module_name = ae_string_view_from_cstr(proj_keys[pid]);
+            ir_opts.cpu = opts->cpu_str != NULL ? ae_string_view_from_cstr(opts->cpu_str) : (StringView){NULL, 0};
             ir_opts.emit_flags = IR_EMIT_OBJECT;
             ir_opts.artifact = (art_type == CLI_ARTIFACT_DYLIB) ? IR_ARTIFACT_DYNAMIC_LIB : IR_ARTIFACT_EXECUTABLE;
             ir_opts.emit_project_id = (uint32_t)pid;
@@ -753,6 +762,7 @@ static int run_compile_pipeline(
         IrEmitOptions ir_opts;
         memset(&ir_opts, 0, sizeof(ir_opts));
         ir_opts.module_name = ae_string_view_from_cstr(base_output);
+        ir_opts.cpu = opts->cpu_str != NULL ? ae_string_view_from_cstr(opts->cpu_str) : (StringView){NULL, 0};
         ir_opts.emit_flags = IR_EMIT_OBJECT | opts->emit_flags;
         ir_opts.artifact = (art_type == CLI_ARTIFACT_EXE)
                                ? IR_ARTIFACT_EXECUTABLE

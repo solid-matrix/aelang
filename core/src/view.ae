@@ -60,10 +60,196 @@ func View$[T]::sub(v: View$[T], start: usize, count: usize): View$[T] {
     };
 }
 
+@internal
+func view_simd_find_u16(ptr: &readonly u16, len: usize, needle: u16): Option$[usize] {
+    let idx = @var(0u);
+    if (len >= 8u) {
+        let target = Simd$[u16, 8u]::splat(needle);
+        while (*idx + 8u <= len) {
+            let chunk = Simd$[u16, 8u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let hit = SimdMask$[u16, 8u]::first_true(Simd$[u16, 8u]::lanes_equal(chunk, target));
+            if (hit is Option$[usize]::Some) {
+                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            }
+            set idx = *idx + 8u;
+        }
+    }
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@internal
+func view_simd_find_u32(ptr: &readonly u32, len: usize, needle: u32): Option$[usize] {
+    let idx = @var(0u);
+    if (len >= 4u) {
+        let target = Simd$[u32, 4u]::splat(needle);
+        while (*idx + 4u <= len) {
+            let chunk = Simd$[u32, 4u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let hit = SimdMask$[u32, 4u]::first_true(Simd$[u32, 4u]::lanes_equal(chunk, target));
+            if (hit is Option$[usize]::Some) {
+                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            }
+            set idx = *idx + 4u;
+        }
+    }
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@internal
+func view_simd_find_u64(ptr: &readonly u64, len: usize, needle: u64): Option$[usize] {
+    let idx = @var(0u);
+    if (len >= 2u) {
+        let target = Simd$[u64, 2u]::splat(needle);
+        while (*idx + 2u <= len) {
+            let chunk = Simd$[u64, 2u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let hit = SimdMask$[u64, 2u]::first_true(Simd$[u64, 2u]::lanes_equal(chunk, target));
+            if (hit is Option$[usize]::Some) {
+                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            }
+            set idx = *idx + 2u;
+        }
+    }
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@internal
+func view_simd_find_f32(ptr: &readonly f32, len: usize, needle: f32): Option$[usize] {
+    let idx = @var(0u);
+    if (len >= 4u) {
+        let target = Simd$[f32, 4u]::splat(needle);
+        while (*idx + 4u <= len) {
+            let chunk = Simd$[f32, 4u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let hit = SimdMask$[f32, 4u]::first_true(Simd$[f32, 4u]::lanes_equal(chunk, target));
+            if (hit is Option$[usize]::Some) {
+                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            }
+            set idx = *idx + 4u;
+        }
+    }
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@internal
+func view_simd_find_f64(ptr: &readonly f64, len: usize, needle: f64): Option$[usize] {
+    let idx = @var(0u);
+    if (len >= 2u) {
+        let target = Simd$[f64, 2u]::splat(needle);
+        while (*idx + 2u <= len) {
+            let chunk = Simd$[f64, 2u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let hit = SimdMask$[f64, 2u]::first_true(Simd$[f64, 2u]::lanes_equal(chunk, target));
+            if (hit is Option$[usize]::Some) {
+                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            }
+            set idx = *idx + 2u;
+        }
+    }
+    while (*idx < len) {
+        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+            return Option$[usize]::Some{ *idx };
+        }
+        set idx = *idx + 1u;
+    }
+    return Option$[usize]::None;
+}
+
+@internal
+func view_simd_equal_f32(left: &readonly f32, right: &readonly f32, len: usize): bool {
+    let idx = @var(0u);
+    while (*idx + 4u <= len) {
+        let off = @itoi(isize, *idx);
+        let va = Simd$[f32, 4u]::unaligned_load(@offset(left, off));
+        let vb = Simd$[f32, 4u]::unaligned_load(@offset(right, off));
+        if (!Simd$[f32, 4u]::equal(va, vb)) {
+            return false;
+        }
+        set idx = *idx + 4u;
+    }
+    while (*idx < len) {
+        let off = @itoi(isize, *idx);
+        if (*@offset(left, off) != *@offset(right, off)) {
+            return false;
+        }
+        set idx = *idx + 1u;
+    }
+    return true;
+}
+
+@internal
+func view_simd_equal_f64(left: &readonly f64, right: &readonly f64, len: usize): bool {
+    let idx = @var(0u);
+    while (*idx + 2u <= len) {
+        let off = @itoi(isize, *idx);
+        let va = Simd$[f64, 2u]::unaligned_load(@offset(left, off));
+        let vb = Simd$[f64, 2u]::unaligned_load(@offset(right, off));
+        if (!Simd$[f64, 2u]::equal(va, vb)) {
+            return false;
+        }
+        set idx = *idx + 2u;
+    }
+    while (*idx < len) {
+        let off = @itoi(isize, *idx);
+        if (*@offset(left, off) != *@offset(right, off)) {
+            return false;
+        }
+        set idx = *idx + 1u;
+    }
+    return true;
+}
+
 @public
 func View$[T]::find(v: View$[T], needle: T): Option$[usize]
     require T::equal(T, T): bool
 {
+    if (v.len == 0u) {
+        return Option$[usize]::None;
+    }
+    if (@is_type(T, u8, i8, bool)) {
+        let nv = @var(needle);
+        return Memory::find_byte(@bitcast(&readonly u8, v.data), v.len, *@bitcast(&readonly u8, nv));
+    }
+    if (@is_type(T, u16, i16)) {
+        let nv = @var(needle);
+        return view_simd_find_u16(@bitcast(&readonly u16, v.data), v.len, *@bitcast(&readonly u16, nv));
+    }
+    if (@is_type(T, u32, i32) || (@is_type(T, usize, isize) && @sizeof(usize) == 4u)) {
+        let nv = @var(needle);
+        return view_simd_find_u32(@bitcast(&readonly u32, v.data), v.len, *@bitcast(&readonly u32, nv));
+    }
+    if (@is_type(T, u64, i64) || (@is_type(T, usize, isize) && @sizeof(usize) == 8u)) {
+        let nv = @var(needle);
+        return view_simd_find_u64(@bitcast(&readonly u64, v.data), v.len, *@bitcast(&readonly u64, nv));
+    }
+    if (@is_type(T, f32)) {
+        let nv = @var(needle);
+        return view_simd_find_f32(@bitcast(&readonly f32, v.data), v.len, *@bitcast(&readonly f32, nv));
+    }
+    if (@is_type(T, f64)) {
+        let nv = @var(needle);
+        return view_simd_find_f64(@bitcast(&readonly f64, v.data), v.len, *@bitcast(&readonly f64, nv));
+    }
     let idx = @var(0u);
     while (*idx < v.len) {
         if (T::equal(*@offset(v.data, @itoi(isize, *idx)), needle)) {
@@ -87,6 +273,22 @@ func View$[T]::equal(left: View$[T], right: View$[T]): bool
 {
     if (left.len != right.len) {
         return false;
+    }
+    if (left.len == 0u) {
+        return true;
+    }
+    if (@is_type(T, bool, u8, i8, u16, i16, u32, i32, u64, i64, usize, isize)) {
+        return Memory::equal_bytes(
+            @bitcast(&readonly u8, left.data),
+            @bitcast(&readonly u8, right.data),
+            left.len * @sizeof(T)
+        );
+    }
+    if (@is_type(T, f32)) {
+        return view_simd_equal_f32(@bitcast(&readonly f32, left.data), @bitcast(&readonly f32, right.data), left.len);
+    }
+    if (@is_type(T, f64)) {
+        return view_simd_equal_f64(@bitcast(&readonly f64, left.data), @bitcast(&readonly f64, right.data), left.len);
     }
     let idx = @var(0u);
     while (*idx < left.len) {

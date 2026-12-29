@@ -149,6 +149,7 @@ bool cli_parse_args(
     bool seen_project = false;
     bool seen_mode = false;
     bool seen_target = false;
+    bool seen_cpu = false;
     bool seen_static = false;
     bool seen_core = false;
     bool seen_sysroot = false;
@@ -381,6 +382,25 @@ bool cli_parse_args(
             }
             seen_target = true;
             out_opts->target_str = val;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--cpu", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--cpu' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--cpu' requires a non-empty CPU profile");
+                return false;
+            }
+            if (seen_cpu) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--cpu'");
+                return false;
+            }
+            seen_cpu = true;
+            out_opts->cpu_str = val;
             continue;
         }
 
@@ -695,6 +715,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --static                        Check non-entry project as static library\n"
                 "  --core-dir <path>               Override core library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
@@ -711,6 +732,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --static                        Build non-entry project as static library\n"
                 "  --emit <ir,bc,obj,asm>          Emit extra debug artifacts into obj/\n"
                 "  --core-dir <path>               Override core library directory\n"
@@ -728,6 +750,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Host-compatible target triple (default: host)\n"
+                "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --core-dir <path>               Override core library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
@@ -743,6 +766,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
+                "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --filter <substr>               Only run tests whose qualified name contains <substr>\n"
                 "  --list                          List matched tests without linking or executing\n"
                 "  --isolate                       Run every normal test in its own isolated subprocess\n"

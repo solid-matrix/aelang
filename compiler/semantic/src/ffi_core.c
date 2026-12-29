@@ -72,6 +72,8 @@ bool sema_classify_core_intrinsic_func(
 ) {
     memset(out_info, 0, sizeof(*out_info));
     out_info->target_type_id = SEMANTIC_INVALID_ID;
+    out_info->aux_type_id = SEMANTIC_INVALID_ID;
+    out_info->fallback_func_id = SEMANTIC_INVALID_ID;
     if (decl->body != NULL || decl->calling_convention != NULL) {
         return false;
     }
@@ -252,25 +254,159 @@ bool sema_classify_core_intrinsic_func(
             return false;
         }
 
+        if (sv_eq_lit(owner_type_sym->name, "Intrinsics")) {
+            if (decl->generic_parameters.count != 0 || decl->return_kind != SYNTAX_RETURN_TYPE) {
+                return false;
+            }
+            static const struct {
+                const char *name;
+                SemanticIntrinsicKind kind;
+                size_t arity;
+                int type_slot; /* 0=f32, 1=f64, 2=u64 */
+            } kIntrOps[15] = {
+                {"sqrt_f32", SEMANTIC_INTRINSIC_SQRT, 1u, 0},
+                {"sqrt_f64", SEMANTIC_INTRINSIC_SQRT, 1u, 1},
+                {"mul_add_f32", SEMANTIC_INTRINSIC_MUL_ADD, 3u, 0},
+                {"mul_add_f64", SEMANTIC_INTRINSIC_MUL_ADD, 3u, 1},
+                {"fma_f32", SEMANTIC_INTRINSIC_FMA, 3u, 0},
+                {"fma_f64", SEMANTIC_INTRINSIC_FMA, 3u, 1},
+                {"floor_f32", SEMANTIC_INTRINSIC_FLOOR, 1u, 0},
+                {"floor_f64", SEMANTIC_INTRINSIC_FLOOR, 1u, 1},
+                {"ceil_f32", SEMANTIC_INTRINSIC_CEIL, 1u, 0},
+                {"ceil_f64", SEMANTIC_INTRINSIC_CEIL, 1u, 1},
+                {"trunc_f32", SEMANTIC_INTRINSIC_TRUNC, 1u, 0},
+                {"trunc_f64", SEMANTIC_INTRINSIC_TRUNC, 1u, 1},
+                {"round_even_f32", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u, 0},
+                {"round_even_f64", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u, 1},
+                {"mul_high_u64", SEMANTIC_INTRINSIC_MUL_HIGH, 2u, 2},
+            };
+            for (size_t i = 0; i < 15u; ++i) {
+                if (sv_eq_lit(func_name, kIntrOps[i].name) && decl->parameters.count == kIntrOps[i].arity) {
+                    out_info->kind = kIntrOps[i].kind;
+                    if (kIntrOps[i].type_slot == 0) out_info->target_type_id = ctx->core_types.type_f32;
+                    else if (kIntrOps[i].type_slot == 1) out_info->target_type_id = ctx->core_types.type_f64;
+                    else out_info->target_type_id = ctx->core_types.type_u64;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         return false;
     }
 
-    /* 2b. Unsigned primitive bit operations & 2c. Floating-point hardware operations */
+    /* 2b. Generic Simd$[T, N] and SimdMask$[T, N] intrinsics */
+    if (owner_type_sym == ctx->core_simd_sym) {
+        size_t gp = decl->generic_parameters.count;
+        size_t pc = decl->parameters.count;
+        SyntaxReturnKind rk = decl->return_kind;
+        if (gp == 0u) {
+            if (sv_eq_lit(func_name, "splat") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SPLAT; return true; }
+            if (sv_eq_lit(func_name, "from_array") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FROM_ARRAY; return true; }
+            if (sv_eq_lit(func_name, "to_array") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_TO_ARRAY; return true; }
+            if (sv_eq_lit(func_name, "load") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LOAD; return true; }
+            if (sv_eq_lit(func_name, "unaligned_load") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_UNALIGNED_LOAD; return true; }
+            if (sv_eq_lit(func_name, "store") && pc == 2u && rk == SYNTAX_RETURN_NONE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_STORE; return true; }
+            if (sv_eq_lit(func_name, "unaligned_store") && pc == 2u && rk == SYNTAX_RETURN_NONE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_UNALIGNED_STORE; return true; }
+            if (sv_eq_lit(func_name, "extract") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_EXTRACT; return true; }
+            if (sv_eq_lit(func_name, "replace") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REPLACE; return true; }
+            if (sv_eq_lit(func_name, "add") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_ADD; return true; }
+            if (sv_eq_lit(func_name, "sub") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SUB; return true; }
+            if (sv_eq_lit(func_name, "mul") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MUL; return true; }
+            if (sv_eq_lit(func_name, "min") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MIN; return true; }
+            if (sv_eq_lit(func_name, "max") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MAX; return true; }
+            if (sv_eq_lit(func_name, "negate") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_NEGATE; return true; }
+            if (sv_eq_lit(func_name, "abs") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_ABS; return true; }
+            if (sv_eq_lit(func_name, "div") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_DIV; return true; }
+            if (sv_eq_lit(func_name, "sqrt") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SQRT; return true; }
+            if (sv_eq_lit(func_name, "mul_add") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MUL_ADD; return true; }
+            if (sv_eq_lit(func_name, "fma") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FMA; return true; }
+            if (sv_eq_lit(func_name, "floor") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FLOOR; return true; }
+            if (sv_eq_lit(func_name, "ceil") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_CEIL; return true; }
+            if (sv_eq_lit(func_name, "trunc") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_TRUNC; return true; }
+            if (sv_eq_lit(func_name, "round_even") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN; return true; }
+            if (sv_eq_lit(func_name, "is_nan") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_IS_NAN; return true; }
+            if (sv_eq_lit(func_name, "is_finite") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_IS_FINITE; return true; }
+            if (sv_eq_lit(func_name, "bit_and") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_BIT_AND; return true; }
+            if (sv_eq_lit(func_name, "bit_or") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_BIT_OR; return true; }
+            if (sv_eq_lit(func_name, "bit_xor") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_BIT_XOR; return true; }
+            if (sv_eq_lit(func_name, "bit_not") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_BIT_NOT; return true; }
+            if (sv_eq_lit(func_name, "bit_and_not") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_BIT_AND_NOT; return true; }
+            if (sv_eq_lit(func_name, "shift_left") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT; return true; }
+            if (sv_eq_lit(func_name, "shift_right") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT; return true; }
+            if (sv_eq_lit(func_name, "shift_left_lanes") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT_LANES; return true; }
+            if (sv_eq_lit(func_name, "shift_right_lanes") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT_LANES; return true; }
+            if (sv_eq_lit(func_name, "saturating_add") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SATURATING_ADD; return true; }
+            if (sv_eq_lit(func_name, "saturating_sub") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SATURATING_SUB; return true; }
+            if (sv_eq_lit(func_name, "lanes_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_EQUAL; return true; }
+            if (sv_eq_lit(func_name, "lanes_not_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_NOT_EQUAL; return true; }
+            if (sv_eq_lit(func_name, "lanes_less_than") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_LESS_THAN; return true; }
+            if (sv_eq_lit(func_name, "lanes_less_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_LESS_EQUAL; return true; }
+            if (sv_eq_lit(func_name, "lanes_greater_than") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_THAN; return true; }
+            if (sv_eq_lit(func_name, "lanes_greater_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_EQUAL; return true; }
+            if (sv_eq_lit(func_name, "select") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SELECT; return true; }
+            if (sv_eq_lit(func_name, "reduce_add") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_ADD; return true; }
+            if (sv_eq_lit(func_name, "reduce_min") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_MIN; return true; }
+            if (sv_eq_lit(func_name, "reduce_max") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_MAX; return true; }
+            if (sv_eq_lit(func_name, "reduce_bit_and") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_AND; return true; }
+            if (sv_eq_lit(func_name, "reduce_bit_or") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_OR; return true; }
+            if (sv_eq_lit(func_name, "reduce_bit_xor") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_XOR; return true; }
+            if (sv_eq_lit(func_name, "interleave_low") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_LOW; return true; }
+            if (sv_eq_lit(func_name, "interleave_high") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_HIGH; return true; }
+            if (sv_eq_lit(func_name, "deinterleave_even") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_EVEN; return true; }
+            if (sv_eq_lit(func_name, "deinterleave_odd") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_ODD; return true; }
+            if (sv_eq_lit(func_name, "reverse") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REVERSE; return true; }
+            if (sv_eq_lit(func_name, "swizzle") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SWIZZLE; return true; }
+            if (sv_eq_lit(func_name, "low_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LOW_HALF; return true; }
+            if (sv_eq_lit(func_name, "high_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_HIGH_HALF; return true; }
+            if (sv_eq_lit(func_name, "from_halves") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FROM_HALVES; return true; }
+            return false;
+        }
+        if (gp == 1u) {
+            if (sv_eq_lit(func_name, "splat_lane") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SPLAT_LANE; return true; }
+            if (sv_eq_lit(func_name, "rotate_left") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_ROTATE_LEFT; return true; }
+            if (sv_eq_lit(func_name, "cast") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_CAST; return true; }
+        }
+        return false;
+    }
+
+    if (owner_type_sym == ctx->core_simd_mask_sym) {
+        size_t gp = decl->generic_parameters.count;
+        size_t pc = decl->parameters.count;
+        SyntaxReturnKind rk = decl->return_kind;
+        if (gp == 0u) {
+            if (sv_eq_lit(func_name, "splat") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_SPLAT; return true; }
+            if (sv_eq_lit(func_name, "from_array") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_FROM_ARRAY; return true; }
+            if (sv_eq_lit(func_name, "to_array") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_TO_ARRAY; return true; }
+            if (sv_eq_lit(func_name, "from_bitmask") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_FROM_BITMASK; return true; }
+            if (sv_eq_lit(func_name, "to_bitmask") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_TO_BITMASK; return true; }
+            if (sv_eq_lit(func_name, "extract") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_EXTRACT; return true; }
+            if (sv_eq_lit(func_name, "replace") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_REPLACE; return true; }
+            if (sv_eq_lit(func_name, "bit_and") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND; return true; }
+            if (sv_eq_lit(func_name, "bit_or") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_OR; return true; }
+            if (sv_eq_lit(func_name, "bit_xor") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_XOR; return true; }
+            if (sv_eq_lit(func_name, "bit_not") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_NOT; return true; }
+            if (sv_eq_lit(func_name, "bit_and_not") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND_NOT; return true; }
+            if (sv_eq_lit(func_name, "any") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_ANY; return true; }
+            if (sv_eq_lit(func_name, "all") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_ALL; return true; }
+            if (sv_eq_lit(func_name, "low_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF; return true; }
+            if (sv_eq_lit(func_name, "high_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF; return true; }
+            if (sv_eq_lit(func_name, "from_halves") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES; return true; }
+            return false;
+        }
+        if (gp == 1u) {
+            if (sv_eq_lit(func_name, "cast") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_CAST; return true; }
+        }
+        return false;
+    }
+
+    /* 2c. Unsigned primitive bit operations */
     if (decl->generic_parameters.count != 0) {
         return false;
     }
     SemanticTypeId otid = owner_type_sym->type_id;
     const SemanticType *ot = sema_get_type(ctx, otid);
     if (ot == NULL) return false;
-
-    if (sema_type_is_float(ctx, otid)) {
-        if (sv_eq_lit(func_name, "sqrt") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_SQRT;
-            out_info->target_type_id = otid;
-            return true;
-        }
-        return false;
-    }
 
     if (!sema_type_is_unsigned_int(ctx, otid)) return false;
 
@@ -292,12 +428,6 @@ bool sema_classify_core_intrinsic_func(
     if (sv_eq_lit(func_name, "byte_swap") && ot->kind != SEMANTIC_TYPE_U8 &&
         decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
         out_info->kind = SEMANTIC_INTRINSIC_BYTE_SWAP;
-        out_info->target_type_id = otid;
-        return true;
-    }
-    if (sv_eq_lit(func_name, "mul_high") && ot->kind == SEMANTIC_TYPE_U64 &&
-        decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
-        out_info->kind = SEMANTIC_INTRINSIC_MUL_HIGH;
         out_info->target_type_id = otid;
         return true;
     }
@@ -325,7 +455,15 @@ static bool verify_non_generic_intrinsic_signature(
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == ctx->core_types.type_u32;
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
     case SEMANTIC_INTRINSIC_SQRT:
+    case SEMANTIC_INTRINSIC_FLOOR:
+    case SEMANTIC_INTRINSIC_CEIL:
+    case SEMANTIC_INTRINSIC_TRUNC:
+    case SEMANTIC_INTRINSIC_ROUND_EVEN:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == t;
+    case SEMANTIC_INTRINSIC_MUL_ADD:
+    case SEMANTIC_INTRINSIC_FMA:
+        return ps.count == 3 && ps.data[0] == t && ps.data[1] == t && ps.data[2] == t &&
+               rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_MUL_HIGH:
         return ps.count == 2 && ps.data[0] == t && ps.data[1] == t &&
                rk == SEMANTIC_RETURN_VALUE && rtid == t;
@@ -410,12 +548,235 @@ static bool match_is_type_prim_mask(
     return mask == expected_mask;
 }
 
+static bool verify_simd_assoc_intrinsic_signature(
+    SemaContext *ctx,
+    const SemaNamespace *ns,
+    const SemaAssocDecl *ad,
+    SemanticIntrinsicKind kind
+) {
+    const SemaSymbol *owner = ad->owner_type_sym;
+    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)ad->ast_decl;
+    if (owner == NULL || owner->ast_decl->kind != SYNTAX_KIND_STRUCT_DECL) return false;
+    const SyntaxStructDecl *osd = (const SyntaxStructDecl *)owner->ast_decl;
+    if (osd->generic_parameters.count != 2u) return false;
+
+    const SyntaxGenericParameter *gp0 = (const SyntaxGenericParameter *)osd->generic_parameters.data[0];
+    const SyntaxGenericParameter *gp1 = (const SyntaxGenericParameter *)osd->generic_parameters.data[1];
+    if (gp0->type != NULL || gp1->type == NULL) return false;
+
+    StringView pnames[3];
+    SemaGenericArg args[3];
+    memset(args, 0, sizeof(args));
+    size_t scnt = 2u;
+
+    SemanticTypeId tparam = sema_intern_sym_param(ctx, gp0->name->value, 0, owner->ast_decl);
+    pnames[0] = gp0->name->value;
+    args[0].is_const = false;
+    args[0].type_id = tparam;
+
+    pnames[1] = gp1->name->value;
+    args[1].is_const = true;
+    args[1].is_dependent = true;
+    args[1].const_expr = &gp1->header;
+
+    SemanticTypeId uparam = SEMANTIC_INVALID_ID;
+    if (fd->generic_parameters.count == 1u) {
+        const SyntaxGenericParameter *fgp = (const SyntaxGenericParameter *)fd->generic_parameters.data[0];
+        pnames[2] = fgp->name->value;
+        if (kind == SEMANTIC_INTRINSIC_SIMD_CAST || kind == SEMANTIC_INTRINSIC_SIMD_MASK_CAST) {
+            if (fgp->type != NULL) return false;
+            uparam = sema_intern_sym_param(ctx, fgp->name->value, 0, &fd->header);
+            args[2].is_const = false;
+            args[2].type_id = uparam;
+        } else if (kind == SEMANTIC_INTRINSIC_SIMD_SPLAT_LANE || kind == SEMANTIC_INTRINSIC_SIMD_ROTATE_LEFT) {
+            if (fgp->type == NULL) return false;
+            args[2].is_const = true;
+            args[2].is_dependent = true;
+            args[2].const_expr = &fgp->header;
+        } else {
+            return false;
+        }
+        scnt = 3u;
+    } else if (fd->generic_parameters.count != 0u) {
+        return false;
+    }
+
+    SemaTypeSubst subst = {
+        .param_names = pnames,
+        .args = args,
+        .count = scnt,
+        .expr_ns = ns,
+        .expr_project_id = ad->project_id,
+        .expr_source = ad->source,
+    };
+
+    SemanticTypeId simd_t = sema_intern_sym_generic_app(ctx, ctx->core_simd_sym, args, 2u);
+    SemanticTypeId mask_t = sema_intern_sym_generic_app(ctx, ctx->core_simd_mask_sym, args, 2u);
+    SemaGenericArg u8_args[2] = {
+        {.is_const = false, .type_id = ctx->core_types.type_u8},
+        args[1],
+    };
+    SemanticTypeId simd_u8 = sema_intern_sym_generic_app(ctx, ctx->core_simd_sym, u8_args, 2u);
+    SemanticTypeId arr_t = sema_intern_sym_array(ctx, tparam, &gp1->header);
+    SemanticTypeId arr_bool = sema_intern_sym_array(ctx, ctx->core_types.type_bool, &gp1->header);
+    SemanticTypeId ro_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, tparam);
+    SemanticTypeId wo_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, tparam);
+    SemanticTypeId usize_t = ctx->core_types.type_usize;
+    SemanticTypeId u64_t = ctx->core_types.type_u64;
+    SemanticTypeId bool_t = ctx->core_types.type_bool;
+
+    SemanticTypeId pt[3] = {SEMANTIC_INVALID_ID, SEMANTIC_INVALID_ID, SEMANTIC_INVALID_ID};
+    for (size_t i = 0; i < fd->parameters.count && i < 3u; ++i) {
+        const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[i];
+        pt[i] = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, cp->type, false, &subst, NULL);
+        if (!sema_tid_is_valid(pt[i])) return false;
+    }
+    SemanticTypeId rt = SEMANTIC_INVALID_ID;
+    if (fd->return_kind == SYNTAX_RETURN_TYPE) {
+        rt = sema_resolve_type(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, &subst, NULL);
+        if (!sema_tid_is_valid(rt)) return false;
+    }
+
+    switch (kind) {
+    case SEMANTIC_INTRINSIC_SIMD_SPLAT:
+        return sema_types_equal(ctx, pt[0], tparam, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_FROM_ARRAY:
+        return sema_types_equal(ctx, pt[0], arr_t, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_TO_ARRAY:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, rt, arr_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_LOAD:
+    case SEMANTIC_INTRINSIC_SIMD_UNALIGNED_LOAD:
+        return sema_types_equal(ctx, pt[0], ro_t, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_STORE:
+    case SEMANTIC_INTRINSIC_SIMD_UNALIGNED_STORE:
+        return sema_types_equal(ctx, pt[0], wo_t, true) && sema_types_equal(ctx, pt[1], simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_EXTRACT:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
+               sema_types_equal(ctx, rt, tparam, true);
+    case SEMANTIC_INTRINSIC_SIMD_REPLACE:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
+               sema_types_equal(ctx, pt[2], tparam, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_ADD:
+    case SEMANTIC_INTRINSIC_SIMD_SUB:
+    case SEMANTIC_INTRINSIC_SIMD_MUL:
+    case SEMANTIC_INTRINSIC_SIMD_MIN:
+    case SEMANTIC_INTRINSIC_SIMD_MAX:
+    case SEMANTIC_INTRINSIC_SIMD_DIV:
+    case SEMANTIC_INTRINSIC_SIMD_BIT_AND:
+    case SEMANTIC_INTRINSIC_SIMD_BIT_OR:
+    case SEMANTIC_INTRINSIC_SIMD_BIT_XOR:
+    case SEMANTIC_INTRINSIC_SIMD_BIT_AND_NOT:
+    case SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT_LANES:
+    case SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT_LANES:
+    case SEMANTIC_INTRINSIC_SIMD_SATURATING_ADD:
+    case SEMANTIC_INTRINSIC_SIMD_SATURATING_SUB:
+    case SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_LOW:
+    case SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_HIGH:
+    case SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_EVEN:
+    case SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_ODD:
+    case SEMANTIC_INTRINSIC_SIMD_FROM_HALVES:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], simd_t, true) &&
+               sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_NEGATE:
+    case SEMANTIC_INTRINSIC_SIMD_ABS:
+    case SEMANTIC_INTRINSIC_SIMD_SQRT:
+    case SEMANTIC_INTRINSIC_SIMD_FLOOR:
+    case SEMANTIC_INTRINSIC_SIMD_CEIL:
+    case SEMANTIC_INTRINSIC_SIMD_TRUNC:
+    case SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN:
+    case SEMANTIC_INTRINSIC_SIMD_BIT_NOT:
+    case SEMANTIC_INTRINSIC_SIMD_REVERSE:
+    case SEMANTIC_INTRINSIC_SIMD_SPLAT_LANE:
+    case SEMANTIC_INTRINSIC_SIMD_ROTATE_LEFT:
+    case SEMANTIC_INTRINSIC_SIMD_LOW_HALF:
+    case SEMANTIC_INTRINSIC_SIMD_HIGH_HALF:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MUL_ADD:
+    case SEMANTIC_INTRINSIC_SIMD_FMA:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], simd_t, true) &&
+               sema_types_equal(ctx, pt[2], simd_t, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_IS_NAN:
+    case SEMANTIC_INTRINSIC_SIMD_IS_FINITE:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT:
+    case SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
+               sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_LANES_EQUAL:
+    case SEMANTIC_INTRINSIC_SIMD_LANES_NOT_EQUAL:
+    case SEMANTIC_INTRINSIC_SIMD_LANES_LESS_THAN:
+    case SEMANTIC_INTRINSIC_SIMD_LANES_LESS_EQUAL:
+    case SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_THAN:
+    case SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_EQUAL:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], simd_t, true) &&
+               sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_SELECT:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, pt[1], simd_t, true) &&
+               sema_types_equal(ctx, pt[2], simd_t, true) && sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_ADD:
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_MIN:
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_MAX:
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_AND:
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_OR:
+    case SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_XOR:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, rt, tparam, true);
+    case SEMANTIC_INTRINSIC_SIMD_SWIZZLE:
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], simd_u8, true) &&
+               sema_types_equal(ctx, rt, simd_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_CAST: {
+        SemaGenericArg u_args[2] = {{.is_const = false, .type_id = uparam}, args[1]};
+        SemanticTypeId simd_u = sema_intern_sym_generic_app(ctx, ctx->core_simd_sym, u_args, 2u);
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, rt, simd_u, true);
+    }
+    case SEMANTIC_INTRINSIC_SIMD_MASK_SPLAT:
+        return sema_types_equal(ctx, pt[0], bool_t, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_FROM_ARRAY:
+        return sema_types_equal(ctx, pt[0], arr_bool, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_TO_ARRAY:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, rt, arr_bool, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_FROM_BITMASK:
+        return sema_types_equal(ctx, pt[0], u64_t, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_TO_BITMASK:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, rt, u64_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_CAST: {
+        SemaGenericArg u_args[2] = {{.is_const = false, .type_id = uparam}, args[1]};
+        SemanticTypeId mask_u = sema_intern_sym_generic_app(ctx, ctx->core_simd_mask_sym, u_args, 2u);
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, rt, mask_u, true);
+    }
+    case SEMANTIC_INTRINSIC_SIMD_MASK_EXTRACT:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
+               sema_types_equal(ctx, rt, bool_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_REPLACE:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
+               sema_types_equal(ctx, pt[2], bool_t, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_BIT_OR:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_BIT_XOR:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND_NOT:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, pt[1], mask_t, true) &&
+               sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_BIT_NOT:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, rt, mask_t, true);
+    case SEMANTIC_INTRINSIC_SIMD_MASK_ANY:
+    case SEMANTIC_INTRINSIC_SIMD_MASK_ALL:
+        return sema_types_equal(ctx, pt[0], mask_t, true) && sema_types_equal(ctx, rt, bool_t, true);
+    default:
+        return false;
+    }
+}
+
 static bool verify_generic_assoc_intrinsic_signature(
     SemaContext *ctx,
     const SemaNamespace *ns,
     const SemaAssocDecl *ad,
     SemanticIntrinsicKind kind
 ) {
+    if (kind >= SEMANTIC_INTRINSIC_SIMD_SPLAT && kind <= SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES) {
+        return verify_simd_assoc_intrinsic_signature(ctx, ns, ad, kind);
+    }
     const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)ad->ast_decl;
     if (fd->generic_parameters.count != 1) return false;
     const SyntaxGenericParameter *gp = (const SyntaxGenericParameter *)fd->generic_parameters.data[0];
@@ -681,11 +1042,191 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
     }
-    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_U64], "mul_high", false, SEMANTIC_INTRINSIC_MUL_HIGH);
+    /* 4. Intrinsics::* (15 hardware ops + 12 @internal pure-ae software fallbacks) */
+    const SemaSymbol *intr_sym = require_core_incomplete_struct(ctx, core_root, "Intrinsics");
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_u64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_add_f32", false, SEMANTIC_INTRINSIC_MUL_ADD);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_add_f64", false, SEMANTIC_INTRINSIC_MUL_ADD);
 
-    /* 4. 2 floating-point hardware operations */
-    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F32], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);
-    require_core_assoc_intrinsic(ctx, core_root, ctx->core_prim_syms[SEMANTIC_TYPE_F64], "sqrt", false, SEMANTIC_INTRINSIC_SQRT);
+    static const struct {
+        const char *op_prefix;
+        SemanticIntrinsicKind kind;
+        size_t arity;
+    } kFloatHwOps[6] = {
+        {"sqrt", SEMANTIC_INTRINSIC_SQRT, 1u},
+        {"fma", SEMANTIC_INTRINSIC_FMA, 3u},
+        {"floor", SEMANTIC_INTRINSIC_FLOOR, 1u},
+        {"ceil", SEMANTIC_INTRINSIC_CEIL, 1u},
+        {"trunc", SEMANTIC_INTRINSIC_TRUNC, 1u},
+        {"round_even", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u},
+    };
+    for (size_t fi = 0; fi < 2u; ++fi) {
+        const char *suffix = (fi == 0u) ? "f32" : "f64";
+        SemanticTypeId ftid = (fi == 0u) ? ctx->core_types.type_f32 : ctx->core_types.type_f64;
+        SemanticFunctionId *soft_arr = (fi == 0u) ? ctx->core_f32_soft : ctx->core_f64_soft;
+        for (size_t op = 0; op < 6u; ++op) {
+            soft_arr[op] = SEMANTIC_INVALID_ID;
+            char intr_name[64];
+            char soft_name[64];
+            snprintf(intr_name, sizeof(intr_name), "%s_%s", kFloatHwOps[op].op_prefix, suffix);
+            snprintf(soft_name, sizeof(soft_name), "%s_%s_soft", kFloatHwOps[op].op_prefix, suffix);
+            require_core_assoc_intrinsic(ctx, core_root, intr_sym, intr_name, false, kFloatHwOps[op].kind);
+            SemaAssocDecl *soft_ad = (intr_sym != NULL)
+                ? sema_find_assoc_decl(intr_sym, ae_string_view_from_cstr(soft_name))
+                : NULL;
+            bool soft_ok = false;
+            if (soft_ad != NULL && soft_ad->is_func && !soft_ad->is_generic &&
+                soft_ad->visibility == SEMA_VIS_INTERNAL && !soft_ad->anns.is_intrinsic &&
+                soft_ad->sig_resolved && !soft_ad->poisoned && soft_ad->func_id != SEMANTIC_INVALID_ID) {
+                const SemanticFunction *sfn = &ctx->functions.data[soft_ad->func_id];
+                const SemanticType *sft = sema_get_type(ctx, sfn->signature_type_id);
+                if (sft != NULL && sft->kind == SEMANTIC_TYPE_FUNCTION &&
+                    sft->data.func_info.call_conv == SEMANTIC_CALL_CONV_DEFAULT &&
+                    sft->data.func_info.parameter_types.count == kFloatHwOps[op].arity &&
+                    sft->data.func_info.return_kind == SEMANTIC_RETURN_VALUE &&
+                    sft->data.func_info.return_type_id == ftid) {
+                    soft_ok = true;
+                    for (size_t a = 0; a < kFloatHwOps[op].arity; ++a) {
+                        if (sft->data.func_info.parameter_types.data[a] != ftid) soft_ok = false;
+                    }
+                }
+            }
+            if (!soft_ok) {
+                sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ctx->core_project_id, 0,
+                    soft_ad ? soft_ad->source : (intr_sym ? intr_sym->source : NULL),
+                    soft_ad ? soft_ad->span : (intr_sym ? intr_sym->span : (Span){0, 0}),
+                    soft_name);
+            } else {
+                soft_arr[op] = soft_ad->func_id;
+                SemaAssocDecl *intr_ad = sema_find_assoc_decl(intr_sym, ae_string_view_from_cstr(intr_name));
+                if (intr_ad != NULL && intr_ad->sig_resolved && intr_ad->func_id != SEMANTIC_INVALID_ID) {
+                    intr_ad->intrinsic.fallback_func_id = soft_ad->func_id;
+                    ctx->functions.data[intr_ad->func_id].intrinsic.fallback_func_id = soft_ad->func_id;
+                }
+            }
+        }
+    }
+
+    /* 5. Simd$[T, N] (62 intrinsics) & SimdMask$[T, N] (18 intrinsics) */
+    bool simd_ok = (ctx->core_simd_sym != NULL && ctx->core_simd_sym->kind == SEMA_SYM_TYPE &&
+                    ctx->core_simd_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_simd_sym->is_generic &&
+                    ctx->core_simd_sym->anns.is_intrinsic && !ctx->core_simd_sym->anns.has_align &&
+                    ctx->core_simd_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL &&
+                    !((const SyntaxStructDecl *)ctx->core_simd_sym->ast_decl)->has_body &&
+                    ((const SyntaxStructDecl *)ctx->core_simd_sym->ast_decl)->generic_parameters.count == 2u &&
+                    ((const SyntaxStructDecl *)ctx->core_simd_sym->ast_decl)->require_clauses.count > 0u);
+    if (!simd_ok) {
+        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ctx->core_project_id, 0,
+            ctx->core_simd_sym ? ctx->core_simd_sym->source : NULL,
+            ctx->core_simd_sym ? ctx->core_simd_sym->span : (Span){0, 0},
+            "missing or invalid core::Simd$[T, N] @intrinsic struct");
+    } else {
+        static const struct { const char *name; SemanticIntrinsicKind kind; } kSimdIntrinsics[62] = {
+            {"splat", SEMANTIC_INTRINSIC_SIMD_SPLAT},
+            {"from_array", SEMANTIC_INTRINSIC_SIMD_FROM_ARRAY},
+            {"to_array", SEMANTIC_INTRINSIC_SIMD_TO_ARRAY},
+            {"load", SEMANTIC_INTRINSIC_SIMD_LOAD},
+            {"unaligned_load", SEMANTIC_INTRINSIC_SIMD_UNALIGNED_LOAD},
+            {"store", SEMANTIC_INTRINSIC_SIMD_STORE},
+            {"unaligned_store", SEMANTIC_INTRINSIC_SIMD_UNALIGNED_STORE},
+            {"extract", SEMANTIC_INTRINSIC_SIMD_EXTRACT},
+            {"replace", SEMANTIC_INTRINSIC_SIMD_REPLACE},
+            {"add", SEMANTIC_INTRINSIC_SIMD_ADD},
+            {"sub", SEMANTIC_INTRINSIC_SIMD_SUB},
+            {"mul", SEMANTIC_INTRINSIC_SIMD_MUL},
+            {"min", SEMANTIC_INTRINSIC_SIMD_MIN},
+            {"max", SEMANTIC_INTRINSIC_SIMD_MAX},
+            {"negate", SEMANTIC_INTRINSIC_SIMD_NEGATE},
+            {"abs", SEMANTIC_INTRINSIC_SIMD_ABS},
+            {"div", SEMANTIC_INTRINSIC_SIMD_DIV},
+            {"sqrt", SEMANTIC_INTRINSIC_SIMD_SQRT},
+            {"mul_add", SEMANTIC_INTRINSIC_SIMD_MUL_ADD},
+            {"fma", SEMANTIC_INTRINSIC_SIMD_FMA},
+            {"floor", SEMANTIC_INTRINSIC_SIMD_FLOOR},
+            {"ceil", SEMANTIC_INTRINSIC_SIMD_CEIL},
+            {"trunc", SEMANTIC_INTRINSIC_SIMD_TRUNC},
+            {"round_even", SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN},
+            {"is_nan", SEMANTIC_INTRINSIC_SIMD_IS_NAN},
+            {"is_finite", SEMANTIC_INTRINSIC_SIMD_IS_FINITE},
+            {"bit_and", SEMANTIC_INTRINSIC_SIMD_BIT_AND},
+            {"bit_or", SEMANTIC_INTRINSIC_SIMD_BIT_OR},
+            {"bit_xor", SEMANTIC_INTRINSIC_SIMD_BIT_XOR},
+            {"bit_not", SEMANTIC_INTRINSIC_SIMD_BIT_NOT},
+            {"bit_and_not", SEMANTIC_INTRINSIC_SIMD_BIT_AND_NOT},
+            {"shift_left", SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT},
+            {"shift_right", SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT},
+            {"shift_left_lanes", SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT_LANES},
+            {"shift_right_lanes", SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT_LANES},
+            {"saturating_add", SEMANTIC_INTRINSIC_SIMD_SATURATING_ADD},
+            {"saturating_sub", SEMANTIC_INTRINSIC_SIMD_SATURATING_SUB},
+            {"lanes_equal", SEMANTIC_INTRINSIC_SIMD_LANES_EQUAL},
+            {"lanes_not_equal", SEMANTIC_INTRINSIC_SIMD_LANES_NOT_EQUAL},
+            {"lanes_less_than", SEMANTIC_INTRINSIC_SIMD_LANES_LESS_THAN},
+            {"lanes_less_equal", SEMANTIC_INTRINSIC_SIMD_LANES_LESS_EQUAL},
+            {"lanes_greater_than", SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_THAN},
+            {"lanes_greater_equal", SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_EQUAL},
+            {"select", SEMANTIC_INTRINSIC_SIMD_SELECT},
+            {"reduce_add", SEMANTIC_INTRINSIC_SIMD_REDUCE_ADD},
+            {"reduce_min", SEMANTIC_INTRINSIC_SIMD_REDUCE_MIN},
+            {"reduce_max", SEMANTIC_INTRINSIC_SIMD_REDUCE_MAX},
+            {"reduce_bit_and", SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_AND},
+            {"reduce_bit_or", SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_OR},
+            {"reduce_bit_xor", SEMANTIC_INTRINSIC_SIMD_REDUCE_BIT_XOR},
+            {"interleave_low", SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_LOW},
+            {"interleave_high", SEMANTIC_INTRINSIC_SIMD_INTERLEAVE_HIGH},
+            {"deinterleave_even", SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_EVEN},
+            {"deinterleave_odd", SEMANTIC_INTRINSIC_SIMD_DEINTERLEAVE_ODD},
+            {"reverse", SEMANTIC_INTRINSIC_SIMD_REVERSE},
+            {"splat_lane", SEMANTIC_INTRINSIC_SIMD_SPLAT_LANE},
+            {"rotate_left", SEMANTIC_INTRINSIC_SIMD_ROTATE_LEFT},
+            {"swizzle", SEMANTIC_INTRINSIC_SIMD_SWIZZLE},
+            {"low_half", SEMANTIC_INTRINSIC_SIMD_LOW_HALF},
+            {"high_half", SEMANTIC_INTRINSIC_SIMD_HIGH_HALF},
+            {"from_halves", SEMANTIC_INTRINSIC_SIMD_FROM_HALVES},
+            {"cast", SEMANTIC_INTRINSIC_SIMD_CAST},
+        };
+        for (size_t i = 0; i < 62u; ++i) {
+            require_core_assoc_intrinsic(ctx, core_root, ctx->core_simd_sym, kSimdIntrinsics[i].name, true, kSimdIntrinsics[i].kind);
+        }
+    }
+
+    bool mask_ok = (ctx->core_simd_mask_sym != NULL && ctx->core_simd_mask_sym->kind == SEMA_SYM_TYPE &&
+                    ctx->core_simd_mask_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_simd_mask_sym->is_generic &&
+                    ctx->core_simd_mask_sym->anns.is_intrinsic && !ctx->core_simd_mask_sym->anns.has_align &&
+                    ctx->core_simd_mask_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL &&
+                    !((const SyntaxStructDecl *)ctx->core_simd_mask_sym->ast_decl)->has_body &&
+                    ((const SyntaxStructDecl *)ctx->core_simd_mask_sym->ast_decl)->generic_parameters.count == 2u &&
+                    ((const SyntaxStructDecl *)ctx->core_simd_mask_sym->ast_decl)->require_clauses.count > 0u);
+    if (!mask_ok) {
+        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ctx->core_project_id, 0,
+            ctx->core_simd_mask_sym ? ctx->core_simd_mask_sym->source : NULL,
+            ctx->core_simd_mask_sym ? ctx->core_simd_mask_sym->span : (Span){0, 0},
+            "missing or invalid core::SimdMask$[T, N] @intrinsic struct");
+    } else {
+        static const struct { const char *name; SemanticIntrinsicKind kind; } kMaskIntrinsics[18] = {
+            {"splat", SEMANTIC_INTRINSIC_SIMD_MASK_SPLAT},
+            {"from_array", SEMANTIC_INTRINSIC_SIMD_MASK_FROM_ARRAY},
+            {"to_array", SEMANTIC_INTRINSIC_SIMD_MASK_TO_ARRAY},
+            {"from_bitmask", SEMANTIC_INTRINSIC_SIMD_MASK_FROM_BITMASK},
+            {"to_bitmask", SEMANTIC_INTRINSIC_SIMD_MASK_TO_BITMASK},
+            {"cast", SEMANTIC_INTRINSIC_SIMD_MASK_CAST},
+            {"extract", SEMANTIC_INTRINSIC_SIMD_MASK_EXTRACT},
+            {"replace", SEMANTIC_INTRINSIC_SIMD_MASK_REPLACE},
+            {"bit_and", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND},
+            {"bit_or", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_OR},
+            {"bit_xor", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_XOR},
+            {"bit_not", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_NOT},
+            {"bit_and_not", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND_NOT},
+            {"any", SEMANTIC_INTRINSIC_SIMD_MASK_ANY},
+            {"all", SEMANTIC_INTRINSIC_SIMD_MASK_ALL},
+            {"low_half", SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF},
+            {"high_half", SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF},
+            {"from_halves", SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES},
+        };
+        for (size_t i = 0; i < 18u; ++i) {
+            require_core_assoc_intrinsic(ctx, core_root, ctx->core_simd_mask_sym, kMaskIntrinsics[i].name, true, kMaskIntrinsics[i].kind);
+        }
+    }
 }
 
 static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
@@ -696,7 +1237,7 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
                 sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
             }
             if (sym->kind == SEMA_SYM_TYPE) {
-                bool is_known_prim = false;
+                bool is_known_prim = (sym == ctx->core_simd_sym || sym == ctx->core_simd_mask_sym);
                 for (size_t p = 0; p < 13; ++p) {
                     if (ctx->core_prim_syms[p] == sym) is_known_prim = true;
                 }
@@ -869,7 +1410,9 @@ static bool check_c_abi_type_recursive(
             if (is_direct) return false;
             return check_c_abi_type_recursive(ctx, st->data.array_info.elem_tid, false);
         case SEMA_SYMTYPE_GENERIC_APP: {
-            const SyntaxNode *d = st->data.generic_app.template_sym->ast_decl;
+            const SemaSymbol *tsym = st->data.generic_app.template_sym;
+            if (tsym == ctx->core_simd_sym || tsym == ctx->core_simd_mask_sym) return false;
+            const SyntaxNode *d = tsym->ast_decl;
             if (d->kind == SYNTAX_KIND_VARIANT_DECL) return false;
             return true; /* Generic struct/union fields checked completely on instantiation */
         }
@@ -901,6 +1444,8 @@ static bool check_c_abi_type_recursive(
         /* Default calling convention forbidden both directly and recursively inside aggregates (B5 方案 1) */
         return t->data.func_info.call_conv != SEMANTIC_CALL_CONV_DEFAULT;
     case SEMANTIC_TYPE_VARIANT:
+    case SEMANTIC_TYPE_SIMD:
+    case SEMANTIC_TYPE_SIMD_MASK:
         return false;
     case SEMANTIC_TYPE_ARRAY:
         if (is_direct) return false;

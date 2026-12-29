@@ -1,6 +1,6 @@
 # COMPILER cli
 
-> 适用规范：[aelang 工具链规范 0.1.4](../../doc/spec/toolchain.md)、[aelang 项目规范 0.1.4](../../doc/spec/project.md)、[aelang 语义规范 0.1.4](../../doc/spec/semantic.md)、[COMPILER overview](./overview.md)
+> 适用规范：[aelang 工具链规范 0.1.5](../../doc/spec/toolchain.md)、[aelang 项目规范 0.1.5](../../doc/spec/project.md)、[aelang 语义规范 0.1.5](../../doc/spec/semantic.md)、[COMPILER overview](./overview.md)
 > 文档性质：命令行驱动（`cli`）实现指南与验收契约
 
 本工程文档规定 **`compiler/cli`**（统一命令行入口 `ae`）的模块边界、内部可测分层、管线编排、外部归档器与链接器调用模板、诊断渲染与端到端黑盒验收契约。最小目标运行期符号 `@__ae_trap` 由 `ae_ir` 直接通过 LLVM C API 按目标平台内嵌发射（见 [COMPILER ir](./ir.md) 第 7.3 节），不再维护外置 `compiler/runtime` 预编译库。

@@ -9,6 +9,7 @@ extern "C" {
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -16,6 +17,8 @@ extern "C" {
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/BinaryFormat/COFF.h>
+#include <llvm/MC/MCSubtargetInfo.h>
+#include <llvm/MC/TargetRegistry.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Object/COFFImportFile.h>
@@ -26,6 +29,7 @@ extern "C" {
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Threading.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/TargetParser/Triple.h>
 
 #ifdef AE_IR_HAS_EMBEDDED_LLD
 #include <lld/Common/Driver.h>
@@ -54,6 +58,30 @@ extern "C" bool ae_ir_has_embedded_lld(void) {
 #else
     return false;
 #endif
+}
+
+extern "C" bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu) {
+    if (triple == nullptr || cpu == nullptr || cpu[0] == '\0') return false;
+    llvm::Triple tt(triple);
+    std::string err;
+    const llvm::Target *target = llvm::TargetRegistry::lookupTarget(tt, err);
+    if (target == nullptr) return false;
+    std::unique_ptr<llvm::MCSubtargetInfo> sti(target->createMCSubtargetInfo(tt, "", ""));
+    if (!sti) return false;
+    return sti->isCPUStringValid(cpu);
+}
+
+extern "C" bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature) {
+    if (triple == nullptr || feature == nullptr || feature[0] == '\0') return false;
+    llvm::Triple tt(triple);
+    std::string err;
+    const llvm::Target *target = llvm::TargetRegistry::lookupTarget(tt, err);
+    if (target == nullptr) return false;
+    std::unique_ptr<llvm::MCSubtargetInfo> sti(
+        target->createMCSubtargetInfo(tt, cpu != nullptr ? cpu : "", features != nullptr ? features : "")
+    );
+    if (!sti) return false;
+    return sti->checkFeatures(std::string("+") + feature);
 }
 
 extern "C" bool ae_ir_write_archive(

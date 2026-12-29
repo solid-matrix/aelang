@@ -50,6 +50,7 @@ typedef enum IrCodeModel {
 
 typedef struct IrEmitOptions {
     StringView module_name;    /* LLVM module name; defaults to "ae_module" when empty */
+    StringView cpu;            /* Target CPU profile: empty/"baseline", "native", or LLVM CPU name */
     IrEmitFlags emit_flags;    /* Bitwise OR of IrEmitFlag, must be non-zero */
     IrArtifactKind artifact;   /* Controls @export dynamic export visibility */
     uint32_t emit_project_id;  /* SEMANTIC_INVALID_ID = whole-program single module; else emit one project */
@@ -93,6 +94,13 @@ IrEmitResult ae_ir_emit(
     const SemanticProgram *program,
     const IrEmitOptions *options,
     Arena *result_arena
+);
+
+bool ae_ir_validate_cpu(
+    SemanticTarget target,
+    StringView cpu,
+    char *err_buf,
+    size_t err_cap
 );
 
 /* ========================================================================= */

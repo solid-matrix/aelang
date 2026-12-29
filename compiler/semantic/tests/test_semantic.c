@@ -1410,9 +1410,9 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "    let ok_ref: bool = need_ref$[&u32](v) && R1 && R2 && R3 && R4 && R5;\n"
             "    let o: Option$[u32] = Option$[u32]::Some{ a + b + c };\n"
             "    let r: Result$[u32, i32] = Result$[u32, i32]::Ok{ u32::count_ones(a) };\n"
-            "    let sf32: f32 = f32::sqrt(4.0_f32);\n"
-            "    let sf64: f64 = f64::sqrt(9.0_f64);\n"
-            "    let mh: u64 = u64::mul_high(u64::MAX, u64::MAX);\n"
+            "    let sf32: f32 = Intrinsics::sqrt_f32(4.0_f32);\n"
+            "    let sf64: f64 = Intrinsics::sqrt_f64(9.0_f64);\n"
+            "    let mh: u64 = Intrinsics::mul_high_u64(u64::MAX, u64::MAX);\n"
             "    Memory::volatile_zero_bytes(dst_buf[0u], 4u);\n"
             "    let s: String = \"hello\";\n"
             "    let n: usize = s.len;\n"
@@ -1578,11 +1578,11 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered volatile require");
         }
 
-        /* Tampered core (f32.ae wrong f32::sqrt return type) -> 11 */
+        /* Tampered core (intrinsics.ae wrong Intrinsics::sqrt_f32 return type) -> 11 */
         {
             ensure_real_core_loaded();
-            size_t f32_idx = ae_test_find_core_unit(g_real_core_units, "f32.ae");
-            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, f32_idx);
+            size_t intr_idx = ae_test_find_core_unit(g_real_core_units, "intrinsics.ae");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, intr_idx);
             SemanticUnitInput *tampered_units = (SemanticUnitInput *)ae_arena_calloc(
                 ast, g_real_core_units.count, sizeof(SemanticUnitInput)
             );
@@ -1590,13 +1590,13 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             for (size_t i = 0; i < g_real_core_units.count; ++i) {
                 tampered_units[i] = g_real_core_units.data[i];
             }
-            const char *bad_f32 =
-                "@public @intrinsic struct f32;\n"
-                "@public @intrinsic func f32::sqrt(value: f32): f64;\n";
-            const Source *bf_src = ae_source_manager_add_buffer(sm, "tampered/f32.ae", ae_string_view_from_cstr(bad_f32));
+            const char *bad_intr =
+                "@public struct Intrinsics;\n"
+                "@public @intrinsic func Intrinsics::sqrt_f32(value: f32): f64;\n";
+            const Source *bf_src = ae_source_manager_add_buffer(sm, "tampered/intrinsics.ae", ae_string_view_from_cstr(bad_intr));
             SyntaxParseResult bf_pr = ae_syntax_parse(bf_src, ast);
             TEST_ASSERT_NOT_NULL(bf_pr.program);
-            tampered_units[f32_idx] = (SemanticUnitInput){bf_src, bf_pr.program, AE_STRING_VIEW_LIT("f32.ae"), false};
+            tampered_units[intr_idx] = (SemanticUnitInput){bf_src, bf_pr.program, AE_STRING_VIEW_LIT("intrinsics.ae"), false};
 
             SemanticProjectInput tproj;
             memset(&tproj, 0, sizeof(tproj));
@@ -1607,14 +1607,14 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
             SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
-            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered f32::sqrt sig");
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered Intrinsics::sqrt_f32 sig");
         }
 
-        /* Tampered core (u64.ae wrong u64::mul_high signature) -> 11 */
+        /* Tampered core (intrinsics.ae wrong Intrinsics::mul_high_u64 signature) -> 11 */
         {
             ensure_real_core_loaded();
-            size_t u64_idx = ae_test_find_core_unit(g_real_core_units, "u64.ae");
-            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, u64_idx);
+            size_t intr_idx = ae_test_find_core_unit(g_real_core_units, "intrinsics.ae");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, intr_idx);
             SemanticUnitInput *tampered_units = (SemanticUnitInput *)ae_arena_calloc(
                 ast, g_real_core_units.count, sizeof(SemanticUnitInput)
             );
@@ -1622,17 +1622,13 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             for (size_t i = 0; i < g_real_core_units.count; ++i) {
                 tampered_units[i] = g_real_core_units.data[i];
             }
-            const char *bad_u64 =
-                "@public @intrinsic struct u64;\n"
-                "@public @intrinsic func u64::count_ones(value: u64): u32;\n"
-                "@public @intrinsic func u64::leading_zeros(value: u64): u32;\n"
-                "@public @intrinsic func u64::trailing_zeros(value: u64): u32;\n"
-                "@public @intrinsic func u64::byte_swap(value: u64): u64;\n"
-                "@public @intrinsic func u64::mul_high(left: u64, right: u32): u64;\n";
-            const Source *bu_src = ae_source_manager_add_buffer(sm, "tampered/u64.ae", ae_string_view_from_cstr(bad_u64));
+            const char *bad_intr =
+                "@public struct Intrinsics;\n"
+                "@public @intrinsic func Intrinsics::mul_high_u64(left: u64, right: u32): u64;\n";
+            const Source *bu_src = ae_source_manager_add_buffer(sm, "tampered/intrinsics_mh.ae", ae_string_view_from_cstr(bad_intr));
             SyntaxParseResult bu_pr = ae_syntax_parse(bu_src, ast);
             TEST_ASSERT_NOT_NULL(bu_pr.program);
-            tampered_units[u64_idx] = (SemanticUnitInput){bu_src, bu_pr.program, AE_STRING_VIEW_LIT("u64.ae"), false};
+            tampered_units[intr_idx] = (SemanticUnitInput){bu_src, bu_pr.program, AE_STRING_VIEW_LIT("intrinsics.ae"), false};
 
             SemanticProjectInput tproj;
             memset(&tproj, 0, sizeof(tproj));
@@ -1643,7 +1639,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
             SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
             SemanticOptions topts = default_opts();
-            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered u64::mul_high sig");
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered Intrinsics::mul_high_u64 sig");
         }
 
         ae_arena_destroy(out);
@@ -1983,6 +1979,99 @@ static void test_semantic_test_annotations(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_simd_and_mask(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* Valid 128b/256b/512b SIMD + const bitcast + capability require */
+    {
+        const char *ok_src =
+            "let C_VEC: &readonly Simd$[u8, 16u] = @const(@bitcast(Simd$[u8, 16u], @zeroed([16u]u8)));\n"
+            "let C_MASK: &readonly SimdMask$[u32, 4u] = @const(@bitcast(SimdMask$[u32, 4u], [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 }));\n"
+            "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
+            "func demo(a: Simd$[f32, 8u], b: Simd$[f32, 8u]): f32 {\n"
+            "    let c = Simd$[f32, 8u]::mul_add(a, b, Simd$[f32, 8u]::splat(1.0_f32));\n"
+            "    let lo = Simd$[f32, 8u]::low_half(c);\n"
+            "    let s = run_sqrt$[Simd$[f32, 4u]](lo);\n"
+            "    let big = Simd$[f32, 16u]::from_halves(c, c);\n"
+            "    return Simd$[f32, 4u]::reduce_add(s) + Simd$[f32, 16u]::reduce_add(big);\n"
+            "}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, opts), "SIMD valid 128b/256b/512b");
+    }
+
+    /* Invalid Simd/SimdMask type instantiations rejected by static require */
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 2u]) {}\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD 8B rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 6u]) {}\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD non-pow2 rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u8, 128u]) {}\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD 128B rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[bool, 16u]) {}\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD bool elem rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[usize, 4u]) {}\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD usize elem rejected");
+
+    /* Method-level require filtering */
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Simd$[u32, 4u]::sqrt(x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u32::sqrt rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(a: Simd$[i32, 4u], b: Simd$[i32, 4u], c: Simd$[i32, 4u]): Simd$[i32, 4u] { return Simd$[i32, 4u]::fma(a, b, c); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD i32::fma rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Simd$[u32, 4u]::floor(x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u32::floor rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u8, 16u]): Simd$[u8, 16u] { return Simd$[u8, 16u]::negate(x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u8::negate rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 4u]): Simd$[f32, 4u] { return Simd$[f32, 4u]::bit_not(x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD f32::bit_not rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 4u]) { let _h = Simd$[f32, 4u]::low_half(x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD 128b low_half rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u8, 32u], i: Simd$[u8, 32u]) { let _r = Simd$[u8, 32u]::swizzle(x, i); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD 256b swizzle rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 4u]) { let _r = Simd$[f32, 4u]::splat_lane$[4u](x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD splat_lane OOB rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u8, 16u]) { let _r = Simd$[u8, 16u]::cast$[u64](x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD cast 128B target rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(m: SimdMask$[u8, 16u]) { let _r = SimdMask$[u8, 16u]::cast$[u16](m); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SimdMask cast width mismatch rejected");
+
+    /* Capability require propagates associated func static require */
+    assert_err_res(
+        run_single_app(
+            sm, ast, out,
+            "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
+            "func bad(x: Simd$[i32, 4u]): Simd$[i32, 4u] { return run_sqrt$[Simd$[i32, 4u]](x); }\n",
+            opts
+        ),
+        SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
+        "SIMD capability require rejects i32::sqrt"
+    );
+
+    /* Operators disabled on Simd / SimdMask */
+    assert_err_res(run_single_app(sm, ast, out, "func f(a: Simd$[f32, 4u], b: Simd$[f32, 4u]): Simd$[f32, 4u] { return a + b; }\n", opts),
+                   SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "SIMD operator + rejected");
+
+    /* C ABI rejects Simd/SimdMask by value directly and inside structs */
+    assert_err_res(run_single_app(sm, ast, out, "@import(\"ext_v\") func ext_v(x: Simd$[f32, 4u]) cdecl;\n", opts),
+                   SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "SIMD direct cdecl rejected");
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct Wrap { v: Simd$[f32, 4u] }\n@import(\"ext_w\") func ext_w(w: Wrap) cdecl;\n", opts),
+        SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "SIMD nested struct cdecl rejected"
+    );
+    assert_err_res(run_single_app(sm, ast, out, "@import(\"ext_m\") func ext_m(m: SimdMask$[u32, 4u]) cdecl;\n", opts),
+                   SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "SimdMask direct cdecl rejected");
+
+    /* Invalid SimdMask lane bit pattern in const @bitcast rejected */
+    assert_err_res(
+        run_single_app(sm, ast, out, "let BAD_M: &readonly SimdMask$[u32, 4u] = @const(@bitcast(SimdMask$[u32, 4u], [4u]u32{ 1_u32, 0_u32, 0_u32, 0_u32 }));\n", opts),
+        SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "SimdMask const bitcast invalid lane rejected"
+    );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
@@ -2010,6 +2099,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_core_01_full_real_core_and_negative_contracts);
     RUN_TEST(test_semantic_audit_regressions);
     RUN_TEST(test_semantic_test_annotations);
+    RUN_TEST(test_semantic_simd_and_mask);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

@@ -81,6 +81,10 @@ typedef struct IrContext {
     LLVMBuilderRef builder;
     LLVMTargetMachineRef target_machine;
     LLVMTargetDataRef target_data;
+    bool has_ssse3;
+    bool has_hw_sqrt;
+    bool has_hw_round;
+    bool has_fma;
 
     LLVMTypeRef i1_ty;
     LLVMTypeRef i8_ty;
@@ -196,5 +200,11 @@ bool ir_lower_functions(IrContext *ctx);
 bool ir_emit_entry_wrapper(IrContext *ctx);
 bool ir_emit_trap_runtime(IrContext *ctx);
 bool ir_emit_test_runner(IrContext *ctx);
+
+/* ========================================================================= */
+/* ir_tools_llvm.cpp / ir_tools_stub.c helpers                               */
+/* ========================================================================= */
+bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu);
+bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature);
 
 #endif

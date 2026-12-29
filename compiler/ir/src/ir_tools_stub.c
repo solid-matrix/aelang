@@ -11,6 +11,19 @@ bool ae_ir_has_embedded_lld(void) {
     return false;
 }
 
+bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu) {
+    (void)triple;
+    return cpu != NULL && cpu[0] != '\0';
+}
+
+bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature) {
+    (void)triple;
+    (void)cpu;
+    (void)features;
+    (void)feature;
+    return false;
+}
+
 bool ae_ir_write_archive(
     IrArchiveKind kind,
     const char *out_path,

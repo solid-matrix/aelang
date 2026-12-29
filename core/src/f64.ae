@@ -70,9 +70,6 @@ func f64::div(left: f64, right: f64): f64 {
     return left / right;
 }
 
-@public @intrinsic
-func f64::sqrt(value: f64): f64;
-
 @public
 func f64::is_nan(value: f64): bool {
     return value != value;

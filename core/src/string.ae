@@ -394,7 +394,18 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
 func String::validate_utf8(bytes: View$[u8]): Status$[usize] {
     let s = String::from_view(bytes);
     let pos = @var(0u);
+    let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
     while (*pos < s.len) {
+        while (*pos + 16u <= s.len) {
+            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(s.data, @itoi(isize, *pos)));
+            if (SimdMask$[u8, 16u]::any(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max))) {
+                break;
+            }
+            set pos = *pos + 16u;
+        }
+        if (*pos >= s.len) {
+            break;
+        }
         let res = String::next_rune(s, pos);
         if (res is Result$[u32, Error]::Err) {
             return Status$[usize]::Err{ *pos };
@@ -412,7 +423,19 @@ func String::is_valid_utf8(s: String): bool {
 func String::rune_count(s: String): Result$[usize, Error] {
     let pos = @var(0u);
     let count = @var(0u);
+    let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
     while (*pos < s.len) {
+        while (*pos + 16u <= s.len) {
+            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(s.data, @itoi(isize, *pos)));
+            if (SimdMask$[u8, 16u]::any(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max))) {
+                break;
+            }
+            set pos = *pos + 16u;
+            set count = *count + 16u;
+        }
+        if (*pos >= s.len) {
+            break;
+        }
         let res = String::next_rune(s, pos);
         if (res is Result$[u32, Error]::Err) {
             return Result$[usize, Error]::Err{ res as Result$[u32, Error]::Err };

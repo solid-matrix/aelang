@@ -64,13 +64,13 @@ func random_below_u64(r: &Random, bound: u64): u64 {
         return 0_u64;
     }
     let x = @var(u64::random(r));
-    let hi = @var(u64::mul_high(*x, bound));
+    let hi = @var(Intrinsics::mul_high_u64(*x, bound));
     let lo = @var(*x * bound);
     if (*lo < bound) {
         let t = (0_u64 - bound) % bound;
         while (*lo < t) {
             set x = u64::random(r);
-            set hi = u64::mul_high(*x, bound);
+            set hi = Intrinsics::mul_high_u64(*x, bound);
             set lo = *x * bound;
         }
     }

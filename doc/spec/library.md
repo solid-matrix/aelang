@@ -1,6 +1,6 @@
 # aelang 库设计规范
 
-> 版本：0.1.4
+> 版本：0.1.5
 
 本文档规定 aelang 核心库 `core`、官方库（`ae/*`）及推荐生态库共同遵循的设计原则、标准泛型契约与正交命名规范。
 
@@ -77,7 +77,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 
 - **大小写**：类型用 `PascalCase`，命名空间与函数用 `snake_case`，常量用 `SCREAMING_SNAKE_CASE`（平台原生 FFI 逃生舱保留平台官方符号名，不受此限）。
 - **固有属性**：直接用名词，不加无意义 `get_` 前缀。
-- **标准词表**：统一使用 `len`、`cap`、`size`、`pos`、`ctx`、`buffer`、`allocator`、`string`、`view`、`slice`、`array`、`seconds`、`milliseconds`、`microseconds`、`nanoseconds`、`id`、`handle`、`path`；仅允许强共识系统短词（`io`、`vt`、`utf8`、`utf16`、`cmd`、`env`、`dir`、`exe`、`temp`、`meta`、`raw`、`ref`、`le` / `be`、`min` / `max`、`cas`、`acq_rel` / `seq_cst`、`fn`）。
+- **标准词表**：统一使用 `len`、`cap`、`size`、`pos`、`ctx`、`buffer`、`allocator`、`string`、`view`、`slice`、`array`、`seconds`、`milliseconds`、`microseconds`、`nanoseconds`、`id`、`handle`、`path`；仅允许强共识系统短词（`io`、`vt`、`utf8`、`utf16`、`cmd`、`env`、`dir`、`exe`、`temp`、`meta`、`raw`、`ref`、`le` / `be`、`min` / `max`、`cas`、`acq_rel` / `seq_cst`、`fn`、`simd`）。
 - **前置副词**：`checked_*`（返回 `Result`）、`saturating_*`（饱和）、`try_*`（非阻塞尝试）、`volatile_*` / `unaligned_*`（特殊访存）。
 - **后置副词**：`*_raw`（无类型裸字节与对齐原语）、`*_all`（循环/递归完成）、`*_exact`（精确字节或容量）、`*_zeroed`（分配并清零）、`*_weak`（弱 CAS）、`*_relaxed` / `*_acquire` / `*_release` / `*_acq_rel` / `*_seq_cst`（内存序）。
 

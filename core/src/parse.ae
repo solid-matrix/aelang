@@ -164,9 +164,9 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
         set pl = pl1;
     }
 
-    let upper = @var(u64::mul_high(w_norm, *ph));
+    let upper = @var(Intrinsics::mul_high_u64(w_norm, *ph));
     let lower = @var(w_norm * *ph);
-    let mid_hi = u64::mul_high(w_norm, *pl);
+    let mid_hi = Intrinsics::mul_high_u64(w_norm, *pl);
     let lower2 = *lower + mid_hi;
     if (lower2 < *lower) {
         set upper = *upper + 1_u64;

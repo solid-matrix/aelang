@@ -472,17 +472,40 @@ SemanticTypeId sema_instantiate_generic_type(
     SemanticType t;
     memset(&t, 0, sizeof(t));
     t.id = (SemanticTypeId)ctx->types.count;
-    if (template_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) {
+    bool is_intrinsic_simd =
+        template_sym->anns.is_intrinsic &&
+        (template_sym == ctx->core_simd_sym || template_sym == ctx->core_simd_mask_sym) &&
+        arg_count == 2u && !copied[0].is_const && copied[1].is_const;
+    if (is_intrinsic_simd) {
+        const SemanticType *et = sema_get_type(ctx, copied[0].type_id);
+        uint64_t total_sz = (et != NULL) ? (et->size * copied[1].const_usize) : 0u;
+        t.kind = (template_sym == ctx->core_simd_sym) ? SEMANTIC_TYPE_SIMD : SEMANTIC_TYPE_SIMD_MASK;
+        t.is_complete = true;
+        t.is_intrinsic = true;
+        t.size = total_sz;
+        t.align = total_sz;
+        t.data.simd_info.element_type_id = copied[0].type_id;
+        t.data.simd_info.lane_count = (uint32_t)copied[1].const_usize;
+        t.debug_name = sema_arena_printf(
+            ctx->result_arena, "%.*s$[%.*s, %llu]",
+            (int)template_sym->name.length, template_sym->name.data,
+            et != NULL ? (int)et->debug_name.length : 1,
+            et != NULL ? (const char *)et->debug_name.data : "?",
+            (unsigned long long)copied[1].const_usize
+        );
+    } else if (template_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) {
         t.kind = SEMANTIC_TYPE_STRUCT;
         t.is_complete = ((const SyntaxStructDecl *)template_sym->ast_decl)->has_body;
+        t.debug_name = sema_make_qualified_name(ctx->result_arena, template_sym->owner_ns, NULL, template_sym->name);
     } else if (template_sym->ast_decl->kind == SYNTAX_KIND_UNION_DECL) {
         t.kind = SEMANTIC_TYPE_UNION;
         t.is_complete = true;
+        t.debug_name = sema_make_qualified_name(ctx->result_arena, template_sym->owner_ns, NULL, template_sym->name);
     } else if (template_sym->ast_decl->kind == SYNTAX_KIND_VARIANT_DECL) {
         t.kind = SEMANTIC_TYPE_VARIANT;
         t.is_complete = true;
+        t.debug_name = sema_make_qualified_name(ctx->result_arena, template_sym->owner_ns, NULL, template_sym->name);
     }
-    t.debug_name = sema_make_qualified_name(ctx->result_arena, template_sym->owner_ns, NULL, template_sym->name);
     sema_type_vec_push(&ctx->types, t);
 
     uint32_t gidx = (uint32_t)ctx->gtype_insts.count;
@@ -492,11 +515,15 @@ SemanticTypeId sema_instantiate_generic_type(
     gi.args = copied;
     gi.arg_count = arg_count;
     gi.concrete_tid = t.id;
-    gi.layout_state = 0;
+    gi.layout_state = is_intrinsic_simd ? 2 : 0;
     sema_gtype_inst_vec_push(&ctx->gtype_insts, gi);
 
     SemaTypeOrigin origin = {t.id, template_sym, gidx};
     sema_type_origin_vec_push(&ctx->type_origins, origin);
+
+    if (is_intrinsic_simd) {
+        return t.id;
+    }
 
     /* 5. Defer layout if inside a reference/func-ref while an outer type layout is active,
           otherwise compute concrete layout immediately (pushing type_expand_stack inside). */
@@ -772,12 +799,53 @@ SemanticFunctionId sema_instantiate_func(
     SemanticIntrinsicInfo intr;
     memset(&intr, 0, sizeof(intr));
     intr.target_type_id = SEMANTIC_INVALID_ID;
+    intr.aux_type_id = SEMANTIC_INVALID_ID;
+    intr.fallback_func_id = SEMANTIC_INVALID_ID;
     if (anns->is_intrinsic) {
         if (!sema_classify_core_intrinsic_func(ctx, decl_ns, owner_type_sym, decl->name->value, decl, &intr)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, decl_project_id, decl_unit_index, decl_source, decl->header.span);
             return SEMANTIC_INVALID_ID;
         }
-        if (func_arg_count == 1 && !func_args[0].is_const) {
+        if (owner_type_sym != NULL &&
+            (owner_type_sym == ctx->core_simd_sym || owner_type_sym == ctx->core_simd_mask_sym)) {
+            SemanticTypeId owner_tid = sema_instantiate_generic_type(
+                ctx, owner_type_sym, owner_args, owner_arg_count,
+                use_project_id, use_unit_index, use_source, use_span
+            );
+            if (!sema_tid_is_valid(owner_tid)) return SEMANTIC_INVALID_ID;
+            intr.target_type_id = owner_tid;
+            if (owner_type_sym == ctx->core_simd_sym && owner_arg_count >= 1u && !owner_args[0].is_const) {
+                int soft_slot = -1;
+                if (intr.kind == SEMANTIC_INTRINSIC_SIMD_SQRT) soft_slot = 0;
+                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FMA) soft_slot = 1;
+                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FLOOR) soft_slot = 2;
+                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_CEIL) soft_slot = 3;
+                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_TRUNC) soft_slot = 4;
+                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN) soft_slot = 5;
+                if (soft_slot >= 0) {
+                    if (owner_args[0].type_id == ctx->core_types.type_f32) {
+                        intr.fallback_func_id = ctx->core_f32_soft[soft_slot];
+                    } else if (owner_args[0].type_id == ctx->core_types.type_f64) {
+                        intr.fallback_func_id = ctx->core_f64_soft[soft_slot];
+                    }
+                }
+            }
+            if (func_arg_count == 1u) {
+                if (func_args[0].is_const) {
+                    intr.const_arg = func_args[0].const_usize;
+                } else {
+                    intr.aux_type_id = rtid;
+                }
+            } else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_LOW_HALF ||
+                       intr.kind == SEMANTIC_INTRINSIC_SIMD_HIGH_HALF ||
+                       intr.kind == SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF ||
+                       intr.kind == SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF) {
+                intr.aux_type_id = rtid;
+            } else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FROM_HALVES ||
+                       intr.kind == SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES) {
+                intr.aux_type_id = (pcount >= 1u) ? ptids[0] : SEMANTIC_INVALID_ID;
+            }
+        } else if (func_arg_count == 1 && !func_args[0].is_const) {
             intr.target_type_id = func_args[0].type_id;
         }
         if (!sema_check_target_atomic_use(ctx, use_project_id, use_unit_index, use_source, use_span, &intr)) {

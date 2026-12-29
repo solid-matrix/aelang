@@ -140,7 +140,7 @@ func u64::checked_sub(left: u64, right: u64): Result$[u64, Error] {
 
 @public
 func u64::checked_mul(left: u64, right: u64): Result$[u64, Error] {
-    if (u64::mul_high(left, right) != 0_u64) {
+    if (Intrinsics::mul_high_u64(left, right) != 0_u64) {
         return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
     }
     return Result$[u64, Error]::Ok{ left * right };
@@ -199,9 +199,6 @@ func u64::trailing_zeros(value: u64): u32;
 
 @public @intrinsic
 func u64::byte_swap(value: u64): u64;
-
-@public @intrinsic
-func u64::mul_high(left: u64, right: u64): u64;
 
 @public
 func u64::rotate_left(value: u64, shift: usize): u64 {

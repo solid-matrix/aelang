@@ -1,0 +1,371 @@
+@public @intrinsic
+struct Simd$[T, N: usize]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+@public @intrinsic
+struct SimdMask$[T, N: usize]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+// =========================================================================
+// Simd$[T, N] constants & helpers
+// =========================================================================
+
+@public
+let Simd$[T, N]::LANES: usize = N;
+
+@public
+func Simd$[T, N]::zero(): Simd$[T, N] {
+    return @zeroed(Simd$[T, N]);
+}
+
+@public
+func Simd$[T, N]::clamp(value: Simd$[T, N], lo: Simd$[T, N], hi: Simd$[T, N]): Simd$[T, N] {
+    return Simd$[T, N]::min(Simd$[T, N]::max(value, lo), hi);
+}
+
+@public
+func Simd$[T, N]::equal(left: Simd$[T, N], right: Simd$[T, N]): bool {
+    return SimdMask$[T, N]::all(Simd$[T, N]::lanes_equal(left, right));
+}
+
+// =========================================================================
+// Simd$[T, N] construction, memory & lane access
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::splat(value: T): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::from_array(values: [N]T): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::to_array(value: Simd$[T, N]): [N]T;
+
+@public @intrinsic
+func Simd$[T, N]::load(ptr: &readonly T): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::unaligned_load(ptr: &readonly T): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::store(ptr: &writeonly T, value: Simd$[T, N]);
+
+@public @intrinsic
+func Simd$[T, N]::unaligned_store(ptr: &writeonly T, value: Simd$[T, N]);
+
+@public @intrinsic
+func Simd$[T, N]::extract(value: Simd$[T, N], index: usize): T;
+
+@public @intrinsic
+func Simd$[T, N]::replace(value: Simd$[T, N], index: usize, elem: T): Simd$[T, N];
+
+// =========================================================================
+// Simd$[T, N] arithmetic
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::add(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::sub(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::mul(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::min(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::max(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::negate(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, i8, i16, i32, i64, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::abs(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, i8, i16, i32, i64, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::div(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::sqrt(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::mul_add(a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::fma(a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::floor(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::ceil(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::trunc(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::round_even(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::is_nan(value: Simd$[T, N]): SimdMask$[T, N]
+    require (@is_type(T, f32, f64));
+
+@public @intrinsic
+func Simd$[T, N]::is_finite(value: Simd$[T, N]): SimdMask$[T, N]
+    require (@is_type(T, f32, f64));
+
+// =========================================================================
+// Simd$[T, N] integer bitwise, shifts & saturating arithmetic
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::bit_and(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::bit_or(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::bit_xor(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::bit_not(value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::bit_and_not(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::shift_left(value: Simd$[T, N], shift: usize): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::shift_right(value: Simd$[T, N], shift: usize): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::shift_left_lanes(value: Simd$[T, N], counts: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::shift_right_lanes(value: Simd$[T, N], counts: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::saturating_add(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::saturating_sub(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+// =========================================================================
+// Simd$[T, N] lane comparisons & selection
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::lanes_equal(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::lanes_not_equal(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::lanes_less_than(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::lanes_less_equal(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::lanes_greater_than(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::lanes_greater_equal(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::select(mask: SimdMask$[T, N], on_true: Simd$[T, N], on_false: Simd$[T, N]): Simd$[T, N];
+
+// =========================================================================
+// Simd$[T, N] horizontal reductions
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::reduce_add(value: Simd$[T, N]): T;
+
+@public @intrinsic
+func Simd$[T, N]::reduce_min(value: Simd$[T, N]): T;
+
+@public @intrinsic
+func Simd$[T, N]::reduce_max(value: Simd$[T, N]): T;
+
+@public @intrinsic
+func Simd$[T, N]::reduce_bit_and(value: Simd$[T, N]): T
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::reduce_bit_or(value: Simd$[T, N]): T
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+@public @intrinsic
+func Simd$[T, N]::reduce_bit_xor(value: Simd$[T, N]): T
+    require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
+
+// =========================================================================
+// Simd$[T, N] shuffles, halves & cross-element cast
+// =========================================================================
+
+@public @intrinsic
+func Simd$[T, N]::interleave_low(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::interleave_high(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::deinterleave_even(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::deinterleave_odd(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::reverse(value: Simd$[T, N]): Simd$[T, N];
+
+@public @intrinsic
+func Simd$[T, N]::splat_lane$[IDX: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (IDX < N);
+
+@public @intrinsic
+func Simd$[T, N]::rotate_left$[AMOUNT: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (AMOUNT < N);
+
+@public @intrinsic
+func Simd$[T, N]::swizzle(table: Simd$[T, N], indices: Simd$[u8, N]): Simd$[T, N]
+    require (@is_type(T, u8, i8) && N == 16u);
+
+@public @intrinsic
+func Simd$[T, N]::low_half(value: Simd$[T, N]): Simd$[T, N / 2u]
+    require (@sizeof(T) * N >= 32u);
+
+@public @intrinsic
+func Simd$[T, N]::high_half(value: Simd$[T, N]): Simd$[T, N / 2u]
+    require (@sizeof(T) * N >= 32u);
+
+@public @intrinsic
+func Simd$[T, N]::from_halves(low: Simd$[T, N / 2u], high: Simd$[T, N / 2u]): Simd$[T, N]
+    require (@sizeof(T) * N >= 32u);
+
+@public @intrinsic
+func Simd$[T, N]::cast$[U](value: Simd$[T, N]): Simd$[U, N]
+    require (@is_type(U, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64))
+    require (@sizeof(U) * N == 16u || @sizeof(U) * N == 32u || @sizeof(U) * N == 64u);
+
+// =========================================================================
+// SimdMask$[T, N] constants & helpers
+// =========================================================================
+
+@public
+let SimdMask$[T, N]::LANES: usize = N;
+
+@public
+func SimdMask$[T, N]::none(mask: SimdMask$[T, N]): bool {
+    return !SimdMask$[T, N]::any(mask);
+}
+
+@public
+func SimdMask$[T, N]::count_true(mask: SimdMask$[T, N]): usize {
+    return @itoi(usize, u64::count_ones(SimdMask$[T, N]::to_bitmask(mask)));
+}
+
+@public
+func SimdMask$[T, N]::first_true(mask: SimdMask$[T, N]): Option$[usize] {
+    let bits = SimdMask$[T, N]::to_bitmask(mask);
+    if (bits == 0_u64) {
+        return Option$[usize]::None;
+    }
+    return Option$[usize]::Some{ @itoi(usize, u64::trailing_zeros(bits)) };
+}
+
+@public
+func SimdMask$[T, N]::equal(left: SimdMask$[T, N], right: SimdMask$[T, N]): bool {
+    return SimdMask$[T, N]::all(SimdMask$[T, N]::bit_not(SimdMask$[T, N]::bit_xor(left, right)));
+}
+
+// =========================================================================
+// SimdMask$[T, N] intrinsics
+// =========================================================================
+
+@public @intrinsic
+func SimdMask$[T, N]::splat(value: bool): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::from_array(values: [N]bool): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::to_array(mask: SimdMask$[T, N]): [N]bool;
+
+@public @intrinsic
+func SimdMask$[T, N]::from_bitmask(bits: u64): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::to_bitmask(mask: SimdMask$[T, N]): u64;
+
+@public @intrinsic
+func SimdMask$[T, N]::cast$[U](mask: SimdMask$[T, N]): SimdMask$[U, N]
+    require (@is_type(U, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64))
+    require (@sizeof(T) == @sizeof(U));
+
+@public @intrinsic
+func SimdMask$[T, N]::extract(mask: SimdMask$[T, N], index: usize): bool;
+
+@public @intrinsic
+func SimdMask$[T, N]::replace(mask: SimdMask$[T, N], index: usize, value: bool): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::bit_and(left: SimdMask$[T, N], right: SimdMask$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::bit_or(left: SimdMask$[T, N], right: SimdMask$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::bit_xor(left: SimdMask$[T, N], right: SimdMask$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::bit_not(mask: SimdMask$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::bit_and_not(left: SimdMask$[T, N], right: SimdMask$[T, N]): SimdMask$[T, N];
+
+@public @intrinsic
+func SimdMask$[T, N]::any(mask: SimdMask$[T, N]): bool;
+
+@public @intrinsic
+func SimdMask$[T, N]::all(mask: SimdMask$[T, N]): bool;
+
+@public @intrinsic
+func SimdMask$[T, N]::low_half(mask: SimdMask$[T, N]): SimdMask$[T, N / 2u]
+    require (@sizeof(T) * N >= 32u);
+
+@public @intrinsic
+func SimdMask$[T, N]::high_half(mask: SimdMask$[T, N]): SimdMask$[T, N / 2u]
+    require (@sizeof(T) * N >= 32u);
+
+@public @intrinsic
+func SimdMask$[T, N]::from_halves(low: SimdMask$[T, N / 2u], high: SimdMask$[T, N / 2u]): SimdMask$[T, N]
+    require (@sizeof(T) * N >= 32u);

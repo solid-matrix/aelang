@@ -122,7 +122,8 @@ bool sema_type_is_complete(const SemaContext *ctx, SemanticTypeId tid) {
         if (st->kind == SEMA_SYMTYPE_GENERIC_APP) {
             const SyntaxNode *d = st->data.generic_app.template_sym->ast_decl;
             if (d->kind == SYNTAX_KIND_STRUCT_DECL) {
-                return ((const SyntaxStructDecl *)d)->has_body;
+                return ((const SyntaxStructDecl *)d)->has_body ||
+                       st->data.generic_app.template_sym->anns.is_intrinsic;
             }
             return true;
         }
@@ -1340,6 +1341,10 @@ bool sema_compute_generic_inst_layout(
     inst->layout_state = 1;
 
     SemaSymbol *sym = inst->template_sym;
+    if (sym->anns.is_intrinsic) {
+        inst->layout_state = 2;
+        return true;
+    }
     SyntaxNodeSlice gparams = {NULL, 0};
     if (sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) gparams = ((const SyntaxStructDecl *)sym->ast_decl)->generic_parameters;
     else if (sym->ast_decl->kind == SYNTAX_KIND_UNION_DECL) gparams = ((const SyntaxUnionDecl *)sym->ast_decl)->generic_parameters;
@@ -2025,6 +2030,8 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     ctx->core_view_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("View"));
     ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Status"));
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
+    ctx->core_simd_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Simd"));
+    ctx->core_simd_mask_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("SimdMask"));
 
     /* 3. Pre-allocate concrete TypeIds for all non-generic nominal types */
     for (uint32_t p = 0; p < ctx->project_count; ++p) {

@@ -74,6 +74,7 @@ typedef struct CliOptions {
     CliCommand help_target;
     const char *project_path;
     const char *target_str;
+    const char *cpu_str;
     const char *core_dir;
     const char *sysroot_dir;
     const char *repo_dir;
