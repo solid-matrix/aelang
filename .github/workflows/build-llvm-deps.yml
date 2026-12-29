@@ -172,10 +172,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/* --clobber
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* --clobber
           else
-            gh release create "${TAG}" release-assets/* \
+            gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* \
+              --target main \
               --prerelease \
               --title "Prebuilt Static LLVM ${LLVM_VER} + LLD (CI Dependencies)" \
               --notes "Minimal self-contained static LLVM ${LLVM_VER} + LLD (X86 + AArch64 targets, zero external runtime dependencies) built by \`build-llvm-deps.yml\` for all 6 aelang host platforms."

@@ -326,10 +326,10 @@ jobs:
           if [[ "${TAG}" == *-* ]]; then
             EXTRA_ARGS+=(--prerelease)
           fi
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/* --clobber
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* --clobber
           else
-            gh release create "${TAG}" release-assets/* \
+            gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" release-assets/* \
               --title "aelang ${TAG}" \
               --generate-notes \
               ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
