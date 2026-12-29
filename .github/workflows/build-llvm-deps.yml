@@ -1,0 +1,183 @@
+name: Build LLVM Static Deps
+
+on:
+  workflow_dispatch:
+    inputs:
+      llvm_version:
+        description: "LLVM release version to compile (matches compiler/scripts/build-llvm.*)"
+        required: true
+        default: "22.1.8"
+      release_tag:
+        description: "GitHub Release tag to store prebuilt static LLVM archives"
+        required: true
+        default: "deps-llvm-22.1.8"
+
+permissions:
+  contents: write
+
+jobs:
+  build-llvm:
+    name: Build LLVM ${{ inputs.llvm_version }} (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            os_family: linux
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            os_family: linux
+          - platform: windows-x86_64
+            runner: windows-2025
+            os_family: windows
+            msvc_arch: x64
+          - platform: windows-aarch64
+            runner: windows-11-arm
+            os_family: windows
+            msvc_arch: arm64
+          - platform: macos-aarch64
+            runner: macos-15
+            os_family: macos
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            os_family: macos
+
+    steps:
+      - name: Checkout aelang scripts
+        uses: actions/checkout@v4
+
+      - name: Install build tools (Linux)
+        if: matrix.os_family == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld ninja-build cmake curl xz-utils
+          # Free runner disk space before compiling LLVM
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Install build tools (macOS)
+        if: matrix.os_family == 'macos'
+        shell: bash
+        run: |
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          clang --version
+          cmake --version
+          ninja --version
+
+      - name: Setup MSVC environment (Windows)
+        if: matrix.os_family == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Ensure native Clang & Ninja on PATH (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -property installationPath
+            if ($vsPath) {
+              $ninjaDir = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+              if (-not (Get-Command ninja -ErrorAction SilentlyContinue) -and (Test-Path $ninjaDir)) {
+                Add-Content -Path $env:GITHUB_PATH -Value $ninjaDir
+                $env:PATH = "$ninjaDir;$env:PATH"
+              }
+              if ("${{ matrix.platform }}" -eq "windows-aarch64") {
+                $armClangDir = Join-Path $vsPath "VC\Tools\Llvm\ARM64\bin"
+                if (Test-Path (Join-Path $armClangDir "clang.exe")) {
+                  Add-Content -Path $env:GITHUB_PATH -Value $armClangDir
+                  $env:PATH = "$armClangDir;$env:PATH"
+                }
+              }
+            }
+          }
+          clang --version
+          cmake --version
+          ninja --version
+
+      - name: Build minimal static LLVM + LLD (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LLVM_VER="${{ inputs.llvm_version }}"
+          PLAT="${{ matrix.platform }}"
+          WORK_DIR="${RUNNER_TEMP}/llvm-work/${PLAT}"
+          INSTALL_DIR="${PWD}/compiler/.deps/llvm-${LLVM_VER}-static/${PLAT}"
+          ./compiler/scripts/build-llvm.sh \
+            --version "${LLVM_VER}" \
+            --work-dir "${WORK_DIR}" \
+            --install-dir "${INSTALL_DIR}"
+          rm -rf "${WORK_DIR}"
+          mkdir -p dist-llvm
+          ARCHIVE="dist-llvm/llvm-${LLVM_VER}-static-${PLAT}.tar.gz"
+          tar -czf "${ARCHIVE}" -C "${INSTALL_DIR}" .
+          ls -lh "${ARCHIVE}"
+
+      - name: Build minimal static LLVM + LLD (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $llvmVer = "${{ inputs.llvm_version }}"
+          $plat = "${{ matrix.platform }}"
+          $workDir = Join-Path $env:RUNNER_TEMP "llvm-work\$plat"
+          $installDir = Join-Path $PWD "compiler\.deps\llvm-$llvmVer-static\$plat"
+          & .\compiler\scripts\build-llvm.ps1 `
+            -Version $llvmVer `
+            -WorkDir $workDir `
+            -InstallDir $installDir
+          Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path dist-llvm | Out-Null
+          $archive = Join-Path $PWD "dist-llvm\llvm-$llvmVer-static-$plat.tar.gz"
+          & tar.exe -czf $archive -C $installDir .
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with exit $LASTEXITCODE" }
+          Get-Item $archive | Format-Table Name, Length -AutoSize
+
+      - name: Upload static LLVM archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-${{ inputs.llvm_version }}-static-${{ matrix.platform }}
+          path: dist-llvm/llvm-${{ inputs.llvm_version }}-static-${{ matrix.platform }}.tar.gz
+          retention-days: 7
+
+  publish-deps:
+    name: Publish ${{ inputs.release_tag }} release
+    needs: build-llvm
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all static LLVM archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: llvm-${{ inputs.llvm_version }}-static-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum llvm-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          LLVM_VER: ${{ inputs.llvm_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --prerelease \
+              --title "Prebuilt Static LLVM ${LLVM_VER} + LLD (CI Dependencies)" \
+              --notes "Minimal self-contained static LLVM ${LLVM_VER} + LLD (X86 + AArch64 targets, zero external runtime dependencies) built by \`build-llvm-deps.yml\` for all 6 aelang host platforms."
+          fi

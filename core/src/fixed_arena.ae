@@ -4,6 +4,7 @@
 struct FixedArena {
     @internal buffer: Slice$[u8],
     @internal pos: usize,
+    @internal first_start: usize,
 }
 
 @internal
@@ -12,8 +13,9 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     if (buffer.len == 0u || buffer.data == @null(&u8)) {
         return @null(&u8);
     }
+    let cur_pos = *(a.pos);
     let base_addr = @bitcast(usize, buffer.data);
-    let cur_addr = base_addr + *(a.pos);
+    let cur_addr = base_addr + cur_pos;
     let aligned_res = Memory::align_up(cur_addr, align);
     if (aligned_res is Result$[usize, Error]::Err) {
         return @null(&u8);
@@ -22,6 +24,9 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     let rel_start = aligned_addr - base_addr;
     if (rel_start > buffer.len || len > buffer.len - rel_start) {
         return @null(&u8);
+    }
+    if (cur_pos == 0u) {
+        set a.first_start = rel_start;
     }
     set a.pos = rel_start + len;
     let ptr = @offset(buffer.data, @itoi(isize, rel_start));
@@ -70,7 +75,13 @@ func fixed_arena_free(a: &FixedArena, old_ref: &u8, old_len: usize) {
     if (fixed_arena_is_last(a, old_ref, old_len)) {
         let base_addr = @bitcast(usize, (*(a.buffer)).data);
         let mem_addr = @bitcast(usize, old_ref);
-        set a.pos = mem_addr - base_addr;
+        let new_pos = mem_addr - base_addr;
+        if (new_pos <= *(a.first_start)) {
+            set a.pos = 0u;
+            set a.first_start = 0u;
+        } else {
+            set a.pos = new_pos;
+        }
     }
 }
 
@@ -107,6 +118,7 @@ func FixedArena::from_slice(buffer: Slice$[u8]): FixedArena {
     return FixedArena{
         buffer = buffer,
         pos = 0u,
+        first_start = 0u,
     };
 }
 
@@ -123,6 +135,7 @@ func FixedArena::as_allocator(a: &FixedArena): Allocator {
 @public
 func FixedArena::reset(a: &FixedArena) {
     set a.pos = 0u;
+    set a.first_start = 0u;
 }
 
 @public
@@ -131,6 +144,9 @@ func FixedArena::rewind(a: &FixedArena, pos: usize) {
         trap("FixedArena::rewind: out of range: target exceeds current pos");
     }
     set a.pos = pos;
+    if (pos < *(a.first_start)) {
+        set a.first_start = pos;
+    }
 }
 
 @public

@@ -275,7 +275,7 @@ static void test_cli_args_parsing_and_validation(void) {
         const char *a3[] = {"ae", "--version"};
         CliRunCapture c3 = run_cli(a, 2, a3, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c3.rc);
-        assert_contains(c3.out_text, "ae 0.1.5", "--version");
+        assert_contains(c3.out_text, "ae " AE_VERSION_STRING, "--version");
     }
 
     ae_arena_destroy(a);
@@ -292,7 +292,7 @@ static void test_cli_env_and_version(void) {
         const char *argv[] = {"ae", "version"};
         CliRunCapture c = run_cli(a, 2, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
-        assert_contains(c.out_text, "ae 0.1.5", "version header");
+        assert_contains(c.out_text, "ae " AE_VERSION_STRING, "version header");
         assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
@@ -979,6 +979,29 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
         assert_contains(c.err_text, "DRIVER-0005", "run on foreign target");
     }
 
+    /* Host runnability matrix (same-arch, x86-on-x64 for Windows WoW64 & Linux IA32, foreign arch rejected) */
+    {
+        CliTargetSpec host = cli_host_target();
+        TEST_ASSERT_TRUE(cli_target_runnable_on_host(host));
+
+        CliTargetSpec spec;
+        if (host.proj_target.os == PROJECT_OS_WINDOWS && host.proj_target.arch == PROJECT_ARCH_X86_64) {
+            TEST_ASSERT_TRUE(cli_parse_target_triple("windows-x86-gnu", &spec));
+            TEST_ASSERT_TRUE(cli_target_runnable_on_host(spec));
+            TEST_ASSERT_TRUE(cli_parse_target_triple("windows-x86-msvc", &spec));
+            TEST_ASSERT_TRUE(cli_target_runnable_on_host(spec));
+            TEST_ASSERT_TRUE(cli_parse_target_triple("windows-aarch64-gnu", &spec));
+            TEST_ASSERT_FALSE(cli_target_runnable_on_host(spec));
+        } else if (host.proj_target.os == PROJECT_OS_LINUX && host.proj_target.arch == PROJECT_ARCH_X86_64) {
+            TEST_ASSERT_TRUE(cli_parse_target_triple("linux-x86-gnu", &spec));
+            TEST_ASSERT_TRUE(cli_target_runnable_on_host(spec));
+            TEST_ASSERT_TRUE(cli_parse_target_triple("linux-x86-musl", &spec));
+            TEST_ASSERT_TRUE(cli_target_runnable_on_host(spec));
+            TEST_ASSERT_TRUE(cli_parse_target_triple("linux-aarch64-gnu", &spec));
+            TEST_ASSERT_FALSE(cli_target_runnable_on_host(spec));
+        }
+    }
+
     /* --static on an @entry project -> DRIVER-0001 */
     {
         char adir[512], acfg[512], asrc[512];
@@ -1191,11 +1214,18 @@ static void test_cli_e2e_cross_compile_matrix(void) {
     }
 
 #ifdef _WIN32
-    /* Also verify Windows MSVC target via embedded lld-link + native VS/WinSDK probe (zero clang) */
+    /* Also verify native Windows MSVC target via embedded lld-link + native VS/WinSDK probe (zero clang) */
     {
+#if defined(_M_ARM64) || defined(__aarch64__)
+        const char *msvc_target = "windows-aarch64-msvc";
+#elif defined(_M_X64) || defined(__x86_64__)
+        const char *msvc_target = "windows-x86_64-msvc";
+#else
+        const char *msvc_target = "windows-x86-msvc";
+#endif
         const char *argv[] = {
             "ae", "run", "-p", pdir,
-            "--target", "windows-x86_64-msvc",
+            "--target", msvc_target,
             "--core-dir", AE_CORE_LIB_DIR
         };
         CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
@@ -2407,6 +2437,14 @@ static void test_cli_cpu_option(void) {
     /* Cross-arch --cpu native rejected */
     {
         const char *argv[] = {"ae", "check", "-p", pdir, "--static", "--target", "linux-aarch64-musl", "--cpu", "native", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 11, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        assert_contains(c.err_text, "native", "cross-arch native cpu diagnostic");
+    }
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    /* Cross-arch --cpu native rejected */
+    {
+        const char *argv[] = {"ae", "check", "-p", pdir, "--static", "--target", "linux-x86_64-musl", "--cpu", "native", "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c = run_cli(a, 11, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "native", "cross-arch native cpu diagnostic");

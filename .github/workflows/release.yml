@@ -1,0 +1,326 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (defaults to VERSION file)"
+        required: false
+        default: ""
+      ae_ref:
+        description: "Branch or tag of solid-matrix/ae to verify against"
+        required: false
+        default: "main"
+
+permissions:
+  contents: write
+
+env:
+  LLVM_VERSION: "22.1.8"
+  LLVM_DEPS_TAG: "deps-llvm-22.1.8"
+
+jobs:
+  build-and-package:
+    name: Build, Test & Package (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            os_family: linux
+            test_targets: "linux-x86_64-gnu,linux-x86_64-musl,linux-x86-gnu,linux-x86-musl"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: true
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            os_family: linux
+            test_targets: "linux-aarch64-gnu,linux-aarch64-musl"
+            test_cpus: "baseline,neoverse-n1"
+            run_lint_and_cross: false
+          - platform: windows-x86_64
+            runner: windows-2025
+            os_family: windows
+            msvc_arch: x64
+            test_targets: "windows-x86_64-gnu,windows-x86_64-msvc,windows-x86-gnu,windows-x86-msvc"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: false
+          - platform: windows-aarch64
+            runner: windows-11-arm
+            os_family: windows
+            msvc_arch: arm64
+            test_targets: "windows-aarch64-gnu,windows-aarch64-msvc"
+            test_cpus: "baseline,native"
+            run_lint_and_cross: false
+          - platform: macos-aarch64
+            runner: macos-15
+            os_family: macos
+            test_targets: "macos-aarch64-darwin"
+            test_cpus: "baseline,native"
+            run_lint_and_cross: false
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            os_family: macos
+            test_targets: "macos-x86_64-darwin"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: false
+
+    steps:
+      - name: Checkout aelang (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Checkout solid-matrix/ae standard libraries
+        uses: actions/checkout@v4
+        with:
+          repository: solid-matrix/ae
+          ref: ${{ inputs.ae_ref || 'main' }}
+          path: _ci_repo/ae
+
+      - name: Resolve release version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="$(tr -d ' \t\r\n' < VERSION)"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Release version: ${VER}"
+
+      - name: Install build & runtime tools (Linux)
+        if: matrix.os_family == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.platform }}" == "linux-x86_64" ]]; then
+            sudo dpkg --add-architecture i386
+          fi
+          sudo apt-get update
+          sudo apt-get install -y clang lld ninja-build cmake curl
+          if [[ "${{ matrix.platform }}" == "linux-x86_64" ]]; then
+            sudo apt-get install -y libc6:i386
+            if ! /lib/ld-linux.so.2 --version >/dev/null 2>&1; then
+              sudo apt-get install -y qemu-user-static binfmt-support
+              /lib/ld-linux.so.2 --version
+            fi
+          fi
+
+      - name: Install build tools (macOS)
+        if: matrix.os_family == 'macos'
+        shell: bash
+        run: |
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Setup MSVC environment (Windows)
+        if: matrix.os_family == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Ensure native Clang & Ninja on PATH (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -property installationPath
+            if ($vsPath) {
+              $ninjaDir = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+              if (-not (Get-Command ninja -ErrorAction SilentlyContinue) -and (Test-Path $ninjaDir)) {
+                Add-Content -Path $env:GITHUB_PATH -Value $ninjaDir
+                $env:PATH = "$ninjaDir;$env:PATH"
+              }
+              if ("${{ matrix.platform }}" -eq "windows-aarch64") {
+                $armClangDir = Join-Path $vsPath "VC\Tools\Llvm\ARM64\bin"
+                if (Test-Path (Join-Path $armClangDir "clang.exe")) {
+                  Add-Content -Path $env:GITHUB_PATH -Value $armClangDir
+                  $env:PATH = "$armClangDir;$env:PATH"
+                }
+              }
+            }
+          }
+
+      - name: Download prebuilt static LLVM (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAT="${{ matrix.platform }}"
+          ARCHIVE="llvm-${LLVM_VERSION}-static-${PLAT}.tar.gz"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${LLVM_DEPS_TAG}/${ARCHIVE}"
+          DEST="compiler/.deps/llvm-${LLVM_VERSION}-static/${PLAT}"
+          mkdir -p "${DEST}"
+          curl -fL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "${URL}"
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${DEST}"
+          rm -f "${RUNNER_TEMP}/${ARCHIVE}"
+
+      - name: Download prebuilt static LLVM (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $plat = "${{ matrix.platform }}"
+          $archive = "llvm-$env:LLVM_VERSION-static-$plat.tar.gz"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:LLVM_DEPS_TAG/$archive"
+          $dest = Join-Path $PWD "compiler\.deps\llvm-$env:LLVM_VERSION-static\$plat"
+          $tmpArchive = Join-Path $env:RUNNER_TEMP $archive
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          & curl.exe -fL --retry 3 -o $tmpArchive $url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & tar.exe -xzf $tmpArchive -C $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Force $tmpArchive -ErrorAction SilentlyContinue
+
+      - name: Build, test, package & smoke-test release archive (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAT="${{ matrix.platform }}"
+          PRESET="${PLAT}-release-static"
+          VER="${{ steps.ver.outputs.version }}"
+
+          (cd compiler && cmake --preset "${PRESET}" && cmake --build --preset "${PRESET}" && ctest --preset "${PRESET}" --output-on-failure)
+
+          AE_BIN="${PWD}/compiler/build/${PLAT}/release-static/bin/ae"
+          if [[ "${{ matrix.run_lint_and_cross }}" == "true" ]]; then
+            python3 compiler/scripts/ci-test.py lint \
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --repo-dir "${PWD}/_ci_repo" --include-core
+            python3 compiler/scripts/ci-test.py cross \
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --repo-dir "${PWD}/_ci_repo" --include-core --mode release
+          fi
+
+          python3 compiler/scripts/ci-test.py test \
+            --ae "${AE_BIN}" \
+            --core-dir "${PWD}/core" \
+            --sysroot-dir "${PWD}/sysroot" \
+            --repo-dir "${PWD}/_ci_repo" \
+            --include-core \
+            --targets "${{ matrix.test_targets }}" \
+            --modes "debug,release" \
+            --cpus "${{ matrix.test_cpus }}" \
+            --jobs 4 \
+            --timeout-ms 30000
+
+          python3 compiler/scripts/package-release.py \
+            --version "${VER}" \
+            --platforms "${PLAT}" \
+            --out-dir "${PWD}/dist"
+
+          # Smoke-test unpacked self-contained archive with zero path flags
+          SMOKE_DIR="${RUNNER_TEMP}/smoke-${PLAT}"
+          rm -rf "${SMOKE_DIR}" && mkdir -p "${SMOKE_DIR}"
+          tar -xzf "${PWD}/dist/aelang-${VER}-${PLAT}.tar.gz" -C "${SMOKE_DIR}"
+          UNPACKED="${SMOKE_DIR}/aelang-${VER}-${PLAT}"
+          "${UNPACKED}/bin/ae" version
+          "${UNPACKED}/bin/ae" test -p "${UNPACKED}/core" --mode release -j 4
+
+      - name: Build, test, package & smoke-test release archive (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $plat = "${{ matrix.platform }}"
+          $preset = "$plat-release-static"
+          $ver = "${{ steps.ver.outputs.version }}"
+
+          Push-Location compiler
+          try {
+            & cmake --preset $preset; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmake --build --preset $preset; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & ctest --preset $preset --output-on-failure; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+          $ae = Join-Path $PWD "compiler\build\$plat\release-static\bin\ae.exe"
+          & python compiler/scripts/ci-test.py test `
+            --ae $ae `
+            --core-dir (Join-Path $PWD "core") `
+            --sysroot-dir (Join-Path $PWD "sysroot") `
+            --repo-dir (Join-Path $PWD "_ci_repo") `
+            --include-core `
+            --targets "${{ matrix.test_targets }}" `
+            --modes "debug,release" `
+            --cpus "${{ matrix.test_cpus }}" `
+            --jobs 4 `
+            --timeout-ms 30000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & python compiler/scripts/package-release.py `
+            --version $ver `
+            --platforms $plat `
+            --out-dir (Join-Path $PWD "dist")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Smoke-test unpacked self-contained archive with zero path flags
+          $smokeDir = Join-Path $env:RUNNER_TEMP "smoke-$plat"
+          Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
+          Expand-Archive -Path (Join-Path $PWD "dist\aelang-$ver-$plat.zip") -DestinationPath $smokeDir -Force
+          $unpacked = Join-Path $smokeDir "aelang-$ver-$plat"
+          & (Join-Path $unpacked "bin\ae.exe") version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $unpacked "bin\ae.exe") test -p (Join-Path $unpacked "core") --mode release -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload packaged release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            dist/aelang-*.tar.gz
+            dist/aelang-*.zip
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum aelang-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aelang-release-bundle
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "aelang ${TAG}" \
+              --generate-notes
+          fi

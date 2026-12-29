@@ -60,6 +60,31 @@ func test_allocator_and_fixed_arena() {
     let sarena = @var(FixedArena::from_slice(Slice$[u8]::from_array$[128u](sbuf)));
     t_assert_eq$[usize](FixedArena::cap(sarena), 128u, "FixedArena::from_slice cap");
 
+    // Unaligned backing buffer: freeing the first allocation (including LIFO multi-block)
+    // reclaims leading alignment padding back to used == 0 on all architectures.
+    let unaligned_raw = @var_uninit([512u]u8);
+    let base_slice = Slice$[u8]::from_array$[512u](unaligned_raw);
+    let odd_off = @var(1u);
+    if ((@bitcast(usize, base_slice.data) & 1u) != 0u) {
+        set odd_off = 0u;
+    }
+    let odd_slice = Slice$[u8]::sub(base_slice, *odd_off, 500u);
+    let uarena = @var(FixedArena::from_slice(odd_slice));
+    let ua = FixedArena::as_allocator(uarena);
+
+    let u1_res = Allocator::alloc_raw(ua, 32u, 16u);
+    t_assert(u1_res is Result$[&u8, Error]::Ok, "unaligned alloc u1");
+    let u1 = u1_res as Result$[&u8, Error]::Ok;
+    t_assert(Memory::is_aligned(@bitcast(usize, u1), 16u), "u1 16B aligned");
+    t_assert(Allocator::resize_raw(ua, u1, 32u, 64u, 16u), "u1 resize grow");
+    let u2_res = Allocator::alloc_raw(ua, 24u, 8u);
+    t_assert(u2_res is Result$[&u8, Error]::Ok, "unaligned alloc u2");
+    let u2 = u2_res as Result$[&u8, Error]::Ok;
+    Allocator::free_raw(ua, u2, 24u, 8u);
+    t_assert(FixedArena::used(uarena) >= 64u, "u1 still live after freeing u2");
+    Allocator::free_raw(ua, u1, 64u, 16u);
+    t_assert_eq$[usize](FixedArena::used(uarena), 0u, "unaligned LIFO free reclaims leading padding");
+
     // Overflow in typed alloc count * @sizeof(T)
     let ov = Allocator::alloc$[u64](a, usize::MAX);
     t_assert(ov is Result$[&u64, Error]::Err && (ov as Result$[&u64, Error]::Err).kind == ErrorKind::OutOfMemory, "alloc count ov");

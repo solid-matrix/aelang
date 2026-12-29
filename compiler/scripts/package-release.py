@@ -30,12 +30,11 @@ from pathlib import Path
 IGNORED_NAMES = {".git", ".gitattributes", ".DS_Store", "Thumbs.db", "__pycache__"}
 
 
-def detect_version(cmake_lists: Path) -> str:
-    text = cmake_lists.read_text(encoding="utf-8")
-    m = re.search(r"project\s*\(\s*ae_compiler\b[^)]*?\bVERSION\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)", text, re.DOTALL)
-    if not m:
-        raise RuntimeError(f"Could not parse VERSION from {cmake_lists}")
-    return m.group(1)
+def detect_version(version_file: Path) -> str:
+    text = version_file.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", text):
+        raise RuntimeError(f"Invalid version in {version_file}: {text!r}")
+    return text
 
 
 def find_strip_tool(platform: str) -> str | None:
@@ -307,7 +306,7 @@ def main() -> int:
     compiler_root = script_dir.parent
     repo_root = compiler_root.parent
     build_root = compiler_root / "build"
-    default_version = detect_version(compiler_root / "CMakeLists.txt")
+    default_version = detect_version(repo_root / "VERSION")
 
     ap = argparse.ArgumentParser(description="Package self-contained aelang release archives.")
     ap.add_argument("--version", default=default_version, help=f"Release version (default: {default_version})")

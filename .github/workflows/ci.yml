@@ -1,0 +1,336 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      ae_ref:
+        description: "Branch or tag of solid-matrix/ae to test against"
+        required: false
+        default: "main"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LLVM_VERSION: "22.1.8"
+  LLVM_DEPS_TAG: "deps-llvm-22.1.8"
+
+jobs:
+  compiler-asan:
+    name: Compiler ASan/UBSan (linux-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout aelang (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Clang, Ninja, and LLVM 18 dev packages
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld ninja-build cmake llvm-18 llvm-18-dev lld-18
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Configure, build, and test (ASan/UBSan + -Werror)
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd compiler
+          cmake --preset linux-x86_64-asan \
+            -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+            -DAE_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset linux-x86_64-asan
+          ctest --preset linux-x86_64-asan --output-on-failure
+
+  matrix:
+    name: Full Test (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            os_family: linux
+            test_targets: "linux-x86_64-gnu,linux-x86_64-musl,linux-x86-gnu,linux-x86-musl"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: true
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            os_family: linux
+            test_targets: "linux-aarch64-gnu,linux-aarch64-musl"
+            test_cpus: "baseline,neoverse-n1"
+            run_lint_and_cross: false
+          - platform: windows-x86_64
+            runner: windows-2025
+            os_family: windows
+            msvc_arch: x64
+            test_targets: "windows-x86_64-gnu,windows-x86_64-msvc,windows-x86-gnu,windows-x86-msvc"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: false
+          - platform: windows-aarch64
+            runner: windows-11-arm
+            os_family: windows
+            msvc_arch: arm64
+            test_targets: "windows-aarch64-gnu,windows-aarch64-msvc"
+            test_cpus: "baseline,native"
+            run_lint_and_cross: false
+          - platform: macos-aarch64
+            runner: macos-15
+            os_family: macos
+            test_targets: "macos-aarch64-darwin"
+            test_cpus: "baseline,native"
+            run_lint_and_cross: false
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            os_family: macos
+            test_targets: "macos-x86_64-darwin"
+            test_cpus: "baseline,x86-64-v3"
+            run_lint_and_cross: false
+
+    steps:
+      - name: Checkout aelang (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Checkout solid-matrix/ae standard libraries
+        uses: actions/checkout@v4
+        with:
+          repository: solid-matrix/ae
+          ref: ${{ inputs.ae_ref || 'main' }}
+          path: _ci_repo/ae
+
+      - name: Install build & runtime tools (Linux)
+        if: matrix.os_family == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.platform }}" == "linux-x86_64" ]]; then
+            sudo dpkg --add-architecture i386
+          fi
+          sudo apt-get update
+          sudo apt-get install -y clang lld ninja-build cmake curl
+          if [[ "${{ matrix.platform }}" == "linux-x86_64" ]]; then
+            sudo apt-get install -y libc6:i386
+            if ! /lib/ld-linux.so.2 --version >/dev/null 2>&1; then
+              echo "Native IA32 execution unavailable; enabling transparent qemu-user-static binfmt..."
+              sudo apt-get install -y qemu-user-static binfmt-support
+              /lib/ld-linux.so.2 --version
+            fi
+          fi
+
+      - name: Install build tools (macOS)
+        if: matrix.os_family == 'macos'
+        shell: bash
+        run: |
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          clang --version
+          cmake --version
+          ninja --version
+
+      - name: Setup MSVC environment (Windows)
+        if: matrix.os_family == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Ensure native Clang & Ninja on PATH (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -property installationPath
+            if ($vsPath) {
+              $ninjaDir = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+              if (-not (Get-Command ninja -ErrorAction SilentlyContinue) -and (Test-Path $ninjaDir)) {
+                Add-Content -Path $env:GITHUB_PATH -Value $ninjaDir
+                $env:PATH = "$ninjaDir;$env:PATH"
+              }
+              if ("${{ matrix.platform }}" -eq "windows-aarch64") {
+                $armClangDir = Join-Path $vsPath "VC\Tools\Llvm\ARM64\bin"
+                if (Test-Path (Join-Path $armClangDir "clang.exe")) {
+                  Add-Content -Path $env:GITHUB_PATH -Value $armClangDir
+                  $env:PATH = "$armClangDir;$env:PATH"
+                }
+              }
+            }
+          }
+          clang --version
+          cmake --version
+          ninja --version
+
+      - name: Download prebuilt static LLVM (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAT="${{ matrix.platform }}"
+          ARCHIVE="llvm-${LLVM_VERSION}-static-${PLAT}.tar.gz"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${LLVM_DEPS_TAG}/${ARCHIVE}"
+          DEST="compiler/.deps/llvm-${LLVM_VERSION}-static/${PLAT}"
+          mkdir -p "${DEST}"
+          echo "==> Downloading ${URL}"
+          if ! curl -fL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "${URL}"; then
+            echo "::error::Prebuilt static LLVM archive not found at ${URL}. Please run the 'Build LLVM Static Deps' workflow once to publish release '${LLVM_DEPS_TAG}'."
+            exit 1
+          fi
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${DEST}"
+          rm -f "${RUNNER_TEMP}/${ARCHIVE}"
+
+      - name: Download prebuilt static LLVM (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $plat = "${{ matrix.platform }}"
+          $archive = "llvm-$env:LLVM_VERSION-static-$plat.tar.gz"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:LLVM_DEPS_TAG/$archive"
+          $dest = Join-Path $PWD "compiler\.deps\llvm-$env:LLVM_VERSION-static\$plat"
+          $tmpArchive = Join-Path $env:RUNNER_TEMP $archive
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Write-Host "==> Downloading $url"
+          & curl.exe -fL --retry 3 -o $tmpArchive $url
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Prebuilt static LLVM archive not found at $url. Please run the 'Build LLVM Static Deps' workflow once to publish release '$env:LLVM_DEPS_TAG'."
+            exit 1
+          }
+          & tar.exe -xzf $tmpArchive -C $dest
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe extract failed" }
+          Remove-Item -Force $tmpArchive -ErrorAction SilentlyContinue
+
+      - name: Build compiler (release-static) & run ctest (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRESET="${{ matrix.platform }}-release-static"
+          cd compiler
+          cmake --preset "${PRESET}"
+          cmake --build --preset "${PRESET}"
+          ctest --preset "${PRESET}" --output-on-failure
+          "./build/${{ matrix.platform }}/release-static/bin/ae" version \
+            --core-dir "${GITHUB_WORKSPACE}/core" \
+            --sysroot-dir "${GITHUB_WORKSPACE}/sysroot" \
+            --repo-dir "${GITHUB_WORKSPACE}/_ci_repo"
+
+      - name: Build compiler (release-static) & run ctest (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $preset = "${{ matrix.platform }}-release-static"
+          Push-Location compiler
+          try {
+            & cmake --preset $preset
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmake --build --preset $preset
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & ctest --preset $preset --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          $ae = Join-Path $PWD "compiler\build\${{ matrix.platform }}\release-static\bin\ae.exe"
+          & $ae version `
+            --core-dir (Join-Path $PWD "core") `
+            --sysroot-dir (Join-Path $PWD "sysroot") `
+            --repo-dir (Join-Path $PWD "_ci_repo")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run version check, fmt, doc, and 11-target cross-build checks
+        if: matrix.run_lint_and_cross
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 compiler/scripts/bump-version.py --check
+          AE_BIN="${PWD}/compiler/build/${{ matrix.platform }}/release-static/bin/ae"
+          python3 compiler/scripts/ci-test.py lint \
+            --ae "${AE_BIN}" \
+            --core-dir "${PWD}/core" \
+            --repo-dir "${PWD}/_ci_repo" \
+            --include-core \
+            --keep-going
+          python3 compiler/scripts/ci-test.py cross \
+            --ae "${AE_BIN}" \
+            --core-dir "${PWD}/core" \
+            --sysroot-dir "${PWD}/sysroot" \
+            --repo-dir "${PWD}/_ci_repo" \
+            --include-core \
+            --mode release \
+            --keep-going
+
+      - name: Run full core + ae/* test matrix (Unix)
+        if: matrix.os_family != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          AE_BIN="${PWD}/compiler/build/${{ matrix.platform }}/release-static/bin/ae"
+          python3 compiler/scripts/ci-test.py test \
+            --ae "${AE_BIN}" \
+            --core-dir "${PWD}/core" \
+            --sysroot-dir "${PWD}/sysroot" \
+            --repo-dir "${PWD}/_ci_repo" \
+            --include-core \
+            --targets "${{ matrix.test_targets }}" \
+            --modes "debug,release" \
+            --cpus "${{ matrix.test_cpus }}" \
+            --jobs 4 \
+            --timeout-ms 30000 \
+            --keep-going
+
+      - name: Run full core + ae/* test matrix (Windows)
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ae = Join-Path $PWD "compiler\build\${{ matrix.platform }}\release-static\bin\ae.exe"
+          & python compiler/scripts/ci-test.py test `
+            --ae $ae `
+            --core-dir (Join-Path $PWD "core") `
+            --sysroot-dir (Join-Path $PWD "sysroot") `
+            --repo-dir (Join-Path $PWD "_ci_repo") `
+            --include-core `
+            --targets "${{ matrix.test_targets }}" `
+            --modes "debug,release" `
+            --cpus "${{ matrix.test_cpus }}" `
+            --jobs 4 `
+            --timeout-ms 30000 `
+            --keep-going
+          exit $LASTEXITCODE
+
+      - name: Upload built ae binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ae-bin-${{ matrix.platform }}
+          path: compiler/build/${{ matrix.platform }}/release-static/bin/ae*
+          retention-days: 7
+
+  ci-summary:
+    name: CI Summary
+    needs: [ compiler-asan, matrix ]
+    runs-on: ubuntu-24.04
+    if: always()
+    steps:
+      - name: Check all jobs passed
+        shell: bash
+        run: |
+          echo "compiler-asan: ${{ needs.compiler-asan.result }}"
+          echo "matrix:        ${{ needs.matrix.result }}"
+          if [[ "${{ needs.compiler-asan.result }}" != "success" || "${{ needs.matrix.result }}" != "success" ]]; then
+            exit 1
+          fi

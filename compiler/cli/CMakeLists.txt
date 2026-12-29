@@ -30,7 +30,7 @@ target_link_libraries(ae_cli_core
 
 target_compile_definitions(ae_cli_core
     PRIVATE
-        AE_VERSION_STRING="${PROJECT_VERSION}"
+        AE_VERSION_STRING="${AE_VERSION_STRING}"
         AE_HOST_TARGET_STR="${AE_HOST_TARGET}"
 )
 
@@ -72,6 +72,7 @@ if(BUILD_TESTING)
     set(AE_SYSROOT_LIB_DIR "${_ae_default_sysroot}" CACHE PATH "Sysroot directory used by CLI cross-compilation tests")
     target_compile_definitions(test_ae_cli
         PRIVATE
+            AE_VERSION_STRING="${AE_VERSION_STRING}"
             AE_CORE_LIB_DIR="${CMAKE_SOURCE_DIR}/../core"
             AE_SYSROOT_LIB_DIR="${AE_SYSROOT_LIB_DIR}"
             AE_BUILD_ROOT_DIR="${CMAKE_BINARY_DIR}"

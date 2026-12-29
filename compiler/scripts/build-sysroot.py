@@ -208,6 +208,18 @@ def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = No
         raise RuntimeError(f"Command failed: {cmd[0]}")
 
 
+def detect_aelang_version() -> str:
+    version_file = Path(__file__).resolve().parents[2] / "VERSION"
+    if version_file.is_file():
+        v = version_file.read_text(encoding="utf-8").strip()
+        if v:
+            return v
+    return "dev"
+
+
+AELANG_VERSION = detect_aelang_version()
+
+
 def download(url: str, dest: Path, retries: int = 6) -> None:
     if dest.exists() and dest.stat().st_size > 0:
         return
@@ -215,7 +227,9 @@ def download(url: str, dest: Path, retries: int = 6) -> None:
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     for attempt in range(1, retries + 1):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "aelang-sysroot-builder/0.1.5"})
+            req = urllib.request.Request(
+                url, headers={"User-Agent": f"aelang-sysroot-builder/{AELANG_VERSION}"}
+            )
             with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
                 shutil.copyfileobj(r, f)
             tmp.replace(dest)

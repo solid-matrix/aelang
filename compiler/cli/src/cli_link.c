@@ -317,6 +317,7 @@ static void collect_msvc_libpaths(
 #ifdef _WIN32
     /* 3. Native scan of Visual Studio & Windows Kits 10 installations */
     static const char *const kVsRoots[] = {
+        "C:/Program Files/Microsoft Visual Studio/2026",
         "C:/Program Files/Microsoft Visual Studio/18",
         "C:/Program Files/Microsoft Visual Studio/2022",
         "C:/Program Files/Microsoft Visual Studio/2019",

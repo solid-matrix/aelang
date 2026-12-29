@@ -65,6 +65,12 @@ bool cli_target_runnable_on_host(CliTargetSpec target) {
         target.proj_target.arch == PROJECT_ARCH_X86) {
         return true;
     }
+    /* Linux x86_64 hosts can execute Linux x86 via IA32 emulation / binfmt */
+    if (host.proj_target.os == PROJECT_OS_LINUX &&
+        host.proj_target.arch == PROJECT_ARCH_X86_64 &&
+        target.proj_target.arch == PROJECT_ARCH_X86) {
+        return true;
+    }
     return false;
 }
 
