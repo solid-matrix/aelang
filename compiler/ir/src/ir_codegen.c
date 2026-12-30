@@ -16,6 +16,11 @@ typedef struct IrBlockScope {
     LLVMBasicBlockRef loop_cond_bb;
 } IrBlockScope;
 
+typedef struct IrDeferEntry {
+    const SemanticStmt *stmt;
+    LLVMMetadataRef di_scope;
+} IrDeferEntry;
+
 typedef struct IrFnGen {
     IrContext *ctx;
     const SemanticFunction *sem_fn;
@@ -25,7 +30,11 @@ typedef struct IrFnGen {
     LLVMValueRef *local_vals;
     size_t local_count;
 
-    const SemanticStmt **defer_stack;
+    LLVMMetadataRef di_subprogram;
+    LLVMMetadataRef di_file;
+    LLVMMetadataRef cur_di_scope;
+
+    IrDeferEntry *defer_stack;
     size_t defer_count;
     size_t defer_cap;
 
@@ -222,6 +231,7 @@ static void emit_debug_null_check(
     LLVMBuildCondBr(ctx->builder, is_null, trap_bb, ok_bb);
 
     LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
+    ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, op_span);
     emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name, reason, op_span);
 
     LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
@@ -241,16 +251,16 @@ static bool is_direct_zeroed_expr(const SemanticExpr *expr) {
 static void push_defer(IrFnGen *fg, const SemanticStmt *stmt) {
     if (fg->defer_count == fg->defer_cap) {
         size_t new_cap = fg->defer_cap == 0 ? 8 : fg->defer_cap * 2;
-        const SemanticStmt **nd = (const SemanticStmt **)ae_arena_calloc(
-            fg->ctx->scratch_arena, new_cap, sizeof(const SemanticStmt *)
+        IrDeferEntry *nd = (IrDeferEntry *)ae_arena_calloc(
+            fg->ctx->scratch_arena, new_cap, sizeof(IrDeferEntry)
         );
         if (fg->defer_count > 0) {
-            memcpy(nd, fg->defer_stack, fg->defer_count * sizeof(const SemanticStmt *));
+            memcpy(nd, fg->defer_stack, fg->defer_count * sizeof(IrDeferEntry));
         }
         fg->defer_stack = nd;
         fg->defer_cap = new_cap;
     }
-    fg->defer_stack[fg->defer_count++] = stmt;
+    fg->defer_stack[fg->defer_count++] = (IrDeferEntry){stmt, fg->cur_di_scope};
 }
 
 static void push_local_lifetime(IrFnGen *fg, LLVMValueRef alloca_ptr, uint64_t size) {
@@ -379,11 +389,17 @@ static LLVMValueRef emit_const_agg_global(
 
 static void emit_defers_down_to(IrFnGen *fg, size_t target_defer_count) {
     size_t saved_count = fg->defer_count;
+    LLVMMetadataRef saved_scope = fg->cur_di_scope;
     for (size_t i = saved_count; i > target_defer_count; --i) {
         if (block_is_terminated(fg->ctx)) break;
+        IrDeferEntry entry = fg->defer_stack[i - 1];
         fg->defer_count = i - 1;
-        lower_stmt(fg, fg->defer_stack[i - 1]);
+        if (entry.di_scope != NULL) {
+            fg->cur_di_scope = entry.di_scope;
+        }
+        lower_stmt(fg, entry.stmt);
     }
+    fg->cur_di_scope = saved_scope;
     fg->defer_count = saved_count;
 }
 
@@ -516,6 +532,7 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         }
     }
 
+    ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, expr->span);
     const char *cname = (csig->ret.kind == IR_ABI_ARG_DIRECT) ? "call.res" : "";
     LLVMValueRef call_inst = LLVMBuildCall2(
         ctx->builder, csig->llvm_fn_type, callee_val, llvm_args, (unsigned)llvm_acnt, cname
@@ -1435,6 +1452,13 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
 
 static void lower_block(IrFnGen *fg, const SemanticStmt *block_stmt, bool is_loop, LLVMBasicBlockRef brk_bb, LLVMBasicBlockRef cond_bb) {
     IrContext *ctx = fg->ctx;
+    LLVMMetadataRef saved_di_scope = fg->cur_di_scope;
+    if (ctx->emit_debug_info && block_stmt != fg->sem_fn->body) {
+        fg->cur_di_scope = ir_debug_create_lexical_block(
+            ctx, saved_di_scope, fg->di_file, fg->sem_fn->source, block_stmt->span
+        );
+    }
+
     push_scope(fg, is_loop, brk_bb, cond_bb);
     size_t my_defer_start = fg->scope_stack[fg->scope_count - 1].defer_start;
     size_t my_lt_start = fg->scope_stack[fg->scope_count - 1].local_lifetime_start;
@@ -1452,11 +1476,14 @@ static void lower_block(IrFnGen *fg, const SemanticStmt *block_stmt, bool is_loo
     fg->defer_count = my_defer_start;
     fg->local_lifetime_count = my_lt_start;
     fg->scope_count -= 1;
+    fg->cur_di_scope = saved_di_scope;
 }
 
 static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
     IrContext *ctx = fg->ctx;
     if (stmt == NULL || block_is_terminated(ctx) || ctx->has_error) return;
+
+    ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, stmt->span);
 
     switch (stmt->kind) {
     case SEMANTIC_STMT_BLOCK:
@@ -1473,6 +1500,10 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
             if (init == NULL) {
                 /* @var_uninit(T): start lifetime at declaration point, no initial store */
                 push_local_lifetime(fg, fg->local_vals[lid], st->size);
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->storage_type_id, fg->local_vals[lid], true
+                );
                 return;
             }
             if (is_direct_zeroed_expr(init)) {
@@ -1496,10 +1527,22 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                 LLVMValueRef sto = LLVMBuildStore(ctx->builder, val, fg->local_vals[lid]);
                 LLVMSetAlignment(sto, ir_align_u(st->align));
             }
+            if (!block_is_terminated(ctx) && !ctx->has_error) {
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->storage_type_id, fg->local_vals[lid], true
+                );
+            }
         } else if (ir_is_mem_agg(ctx, loc->type_id)) {
             const SemanticType *lt = &ctx->program->types.data[loc->type_id];
             push_local_lifetime(fg, fg->local_vals[lid], lt->size);
             lower_expr_into(fg, init, fg->local_vals[lid], ir_align_u(lt->align));
+            if (!block_is_terminated(ctx) && !ctx->has_error) {
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, fg->local_vals[lid], true
+                );
+            }
         } else {
             LLVMValueRef val = lower_expr(fg, init);
             if (val == NULL || ctx->has_error) {
@@ -1507,6 +1550,12 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                 return;
             }
             fg->local_vals[lid] = val;
+            if (!block_is_terminated(ctx) && !ctx->has_error) {
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, val, false
+                );
+            }
         }
         flush_expr_lifetimes_to(fg, expr_lt_mark);
         return;
@@ -1591,6 +1640,7 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
 
         LLVMBuildBr(ctx->builder, cond_bb);
         LLVMPositionBuilderAtEnd(ctx->builder, cond_bb);
+        ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, stmt->data.while_stmt.condition->span);
         size_t expr_lt_mark = fg->expr_lifetime_count;
         LLVMValueRef cond_b = lower_expr(fg, stmt->data.while_stmt.condition);
         if (cond_b == NULL || ctx->has_error) {
@@ -1625,6 +1675,7 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                 emit_local_lifetimes_down_to(fg, sc->local_lifetime_start);
                 fg->local_lifetime_count = saved_lt;
                 if (!block_is_terminated(ctx)) {
+                    ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, stmt->span);
                     LLVMBuildBr(
                         ctx->builder,
                         stmt->kind == SEMANTIC_STMT_BREAK ? sc->loop_break_bb : sc->loop_cond_bb
@@ -1670,6 +1721,7 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
             fg->expr_lifetime_count = expr_lt_mark;
             return;
         }
+        ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, stmt->span);
 
         if (fg->sig->ret.kind == IR_ABI_ARG_IGNORE) {
             flush_expr_lifetimes_to(fg, expr_lt_mark);
@@ -3143,6 +3195,7 @@ bool ir_lower_functions(IrContext *ctx) {
         LLVMValueRef lfn = ctx->functions[i];
 
         if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) {
+            ir_debug_clear_location(ctx);
             if (!lower_intrinsic_function(ctx, fn, lfn)) return false;
             continue;
         }
@@ -3164,6 +3217,9 @@ bool ir_lower_functions(IrContext *ctx) {
 
         LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, lfn, "entry");
         LLVMPositionBuilderAtEnd(ctx->builder, entry);
+
+        fg.di_subprogram = ir_debug_begin_function(ctx, fn, lfn, &fg.di_file);
+        fg.cur_di_scope = fg.di_subprogram;
 
         /* Pre-allocate entry allocas for @var / @var_uninit stack storage locals
          * and for non-parameter value locals whose type is a large aggregate (> 16B) */
@@ -3193,9 +3249,15 @@ bool ir_lower_functions(IrContext *ctx) {
         for (uint32_t p = 0; p < fn->parameter_count; ++p) {
             const IrAbiArgInfo *pinfo = &sig->params[p];
             LLVMValueRef pval = LLVMGetParam(lfn, llvm_pidx++);
+            bool di_is_alloca_or_byval = false;
+            bool di_is_indirect = false;
             if (ir_is_mem_agg(ctx, pinfo->orig_tid)) {
-                if (pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT) {
+                if (pinfo->kind == IR_ABI_ARG_BYVAL) {
                     fg.local_vals[p] = pval;
+                    di_is_alloca_or_byval = true;
+                } else if (pinfo->kind == IR_ABI_ARG_INDIRECT) {
+                    fg.local_vals[p] = pval;
+                    di_is_indirect = true;
                 } else {
                     /* Direct large aggregate param (e.g. AArch64 24B/32B HFA) */
                     LLVMValueRef hslot = ir_abi_create_entry_alloca(
@@ -3204,6 +3266,7 @@ bool ir_lower_functions(IrContext *ctx) {
                     LLVMValueRef st = LLVMBuildStore(ctx->builder, pval, hslot);
                     LLVMSetAlignment(st, pinfo->align);
                     fg.local_vals[p] = hslot;
+                    di_is_alloca_or_byval = true;
                 }
             } else if (pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT) {
                 LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, pinfo->orig_ty, pval, "param.ld");
@@ -3211,6 +3274,13 @@ bool ir_lower_functions(IrContext *ctx) {
                 fg.local_vals[p] = ld;
             } else {
                 fg.local_vals[p] = ir_abi_unpack_value(ctx, lfn, pinfo, pval);
+            }
+            if (p < fg.local_count) {
+                ir_debug_declare_param(
+                    ctx, fg.di_subprogram, fg.di_file, fn->source,
+                    &fn->locals.data[p], (unsigned)(p + 1u),
+                    fg.local_vals[p], di_is_alloca_or_byval, di_is_indirect
+                );
             }
         }
 
@@ -3223,6 +3293,7 @@ bool ir_lower_functions(IrContext *ctx) {
                 lower_stmt(&fg, fn->body->data.block.statements.data[s]);
             }
             if (!block_is_terminated(ctx) && !ctx->has_error) {
+                ir_debug_set_location(ctx, fg.cur_di_scope, fn->source, fn->body_end_span);
                 emit_trap_with_reason(
                     ctx, fn->source, fn->qualified_name,
                     "never function fell through", fn->body_end_span
@@ -3233,6 +3304,7 @@ bool ir_lower_functions(IrContext *ctx) {
         } else {
             lower_block(&fg, fn->body, false, NULL, NULL);
             if (!block_is_terminated(ctx) && !ctx->has_error) {
+                ir_debug_set_location(ctx, fg.cur_di_scope, fn->source, fn->body_end_span);
                 if (fn->return_kind == SEMANTIC_RETURN_NONE) {
                     LLVMBuildRetVoid(ctx->builder);
                 } else {
@@ -3242,6 +3314,7 @@ bool ir_lower_functions(IrContext *ctx) {
             }
         }
 
+        ir_debug_clear_location(ctx);
         if (ctx->has_error) return false;
     }
     return true;

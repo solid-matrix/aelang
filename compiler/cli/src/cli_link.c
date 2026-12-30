@@ -648,6 +648,15 @@ bool cli_link_artifact(
         cli_remove_file_if_exists(stage_implib);
     }
 
+    const char *pdb_base = NULL;
+    char *stage_pdb = NULL;
+    if (req->out_pdb_path != NULL) {
+        pdb_base = strrchr(req->out_pdb_path, '/');
+        pdb_base = (pdb_base != NULL) ? (pdb_base + 1) : req->out_pdb_path;
+        stage_pdb = cli_path_join(arena, stage_dir, pdb_base);
+        cli_remove_file_if_exists(stage_pdb);
+    }
+
     char *target_sysroot = cli_path_join(arena, req->paths->sysroot_dir, req->target.triple);
 
     const char **argv = NULL;
@@ -670,6 +679,11 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:libcmt");
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:oldnames");
         push_arg(&argv, &argc, &cap, fmt_arena(arena, "/OUT:", stage_primary));
+        if (stage_pdb != NULL && pdb_base != NULL) {
+            push_arg(&argv, &argc, &cap, "/DEBUG");
+            push_arg(&argv, &argc, &cap, fmt_arena(arena, "/PDB:", stage_pdb));
+            push_arg(&argv, &argc, &cap, fmt_arena(arena, "/PDBALTPATH:", pdb_base));
+        }
 
         if (req->artifact_type == CLI_ARTIFACT_EXE) {
             if (req->windows_subsystem == PROJECT_WINDOWS_SUBSYSTEM_GUI) {
@@ -977,6 +991,9 @@ bool cli_link_artifact(
                !req->has_entry_exports && req->out_implib_path != NULL) {
         /* Remove stale .lib if exports were deleted since previous build */
         cli_remove_file_if_exists(req->out_implib_path);
+    }
+    if (move_ok && stage_pdb != NULL && req->out_pdb_path != NULL) {
+        move_ok = cli_rename_replace(stage_pdb, req->out_pdb_path);
     }
     (void)cli_remove_dir_recursive(stage_dir);
 

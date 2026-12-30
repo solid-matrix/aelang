@@ -205,8 +205,9 @@ $AE_HOME/
 4. **语义分析与单态化**：执行全程序语义检查、常量求值、泛型单态化、`@import` 库键与 FFI 边界校验及 `@entry` 判定。
 5. **产物定型与冲突终检**：
    - 结合 `@entry` 存在性与 `--static` 确定入口产物种类（可执行文件 / 动态库 / 静态库）及平台文件名（严格遵循 [项目规范](./project.md) 文件名表）；
-   - 检查入口产物名（含 `windows-*-msvc` 动态库保留的导入库名 `<output>.lib`）与最终 `[copy_to_output]` 目标的冲突；`ae check` 至此结束并返回成功。
+   - 检查入口产物名（含 `windows-*-msvc` 动态库保留的导入库名 `<output>.lib` 以及 `windows-*-msvc` `debug` 模式下可执行文件 / 动态库 / 测试可执行文件保留的配套调试符号 `<output>.pdb` / `<output>_test.pdb`）与最终 `[copy_to_output]` 目标的冲突；`ae check` 至此结束并返回成功。
 6. **代码生成、归档与链接**：
+   - `debug` 模式在全部受支持目标上默认发射原生调试信息（`linux-*-*` / `macos-*-darwin` / `windows-*-gnu` 发射 DWARF v4；`windows-*-msvc` 发射 CodeView），`release` 模式不发射调试信息；
    - `debug` 模式下的可执行文件与动态库采用分项目发射：为各被依赖项目（含 `core`）在 `dep/` 生成按项目身份隔离的静态库，再发射入口目标文件；
    - `release` 模式与 `--static` 静态库采用**全程序单模块发射**（直接合并全部可达项目符号于单一 LLVM 模块以支持跨项目内联与全程序 O2 优化，跳过 `dep/` 拆分归档）；
    - 启用 `--emit` 时先行落盘调试产物至 `obj/`；
@@ -227,6 +228,7 @@ $AE_HOME/
 - **`dep/` 确定性命名**：每个被依赖项目的静态库基名由 `<build.output>-<hash16>` 构成，其中 `<hash16>` 为该项目规范化实际根目录 UTF-8 字节串的 64 位稳定哈希（16 位小写十六进制）；在极端哈希碰撞或大小写不敏感文件系统重名时，按项目拓扑顺序依次追加 `-2`、`-3` 确定性消解。
 - **`--emit` 调试产物路径**：仅输出入口项目的调试产物至 `obj/`，文件名固定为 `obj/<output>.ll`（`ir`）、`obj/<output>.bc`（`bc`）、`obj/<output>.o` / `.obj`（`obj`）、`obj/<output>.s`（`asm`），绝不写入 `out/`，因此永不污染运行目录或与 `[copy_to_output]` 冲突。
 - **Windows MSVC 动态库导入库规则**：在 `windows-*-msvc` 动态库构建中，若入口项目存在至少一个 `@export` 符号，同时在 `out/` 产出 `<output>.dll` 与导入库 `<output>.lib`；若不存在任何 `@export` 符号，仅产出 `<output>.dll`，不生成空 `<output>.lib`（`<output>.lib` 仍按项目规范保留为冲突检查名）。
+- **Debug 调试信息与 Windows MSVC PDB 规则**：`--mode debug` 在所有受支持目标上默认发射原生调试信息（`linux-*-*` / `macos-*-darwin` / `windows-*-gnu` 为 DWARF v4，`windows-*-msvc` 为 CodeView），覆盖函数、源文件路径与行号、词法作用域、参数/局部变量、全局变量及复合类型；`--mode release` 不发射调试元数据。在 `windows-*-msvc` 的 `debug` 构建中，链接可执行文件、动态库与测试可执行文件时自动传递 `/DEBUG`、`/PDB` 与 `/PDBALTPATH:<artifact>.pdb`（保证二进制内仅记录确定性基名而不泄露临时暂存路径），并在 `out/`（或 `test/`）与主产物并列生成 `<output>.pdb`（测试产物为 `<output>_test.pdb`）；`--static` 静态库仅在目标文件内保留 CodeView 调试段，不生成独立 `.pdb`。上述 `.pdb` 文件名同时作为入口保留产物名参与 `[copy_to_output]` 冲突检查。
 - **`[copy_to_output]` 部署保证**：写入前确认每个目标文件的规范化路径与已有父目录实际指向均位于 `out/`（或 `test/`）内部，按需创建子目录并覆盖同名旧文件；不删除运行目录中已有的其他无关文件，绝不自动复制 `[library]` 声明的库文件。
 
 ---
@@ -271,7 +273,7 @@ $AE_HOME/
 | --- | --- | --- | --- |
 | `linux-*-*` | `-shared -soname lib<output>.so`；非入口 `@export` 已标记 `hidden` | 链接可执行文件与动态库时写入 `-rpath $ORIGIN` | 不适用 |
 | `macos-*-darwin` | `-dylib -install_name @rpath/lib<output>.dylib`；非入口 `@export` 已标记 `hidden` | 链接可执行文件与动态库时写入 `-rpath @loader_path` 与 `-rpath @loader_path/../Frameworks`（同时兼容平铺运行目录与 `.app/Contents/Frameworks/`） | 不适用 |
-| `windows-*-msvc` | `/DLL`（有导出符号时附加 `/IMPLIB:<out>/<output>.lib`）；仅入口 `@export` 启用 `dllexport` | Windows 装载器原生优先搜索可执行文件同目录（`out/`） | `console` → `/SUBSYSTEM:CONSOLE`；`gui` → `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`（测试产物固定 `console`） |
+| `windows-*-msvc` | `/DLL`（有导出符号时附加 `/IMPLIB:<out>/<output>.lib`；`debug` 模式可执行文件/动态库/测试产物均附加 `/DEBUG /PDB:<stage>/<artifact>.pdb /PDBALTPATH:<artifact>.pdb`）；仅入口 `@export` 启用 `dllexport` | Windows 装载器原生优先搜索可执行文件同目录（`out/`） | `console` → `/SUBSYSTEM:CONSOLE`；`gui` → `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`（测试产物固定 `console`） |
 | `windows-*-gnu` | `-shared`（MinGW `lld` 链接器直接按 `-m i386pep`/`i386pe`/`arm64pe` 驱动）；仅入口 `@export` 启用 `dllexport` | 同上 | `console` → `--subsystem console`；`gui` → `--subsystem windows`（测试产物固定 `console`） |
 
 > 即使在 `windows_subsystem = "gui"` 模式下，入口函数仍统一采用语言规范的 `@entry` 签名，无需声明 `WinMain`。

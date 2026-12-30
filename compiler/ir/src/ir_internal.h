@@ -8,6 +8,7 @@
 #include <llvm-c/Analysis.h>
 #include <llvm-c/BitWriter.h>
 #include <llvm-c/Core.h>
+#include <llvm-c/DebugInfo.h>
 #include <llvm-c/Error.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
@@ -25,6 +26,13 @@ typedef struct IrStringCacheEntry {
 } IrStringCacheEntry;
 
 AE_VECTOR_DECLARE(IrStringCacheVec, ir_str_cache_vec, IrStringCacheEntry);
+
+typedef struct IrDiFileEntry {
+    const Source *source;
+    LLVMMetadataRef di_file;
+} IrDiFileEntry;
+
+AE_VECTOR_DECLARE(IrDiFileVec, ir_di_file_vec, IrDiFileEntry);
 
 /* ========================================================================= */
 /* Type lowering metadata (per SemanticTypeId)                               */
@@ -137,6 +145,17 @@ typedef struct IrContext {
     IrStringCacheVec string_cache;
     AeHashIndex string_cache_index;
 
+    /* Per-module debug info state (populated iff mode == DEBUG && !skip_all_decls) */
+    bool emit_debug_info;
+    bool di_finalized;
+    bool di_is_optimized;
+    LLVMDIBuilderRef di_builder;
+    LLVMMetadataRef di_cu;
+    LLVMMetadataRef di_default_file;
+    IrDiFileVec di_files;
+    AeHashIndex di_files_index;
+    LLVMMetadataRef *di_types;
+
     /* Diagnostics */
     IrDiagnosticVec diagnostics;
     bool has_error;
@@ -209,6 +228,57 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes);
 bool ir_declare_globals(IrContext *ctx);
 bool ir_init_globals(IrContext *ctx);
 LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv);
+
+/* ========================================================================= */
+/* ir_debug.c                                                                */
+/* ========================================================================= */
+void ir_debug_init(IrContext *ctx, bool is_optimized);
+void ir_debug_finalize(IrContext *ctx);
+void ir_debug_dispose(IrContext *ctx);
+LLVMMetadataRef ir_debug_get_file(IrContext *ctx, const Source *source);
+LLVMMetadataRef ir_debug_get_type(IrContext *ctx, SemanticTypeId tid);
+void ir_debug_emit_global(IrContext *ctx, const SemanticGlobal *g, LLVMValueRef gv);
+LLVMMetadataRef ir_debug_begin_function(
+    IrContext *ctx,
+    const SemanticFunction *fn,
+    LLVMValueRef llvm_fn,
+    LLVMMetadataRef *out_di_file
+);
+LLVMMetadataRef ir_debug_create_lexical_block(
+    IrContext *ctx,
+    LLVMMetadataRef parent_scope,
+    LLVMMetadataRef di_file,
+    const Source *source,
+    Span span
+);
+void ir_debug_set_location(
+    IrContext *ctx,
+    LLVMMetadataRef scope,
+    const Source *source,
+    Span span
+);
+void ir_debug_clear_location(IrContext *ctx);
+void ir_debug_declare_param(
+    IrContext *ctx,
+    LLVMMetadataRef fn_scope,
+    LLVMMetadataRef di_file,
+    const Source *source,
+    const SemanticLocal *param,
+    unsigned arg_no_1based,
+    LLVMValueRef val_or_storage,
+    bool is_alloca_or_byval,
+    bool is_indirect_ptr
+);
+void ir_debug_declare_local(
+    IrContext *ctx,
+    LLVMMetadataRef scope,
+    LLVMMetadataRef di_file,
+    const Source *source,
+    const SemanticLocal *local,
+    SemanticTypeId di_type_id,
+    LLVMValueRef val_or_storage,
+    bool is_alloca
+);
 
 /* ========================================================================= */
 /* ir_codegen.c                                                              */

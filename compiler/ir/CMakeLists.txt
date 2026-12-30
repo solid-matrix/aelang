@@ -131,6 +131,7 @@ set(_ae_ir_sources
     src/ir_types.c
     src/ir_abi.c
     src/ir_const.c
+    src/ir_debug.c
     src/ir_codegen.c
     src/ir_main.c
 )
@@ -170,7 +171,10 @@ target_include_directories(ae_ir
         ${AE_LLD_INCLUDE_DIRS}
 )
 
-target_compile_definitions(ae_ir PRIVATE AE_LLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR})
+target_compile_definitions(ae_ir PRIVATE
+    AE_LLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR}
+    AE_VERSION_STRING="${AE_VERSION_STRING}"
+)
 if("X86" IN_LIST LLVM_TARGETS_TO_BUILD)
     target_compile_definitions(ae_ir PRIVATE AE_LLVM_HAS_X86=1)
 endif()
