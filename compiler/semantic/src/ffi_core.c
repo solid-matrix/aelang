@@ -1511,6 +1511,12 @@ bool sema_check_c_abi_func_type(
     return true;
 }
 
+static bool ext_sym_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(ctx->ext_syms.data[existing_idx].name, *name);
+}
+
 bool sema_check_ffi_decl(
     SemaContext *ctx,
     uint32_t project_id,
@@ -1598,13 +1604,12 @@ bool sema_check_ffi_decl(
     }
 
     /* Cross-project external symbol consistency table */
-    SemaExtSym *entry = NULL;
-    for (size_t i = 0; i < ctx->ext_syms.count; ++i) {
-        if (ae_string_view_equal(ctx->ext_syms.data[i].name, anns->external_symbol)) {
-            entry = &ctx->ext_syms.data[i];
-            break;
-        }
-    }
+    uint64_t ext_hash = ae_hash_sv(anns->external_symbol);
+    uint32_t ext_idx = ae_hash_index_find(
+        &ctx->ext_sym_index, ext_hash, &anns->external_symbol,
+        ext_sym_eq_sv, ctx
+    );
+    SemaExtSym *entry = (ext_idx != AE_HASH_INDEX_EMPTY) ? &ctx->ext_syms.data[ext_idx] : NULL;
     if (entry == NULL) {
         SemaExtSym ne;
         memset(&ne, 0, sizeof(ne));
@@ -1615,7 +1620,9 @@ bool sema_check_ffi_decl(
         ne.has_import_dynamic = (linkage == SEMANTIC_LINKAGE_IMPORT_DYNAMIC);
         ne.first_source = source;
         ne.first_span = span;
+        uint32_t new_idx = (uint32_t)ctx->ext_syms.count;
         sema_ext_sym_vec_push(&ctx->ext_syms, ne);
+        ae_hash_index_insert_unique(&ctx->ext_sym_index, ext_hash, new_idx);
         *out_linkage = linkage;
         return true;
     }

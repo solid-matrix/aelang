@@ -13,6 +13,7 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
+#include <ae/common/hash_table.h>
 #include <ae/common/vector.h>
 #include <ae/ir/ir.h>
 
@@ -132,6 +133,7 @@ typedef struct IrContext {
 
     /* Module-local deduplicated trap/aux string cache */
     IrStringCacheVec string_cache;
+    AeHashIndex string_cache_index;
 
     /* Diagnostics */
     IrDiagnosticVec diagnostics;

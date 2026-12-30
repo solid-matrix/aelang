@@ -34,6 +34,7 @@ AE_SLICE_DEFINE(SemanticTestCaseSlice, ae_semantic_test_case_slice, SemanticTest
 AE_VECTOR_DEFINE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *)
 AE_VECTOR_DEFINE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *)
 AE_VECTOR_DEFINE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *)
+AE_VECTOR_DEFINE(SemaFuncDeclPtrVector, sema_func_decl_vec, const SyntaxFuncDecl *)
 AE_VECTOR_DEFINE(SemaSymTypeVector, sema_symtype_vec, SemaSymType)
 AE_VECTOR_DEFINE(SemanticTypeVector, sema_type_vec, SemanticType)
 AE_VECTOR_DEFINE(SemanticRodataVector, sema_rodata_vec, SemanticRodata)
@@ -483,19 +484,29 @@ SemanticAnalyzeResult ae_semantic_analyze(
 
     ctx.diagnostics = sema_diag_entry_vec_make(scratch);
     ctx.types = sema_type_vec_make(scratch);
+    ctx.type_intern_index = ae_hash_index_make(scratch);
     ctx.type_origins = sema_type_origin_vec_make(scratch);
+    ctx.type_origin_index = ae_hash_index_make(scratch);
     ctx.sym_types = sema_symtype_vec_make(scratch);
+    ctx.sym_type_index = ae_hash_index_make(scratch);
     ctx.rodata = sema_rodata_vec_make(scratch);
+    ctx.rodata_index = ae_hash_index_make(scratch);
     ctx.globals = sema_global_vec_make(scratch);
     ctx.functions = sema_func_vec_make(scratch);
     ctx.test_syms = sema_sym_vec_make(scratch);
     ctx.tests = sema_test_vec_make(scratch);
     ctx.gtype_insts = sema_gtype_inst_vec_make(scratch);
+    ctx.gtype_inst_index = ae_hash_index_make(scratch);
     ctx.gglobal_insts = sema_gglobal_inst_vec_make(scratch);
+    ctx.gglobal_inst_index = ae_hash_index_make(scratch);
     ctx.gfunc_insts = sema_gfunc_inst_vec_make(scratch);
+    ctx.gfunc_inst_index = ae_hash_index_make(scratch);
+    ctx.failed_generic_decls = sema_func_decl_vec_make(scratch);
+    ctx.failed_generic_decl_index = ae_hash_index_make(scratch);
     ctx.type_expand_stack = sema_expand_stack_make(scratch);
     ctx.req_check_stack = sema_req_stack_make(scratch);
     ctx.ext_syms = sema_ext_sym_vec_make(scratch);
+    ctx.ext_sym_index = ae_hash_index_make(scratch);
     ctx.pending_cabi = sema_pending_cabi_vec_make(scratch);
     ctx.pending_ginst_layouts = sema_pending_ginst_vec_make(scratch);
     ctx.stage2_layouts_done = false;
@@ -514,7 +525,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
         sema_stage6_entry_and_freeze(&ctx, NULL);
     }
 
-    sema_sort_diagnostics(&ctx.diagnostics);
+    sema_sort_diagnostics(scratch, &ctx.diagnostics);
 
     SemanticAnalyzeResult res;
     memset(&res, 0, sizeof(res));

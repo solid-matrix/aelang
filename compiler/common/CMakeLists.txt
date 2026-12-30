@@ -3,6 +3,7 @@ add_library(ae_common STATIC
     src/string_view.c
     src/source.c
     src/diagnostic.c
+    src/hash_table.c
 )
 
 target_include_directories(ae_common

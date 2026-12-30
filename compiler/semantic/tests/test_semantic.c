@@ -2163,6 +2163,144 @@ static void test_semantic_simd_and_mask(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_generic_error_dedup_and_scale(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Broken generic template body caught in Stage 4 must NOT repeat across N instantiations */
+    {
+        const char *src =
+            "func bad_tpl$[T](x: T): i32 {\n"
+            "    let _unused: T = x;\n"
+            "    let b: bool = 123;\n"
+            "    return 0;\n"
+            "}\n"
+            "func caller(): i32 {\n"
+            "    let a = bad_tpl$[i8](1_i8);\n"
+            "    let b = bad_tpl$[i16](1_i16);\n"
+            "    let c = bad_tpl$[i32](1_i32);\n"
+            "    let d = bad_tpl$[i64](1_i64);\n"
+            "    let e = bad_tpl$[u8](1_u8);\n"
+            "    let f = bad_tpl$[u16](1_u16);\n"
+            "    let g = bad_tpl$[u32](1_u32);\n"
+            "    let h = bad_tpl$[u64](1_u64);\n"
+            "    let i = bad_tpl$[f32](1.0_f32);\n"
+            "    let j = bad_tpl$[f64](1.0_f64);\n"
+            "    return a + b + c + d + e + f + g + h + i + j;\n"
+            "}\n";
+        SemanticAnalyzeResult res = run_single_app(sm, ast, out, src, opts);
+        TEST_ASSERT_NULL(res.program);
+        TEST_ASSERT_EQUAL_UINT64(1u, (uint64_t)res.diagnostics.count);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_ERROR_TYPE_MISMATCH, (int)res.diagnostics.data[0].code);
+    }
+
+    /* 2. Instantiation-only error at identical template span across multiple specializations deduplicates to 1 */
+    {
+        const char *src =
+            "func zero_arr$[T, N: usize](x: T): usize {\n"
+            "    let _u: T = x;\n"
+            "    return @sizeof([N]T);\n"
+            "}\n"
+            "func caller(): usize {\n"
+            "    let a = zero_arr$[i32, 0u](1);\n"
+            "    let b = zero_arr$[u64, 0u](2_u64);\n"
+            "    let c = zero_arr$[f32, 0u](3.0_f32);\n"
+            "    return a + b + c;\n"
+            "}\n";
+        SemanticAnalyzeResult res = run_single_app(sm, ast, out, src, opts);
+        TEST_ASSERT_NULL(res.program);
+        TEST_ASSERT_EQUAL_UINT64(1u, (uint64_t)res.diagnostics.count);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_ERROR_INVALID_ARRAY_LENGTH, (int)res.diagnostics.data[0].code);
+    }
+
+    /* 3. Distinct call-site require failures keep distinct diagnostics (not over-deduplicated) */
+    {
+        const char *src =
+            "func only_wide$[T](x: T): T require (@sizeof(T) >= 4u) { return x; }\n"
+            "func caller() {\n"
+            "    let _a = only_wide$[u8](1_u8);\n"
+            "    let _b = only_wide$[u16](2_u16);\n"
+            "    let _c = only_wide$[i8](3_i8);\n"
+            "}\n";
+        SemanticAnalyzeResult res = run_single_app(sm, ast, out, src, opts);
+        TEST_ASSERT_NULL(res.program);
+        TEST_ASSERT_EQUAL_UINT64(3u, (uint64_t)res.diagnostics.count);
+        for (size_t i = 0; i < 3u; ++i) {
+            TEST_ASSERT_EQUAL_INT(SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, (int)res.diagnostics.data[i].code);
+        }
+    }
+
+    /* 4. Large-scale hash table coverage: repeated symbolic generic apps, many symbols, locals, rodata & instances */
+    {
+        size_t cap = 65536u;
+        char *csrc = (char *)ae_arena_malloc(ast, cap);
+        size_t pos = 0;
+        pos += (size_t)snprintf(
+            csrc + pos, cap - pos,
+            "struct Pair$[A, B] { a: A, b: B }\n"
+            "func sym_heavy$[T, U, N: usize](\n"
+            "    p1: Pair$[T, U],\n"
+            "    p2: &readonly Pair$[T, U],\n"
+            "    p3: &readonly [4u]Pair$[T, U],\n"
+            "    p4: &readonly [N]T,\n"
+            "    cb: &func(Pair$[T, U], &readonly [N]T): Pair$[U, T]\n"
+            "): Pair$[U, T] {\n"
+            "    let _q1: Pair$[T, U] = p1;\n"
+            "    let _q2: &readonly Pair$[T, U] = p2;\n"
+            "    let _q3: &readonly [4u]Pair$[T, U] = p3;\n"
+            "    let _q4: &readonly [N]T = p4;\n"
+            "    let _cb2: &func(Pair$[T, U], &readonly [N]T): Pair$[U, T] = cb;\n"
+            "    return _cb2(_q1, _q4);\n"
+            "}\n"
+            "func id_const$[N: usize](): usize { return N; }\n"
+        );
+        for (int i = 0; i < 120; ++i) {
+            pos += (size_t)snprintf(
+                csrc + pos, cap - pos,
+                "func helper_%d(v: usize): usize { return v + %du; }\n", i, i
+            );
+        }
+        pos += (size_t)snprintf(
+            csrc + pos, cap - pos,
+            "func big_locals(): usize {\n    let acc: &usize = @var(0u);\n"
+        );
+        for (int i = 0; i < 120; ++i) {
+            pos += (size_t)snprintf(
+                csrc + pos, cap - pos,
+                "    let v_%d: usize = id_const$[%du]() + helper_%d(%du);\n"
+                "    let s_%d: String = \"shared_rodata_%d\";\n"
+                "    set acc = *acc + v_%d + s_%d.len;\n",
+                i, i + 1, i, i, i, i % 10, i, i
+            );
+        }
+        pos += (size_t)snprintf(
+            csrc + pos, cap - pos,
+            "    { let inner_0: usize = 1u; let inner_1: usize = inner_0 + 2u; set acc = *acc + inner_1; }\n"
+            "    { let inner_0: usize = 3u; let inner_1: usize = inner_0 + 4u; set acc = *acc + inner_1; }\n"
+            "    return *acc;\n"
+            "}\n"
+        );
+        TEST_ASSERT_TRUE(pos < cap);
+        SemanticAnalyzeResult res = run_single_app(sm, ast, out, csrc, opts);
+        assert_ok_res(res, "Hash table scale & symbolic dedup");
+        /* Confirm rodata dedup: 10 unique "shared_rodata_k" strings (plus any core/location rodata) */
+        size_t shared_matches = 0;
+        for (size_t i = 0; i < res.program->rodata.count; ++i) {
+            StringView rv = res.program->rodata.data[i].bytes;
+            if (rv.length >= 14u && memcmp(rv.data, "shared_rodata_", 14u) == 0) {
+                shared_matches += 1;
+            }
+        }
+        TEST_ASSERT_EQUAL_UINT64(10u, (uint64_t)shared_matches);
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
@@ -2191,6 +2329,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_audit_regressions);
     RUN_TEST(test_semantic_test_annotations);
     RUN_TEST(test_semantic_simd_and_mask);
+    RUN_TEST(test_semantic_generic_error_dedup_and_scale);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

@@ -159,10 +159,51 @@ static int compare_diag_entries(const void *pa, const void *pb) {
     return 0;
 }
 
-void sema_sort_diagnostics(SemaDiagEntryVector *diags) {
-    if (diags->count > 1) {
-        qsort(diags->data, diags->count, sizeof(SemaDiagEntry), compare_diag_entries);
+static uint64_t hash_diag_dedup_key(const Diagnostic *d) {
+    uint64_t h = AE_FNV1A_64_OFFSET;
+    h = ae_hash_u32(h, (uint32_t)d->severity);
+    h = ae_hash_u32(h, (uint32_t)d->code);
+    h = ae_hash_ptr(h, d->source);
+    h = ae_hash_u64(h, (uint64_t)d->span.begin);
+    h = ae_hash_u64(h, (uint64_t)d->span.end);
+    if (d->message.data != NULL && d->message.length > 0) {
+        h = ae_hash_bytes(h, d->message.data, d->message.length);
     }
+    return h;
+}
+
+static bool diag_dedup_eq(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaDiagEntry *entries = (const SemaDiagEntry *)eq_ctx;
+    const Diagnostic *a = &entries[existing_idx].diag;
+    const Diagnostic *b = (const Diagnostic *)key;
+    return a->severity == b->severity &&
+           a->code == b->code &&
+           a->source == b->source &&
+           a->span.begin == b->span.begin &&
+           a->span.end == b->span.end &&
+           ae_string_view_equal(a->message, b->message);
+}
+
+void sema_sort_diagnostics(Arena *scratch, SemaDiagEntryVector *diags) {
+    if (diags->count <= 1) {
+        return;
+    }
+    qsort(diags->data, diags->count, sizeof(SemaDiagEntry), compare_diag_entries);
+
+    AeHashIndex seen = ae_hash_index_make(scratch);
+    ae_hash_index_reserve(&seen, diags->count);
+    size_t write_idx = 0;
+    for (size_t i = 0; i < diags->count; ++i) {
+        const Diagnostic *d = &diags->data[i].diag;
+        uint64_t h = hash_diag_dedup_key(d);
+        if (ae_hash_index_insert(&seen, h, d, (uint32_t)write_idx, diag_dedup_eq, diags->data, NULL)) {
+            if (write_idx != i) {
+                diags->data[write_idx] = diags->data[i];
+            }
+            write_idx += 1;
+        }
+    }
+    diags->count = write_idx;
 }
 
 SemanticProgram *sema_freeze_program(SemaContext *ctx) {
