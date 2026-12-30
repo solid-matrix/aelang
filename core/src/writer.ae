@@ -11,9 +11,9 @@ struct Writer {
 @internal
 func slice_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
     if (data.len == 0u) {
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
-    return Status$[Error]::Err{ Error::from_kind(ErrorKind::BufferTooSmall) };
+    return Status$[Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
 }
 
 @internal
@@ -23,13 +23,13 @@ func truncating_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error]
         let take = usize::min(rem, data.len);
         Writer::write(w, View$[u8]::sub(data, 0u, take));
     }
-    return Status$[Error]::Ok;
+    return Status$[Error]::Success;
 }
 
 @internal
 func discard_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
     set w.pos = 0u;
-    return Status$[Error]::Ok;
+    return Status$[Error]::Success;
 }
 
 @public
@@ -142,7 +142,7 @@ func Writer::consume(w: &Writer, count: usize) {
 @public
 func Writer::write(w: &Writer, data: View$[u8]): Status$[Error] {
     if (data.len == 0u) {
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
     let buffer = *(w.buffer);
     let cur_pos = *(w.pos);
@@ -151,7 +151,7 @@ func Writer::write(w: &Writer, data: View$[u8]): Status$[Error] {
         let dst = Slice$[u8]::sub(buffer, cur_pos, data.len);
         Slice$[u8]::copy_from_view(dst, data);
         set w.pos = cur_pos + data.len;
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
     return (*(w.drain_fn))(*(w.ctx), w, data);
 }
@@ -163,7 +163,7 @@ func Writer::write_byte(w: &Writer, byte: u8): Status$[Error] {
     if (cur_pos < buffer.len) {
         set @offset(buffer.data, cur_pos) = byte;
         set w.pos = cur_pos + 1u;
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
     let one = @var([1u]u8{ byte });
     return (*(w.drain_fn))(*(w.ctx), w, View$[u8]::from_array$[1u](one));
@@ -177,7 +177,7 @@ func Writer::write_string(w: &Writer, s: String): Status$[Error] {
 @public
 func Writer::write_line(w: &Writer, s: String): Status$[Error] {
     let st = Writer::write_string(w, s);
-    if (st is Status$[Error]::Err) {
+    if (st is ::Error) {
         return st;
     }
     return Writer::write_byte(w, b'\n');
@@ -186,18 +186,19 @@ func Writer::write_line(w: &Writer, s: String): Status$[Error] {
 @public
 func Writer::write_rune(w: &Writer, codepoint: u32): Status$[Error] {
     let buffer = @var_uninit([4u]u8);
-    let res = String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer));
-    if (res is Result$[usize, Error]::Err) {
-        return Status$[Error]::Err{ res as Result$[usize, Error]::Err };
+    match (String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer)))
+    ::Value as n {
+        return Writer::write(w, View$[u8]{ data = buffer[0u], len = n });
     }
-    let n = res as Result$[usize, Error]::Ok;
-    return Writer::write(w, View$[u8]{ data = buffer[0u], len = n });
+    ::Error as err {
+        return Status$[Error]::Error{ err };
+    }
 }
 
 @public
 func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status$[Error] {
     if (count == 0u) {
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
     let chunk = @var_uninit([64u]u8);
     let chunk_len = usize::min(count, 64u);
@@ -206,18 +207,18 @@ func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status$[Error] {
     while (*rem > 0u) {
         let step = usize::min(*rem, chunk_len);
         let st = Writer::write(w, View$[u8]{ data = chunk[0u], len = step });
-        if (st is Status$[Error]::Err) {
+        if (st is ::Error) {
             return st;
         }
         set rem = *rem - step;
     }
-    return Status$[Error]::Ok;
+    return Status$[Error]::Success;
 }
 
 @public
 func Writer::flush(w: &Writer): Status$[Error] {
     if (*(w.pos) == 0u) {
-        return Status$[Error]::Ok;
+        return Status$[Error]::Success;
     }
     return (*(w.drain_fn))(*(w.ctx), w, View$[u8]::empty());
 }

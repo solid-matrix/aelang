@@ -127,6 +127,13 @@ static void reach_walk_stmt(IrReachState *st, const SemanticStmt *s) {
         reach_walk_stmt(st, s->data.if_stmt.then_block);
         reach_walk_stmt(st, s->data.if_stmt.else_branch);
         break;
+    case SEMANTIC_STMT_MATCH:
+        reach_walk_expr(st, s->data.match_stmt.scrutinee);
+        for (size_t i = 0; i < s->data.match_stmt.arms.count; ++i) {
+            reach_walk_stmt(st, s->data.match_stmt.arms.data[i].body_block);
+        }
+        reach_walk_stmt(st, s->data.match_stmt.else_block);
+        break;
     case SEMANTIC_STMT_WHILE:
         reach_walk_expr(st, s->data.while_stmt.condition);
         reach_walk_stmt(st, s->data.while_stmt.body_block);

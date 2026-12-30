@@ -1354,7 +1354,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             "invalid core::View$[T] layout contract");
     }
 
-    /* Verify Status$[E]: u8 { Ok, Err: E } */
+    /* Verify Status$[E]: u8 { Success, Error: E } */
     bool status_ok = false;
     if (ctx->core_status_sym != NULL && ctx->core_status_sym->kind == SEMA_SYM_TYPE &&
         ctx->core_status_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_status_sym->is_generic &&
@@ -1372,9 +1372,9 @@ void sema_verify_core_contract(SemaContext *ctx) {
             if (st != NULL && st->kind == SEMANTIC_TYPE_VARIANT &&
                 st->data.variant_info.tag_type_id == ctx->core_types.type_u8 &&
                 st->data.variant_info.cases.count == 2 &&
-                sv_eq_lit(st->data.variant_info.cases.data[0].name, "Ok") &&
+                sv_eq_lit(st->data.variant_info.cases.data[0].name, "Success") &&
                 st->data.variant_info.cases.data[0].payload_type_id == SEMANTIC_INVALID_ID &&
-                sv_eq_lit(st->data.variant_info.cases.data[1].name, "Err") &&
+                sv_eq_lit(st->data.variant_info.cases.data[1].name, "Error") &&
                 st->data.variant_info.cases.data[1].payload_type_id == ctx->core_types.type_u32) {
                 status_ok = true;
             }

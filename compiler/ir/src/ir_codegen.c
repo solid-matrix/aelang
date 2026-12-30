@@ -1326,6 +1326,118 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
     }
 }
 
+static void emit_expr_lifetime_slice_ends(IrFnGen *fg, const IrLifetimeSlot *slots, size_t count) {
+    if (block_is_terminated(fg->ctx)) return;
+    for (size_t i = count; i > 0; --i) {
+        ir_emit_lifetime_end(fg->ctx, slots[i - 1].alloca_ptr, slots[i - 1].size);
+    }
+}
+
+static void lower_match_arm_body(
+    IrFnGen *fg,
+    const SemanticMatchArm *arm,
+    LLVMValueRef base,
+    SemanticTypeId vtid,
+    const IrLifetimeSlot *scrut_lts,
+    size_t scrut_lt_count
+) {
+    IrContext *ctx = fg->ctx;
+    const SemanticStmt *block_stmt = arm->body_block;
+    LLVMMetadataRef saved_di_scope = fg->cur_di_scope;
+    if (ctx->emit_debug_info) {
+        fg->cur_di_scope = ir_debug_create_lexical_block(
+            ctx, saved_di_scope, fg->di_file, fg->sem_fn->source, block_stmt->span
+        );
+    }
+
+    push_scope(fg, false, NULL, NULL);
+    size_t my_defer_start = fg->scope_stack[fg->scope_count - 1].defer_start;
+    size_t my_lt_start = fg->scope_stack[fg->scope_count - 1].local_lifetime_start;
+
+    if (arm->has_binding && arm->case_count > 0) {
+        const SemanticType *vt = &ctx->program->types.data[vtid];
+        uint32_t cidx = arm->case_indices[0];
+        const SemanticVariantCaseLayout *vc = &vt->data.variant_info.cases.data[cidx];
+        const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
+        SemanticLocalId lid = arm->binding_local;
+        const SemanticLocal *loc = &fg->sem_fn->locals.data[lid];
+        bool v_is_mem = ir_is_mem_agg(ctx, vtid);
+
+        if (!v_is_mem && ctx->variant_info[vtid].is_direct_payload) {
+            LLVMValueRef pval = LLVMBuildExtractValue(
+                ctx->builder, base, ctx->variant_info[vtid].payload_index, "match.pay"
+            );
+            if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                push_local_lifetime(fg, fg->local_vals[lid], pt->size);
+                LLVMValueRef sto = LLVMBuildStore(ctx->builder, pval, fg->local_vals[lid]);
+                LLVMSetAlignment(sto, ir_align_u(pt->align));
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, fg->local_vals[lid], true
+                );
+            } else {
+                fg->local_vals[lid] = pval;
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, pval, false
+                );
+            }
+        } else {
+            LLVMValueRef vptr = base;
+            bool v_is_tmp = false;
+            if (!v_is_mem) {
+                vptr = ir_abi_create_entry_alloca(
+                    ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "match.vtmp"
+                );
+                ir_emit_lifetime_start(ctx, vptr, vt->size);
+                v_is_tmp = true;
+                LLVMValueRef sto = LLVMBuildStore(ctx->builder, base, vptr);
+                LLVMSetAlignment(sto, ir_align_u(vt->align));
+            }
+            LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
+            LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "match.pptr");
+            if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                unsigned pal = ir_align_u(pt->align);
+                push_local_lifetime(fg, fg->local_vals[lid], pt->size);
+                ir_emit_memcpy_typed(ctx, fg->local_vals[lid], pal, pptr, pal, pt->size);
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, fg->local_vals[lid], true
+                );
+            } else {
+                LLVMValueRef ld = LLVMBuildLoad2(
+                    ctx->builder, ir_get_llvm_type(ctx, vc->payload_type_id), pptr, "match.pay"
+                );
+                LLVMSetAlignment(ld, ir_align_u(pt->align));
+                fg->local_vals[lid] = ld;
+                ir_debug_declare_local(
+                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                    loc, loc->type_id, ld, false
+                );
+            }
+            if (v_is_tmp) {
+                ir_emit_lifetime_end(ctx, vptr, vt->size);
+            }
+        }
+    }
+
+    emit_expr_lifetime_slice_ends(fg, scrut_lts, scrut_lt_count);
+
+    for (size_t i = 0; i < block_stmt->data.block.statements.count; ++i) {
+        if (block_is_terminated(ctx) || ctx->has_error) break;
+        lower_stmt(fg, block_stmt->data.block.statements.data[i]);
+    }
+
+    if (!block_is_terminated(ctx) && !ctx->has_error) {
+        emit_defers_down_to(fg, my_defer_start);
+        emit_local_lifetimes_down_to(fg, my_lt_start);
+    }
+    fg->defer_count = my_defer_start;
+    fg->local_lifetime_count = my_lt_start;
+    fg->scope_count -= 1;
+    fg->cur_di_scope = saved_di_scope;
+}
+
 static void lower_block(IrFnGen *fg, const SemanticStmt *block_stmt, bool is_loop, LLVMBasicBlockRef brk_bb, LLVMBasicBlockRef cond_bb) {
     IrContext *ctx = fg->ctx;
     LLVMMetadataRef saved_di_scope = fg->cur_di_scope;
@@ -1502,6 +1614,98 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
         }
 
         if (then_falls || else_falls) {
+            LLVMPositionBuilderAtEnd(ctx->builder, end_bb);
+        } else {
+            LLVMDeleteBasicBlock(end_bb);
+        }
+        return;
+    }
+
+    case SEMANTIC_STMT_MATCH: {
+        size_t expr_lt_mark = fg->expr_lifetime_count;
+        const SemanticExpr *scrut_expr = stmt->data.match_stmt.scrutinee;
+        LLVMValueRef base = lower_expr(fg, scrut_expr);
+        if (base == NULL || ctx->has_error) {
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
+        size_t scrut_lt_count = fg->expr_lifetime_count - expr_lt_mark;
+        IrLifetimeSlot *scrut_lts = NULL;
+        if (scrut_lt_count > 0) {
+            scrut_lts = (IrLifetimeSlot *)ae_arena_calloc(
+                ctx->scratch_arena, scrut_lt_count, sizeof(IrLifetimeSlot)
+            );
+            memcpy(scrut_lts, fg->expr_lifetimes + expr_lt_mark, scrut_lt_count * sizeof(IrLifetimeSlot));
+            fg->expr_lifetime_count = expr_lt_mark;
+        }
+
+        SemanticTypeId vtid = scrut_expr->type_id;
+        const SemanticType *vt = &ctx->program->types.data[vtid];
+        const SemanticType *tag_t = &ctx->program->types.data[vt->data.variant_info.tag_type_id];
+        LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, vt->data.variant_info.tag_type_id);
+        bool v_is_mem = ir_is_mem_agg(ctx, vtid);
+
+        LLVMValueRef tag = NULL;
+        if (v_is_mem) {
+            tag = LLVMBuildLoad2(ctx->builder, tag_ty, base, "match.tag");
+            LLVMSetAlignment(tag, ir_align_u(tag_t->align));
+        } else {
+            tag = LLVMBuildExtractValue(ctx->builder, base, 0, "match.tag");
+        }
+
+        size_t arm_count = stmt->data.match_stmt.arms.count;
+        LLVMBasicBlockRef *arm_bbs = (LLVMBasicBlockRef *)ae_arena_calloc(
+            ctx->scratch_arena, arm_count, sizeof(LLVMBasicBlockRef)
+        );
+        uint32_t total_switch_cases = 0;
+        for (size_t i = 0; i < arm_count; ++i) {
+            arm_bbs[i] = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "match.arm");
+            total_switch_cases += stmt->data.match_stmt.arms.data[i].case_count;
+        }
+        LLVMBasicBlockRef else_bb = (stmt->data.match_stmt.else_block != NULL)
+                                        ? LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "match.else")
+                                        : NULL;
+        LLVMBasicBlockRef unreach_bb = (else_bb == NULL)
+                                           ? LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "match.unreach")
+                                           : NULL;
+        LLVMBasicBlockRef end_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "match.end");
+
+        LLVMValueRef sw = LLVMBuildSwitch(
+            ctx->builder, tag, (else_bb != NULL) ? else_bb : unreach_bb, total_switch_cases
+        );
+        for (size_t i = 0; i < arm_count; ++i) {
+            const SemanticMatchArm *arm = &stmt->data.match_stmt.arms.data[i];
+            for (uint32_t c = 0; c < arm->case_count; ++c) {
+                uint32_t cidx = arm->case_indices[c];
+                uint64_t tval = vt->data.variant_info.cases.data[cidx].tag_value;
+                LLVMAddCase(sw, LLVMConstInt(tag_ty, tval, 0), arm_bbs[i]);
+            }
+        }
+
+        bool any_falls = false;
+        for (size_t i = 0; i < arm_count; ++i) {
+            LLVMPositionBuilderAtEnd(ctx->builder, arm_bbs[i]);
+            lower_match_arm_body(fg, &stmt->data.match_stmt.arms.data[i], base, vtid, scrut_lts, scrut_lt_count);
+            if (!block_is_terminated(ctx)) {
+                any_falls = true;
+                LLVMBuildBr(ctx->builder, end_bb);
+            }
+        }
+
+        if (else_bb != NULL) {
+            LLVMPositionBuilderAtEnd(ctx->builder, else_bb);
+            emit_expr_lifetime_slice_ends(fg, scrut_lts, scrut_lt_count);
+            lower_block(fg, stmt->data.match_stmt.else_block, false, NULL, NULL);
+            if (!block_is_terminated(ctx)) {
+                any_falls = true;
+                LLVMBuildBr(ctx->builder, end_bb);
+            }
+        } else {
+            LLVMPositionBuilderAtEnd(ctx->builder, unreach_bb);
+            LLVMBuildUnreachable(ctx->builder);
+        }
+
+        if (any_falls) {
             LLVMPositionBuilderAtEnd(ctx->builder, end_bb);
         } else {
             LLVMDeleteBasicBlock(end_bb);

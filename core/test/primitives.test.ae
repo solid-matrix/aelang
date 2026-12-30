@@ -4,21 +4,21 @@
 func test_bool() {
     t_assert(bool::equal(true, true), "bool eq tt");
     t_assert(!bool::equal(true, false), "bool eq tf");
-    t_assert(bool::compare(false, true) is Ordering::Less, "bool cmp f<t");
-    t_assert(bool::compare(true, false) is Ordering::Greater, "bool cmp t>f");
-    t_assert(bool::compare(true, true) is Ordering::Equal, "bool cmp t==t");
+    t_assert(bool::compare(false, true) is ::Less, "bool cmp f<t");
+    t_assert(bool::compare(true, false) is ::Greater, "bool cmp t>f");
+    t_assert(bool::compare(true, true) is ::Equal, "bool cmp t==t");
     t_assert(t_hash_of$[bool](true) != t_hash_of$[bool](false), "bool hash distinct");
     t_assert_fmt$[bool](true, "true", "bool fmt true");
     t_assert_fmt$[bool](false, "false", "bool fmt false");
 
     let pt = bool::parse("true", "");
-    t_assert(pt is Result$[bool, Error]::Ok && (pt as Result$[bool, Error]::Ok), "bool parse true");
+    t_assert(pt is ::Value && (pt as ::Value), "bool parse true");
     let pf = bool::parse("false", "");
-    t_assert(pf is Result$[bool, Error]::Ok && !(pf as Result$[bool, Error]::Ok), "bool parse false");
+    t_assert(pf is ::Value && !(pf as ::Value), "bool parse false");
     let pe = bool::parse("TRUE", "");
-    t_assert(pe is Result$[bool, Error]::Err && (pe as Result$[bool, Error]::Err).kind == ErrorKind::InvalidSyntax, "bool parse bad syntax");
+    t_assert(pe is ::Error && (pe as ::Error).kind == ErrorKind::InvalidSyntax, "bool parse bad syntax");
     let pfmt = bool::parse("true", "x");
-    t_assert(pfmt is Result$[bool, Error]::Err && (pfmt as Result$[bool, Error]::Err).kind == ErrorKind::InvalidFormat, "bool parse bad spec");
+    t_assert(pfmt is ::Error && (pfmt as ::Error).kind == ErrorKind::InvalidFormat, "bool parse bad spec");
 
     let rng = @var(TestRng{ state = 42_u64 });
     let r = @var(test_rng_as_random(rng));
@@ -66,17 +66,17 @@ func test_unsigned_integers() {
 
     // Checked arithmetic
     let ca_ok = u8::checked_add(100_u8, 155_u8);
-    t_assert(ca_ok is Result$[u8, Error]::Ok && (ca_ok as Result$[u8, Error]::Ok) == 255_u8, "u8 checked_add ok");
+    t_assert(ca_ok is ::Value && (ca_ok as ::Value) == 255_u8, "u8 checked_add ok");
     let ca_ov = u8::checked_add(200_u8, 100_u8);
-    t_assert(ca_ov is Result$[u8, Error]::Err && (ca_ov as Result$[u8, Error]::Err).kind == ErrorKind::Overflow, "u8 checked_add ov");
+    t_assert(ca_ov is ::Error && (ca_ov as ::Error).kind == ErrorKind::Overflow, "u8 checked_add ov");
     let cs_un = u32::checked_sub(3_u32, 5_u32);
-    t_assert(cs_un is Result$[u32, Error]::Err && (cs_un as Result$[u32, Error]::Err).kind == ErrorKind::Underflow, "u32 checked_sub underflow");
+    t_assert(cs_un is ::Error && (cs_un as ::Error).kind == ErrorKind::Underflow, "u32 checked_sub underflow");
     let cm_ov = u64::checked_mul(u64::MAX, 2_u64);
-    t_assert(cm_ov is Result$[u64, Error]::Err && (cm_ov as Result$[u64, Error]::Err).kind == ErrorKind::Overflow, "u64 checked_mul ov");
+    t_assert(cm_ov is ::Error && (cm_ov as ::Error).kind == ErrorKind::Overflow, "u64 checked_mul ov");
     let cd_dz = usize::checked_div(10u, 0u);
-    t_assert(cd_dz is Result$[usize, Error]::Err && (cd_dz as Result$[usize, Error]::Err).kind == ErrorKind::DivisionByZero, "usize checked_div 0");
+    t_assert(cd_dz is ::Error && (cd_dz as ::Error).kind == ErrorKind::DivisionByZero, "usize checked_div 0");
     let cr_dz = u16::checked_rem(10_u16, 0_u16);
-    t_assert(cr_dz is Result$[u16, Error]::Err && (cr_dz as Result$[u16, Error]::Err).kind == ErrorKind::DivisionByZero, "u16 checked_rem 0");
+    t_assert(cr_dz is ::Error && (cr_dz as ::Error).kind == ErrorKind::DivisionByZero, "u16 checked_rem 0");
 
     // Saturating arithmetic
     t_assert_eq$[u8](u8::saturating_add(250_u8, 20_u8), u8::MAX, "u8 sat add");
@@ -101,11 +101,11 @@ func test_unsigned_integers() {
     t_assert(u32::is_power_of_two(1024_u32), "1024 pow2");
     t_assert(!u32::is_power_of_two(1023_u32), "1023 not pow2");
     let np0 = u8::next_power_of_two(0_u8);
-    t_assert(np0 is Result$[u8, Error]::Ok && (np0 as Result$[u8, Error]::Ok) == 1_u8, "next_pow2(0)");
+    t_assert(np0 is ::Value && (np0 as ::Value) == 1_u8, "next_pow2(0)");
     let np5 = u8::next_power_of_two(5_u8);
-    t_assert(np5 is Result$[u8, Error]::Ok && (np5 as Result$[u8, Error]::Ok) == 8_u8, "next_pow2(5)");
+    t_assert(np5 is ::Value && (np5 as ::Value) == 8_u8, "next_pow2(5)");
     let np_ov = u8::next_power_of_two(129_u8);
-    t_assert(np_ov is Result$[u8, Error]::Err && (np_ov as Result$[u8, Error]::Err).kind == ErrorKind::Overflow, "next_pow2 ov");
+    t_assert(np_ov is ::Error && (np_ov as ::Error).kind == ErrorKind::Overflow, "next_pow2 ov");
 
     // Endian conversions
     let le32 = u32::to_le_bytes(0x0102_0304_u32);
@@ -131,19 +131,19 @@ func test_signed_integers() {
 
     // Checked signed ops
     let cn_ov = i32::checked_negate(i32::MIN);
-    t_assert(cn_ov is Result$[i32, Error]::Err && (cn_ov as Result$[i32, Error]::Err).kind == ErrorKind::Overflow, "i32 checked_negate MIN");
+    t_assert(cn_ov is ::Error && (cn_ov as ::Error).kind == ErrorKind::Overflow, "i32 checked_negate MIN");
     let cab_ov = i64::checked_abs(i64::MIN);
-    t_assert(cab_ov is Result$[i64, Error]::Err && (cab_ov as Result$[i64, Error]::Err).kind == ErrorKind::Overflow, "i64 checked_abs MIN");
+    t_assert(cab_ov is ::Error && (cab_ov as ::Error).kind == ErrorKind::Overflow, "i64 checked_abs MIN");
     let ca_ov = i8::checked_add(100_i8, 50_i8);
-    t_assert(ca_ov is Result$[i8, Error]::Err && (ca_ov as Result$[i8, Error]::Err).kind == ErrorKind::Overflow, "i8 checked_add ov");
+    t_assert(ca_ov is ::Error && (ca_ov as ::Error).kind == ErrorKind::Overflow, "i8 checked_add ov");
     let ca_un = i8::checked_add(-100_i8, -50_i8);
-    t_assert(ca_un is Result$[i8, Error]::Err && (ca_un as Result$[i8, Error]::Err).kind == ErrorKind::Underflow, "i8 checked_add un");
+    t_assert(ca_un is ::Error && (ca_un as ::Error).kind == ErrorKind::Underflow, "i8 checked_add un");
     let cd_ov = i32::checked_div(i32::MIN, -1_i32);
-    t_assert(cd_ov is Result$[i32, Error]::Err && (cd_ov as Result$[i32, Error]::Err).kind == ErrorKind::Overflow, "i32 MIN/-1 ov");
+    t_assert(cd_ov is ::Error && (cd_ov as ::Error).kind == ErrorKind::Overflow, "i32 MIN/-1 ov");
     let cr_ov = i32::checked_rem(i32::MIN, -1_i32);
-    t_assert(cr_ov is Result$[i32, Error]::Err && (cr_ov as Result$[i32, Error]::Err).kind == ErrorKind::Overflow, "i32 MIN%-1 ov");
+    t_assert(cr_ov is ::Error && (cr_ov as ::Error).kind == ErrorKind::Overflow, "i32 MIN%-1 ov");
     let cm_un = i8::checked_mul(16_i8, -16_i8);
-    t_assert(cm_un is Result$[i8, Error]::Err && (cm_un as Result$[i8, Error]::Err).kind == ErrorKind::Underflow, "i8 checked_mul un");
+    t_assert(cm_un is ::Error && (cm_un as ::Error).kind == ErrorKind::Underflow, "i8 checked_mul un");
 
     // Saturating signed ops
     t_assert_eq$[i8](i8::saturating_negate(i8::MIN), i8::MAX, "i8 sat neg MIN");
@@ -156,7 +156,7 @@ func test_signed_integers() {
     // Endian & compare
     t_assert_eq$[i32](i32::from_le_bytes(i32::to_le_bytes(-123456_i32)), -123456_i32, "i32 le rt");
     t_assert_eq$[i64](i64::from_be_bytes(i64::to_be_bytes(i64::MIN)), i64::MIN, "i64 be rt");
-    t_assert(isize::compare(-5i, 5i) is Ordering::Less, "isize cmp");
+    t_assert(isize::compare(-5i, 5i) is ::Less, "isize cmp");
 }
 
 @test @expect_trap("u32::clamp: invalid argument")
@@ -182,11 +182,11 @@ func test_floats() {
     t_assert(f32::equal(f32::abs(-2.5_f32), 2.5_f32), "f32 abs");
 
     // Ordering & min/max/clamp
-    t_assert(f64::partial_compare(1.0_f64, f64::NAN) is Option$[Ordering]::None, "f64 pcmp NaN");
+    t_assert(f64::partial_compare(1.0_f64, f64::NAN) is ::None, "f64 pcmp NaN");
     let pc = f64::partial_compare(1.0_f64, 2.0_f64);
-    t_assert(pc is Option$[Ordering]::Some && (pc as Option$[Ordering]::Some) is Ordering::Less, "f64 pcmp <");
-    t_assert(f64::total_compare(-0.0_f64, 0.0_f64) is Ordering::Less, "f64 total_cmp -0 < +0");
-    t_assert(f64::total_compare(f64::INF, f64::NAN) is Ordering::Less, "f64 total_cmp inf < NaN");
+    t_assert(pc is ::Some && (pc as ::Some) is ::Less, "f64 pcmp <");
+    t_assert(f64::total_compare(-0.0_f64, 0.0_f64) is ::Less, "f64 total_cmp -0 < +0");
+    t_assert(f64::total_compare(f64::INF, f64::NAN) is ::Less, "f64 total_cmp inf < NaN");
     t_assert(f64::equal(f64::min(f64::NAN, 5.0_f64), 5.0_f64), "f64 min ignores NaN");
     t_assert(f64::equal(f64::max(5.0_f64, f64::NAN), 5.0_f64), "f64 max ignores NaN");
     t_assert(f64::is_sign_negative(f64::min(0.0_f64, -0.0_f64)), "f64 min prefers -0");
@@ -258,15 +258,15 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     t_assert_eq$[T](T::rem(T::add(six, one), three), one, "uint rem");
 
     let ca = T::checked_add(max_val, one);
-    t_assert(ca is Result$[T, Error]::Err && (ca as Result$[T, Error]::Err).kind == ErrorKind::Overflow, "uint cadd ov");
+    t_assert(ca is ::Error && (ca as ::Error).kind == ErrorKind::Overflow, "uint cadd ov");
     let cs = T::checked_sub(z, one);
-    t_assert(cs is Result$[T, Error]::Err && (cs as Result$[T, Error]::Err).kind == ErrorKind::Underflow, "uint csub un");
+    t_assert(cs is ::Error && (cs as ::Error).kind == ErrorKind::Underflow, "uint csub un");
     let cm = T::checked_mul(max_val, two);
-    t_assert(cm is Result$[T, Error]::Err && (cm as Result$[T, Error]::Err).kind == ErrorKind::Overflow, "uint cmul ov");
+    t_assert(cm is ::Error && (cm as ::Error).kind == ErrorKind::Overflow, "uint cmul ov");
     let cd = T::checked_div(six, z);
-    t_assert(cd is Result$[T, Error]::Err && (cd as Result$[T, Error]::Err).kind == ErrorKind::DivisionByZero, "uint cdiv 0");
+    t_assert(cd is ::Error && (cd as ::Error).kind == ErrorKind::DivisionByZero, "uint cdiv 0");
     let cr = T::checked_rem(six, z);
-    t_assert(cr is Result$[T, Error]::Err && (cr as Result$[T, Error]::Err).kind == ErrorKind::DivisionByZero, "uint crem 0");
+    t_assert(cr is ::Error && (cr as ::Error).kind == ErrorKind::DivisionByZero, "uint crem 0");
 
     t_assert_eq$[T](T::saturating_add(max_val, one), max_val, "uint sadd");
     t_assert_eq$[T](T::saturating_sub(z, one), z, "uint ssub");
@@ -286,22 +286,22 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
 
     t_assert(T::is_power_of_two(two) && !T::is_power_of_two(three), "uint pow2");
     let np = T::next_power_of_two(three);
-    t_assert(np is Result$[T, Error]::Ok && T::equal(np as Result$[T, Error]::Ok, T::add(two, two)), "uint next_pow2");
+    t_assert(np is ::Value && T::equal(np as ::Value, T::add(two, two)), "uint next_pow2");
 
     t_assert_eq$[T](T::min(two, three), two, "uint min");
     t_assert_eq$[T](T::max(two, three), three, "uint max");
     t_assert_eq$[T](T::clamp(six, one, three), three, "uint clamp");
-    t_assert(T::compare(two, three) is Ordering::Less, "uint cmp");
+    t_assert(T::compare(two, three) is ::Less, "uint cmp");
     t_assert(t_hash_of$[T](one) != t_hash_of$[T](two), "uint hash");
     t_assert_fmt$[T](six, "6", "uint fmt");
     let parsed = T::parse("6", "");
-    t_assert(parsed is Result$[T, Error]::Ok && T::equal(parsed as Result$[T, Error]::Ok, six), "uint parse");
+    t_assert(parsed is ::Value && T::equal(parsed as ::Value, six), "uint parse");
 
     let _any = T::random(r);
     let rr = T::random_range(r, lo, hi);
-    t_assert(!(T::compare(rr, lo) is Ordering::Less) && T::compare(rr, hi) is Ordering::Less, "uint random_range");
+    t_assert(!(T::compare(rr, lo) is ::Less) && T::compare(rr, hi) is ::Less, "uint random_range");
     let rri = T::random_range_inclusive(r, lo, hi);
-    t_assert(!(T::compare(rri, lo) is Ordering::Less) && !(T::compare(rri, hi) is Ordering::Greater), "uint random_range_inc");
+    t_assert(!(T::compare(rri, lo) is ::Less) && !(T::compare(rri, hi) is ::Greater), "uint random_range_inc");
 }
 
 @internal
@@ -360,13 +360,13 @@ func check_sint_contract$[T](r: &Random, lo: T, hi: T, min_val: T, max_val: T)
     t_assert_eq$[T](T::div(T::negate(six), two), T::negate(three), "sint div");
     t_assert_eq$[T](T::rem(T::negate(T::add(six, one)), three), neg_one, "sint rem");
 
-    t_assert(T::checked_negate(min_val) is Result$[T, Error]::Err, "sint cneg MIN");
-    t_assert(T::checked_abs(min_val) is Result$[T, Error]::Err, "sint cabs MIN");
-    t_assert(T::checked_add(max_val, one) is Result$[T, Error]::Err, "sint cadd ov");
-    t_assert(T::checked_sub(min_val, one) is Result$[T, Error]::Err, "sint csub un");
-    t_assert(T::checked_mul(max_val, two) is Result$[T, Error]::Err, "sint cmul ov");
-    t_assert(T::checked_div(min_val, neg_one) is Result$[T, Error]::Err, "sint cdiv ov");
-    t_assert(T::checked_rem(min_val, neg_one) is Result$[T, Error]::Err, "sint crem ov");
+    t_assert(T::checked_negate(min_val) is ::Error, "sint cneg MIN");
+    t_assert(T::checked_abs(min_val) is ::Error, "sint cabs MIN");
+    t_assert(T::checked_add(max_val, one) is ::Error, "sint cadd ov");
+    t_assert(T::checked_sub(min_val, one) is ::Error, "sint csub un");
+    t_assert(T::checked_mul(max_val, two) is ::Error, "sint cmul ov");
+    t_assert(T::checked_div(min_val, neg_one) is ::Error, "sint cdiv ov");
+    t_assert(T::checked_rem(min_val, neg_one) is ::Error, "sint crem ov");
 
     t_assert_eq$[T](T::saturating_negate(min_val), max_val, "sint sneg MIN");
     t_assert_eq$[T](T::saturating_abs(min_val), max_val, "sint sabs MIN");
@@ -389,17 +389,17 @@ func check_sint_contract$[T](r: &Random, lo: T, hi: T, min_val: T, max_val: T)
     t_assert_eq$[T](T::min(neg_one, one), neg_one, "sint min");
     t_assert_eq$[T](T::max(neg_one, one), one, "sint max");
     t_assert_eq$[T](T::clamp(six, neg_one, three), three, "sint clamp");
-    t_assert(T::compare(neg_one, one) is Ordering::Less, "sint cmp");
+    t_assert(T::compare(neg_one, one) is ::Less, "sint cmp");
     t_assert(t_hash_of$[T](neg_one) != t_hash_of$[T](one), "sint hash");
     t_assert_fmt$[T](T::negate(six), "-6", "sint fmt");
     let parsed = T::parse("-6", "");
-    t_assert(parsed is Result$[T, Error]::Ok && T::equal(parsed as Result$[T, Error]::Ok, T::negate(six)), "sint parse");
+    t_assert(parsed is ::Value && T::equal(parsed as ::Value, T::negate(six)), "sint parse");
 
     let _any = T::random(r);
     let rr = T::random_range(r, lo, hi);
-    t_assert(!(T::compare(rr, lo) is Ordering::Less) && T::compare(rr, hi) is Ordering::Less, "sint random_range");
+    t_assert(!(T::compare(rr, lo) is ::Less) && T::compare(rr, hi) is ::Less, "sint random_range");
     let rri = T::random_range_inclusive(r, lo, hi);
-    t_assert(!(T::compare(rri, lo) is Ordering::Less) && !(T::compare(rri, hi) is Ordering::Greater), "sint random_range_inc");
+    t_assert(!(T::compare(rri, lo) is ::Less) && !(T::compare(rri, hi) is ::Greater), "sint random_range_inc");
 }
 
 @internal
@@ -442,12 +442,12 @@ func check_float_contract$[T](r: &Random, nan_v: T, inf_v: T, sub_v: T, min_pos:
     t_assert(T::is_finite(two) && T::is_normal(min_pos), "flt normal");
     t_assert(T::is_subnormal(sub_v) && !T::is_normal(sub_v), "flt subnormal");
     t_assert(T::is_sign_positive(z) && T::is_sign_negative(T::negate(z)), "flt sign zero");
-    t_assert(T::partial_compare(one, nan_v) is Option$[Ordering]::None, "flt pcmp nan");
-    t_assert(T::total_compare(T::negate(z), z) is Ordering::Less, "flt tcmp -0 < +0");
+    t_assert(T::partial_compare(one, nan_v) is ::None, "flt pcmp nan");
+    t_assert(T::total_compare(T::negate(z), z) is ::Less, "flt tcmp -0 < +0");
     t_assert(T::equal(T::min(one, two), one) && T::equal(T::max(one, two), two), "flt minmax");
     t_assert(T::equal(T::clamp(two, z, one), one), "flt clamp");
     let rv = T::random(r);
-    t_assert(T::is_finite(rv) && !(T::total_compare(rv, z) is Ordering::Less) && T::total_compare(rv, one) is Ordering::Less, "flt random [0,1)");
+    t_assert(T::is_finite(rv) && !(T::total_compare(rv, z) is ::Less) && T::total_compare(rv, one) is ::Less, "flt random [0,1)");
 }
 
 @test

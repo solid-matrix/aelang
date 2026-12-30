@@ -440,8 +440,8 @@ static void test_ir_type_01_five_targets_and_layouts(void) {
         "let G_OUTER: &readonly Outer = @const(@zeroed(Outer));\n"
         "func inspect(p: &readonly Outer): u32 {\n"
         "    let o: Outer = *p;\n"
-        "    if (o.msg is Msg::Big) {\n"
-        "        let a: Aligned16 = o.msg as Msg::Big;\n"
+        "    if (o.msg is ::Big) {\n"
+        "        let a: Aligned16 = o.msg as ::Big;\n"
         "        return a.y + o.al.y;\n"
         "    }\n"
         "    return @itoi(u32, o.tail[1u]);\n"
@@ -873,7 +873,7 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         "}\n"
         "@export(\"chk_variant\") func chk_variant(x: i32) cdecl: i32 {\n"
         "    let o: OptI = OptI::Some{ x };\n"
-        "    return o as OptI::Some;\n"
+        "    return o as ::Some;\n"
         "}\n"
         "@export(\"chk_never\") func chk_never() cdecl: i32 {\n"
         "    halt_ext();\n"
@@ -1137,7 +1137,7 @@ static void test_ir_ffi_01_linkage_visibility_dynamic_split_globals(void) {
         "    let pr: PtrU = *PURE_U;\n"
         "    let wn: WrapArr = *RELOC_NESTED;\n"
         "    if (opq == @null(&readonly OpaqueExt)) { return 0; }\n"
-        "    return r + *(pu.p) + *(pv as PtrV::Some) + @itoi(i32, pr.raw) + *(wn.arr[0u].u.p);\n"
+        "    return r + *(pu.p) + *(pv as ::Some) + @itoi(i32, pr.raw) + *(wn.arr[0u].u.p);\n"
         "}\n";
 
     TestUnitSpec dep_u[1] = {{"dep.ae", dep_src, false}};
@@ -1334,9 +1334,9 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let r1: Status$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
         "    let r2: Status$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
         "    let r1v: &u32 = @var(0u32);\n"
-        "    if (r1 is Status$[u32]::Err) { set r1v = r1 as Status$[u32]::Err; }\n"
+        "    if (r1 is ::Error) { set r1v = r1 as ::Error; }\n"
         "    let r2v: &u32 = @var(0u32);\n"
-        "    if (r2 is Status$[u32]::Err) { set r2v = r2 as Status$[u32]::Err; }\n"
+        "    if (r2 is ::Error) { set r2v = r2 as ::Error; }\n"
         "    // bool atomics\n"
         "    let bl: bool = Atomic::load_seq_cst$[bool](pb);\n"
         "    Atomic::store_relaxed$[bool](pb, bl);\n"
@@ -1349,7 +1349,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let psw: &u32 = Atomic::swap_acq_rel$[&u32](pp, p32);\n"
         "    let pcas: Status$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
         "    let _pr = @var(p32);\n"
-        "    if (pcas is Status$[&u32]::Err) { set _pr = pcas as Status$[&u32]::Err; }\n"
+        "    if (pcas is ::Error) { set _pr = pcas as ::Error; }\n"
         "    // Atomic fences, compiler fences & spin_loop\n"
         "    Atomic::fence_acquire();\n"
         "    Atomic::fence_release();\n"
@@ -1360,7 +1360,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Atomic::compiler_fence_acq_rel();\n"
         "    Atomic::compiler_fence_seq_cst();\n"
         "    Atomic::spin_loop();\n"
-        "    if (bcas is Status$[bool]::Err) {\n"
+        "    if (bcas is ::Error) {\n"
         "        core::trap(\"cas err\");\n"
         "    }\n"
         "    return c1 + lz + sw + mh + sq_sum + old_sw + old_add + old_sub + old_and + old_or + old_xor + *r1v + *r2v;\n"
@@ -1592,10 +1592,10 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
         "func make_big(v: u64): Result$[Big64K, u32] {\n"
         "    let b: &Big64K = @var(Big64K{ words = @zeroed([8192u]u64), len = 1u });\n"
         "    set b.words[0u] = v;\n"
-        "    return Result$[Big64K, u32]::Ok{ *b };\n"
+        "    return Result$[Big64K, u32]::Value{ *b };\n"
         "}\n"
         "func read_big(r: Result$[Big64K, u32]): u64 {\n"
-        "    let b: Big64K = r as Result$[Big64K, u32]::Ok;\n"
+        "    let b: Big64K = r as ::Value;\n"
         "    return b.words[0u] + @itoi(u64, b.len);\n"
         "}\n"
         "func unaligned_big(dst: &writeonly u8, src: &readonly u8) {\n"
@@ -2486,14 +2486,14 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "    return Res16::Ok{ x };\n"
             "}\n"
             "func unwrap_opt_u64(o: OptU64): u64 {\n"
-            "    if (o is OptU64::Some) { return o as OptU64::Some; }\n"
+            "    if (o is ::Some) { return o as ::Some; }\n"
             "    return 0u64;\n"
             "}\n"
             "func use_outer(o: Outer): u64 {\n"
             "    let a = unwrap_opt_u64(o.opt);\n"
             "    let b = o.u.a;\n"
-            "    let c = @itoi(u64, o.ex as ExitSt::Exited);\n"
-            "    let d = *(*G_OPT_PTR as OptPtr::Some);\n"
+            "    let c = @itoi(u64, o.ex as ::Exited);\n"
+            "    let d = *(*G_OPT_PTR as ::Some);\n"
             "    let _n = *G_OPT_NONE;\n"
             "    let _oo = OverOpt::Some{ OverPay{ v = a } };\n"
             "    let _sa = SmallAlign::A{ Align8Byte{ b = 1u8 } };\n"
@@ -3091,8 +3091,8 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         "    let _any = core::SimdMask$[f32, 4u]::any(m);\n"
         "    let nb = NumBits{ i = *G_CONST };\n"
         "    let ex = Expr::Pair{ big };\n"
-        "    if (ex is Expr::Pair) {\n"
-        "        let p = ex as Expr::Pair;\n"
+        "    if (ex is ::Pair) {\n"
+        "        let p = ex as ::Pair;\n"
         "        set acc = *acc + p.b + nb.i;\n"
         "    }\n"
         "    return *acc;\n"
@@ -3575,9 +3575,9 @@ static void test_ir_stress_atomics_memory_and_mulhi_all_targets(void) {
         "    Atomic::compiler_fence_acq_rel();\n"
         "    Atomic::spin_loop();\n"
         "    let mut_acc = @var(u + u2 + @itoi(u64, b8));\n"
-        "    if (c1 is Status$[&readonly u32]::Err) { set mut_acc = *mut_acc + 1u64; }\n"
-        "    if (c2 is Status$[&readonly u32]::Ok) { set mut_acc = *mut_acc + 2u64; }\n"
-        "    if (cb is Status$[bool]::Ok) { set mut_acc = *mut_acc + 4u64; }\n"
+        "    if (c1 is ::Error) { set mut_acc = *mut_acc + 1u64; }\n"
+        "    if (c2 is ::Success) { set mut_acc = *mut_acc + 2u64; }\n"
+        "    if (cb is ::Success) { set mut_acc = *mut_acc + 4u64; }\n"
         "    return *mut_acc;\n"
         "}\n"
         "@export(\"mem_and_mulhi\") func mem_and_mulhi(\n"
@@ -3669,9 +3669,9 @@ static void test_ir_stress_globals_reloc_layouts_and_overalign(void) {
         "    let p2 = *G_PTR_AFTER;\n"
         "    let fn_val = **G_FIELD_BEFORE;\n"
         "    let acc = @var(@itoi(u64, o.o.x + o.u.a + o.arr[idx % 2u].x + fn_val + (*G_OVER_ARR)[idx % 3u].x));\n"
-        "    if (wt is WideTag::C && uo is UnitOnly::Y) { set acc = *acc + 1u64; }\n"
-        "    if (dov is DirectVal::Val) { set acc = *acc + @itoi(u64, dov as DirectVal::Val); }\n"
-        "    if (op is OverPayload::Item) { set acc = *acc + @itoi(u64, (op as OverPayload::Item).x); }\n"
+        "    if (wt is ::C && uo is ::Y) { set acc = *acc + 1u64; }\n"
+        "    if (dov is ::Val) { set acc = *acc + @itoi(u64, dov as ::Val); }\n"
+        "    if (op is ::Item) { set acc = *acc + @itoi(u64, (op as ::Item).x); }\n"
         "    set G_OVER32.b = *(G_OVER32.b) + 1u64;\n"
         "    if (p1 == p2) { set acc = *acc + @itoi(u64, *(p1.n)); }\n"
         "    return *acc + *(G_OVER32.b);\n"
@@ -3864,7 +3864,7 @@ static void test_ir_stress_bitcast_zeroed_and_edge_casts(void) {
         "}\n"
         "@export(\"bc_zero_variant\") func bc_zero_variant() cdecl: bool {\n"
         "    let o = @bitcast(Option$[i32], @zeroed(Option$[u32]));\n"
-        "    return o is Option$[i32]::None;\n"
+        "    return o is ::None;\n"
         "}\n"
         "@export(\"bc_zero_arr16\") func bc_zero_arr16() cdecl: i32 {\n"
         "    return (@bitcast([4u]i32, @zeroed([4u]u32)))[0u];\n"
@@ -4282,6 +4282,72 @@ static void test_ir_session_reloc_codemodel_and_tools_api(void) {
     }
 }
 
+static void test_ir_variant_match_switch_and_lifetimes(void) {
+    const char *src =
+        "struct Big32 { a: u64, b: u64, c: u64, d: u64 }\n"
+        "variant Packet: u8 { Empty, Small: u32, Big: Big32, Ping, Pong }\n"
+        "func make_packet(k: u32): Packet {\n"
+        "    if (k == 1_u32) { return Packet::Small{ 42_u32 }; }\n"
+        "    if (k == 2_u32) { return Packet::Big{ Big32{ a = 1_u64, b = 2_u64, c = 3_u64, d = 4_u64 } }; }\n"
+        "    return Packet::Empty;\n"
+        "}\n"
+        "@export(\"match_exhaustive\") func match_exhaustive(k: u32) cdecl: u64 {\n"
+        "    match (make_packet(k))\n"
+        "    ::Big as bp {\n"
+        "        return bp.a + bp.b + bp.c + bp.d;\n"
+        "    }\n"
+        "    ::Small as n {\n"
+        "        return @itoi(u64, n);\n"
+        "    }\n"
+        "    ::Ping, ::Pong {\n"
+        "        return 7_u64;\n"
+        "    }\n"
+        "    ::Empty {\n"
+        "        return 0_u64;\n"
+        "    }\n"
+        "}\n"
+        "@export(\"match_else_loop\") func match_else_loop(k: u32) cdecl: u64 {\n"
+        "    let sum = @var(0_u64);\n"
+        "    let i = @var(0_u32);\n"
+        "    while (*i < 3_u32) {\n"
+        "        set i = *i + 1_u32;\n"
+        "        match (make_packet(k))\n"
+        "        ::Big as bp {\n"
+        "            defer set sum = *sum + bp.d;\n"
+        "            set sum = *sum + bp.a;\n"
+        "            break;\n"
+        "        }\n"
+        "        else {\n"
+        "            set sum = *sum + 1_u64;\n"
+        "        }\n"
+        "    }\n"
+        "    return *sum;\n"
+        "}\n";
+
+    /* O0 IR check with debug info (DWARF on Linux + CodeView on Windows) & O2 optimization */
+    for (int t = 0; t < 2; ++t) {
+        SemanticOptions sem = (t == 0)
+            ? make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG)
+            : make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE);
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.opt_level = (t == 0) ? IR_OPT_O0 : IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(src, sem, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        if (t == 0) {
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "switch i8 "));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.unreach"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.else"));
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "name: \"bp\""));
+        }
+        destroy_compiled_ir(&ci);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -4318,6 +4384,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_bug_runner_argv_oob);
     RUN_TEST(test_ir_stress_bitcast_zeroed_and_edge_casts);
     RUN_TEST(test_ir_session_reloc_codemodel_and_tools_api);
+    RUN_TEST(test_ir_variant_match_switch_and_lifetimes);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

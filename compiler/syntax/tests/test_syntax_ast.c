@@ -349,10 +349,12 @@ static void test_exprs(void) {
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_ADD, b->op);
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)b->right)->op);
 
-        r = test_parse_str(sm, arena, "e29.ae", "let x: T = a as A is B;", NULL);
+        r = test_parse_str(sm, arena, "e29.ae", "let x: T = a as ::A is ::B;", NULL);
         const SyntaxIsExpr *ie = (const SyntaxIsExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, ie->header.kind);
+        test_assert_ident(ie->case_name, "B", "e29 is case");
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, ie->expression->kind);
+        test_assert_ident(((const SyntaxAsExpr *)ie->expression)->case_name, "A", "e29 as case");
 
         r = test_parse_str(sm, arena, "e30.ae", "let x: T = foo.bar(42)[0];", NULL);
         const SyntaxIndexExpr *idx = (const SyntaxIndexExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
@@ -454,6 +456,57 @@ static void test_stmts(void) {
     test_assert_err_str("func f(){let x;}", SYNTAX_ERROR_EXPECTED_EQUAL, 14, 14);
     test_assert_err_str("let x = 1;", SYNTAX_ERROR_EXPECTED_COLON, 6, 6);
     test_assert_err_str("let A::x = 1;", SYNTAX_ERROR_EXPECTED_COLON, 9, 9);
+
+    /* MatchStmt AST structure: exhaustive, binding, multi-case, else, nested, defer, adjacent */
+    {
+        const char *msrc =
+            "func f(r: R) {\n"
+            "    match (r)\n"
+            "    ::Value as v { return; }\n"
+            "    ::A, ::B { return; }\n"
+            "    else { return; }\n"
+            "    defer match (r) ::Value { return; }\n"
+            "    match (r) ::Value { match (r) ::A {} } ::B {}\n"
+            "}\n";
+        SyntaxParseResult mr = test_parse_str(sm, arena, "match.ae", msrc, NULL);
+        TEST_ASSERT_NOT_NULL(mr.program);
+        const SyntaxFuncDecl *mfn = (const SyntaxFuncDecl *)mr.program->declarations.data[0];
+        TEST_ASSERT_EQUAL_size_t(3u, mfn->body->statements.count);
+
+        const SyntaxMatchStmt *m0 = (const SyntaxMatchStmt *)mfn->body->statements.data[0];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_STMT, m0->header.kind);
+        TEST_ASSERT_EQUAL_size_t(2u, m0->arms.count);
+        TEST_ASSERT_NOT_NULL(m0->else_branch);
+
+        const SyntaxMatchArm *a0 = (const SyntaxMatchArm *)m0->arms.data[0];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_ARM, a0->header.kind);
+        TEST_ASSERT_EQUAL_size_t(1u, a0->cases.count);
+        const SyntaxMatchCase *c0 = (const SyntaxMatchCase *)a0->cases.data[0];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_CASE, c0->header.kind);
+        test_assert_ident(c0->case_name, "Value", "match arm0 case");
+        test_assert_ident(c0->binding_name, "v", "match arm0 binding");
+
+        const SyntaxMatchArm *a1 = (const SyntaxMatchArm *)m0->arms.data[1];
+        TEST_ASSERT_EQUAL_size_t(2u, a1->cases.count);
+        const SyntaxMatchCase *c10 = (const SyntaxMatchCase *)a1->cases.data[0];
+        const SyntaxMatchCase *c11 = (const SyntaxMatchCase *)a1->cases.data[1];
+        test_assert_ident(c10->case_name, "A", "match arm1 case0");
+        TEST_ASSERT_NULL(c10->binding_name);
+        test_assert_ident(c11->case_name, "B", "match arm1 case1");
+        TEST_ASSERT_NULL(c11->binding_name);
+
+        const SyntaxDeferStmt *d1 = (const SyntaxDeferStmt *)mfn->body->statements.data[1];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DEFER_STMT, d1->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_STMT, d1->statement->kind);
+
+        const SyntaxMatchStmt *m2 = (const SyntaxMatchStmt *)mfn->body->statements.data[2];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_STMT, m2->header.kind);
+        TEST_ASSERT_EQUAL_size_t(2u, m2->arms.count);
+        TEST_ASSERT_NULL(m2->else_branch);
+        const SyntaxMatchArm *m2_a0 = (const SyntaxMatchArm *)m2->arms.data[0];
+        TEST_ASSERT_EQUAL_size_t(1u, m2_a0->body->statements.count);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_MATCH_STMT, m2_a0->body->statements.data[0]->kind);
+    }
 
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
@@ -688,7 +741,7 @@ static void test_expression_boundaries(void) {
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_NOT, ((const SyntaxUnaryExpr *)d->initializer)->op);
     d = (const SyntaxLetDecl *)parse_single_decl(
-        sm, arena, "dot.ae", "let x:T=(v as V::X).a;", SYNTAX_KIND_LET_DECL
+        sm, arena, "dot.ae", "let x:T=(v as ::X).a;", SYNTAX_KIND_LET_DECL
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, d->initializer->kind);
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_PARENTHESIZED_EXPR, ((const SyntaxDotExpr *)d->initializer)->expression->kind);
@@ -707,14 +760,14 @@ static void test_operator_spans(void) {
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
     const SyntaxLetDecl *decl = (const SyntaxLetDecl *)parse_single_decl(
-        sm, arena, "operators.ae", "let x:T=f // comment\n (a) [i] as V::A is V::B != b;", SYNTAX_KIND_LET_DECL
+        sm, arena, "operators.ae", "let x:T=f // comment\n (a) [i] as ::A is ::B != b;", SYNTAX_KIND_LET_DECL
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, decl->initializer->kind);
     const SyntaxBinaryExpr *binary = (const SyntaxBinaryExpr *)decl->initializer;
-    test_assert_span(binary->op_span, 46, 48, "!=");
+    test_assert_span(binary->op_span, 44, 46, "!=");
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, binary->left->kind);
     const SyntaxIsExpr *test = (const SyntaxIsExpr *)binary->left;
-    test_assert_span(test->op_span, 38, 40, "is");
+    test_assert_span(test->op_span, 37, 39, "is");
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, test->expression->kind);
     const SyntaxAsExpr *extract = (const SyntaxAsExpr *)test->expression;
     test_assert_span(extract->op_span, 30, 32, "as");
@@ -736,16 +789,16 @@ static void test_precedence_and_disambiguation_edges(void) {
     /* Complete adjacent precedence hierarchy:
      * postfix > unary > is/as > mul/div/rem > add/sub > shift > & > ^ > | > cmp > && > || */
     {
-        /* *p is V::A parses as (*p) is V::A */
+        /* *p is ::A parses as (*p) is ::A */
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
-            sm, arena, "p1.ae", "let x:T=*p is V::A;", SYNTAX_KIND_LET_DECL
+            sm, arena, "p1.ae", "let x:T=*p is ::A;", SYNTAX_KIND_LET_DECL
         );
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, d->initializer->kind);
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_UNARY_EXPR, ((const SyntaxIsExpr *)d->initializer)->expression->kind);
 
-        /* a as V::A * b parses as (a as V::A) * b */
+        /* a as ::A * b parses as (a as ::A) * b */
         d = (const SyntaxLetDecl *)parse_single_decl(
-            sm, arena, "p2.ae", "let x:T=a as V::A * b;", SYNTAX_KIND_LET_DECL
+            sm, arena, "p2.ae", "let x:T=a as ::A * b;", SYNTAX_KIND_LET_DECL
         );
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, d->initializer->kind);
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)d->initializer)->op);

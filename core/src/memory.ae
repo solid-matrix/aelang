@@ -82,15 +82,17 @@ func Memory::copy$[T](dst: &writeonly T, src: &readonly T, count: usize) {
     if (count == 0u) {
         return;
     }
-    let bytes_res = usize::checked_mul(count, @sizeof(T));
-    if (bytes_res is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(count, @sizeof(T)))
+    ::Value as bytes {
+        Memory::copy_bytes(
+            @bitcast(&writeonly u8, dst),
+            @bitcast(&readonly u8, src),
+            bytes
+        );
+    }
+    ::Error {
         trap("Memory::copy: overflow: byte count overflow");
     }
-    Memory::copy_bytes(
-        @bitcast(&writeonly u8, dst),
-        @bitcast(&readonly u8, src),
-        bytes_res as Result$[usize, Error]::Ok
-    );
 }
 
 @public
@@ -98,15 +100,17 @@ func Memory::move$[T](dst: &writeonly T, src: &readonly T, count: usize) {
     if (count == 0u) {
         return;
     }
-    let bytes_res = usize::checked_mul(count, @sizeof(T));
-    if (bytes_res is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(count, @sizeof(T)))
+    ::Value as bytes {
+        Memory::move_bytes(
+            @bitcast(&writeonly u8, dst),
+            @bitcast(&readonly u8, src),
+            bytes
+        );
+    }
+    ::Error {
         trap("Memory::move: overflow: byte count overflow");
     }
-    Memory::move_bytes(
-        @bitcast(&writeonly u8, dst),
-        @bitcast(&readonly u8, src),
-        bytes_res as Result$[usize, Error]::Ok
-    );
 }
 
 @internal
@@ -219,11 +223,13 @@ func Memory::zero$[T](dst: &writeonly T, count: usize) {
     if (count == 0u) {
         return;
     }
-    let bytes_res = usize::checked_mul(count, @sizeof(T));
-    if (bytes_res is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(count, @sizeof(T)))
+    ::Value as bytes {
+        Memory::zero_bytes(@bitcast(&writeonly u8, dst), bytes);
+    }
+    ::Error {
         trap("Memory::zero: overflow: byte count overflow");
     }
-    Memory::zero_bytes(@bitcast(&writeonly u8, dst), bytes_res as Result$[usize, Error]::Ok);
 }
 
 @public
@@ -231,14 +237,13 @@ func Memory::volatile_zero$[T](dst: &writeonly T, count: usize) {
     if (count == 0u) {
         return;
     }
-    let bytes_res = usize::checked_mul(count, @sizeof(T));
-    if (bytes_res is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(count, @sizeof(T)))
+    ::Value as bytes {
+        Memory::volatile_zero_bytes(@bitcast(&writeonly u8, dst), bytes);
+    }
+    ::Error {
         trap("Memory::volatile_zero: overflow: byte count overflow");
     }
-    Memory::volatile_zero_bytes(
-        @bitcast(&writeonly u8, dst),
-        bytes_res as Result$[usize, Error]::Ok
-    );
 }
 
 // =========================================================================
@@ -408,21 +413,23 @@ func Memory::is_aligned(addr: usize, align: usize): bool {
 @public
 func Memory::align_up(addr: usize, align: usize): Result$[usize, Error] {
     if (!usize::is_power_of_two(align)) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidArgument) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
-    let added = usize::checked_add(addr, mask);
-    if (added is Result$[usize, Error]::Err) {
-        return added;
+    match (usize::checked_add(addr, mask))
+    ::Value as sum {
+        return Result$[usize, Error]::Value{ sum & ~mask };
     }
-    return Result$[usize, Error]::Ok{ (added as Result$[usize, Error]::Ok) & ~mask };
+    ::Error as err {
+        return Result$[usize, Error]::Error{ err };
+    }
 }
 
 @public
 func Memory::align_down(addr: usize, align: usize): Result$[usize, Error] {
     if (!usize::is_power_of_two(align)) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidArgument) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
-    return Result$[usize, Error]::Ok{ addr & ~mask };
+    return Result$[usize, Error]::Value{ addr & ~mask };
 }

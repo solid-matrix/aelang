@@ -454,7 +454,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 | `COPY_BYTES` / `MOVE_BYTES` / `FILL_BYTES` | `len == 0` 时直接返回（兼容 ASan），否则发 `llvm.memcpy` / `llvm.memmove` / `llvm.memset`（`align 1`, `isvolatile = false`） |
 | `ATOMIC_LOAD` / `ATOMIC_STORE` | `load atomic <T>, ptr %p <ord>, align T.size` / `store atomic <T> %v, ptr %p <ord>, align T.size`（支持标量与引用） |
 | `ATOMIC_SWAP` / `ATOMIC_FETCH_{ADD,SUB,AND,OR,XOR}` | `atomicrmw <op> ptr %p, <T> %v <ord>, align T.size` 返回旧值（`bool` 按 `i8` `0`/`1` 位逻辑自然成立；`swap` 支持引用） |
-| `ATOMIC_CAS` / `ATOMIC_CAS_WEAK` | `cmpxchg [weak] ptr %p, <T> %exp, <T> %des <succ> <fail>, align T.size` → 提取 `{ old, ok }`，按 `ok` 构造 `Status$[T]`（`Ok` tag `0` / `Err` tag `1` + `old` 载荷）返回（支持引用） |
+| `ATOMIC_CAS` / `ATOMIC_CAS_WEAK` | `cmpxchg [weak] ptr %p, <T> %exp, <T> %des <succ> <fail>, align T.size` → 提取 `{ old, ok }`，按 `ok` 构造 `Status$[T]`（`Success` tag `0` / `Error` tag `1` + `old` 载荷）返回（支持引用） |
 | `ATOMIC_FENCE` | `fence <ord>` |
 | `COMPILER_FENCE` | `fence syncscope("singlethread") <ord>` |
 | `ATOMIC_SPIN_LOOP` | x86/x86_64 发射 `llvm.x86.sse2.pause()`；aarch64 发射 `llvm.aarch64.isb(15)` |

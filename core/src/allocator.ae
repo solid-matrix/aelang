@@ -85,28 +85,28 @@ func Allocator::failing(): Allocator {
 func Allocator::alloc_raw(a: Allocator, len: usize, align: usize): Result$[&u8, Error] {
     check_alloc_align(align);
     if (len == 0u) {
-        return Result$[&u8, Error]::Ok{ @null(&u8) };
+        return Result$[&u8, Error]::Value{ @null(&u8) };
     }
     let proc = a.proc_fn;
     let ref = proc(a.ctx, Allocator::OP_ALLOC, @null(&u8), 0u, len, align);
     if (ref == @null(&u8)) {
-        return Result$[&u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+        return Result$[&u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    return Result$[&u8, Error]::Ok{ ref };
+    return Result$[&u8, Error]::Value{ ref };
 }
 
 @public
 func Allocator::alloc_raw_zeroed(a: Allocator, len: usize, align: usize): Result$[&u8, Error] {
     check_alloc_align(align);
     if (len == 0u) {
-        return Result$[&u8, Error]::Ok{ @null(&u8) };
+        return Result$[&u8, Error]::Value{ @null(&u8) };
     }
     let proc = a.proc_fn;
     let ref = proc(a.ctx, Allocator::OP_ALLOC_ZEROED, @null(&u8), 0u, len, align);
     if (ref == @null(&u8)) {
-        return Result$[&u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+        return Result$[&u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    return Result$[&u8, Error]::Ok{ ref };
+    return Result$[&u8, Error]::Value{ ref };
 }
 
 @public
@@ -151,25 +151,25 @@ func Allocator::realloc_raw(
     }
     if (new_len == 0u) {
         Allocator::free_raw(a, ref, old_len, align);
-        return Result$[&u8, Error]::Ok{ @null(&u8) };
+        return Result$[&u8, Error]::Value{ @null(&u8) };
     }
     if (new_len == old_len) {
-        return Result$[&u8, Error]::Ok{ ref };
+        return Result$[&u8, Error]::Value{ ref };
     }
     let proc = a.proc_fn;
     let remapped = proc(a.ctx, Allocator::OP_REMAP, ref, old_len, new_len, align);
     if (remapped != @null(&u8)) {
-        return Result$[&u8, Error]::Ok{ remapped };
+        return Result$[&u8, Error]::Value{ remapped };
     }
     let fresh_res = Allocator::alloc_raw(a, new_len, align);
-    if (fresh_res is Result$[&u8, Error]::Err) {
+    if (fresh_res is ::Error) {
         return fresh_res;
     }
-    let fresh = fresh_res as Result$[&u8, Error]::Ok;
+    let fresh = fresh_res as ::Value;
     let copy_len = usize::min(old_len, new_len);
     Memory::copy_bytes(fresh, ref, copy_len);
     Allocator::free_raw(a, ref, old_len, align);
-    return Result$[&u8, Error]::Ok{ fresh };
+    return Result$[&u8, Error]::Value{ fresh };
 }
 
 @public
@@ -189,33 +189,37 @@ func Allocator::free_raw(a: Allocator, ref: &u8, len: usize, align: usize) {
 @public
 func Allocator::alloc$[T](a: Allocator, count: usize): Result$[&T, Error] {
     if (count == 0u) {
-        return Result$[&T, Error]::Ok{ @null(&T) };
+        return Result$[&T, Error]::Value{ @null(&T) };
     }
     let total_res = usize::checked_mul(count, @sizeof(T));
-    if (total_res is Result$[usize, Error]::Err) {
-        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    if (total_res is ::Error) {
+        return Result$[&T, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    let res = Allocator::alloc_raw(a, total_res as Result$[usize, Error]::Ok, @alignof(T));
-    if (res is Result$[&u8, Error]::Err) {
-        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    match (Allocator::alloc_raw(a, total_res as ::Value, @alignof(T)))
+    ::Value as raw {
+        return Result$[&T, Error]::Value{ @bitcast(&T, raw) };
     }
-    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+    ::Error as err {
+        return Result$[&T, Error]::Error{ err };
+    }
 }
 
 @public
 func Allocator::alloc_zeroed$[T](a: Allocator, count: usize): Result$[&T, Error] {
     if (count == 0u) {
-        return Result$[&T, Error]::Ok{ @null(&T) };
+        return Result$[&T, Error]::Value{ @null(&T) };
     }
     let total_res = usize::checked_mul(count, @sizeof(T));
-    if (total_res is Result$[usize, Error]::Err) {
-        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    if (total_res is ::Error) {
+        return Result$[&T, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    let res = Allocator::alloc_raw_zeroed(a, total_res as Result$[usize, Error]::Ok, @alignof(T));
-    if (res is Result$[&u8, Error]::Err) {
-        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    match (Allocator::alloc_raw_zeroed(a, total_res as ::Value, @alignof(T)))
+    ::Value as raw {
+        return Result$[&T, Error]::Value{ @bitcast(&T, raw) };
     }
-    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+    ::Error as err {
+        return Result$[&T, Error]::Error{ err };
+    }
 }
 
 @public
@@ -234,17 +238,19 @@ func Allocator::resize$[T](
     if (new_count == 0u) {
         return false;
     }
-    let new_bytes_res = usize::checked_mul(new_count, @sizeof(T));
-    if (new_bytes_res is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(new_count, @sizeof(T)))
+    ::Value as new_bytes {
+        return Allocator::resize_raw(
+            a,
+            @bitcast(&u8, ref),
+            old_count * @sizeof(T),
+            new_bytes,
+            @alignof(T)
+        );
+    }
+    ::Error {
         return false;
     }
-    return Allocator::resize_raw(
-        a,
-        @bitcast(&u8, ref),
-        old_count * @sizeof(T),
-        new_bytes_res as Result$[usize, Error]::Ok,
-        @alignof(T)
-    );
 }
 
 @public
@@ -259,26 +265,28 @@ func Allocator::realloc$[T](
     }
     if (new_count == 0u) {
         Allocator::free$[T](a, ref, old_count);
-        return Result$[&T, Error]::Ok{ @null(&T) };
+        return Result$[&T, Error]::Value{ @null(&T) };
     }
     if (ref == @null(&T)) {
         trap("Allocator::realloc: invalid argument: requires non-null ref when old_count > 0");
     }
     let new_bytes_res = usize::checked_mul(new_count, @sizeof(T));
-    if (new_bytes_res is Result$[usize, Error]::Err) {
-        return Result$[&T, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) };
+    if (new_bytes_res is ::Error) {
+        return Result$[&T, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    let res = Allocator::realloc_raw(
+    match (Allocator::realloc_raw(
         a,
         @bitcast(&u8, ref),
         old_count * @sizeof(T),
-        new_bytes_res as Result$[usize, Error]::Ok,
+        new_bytes_res as ::Value,
         @alignof(T)
-    );
-    if (res is Result$[&u8, Error]::Err) {
-        return Result$[&T, Error]::Err{ res as Result$[&u8, Error]::Err };
+    ))
+    ::Value as raw {
+        return Result$[&T, Error]::Value{ @bitcast(&T, raw) };
     }
-    return Result$[&T, Error]::Ok{ @bitcast(&T, res as Result$[&u8, Error]::Ok) };
+    ::Error as err {
+        return Result$[&T, Error]::Error{ err };
+    }
 }
 
 @public

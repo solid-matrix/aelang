@@ -44,9 +44,9 @@ func test_memory_ops() {
     let s2 = "abcdeg";
     t_assert(Memory::equal_bytes(s1.data, s2.data, 5u), "equal_bytes 5");
     t_assert(!Memory::equal_bytes(s1.data, s2.data, 6u), "equal_bytes 6");
-    t_assert(Memory::compare_bytes(s1.data, s2.data, 6u) is Ordering::Less, "compare_bytes");
+    t_assert(Memory::compare_bytes(s1.data, s2.data, 6u) is ::Less, "compare_bytes");
     let fb = Memory::find_byte(s1.data, s1.len, b'd');
-    t_assert(fb is Option$[usize]::Some && (fb as Option$[usize]::Some) == 3u, "find_byte d");
+    t_assert(fb is ::Some && (fb as ::Some) == 3u, "find_byte d");
 
     // STD-18: exhaustive volatile_zero_bytes across offsets 0..=7 and lengths 0..=72 with sentinel guards
     let vz = @var_uninit([96u]u8);
@@ -81,20 +81,20 @@ func test_memory_ops() {
         set ci = *ci + 1u;
     }
     t_assert(Memory::equal_bytes(cmp_a[0u], cmp_b[0u], 96u), "equal_bytes 96 eq");
-    t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 96u) is Ordering::Equal, "compare_bytes 96 eq");
-    t_assert(Memory::find_byte(cmp_a[0u], 96u, 0xFF_u8) is Option$[usize]::None, "find_byte absent");
+    t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 96u) is ::Equal, "compare_bytes 96 eq");
+    t_assert(Memory::find_byte(cmp_a[0u], 96u, 0xFF_u8) is ::None, "find_byte absent");
     set ci = 0u;
     while (*ci < 96u) {
         set cmp_b[*ci] = *(cmp_a[*ci]) + 1_u8;
         t_assert(!Memory::equal_bytes(cmp_a[0u], cmp_b[0u], 96u), "equal_bytes diff at pos");
-        t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 96u) is Ordering::Less, "compare_bytes less at pos");
-        t_assert(Memory::compare_bytes(cmp_b[0u], cmp_a[0u], 96u) is Ordering::Greater, "compare_bytes greater at pos");
+        t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 96u) is ::Less, "compare_bytes less at pos");
+        t_assert(Memory::compare_bytes(cmp_b[0u], cmp_a[0u], 96u) is ::Greater, "compare_bytes greater at pos");
         set cmp_b[*ci] = *(cmp_a[*ci]);
 
         let old_v = *(cmp_a[*ci]);
         set cmp_a[*ci] = 0xEE_u8;
         let hit = Memory::find_byte(cmp_a[0u], 96u, 0xEE_u8);
-        t_assert(hit is Option$[usize]::Some && (hit as Option$[usize]::Some) == *ci, "find_byte hit at pos");
+        t_assert(hit is ::Some && (hit as ::Some) == *ci, "find_byte hit at pos");
         set cmp_a[*ci] = old_v;
         set ci = *ci + 1u;
     }
@@ -102,7 +102,7 @@ func test_memory_ops() {
     t_assert(Memory::equal_bytes(cmp_a[0u], cmp_b[0u], 91u), "equal_bytes 91 eq");
     set cmp_b[90u] = *(cmp_a[90u]) + 1_u8;
     t_assert(!Memory::equal_bytes(cmp_a[0u], cmp_b[0u], 91u), "equal_bytes 91 tail diff");
-    t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 91u) is Ordering::Less, "compare_bytes 91 tail diff");
+    t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 91u) is ::Less, "compare_bytes 91 tail diff");
 
     // Typed SIMD fill across 32B AVX2 + 16B + scalar tail
     let f16 = @var_uninit([25u]u16);
@@ -134,13 +134,13 @@ func test_memory_ops() {
     // Alignment utilities
     t_assert(Memory::is_aligned(64u, 16u) && !Memory::is_aligned(65u, 16u) && !Memory::is_aligned(64u, 3u), "is_aligned");
     let au = Memory::align_up(17u, 8u);
-    t_assert(au is Result$[usize, Error]::Ok && (au as Result$[usize, Error]::Ok) == 24u, "align_up");
+    t_assert(au is ::Value && (au as ::Value) == 24u, "align_up");
     let au_ov = Memory::align_up(usize::MAX, 16u);
-    t_assert(au_ov is Result$[usize, Error]::Err && (au_ov as Result$[usize, Error]::Err).kind == ErrorKind::Overflow, "align_up ov");
+    t_assert(au_ov is ::Error && (au_ov as ::Error).kind == ErrorKind::Overflow, "align_up ov");
     let au_bad = Memory::align_up(16u, 0u);
-    t_assert(au_bad is Result$[usize, Error]::Err && (au_bad as Result$[usize, Error]::Err).kind == ErrorKind::InvalidArgument, "align_up bad");
+    t_assert(au_bad is ::Error && (au_bad as ::Error).kind == ErrorKind::InvalidArgument, "align_up bad");
     let ad = Memory::align_down(23u, 8u);
-    t_assert(ad is Result$[usize, Error]::Ok && (ad as Result$[usize, Error]::Ok) == 16u, "align_down");
+    t_assert(ad is ::Value && (ad as ::Value) == 16u, "align_down");
 }
 
 @test
@@ -170,20 +170,20 @@ func test_atomic_ops() {
 
     // Strong & weak CAS returning Status$[T]
     let cas_ok = Atomic::cas_seq_cst_acquire$[u32](v, 0x5A_u32, 0x77_u32);
-    t_assert(cas_ok is Status$[u32]::Ok, "cas u32 ok");
+    t_assert(cas_ok is ::Success, "cas u32 ok");
     t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x77_u32, "cas u32 stored");
 
     let cas_fail = Atomic::cas_acq_rel_relaxed$[u32](v, 0x5A_u32, 0x99_u32);
-    t_assert(cas_fail is Status$[u32]::Err && (cas_fail as Status$[u32]::Err) == 0x77_u32, "cas u32 err actual");
+    t_assert(cas_fail is ::Error && (cas_fail as ::Error) == 0x77_u32, "cas u32 err actual");
 
     // Weak CAS loop
     let cur = @var(Atomic::load_relaxed$[u32](v));
     while (true) {
         let st = Atomic::cas_weak_acq_rel_relaxed$[u32](v, *cur, *cur + 1_u32);
-        if (st is Status$[u32]::Ok) {
+        if (st is ::Success) {
             break;
         }
-        set cur = st as Status$[u32]::Err;
+        set cur = st as ::Error;
     }
     t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x78_u32, "cas_weak incremented");
 
@@ -192,14 +192,14 @@ func test_atomic_ops() {
     t_assert(!Atomic::fetch_or_seq_cst$[bool](flag, true), "atomic bool or");
     t_assert(Atomic::load_acquire$[bool](flag), "atomic bool true");
     let bcas = Atomic::cas_seq_cst_relaxed$[bool](flag, true, false);
-    t_assert(bcas is Status$[bool]::Ok && !Atomic::load_relaxed$[bool](flag), "atomic bool cas");
+    t_assert(bcas is ::Success && !Atomic::load_relaxed$[bool](flag), "atomic bool cas");
 
     let other = @var(99_u32);
     let pref = @var(v);
     let pcas = Atomic::cas_seq_cst_seq_cst$[&u32](pref, v, other);
-    t_assert(pcas is Status$[&u32]::Ok && Atomic::load_acquire$[&u32](pref) == other, "atomic ref cas ok");
+    t_assert(pcas is ::Success && Atomic::load_acquire$[&u32](pref) == other, "atomic ref cas ok");
     let pcas_fail = Atomic::cas_relaxed_relaxed$[&u32](pref, v, v);
-    t_assert(pcas_fail is Status$[&u32]::Err && (pcas_fail as Status$[&u32]::Err) == other, "atomic ref cas err");
+    t_assert(pcas_fail is ::Error && (pcas_fail as ::Error) == other, "atomic ref cas err");
 
     // Exhaustive memory-ordering coverage across store / swap / fetch_RMW / cas / cas_weak
     let m = @var(0_u64);
@@ -234,19 +234,19 @@ func test_atomic_ops() {
     t_assert_eq$[u64](Atomic::load_relaxed$[u64](m), 0x70_u64, "rmw chain final");
 
     // Remaining strong & weak CAS orderings
-    t_assert(Atomic::cas_acquire_relaxed$[u64](m, 0x70_u64, 0x71_u64) is Status$[u64]::Ok, "cas_acq_rlx");
-    t_assert(Atomic::cas_acquire_acquire$[u64](m, 0x71_u64, 0x72_u64) is Status$[u64]::Ok, "cas_acq_acq");
-    t_assert(Atomic::cas_release_relaxed$[u64](m, 0x72_u64, 0x73_u64) is Status$[u64]::Ok, "cas_rel_rlx");
-    t_assert(Atomic::cas_acq_rel_acquire$[u64](m, 0x73_u64, 0x74_u64) is Status$[u64]::Ok, "cas_ar_acq");
+    t_assert(Atomic::cas_acquire_relaxed$[u64](m, 0x70_u64, 0x71_u64) is ::Success, "cas_acq_rlx");
+    t_assert(Atomic::cas_acquire_acquire$[u64](m, 0x71_u64, 0x72_u64) is ::Success, "cas_acq_acq");
+    t_assert(Atomic::cas_release_relaxed$[u64](m, 0x72_u64, 0x73_u64) is ::Success, "cas_rel_rlx");
+    t_assert(Atomic::cas_acq_rel_acquire$[u64](m, 0x73_u64, 0x74_u64) is ::Success, "cas_ar_acq");
 
-    while (Atomic::cas_weak_relaxed_relaxed$[u64](m, 0x74_u64, 0x75_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_acquire_relaxed$[u64](m, 0x75_u64, 0x76_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_acquire_acquire$[u64](m, 0x76_u64, 0x77_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_release_relaxed$[u64](m, 0x77_u64, 0x78_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_acq_rel_acquire$[u64](m, 0x78_u64, 0x79_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_seq_cst_relaxed$[u64](m, 0x79_u64, 0x7A_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_seq_cst_acquire$[u64](m, 0x7A_u64, 0x7B_u64) is Status$[u64]::Err) {}
-    while (Atomic::cas_weak_seq_cst_seq_cst$[u64](m, 0x7B_u64, 0x7C_u64) is Status$[u64]::Err) {}
+    while (Atomic::cas_weak_relaxed_relaxed$[u64](m, 0x74_u64, 0x75_u64) is ::Error) {}
+    while (Atomic::cas_weak_acquire_relaxed$[u64](m, 0x75_u64, 0x76_u64) is ::Error) {}
+    while (Atomic::cas_weak_acquire_acquire$[u64](m, 0x76_u64, 0x77_u64) is ::Error) {}
+    while (Atomic::cas_weak_release_relaxed$[u64](m, 0x77_u64, 0x78_u64) is ::Error) {}
+    while (Atomic::cas_weak_acq_rel_acquire$[u64](m, 0x78_u64, 0x79_u64) is ::Error) {}
+    while (Atomic::cas_weak_seq_cst_relaxed$[u64](m, 0x79_u64, 0x7A_u64) is ::Error) {}
+    while (Atomic::cas_weak_seq_cst_acquire$[u64](m, 0x7A_u64, 0x7B_u64) is ::Error) {}
+    while (Atomic::cas_weak_seq_cst_seq_cst$[u64](m, 0x7B_u64, 0x7C_u64) is ::Error) {}
     t_assert_eq$[u64](Atomic::load_seq_cst$[u64](m), 0x7C_u64, "cas_weak orderings final");
 }
 

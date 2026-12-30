@@ -17,11 +17,13 @@ let Time::UNIX_EPOCH: Time = Time{
 func Time::from_unix(seconds: i64, nanoseconds: u32): Time {
     let extra = @itoi(i64, nanoseconds / DURATION_NANOS_PER_SEC_U32);
     let rem = nanoseconds % DURATION_NANOS_PER_SEC_U32;
-    let sum = i64::checked_add(seconds, extra);
-    if (sum is Result$[i64, Error]::Err) {
+    match (i64::checked_add(seconds, extra))
+    ::Value as s {
+        return Time{ secs_val = s, nanos_val = rem };
+    }
+    ::Error {
         return Time{ secs_val = i64::MAX, nanos_val = 999_999_999_u32 };
     }
-    return Time{ secs_val = sum as Result$[i64, Error]::Ok, nanos_val = rem };
 }
 
 @public
@@ -55,20 +57,20 @@ func Time::hash(h: &Hasher, t: Time) {
 
 @public
 func Time::duration_since(later: Time, earlier: Time): Result$[Duration, Error] {
-    if (Time::compare(later, earlier) is Ordering::Less) {
-        return Result$[Duration, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+    if (Time::compare(later, earlier) is ::Less) {
+        return Result$[Duration, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
     // Two's complement unsigned subtraction is exact across the full i64::MIN..i64::MAX span.
     let diff_secs = @itoi(u64, later.secs_val) - @itoi(u64, earlier.secs_val);
     if (later.nanos_val >= earlier.nanos_val) {
-        return Result$[Duration, Error]::Ok{
+        return Result$[Duration, Error]::Value{
             Duration{
                 secs_val = diff_secs,
                 nanos_val = later.nanos_val - earlier.nanos_val,
             },
         };
     }
-    return Result$[Duration, Error]::Ok{
+    return Result$[Duration, Error]::Value{
         Duration{
             secs_val = diff_secs - 1_u64,
             nanos_val = later.nanos_val + DURATION_NANOS_PER_SEC_U32 - earlier.nanos_val,
@@ -85,16 +87,16 @@ func Time::checked_add(t: Time, d: Duration): Result$[Time, Error] {
         set carry = 1_u64;
     }
     let add_res = u64::checked_add(d.secs_val, *carry);
-    if (add_res is Result$[u64, Error]::Err) {
-        return Result$[Time, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+    if (add_res is ::Error) {
+        return Result$[Time, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    let add_s = add_res as Result$[u64, Error]::Ok;
+    let add_s = add_res as ::Value;
     let max_add = @itoi(u64, i64::MAX) - @itoi(u64, t.secs_val);
     if (add_s > max_add) {
-        return Result$[Time, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[Time, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     let next_secs = @itoi(i64, @itoi(u64, t.secs_val) + add_s);
-    return Result$[Time, Error]::Ok{ Time{ secs_val = next_secs, nanos_val = *n } };
+    return Result$[Time, Error]::Value{ Time{ secs_val = next_secs, nanos_val = *n } };
 }
 
 @public
@@ -108,14 +110,14 @@ func Time::checked_sub(t: Time, d: Duration): Result$[Time, Error] {
         set borrow = 1_u64;
     }
     let sub_res = u64::checked_add(d.secs_val, *borrow);
-    if (sub_res is Result$[u64, Error]::Err) {
-        return Result$[Time, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+    if (sub_res is ::Error) {
+        return Result$[Time, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    let sub_s = sub_res as Result$[u64, Error]::Ok;
+    let sub_s = sub_res as ::Value;
     let max_sub = @itoi(u64, t.secs_val) - @itoi(u64, i64::MIN);
     if (sub_s > max_sub) {
-        return Result$[Time, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[Time, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
     let next_secs = @itoi(i64, @itoi(u64, t.secs_val) - sub_s);
-    return Result$[Time, Error]::Ok{ Time{ secs_val = next_secs, nanos_val = *n } };
+    return Result$[Time, Error]::Value{ Time{ secs_val = next_secs, nanos_val = *n } };
 }

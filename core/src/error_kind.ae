@@ -297,7 +297,7 @@ func ErrorKind::name(kind: ErrorKind): String {
 @public
 func ErrorKind::format(w: &Writer, kind: ErrorKind, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     return Writer::write_string(w, ErrorKind::name(kind));
 }

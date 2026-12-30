@@ -179,6 +179,7 @@ static bool is_stmt_start(TokenKind k) {
     case TOKEN_KW_LET:
     case TOKEN_KW_SET:
     case TOKEN_KW_IF:
+    case TOKEN_KW_MATCH:
     case TOKEN_KW_WHILE:
     case TOKEN_KW_DEFER:
     case TOKEN_KW_BREAK:
@@ -982,8 +983,11 @@ static const SyntaxNode *parse_cast_tail(Parser *p, const SyntaxNode *expr) {
         Span op_span = p->current.span;
         bool is_op = (p->current.kind == TOKEN_KW_IS);
         advance(p);
-        const SyntaxNamed *target = parse_named(p);
-        if (target == NULL) {
+        if (!expect_token(p, TOKEN_COLON_COLON, SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, NULL)) {
+            return NULL;
+        }
+        const SyntaxIdentifier *case_name = parse_identifier(p);
+        if (case_name == NULL) {
             return NULL;
         }
         if (is_op) {
@@ -991,20 +995,20 @@ static const SyntaxNode *parse_cast_tail(Parser *p, const SyntaxNode *expr) {
                 p->arena, 1, sizeof(SyntaxIsExpr)
             );
             node->header.kind = SYNTAX_KIND_IS_EXPR;
-            node->header.span = ae_span_merge(expr->span, target->header.span);
+            node->header.span = ae_span_merge(expr->span, case_name->header.span);
             node->expression = expr;
             node->op_span = op_span;
-            node->target = target;
+            node->case_name = case_name;
             expr = &node->header;
         } else {
             SyntaxAsExpr *node = (SyntaxAsExpr *)ae_arena_calloc(
                 p->arena, 1, sizeof(SyntaxAsExpr)
             );
             node->header.kind = SYNTAX_KIND_AS_EXPR;
-            node->header.span = ae_span_merge(expr->span, target->header.span);
+            node->header.span = ae_span_merge(expr->span, case_name->header.span);
             node->expression = expr;
             node->op_span = op_span;
-            node->target = target;
+            node->case_name = case_name;
             expr = &node->header;
         }
     }
@@ -1439,6 +1443,119 @@ static const SyntaxNode *parse_set_stmt(Parser *p) {
     return &st->header;
 }
 
+static const SyntaxMatchCase *parse_match_case(Parser *p) {
+    Span cc_span = {0, 0};
+    if (!expect_token(p, TOKEN_COLON_COLON, SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, &cc_span)) {
+        return NULL;
+    }
+    const SyntaxIdentifier *case_name = parse_identifier(p);
+    if (case_name == NULL) {
+        return NULL;
+    }
+    Span end_span = case_name->header.span;
+    const SyntaxIdentifier *binding_name = NULL;
+    if (p->current.kind == TOKEN_KW_AS) {
+        advance(p);
+        binding_name = parse_identifier(p);
+        if (binding_name == NULL) {
+            return NULL;
+        }
+        end_span = binding_name->header.span;
+    }
+    SyntaxMatchCase *mc = (SyntaxMatchCase *)ae_arena_calloc(
+        p->arena, 1, sizeof(SyntaxMatchCase)
+    );
+    mc->header.kind = SYNTAX_KIND_MATCH_CASE;
+    mc->header.span = ae_span_merge(cc_span, end_span);
+    mc->case_name = case_name;
+    mc->binding_name = binding_name;
+    return mc;
+}
+
+static const SyntaxMatchArm *parse_match_arm(Parser *p) {
+    SyntaxNodeVector cases = syntax_node_vector_make(p->scratch);
+    for (;;) {
+        const SyntaxMatchCase *mc = parse_match_case(p);
+        if (mc == NULL) {
+            return NULL;
+        }
+        syntax_node_vector_push(&cases, &mc->header);
+        if (p->current.kind != TOKEN_COMMA) {
+            break;
+        }
+        Span comma = p->current.span;
+        advance(p);
+        if (p->current.kind == TOKEN_LBRACE) {
+            fail_span(p, SYNTAX_ERROR_TRAILING_COMMA, comma);
+            return NULL;
+        }
+    }
+    const SyntaxBlockStmt *body = parse_block_stmt(p);
+    if (body == NULL) {
+        return NULL;
+    }
+    SyntaxMatchArm *arm = (SyntaxMatchArm *)ae_arena_calloc(
+        p->arena, 1, sizeof(SyntaxMatchArm)
+    );
+    arm->header.kind = SYNTAX_KIND_MATCH_ARM;
+    arm->header.span = ae_span_merge(cases.data[0]->span, body->header.span);
+    arm->cases = finalize_nodes(p, &cases);
+    arm->body = body;
+    return arm;
+}
+
+static const SyntaxNode *parse_match_stmt(Parser *p) {
+    if (!enter_depth(p)) return NULL;
+    size_t kw_begin = p->current.span.begin;
+    advance(p); /* 'match' */
+    if (!expect_token(p, TOKEN_LPAREN, SYNTAX_ERROR_EXPECTED_LEFT_PAREN, NULL)) {
+        leave_depth(p);
+        return NULL;
+    }
+    const SyntaxNode *expr = parse_expr(p);
+    if (expr == NULL) {
+        leave_depth(p);
+        return NULL;
+    }
+    if (!expect_token(p, TOKEN_RPAREN, SYNTAX_ERROR_EXPECTED_RIGHT_PAREN, NULL)) {
+        leave_depth(p);
+        return NULL;
+    }
+    SyntaxNodeVector arms = syntax_node_vector_make(p->scratch);
+    do {
+        const SyntaxMatchArm *arm = parse_match_arm(p);
+        if (arm == NULL) {
+            leave_depth(p);
+            return NULL;
+        }
+        syntax_node_vector_push(&arms, &arm->header);
+    } while (p->current.kind == TOKEN_COLON_COLON);
+
+    size_t end_pos = arms.data[arms.count - 1]->span.end;
+    const SyntaxBlockStmt *else_branch = NULL;
+    if (p->current.kind == TOKEN_KW_ELSE) {
+        advance(p);
+        else_branch = parse_block_stmt(p);
+        if (else_branch == NULL) {
+            leave_depth(p);
+            return NULL;
+        }
+        end_pos = else_branch->header.span.end;
+    }
+
+    SyntaxMatchStmt *st = (SyntaxMatchStmt *)ae_arena_calloc(
+        p->arena, 1, sizeof(SyntaxMatchStmt)
+    );
+    st->header.kind = SYNTAX_KIND_MATCH_STMT;
+    st->header.span.begin = kw_begin;
+    st->header.span.end = end_pos;
+    st->expression = expr;
+    st->arms = finalize_nodes(p, &arms);
+    st->else_branch = else_branch;
+    leave_depth(p);
+    return &st->header;
+}
+
 static const SyntaxNode *parse_while_stmt(Parser *p) {
     if (!enter_depth(p)) return NULL;
     size_t kw_begin = p->current.span.begin;
@@ -1576,6 +1693,8 @@ static const SyntaxNode *parse_stmt(Parser *p) {
         const SyntaxIfStmt *st = parse_if_stmt(p);
         return st != NULL ? &st->header : NULL;
     }
+    case TOKEN_KW_MATCH:
+        return parse_match_stmt(p);
     case TOKEN_KW_WHILE:
         return parse_while_stmt(p);
     case TOKEN_KW_DEFER:

@@ -35,7 +35,7 @@ func bool::hash(h: &Hasher, value: bool) {
 @public
 func bool::format(w: &Writer, value: bool, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (value) {
         return Writer::write_string(w, "true");
@@ -46,15 +46,15 @@ func bool::format(w: &Writer, value: bool, spec: String): Status$[Error] {
 @public
 func bool::parse(s: String, spec: String): Result$[bool, Error] {
     if (spec.len != 0u) {
-        return Result$[bool, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Result$[bool, Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (String::equal(s, "true")) {
-        return Result$[bool, Error]::Ok{ true };
+        return Result$[bool, Error]::Value{ true };
     }
     if (String::equal(s, "false")) {
-        return Result$[bool, Error]::Ok{ false };
+        return Result$[bool, Error]::Value{ false };
     }
-    return Result$[bool, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+    return Result$[bool, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
 }
 
 @public

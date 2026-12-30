@@ -1180,16 +1180,7 @@ static void check_static_require_expr_public_exposure(
     case SYNTAX_KIND_AS_EXPR: {
         bool is_is = (expr->kind == SYNTAX_KIND_IS_EXPR);
         const SyntaxNode *lhs = is_is ? ((const SyntaxIsExpr *)expr)->expression : ((const SyntaxAsExpr *)expr)->expression;
-        const SyntaxNamed *target = is_is ? ((const SyntaxIsExpr *)expr)->target : ((const SyntaxAsExpr *)expr)->target;
         check_static_require_expr_public_exposure(ctx, project_id, unit_index, ns, source, lhs, subst);
-        if (target != NULL && target->segments.count >= 2) {
-            SyntaxNamed pref = *target;
-            pref.segments.count = target->segments.count - 1;
-            SemanticTypeId vtid = sema_resolve_type(ctx, project_id, unit_index, ns, source, &pref.header, true, subst, NULL);
-            if (sema_tid_is_valid(vtid)) {
-                (void)sema_check_public_type_exposure(ctx, project_id, unit_index, source, target->header.span, vtid);
-            }
-        }
         break;
     }
     case SYNTAX_KIND_COMPOSITE_LITERAL_EXPR: {

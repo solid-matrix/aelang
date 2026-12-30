@@ -1152,37 +1152,21 @@ static const SemanticExpr *check_is_as_expr(
 ) {
     bool is_is = (node->kind == SYNTAX_KIND_IS_EXPR);
     const SyntaxNode *lhs_node = is_is ? ((const SyntaxIsExpr *)node)->expression : ((const SyntaxAsExpr *)node)->expression;
-    const SyntaxNamed *target = is_is ? ((const SyntaxIsExpr *)node)->target : ((const SyntaxAsExpr *)node)->target;
+    const SyntaxIdentifier *case_ident = is_is ? ((const SyntaxIsExpr *)node)->case_name : ((const SyntaxAsExpr *)node)->case_name;
     Span op_span = is_is ? ((const SyntaxIsExpr *)node)->op_span : ((const SyntaxAsExpr *)node)->op_span;
 
     SemanticTypeId ltid = SEMANTIC_INVALID_ID;
     const SemanticExpr *lexpr = sema_check_expr(ctx, fn_ctx, lhs_node, &ltid, false);
     if (!sema_tid_is_valid(ltid)) return NULL;
 
-    if (!is_variant_type_any(ctx, ltid) || target->segments.count < 2) {
+    if (!is_variant_type_any(ctx, ltid)) {
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, op_span);
-        return NULL;
-    }
-    SyntaxNamed pref = *target;
-    pref.segments.count = target->segments.count - 1;
-    SemanticTypeId target_vtid = sema_resolve_type(
-        ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source,
-        &pref.header, false, fn_ctx->subst, fn_ctx
-    );
-    if (!sema_tid_is_valid(target_vtid)) return NULL;
-    if (!sema_types_equal(ctx, target_vtid, ltid, fn_ctx->is_def_check)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, target->header.span);
-        return NULL;
-    }
-    const SyntaxNameSegment *last = (const SyntaxNameSegment *)target->segments.data[target->segments.count - 1];
-    if (last->generic_arguments.count > 0) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, last->header.span);
         return NULL;
     }
     uint32_t cidx = 0;
     SemanticTypeId ptid = SEMANTIC_INVALID_ID;
-    if (!sema_lookup_variant_case(ctx, ltid, last->identifier->value, &cidx, &ptid, NULL)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, last->header.span);
+    if (!sema_lookup_variant_case(ctx, ltid, case_ident->value, &cidx, &ptid, NULL)) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, case_ident->header.span);
         return NULL;
     }
     if (!is_is && !sema_tid_is_valid(ptid)) {
