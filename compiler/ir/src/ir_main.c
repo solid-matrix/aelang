@@ -311,9 +311,17 @@ static void reach_walk_stmt(IrReachState *st, const SemanticStmt *s) {
     }
 }
 
-static void compute_reachability(IrContext *ctx) {
-    if (!ctx->options->prune_unreachable) return;
-    const SemanticProgram *prog = ctx->program;
+static void compute_reachability_masks(
+    const SemanticProgram *prog,
+    Arena *arena,
+    bool emit_entry_wrapper_any,
+    bool emit_test_runner_any,
+    bool has_hw_sqrt,
+    bool has_fma,
+    bool has_hw_round,
+    bool **out_fn_reachable,
+    bool **out_global_reachable
+) {
     size_t fcnt = prog->functions.count;
     size_t gcnt = prog->globals.count;
 
@@ -321,25 +329,25 @@ static void compute_reachability(IrContext *ctx) {
     memset(&st, 0, sizeof(st));
     st.prog = prog;
     if (fcnt > 0) {
-        st.fn_vis = (bool *)ae_arena_calloc(ctx->scratch_arena, fcnt, sizeof(bool));
-        st.fn_q = (SemanticFunctionId *)ae_arena_calloc(ctx->scratch_arena, fcnt, sizeof(SemanticFunctionId));
+        st.fn_vis = (bool *)ae_arena_calloc(arena, fcnt, sizeof(bool));
+        st.fn_q = (SemanticFunctionId *)ae_arena_calloc(arena, fcnt, sizeof(SemanticFunctionId));
     }
     if (gcnt > 0) {
-        st.glob_vis = (bool *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(bool));
-        st.glob_q = (SemanticGlobalId *)ae_arena_calloc(ctx->scratch_arena, gcnt, sizeof(SemanticGlobalId));
+        st.glob_vis = (bool *)ae_arena_calloc(arena, gcnt, sizeof(bool));
+        st.glob_q = (SemanticGlobalId *)ae_arena_calloc(arena, gcnt, sizeof(SemanticGlobalId));
     }
 
     /* Seed roots:
      *  - Test builds: all entry @test cases
      *  - Normal builds: @entry (when present)
      *  - All builds: all @export functions and globals across all projects */
-    if (prog->kind == SEMANTIC_BUILD_KIND_TEST || ctx->options->emit_test_runner) {
+    if (prog->kind == SEMANTIC_BUILD_KIND_TEST || emit_test_runner_any) {
         for (size_t i = 0; i < prog->tests.count; ++i) {
             reach_mark_fn(&st, prog->tests.data[i].function_id);
         }
     }
     if (prog->has_entry &&
-        (prog->kind == SEMANTIC_BUILD_KIND_NORMAL || ctx->options->emit_entry_wrapper)) {
+        (prog->kind == SEMANTIC_BUILD_KIND_NORMAL || emit_entry_wrapper_any)) {
         reach_mark_fn(&st, prog->entry_function_id);
     }
     for (size_t i = 0; i < fcnt; ++i) {
@@ -368,11 +376,11 @@ static void compute_reachability(IrContext *ctx) {
                 switch (fn->intrinsic.kind) {
                 case SEMANTIC_INTRINSIC_SQRT:
                 case SEMANTIC_INTRINSIC_SIMD_SQRT:
-                    need_fb = !ctx->has_hw_sqrt;
+                    need_fb = !has_hw_sqrt;
                     break;
                 case SEMANTIC_INTRINSIC_FMA:
                 case SEMANTIC_INTRINSIC_SIMD_FMA:
-                    need_fb = !ctx->has_fma;
+                    need_fb = !has_fma;
                     break;
                 case SEMANTIC_INTRINSIC_FLOOR:
                 case SEMANTIC_INTRINSIC_CEIL:
@@ -382,7 +390,7 @@ static void compute_reachability(IrContext *ctx) {
                 case SEMANTIC_INTRINSIC_SIMD_CEIL:
                 case SEMANTIC_INTRINSIC_SIMD_TRUNC:
                 case SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN:
-                    need_fb = !ctx->has_hw_round;
+                    need_fb = !has_hw_round;
                     break;
                 default:
                     break;
@@ -401,31 +409,39 @@ static void compute_reachability(IrContext *ctx) {
         }
     }
 
-    ctx->fn_reachable = st.fn_vis;
-    ctx->global_reachable = st.glob_vis;
+    *out_fn_reachable = st.fn_vis;
+    *out_global_reachable = st.glob_vis;
+}
 
-    /* Fast path: split dependency module with zero reachable local definitions and no runtime hooks */
-    if (ir_is_split_module(ctx) &&
-        !ctx->options->emit_entry_wrapper &&
-        !ctx->options->emit_trap_runtime &&
-        !ctx->options->emit_test_runner) {
-        bool has_local_def = false;
-        for (size_t i = 0; !has_local_def && i < fcnt; ++i) {
-            const SemanticFunction *fn = &prog->functions.data[i];
-            if (ctx->fn_reachable[i] && fn->body != NULL && ir_project_is_local(ctx, fn->project_id)) {
-                has_local_def = true;
-            }
-        }
-        for (size_t i = 0; !has_local_def && i < gcnt; ++i) {
-            const SemanticGlobal *g = &prog->globals.data[i];
-            if (ctx->global_reachable[i] && g->has_initializer &&
-                g->storage_kind != SEMANTIC_GLOBAL_EXTERNAL &&
-                ir_project_is_local(ctx, g->project_id)) {
-                has_local_def = true;
-            }
-        }
-        ctx->skip_all_decls = !has_local_def;
+static bool compute_module_skip_all_decls(const IrContext *ctx) {
+    if (!ctx->options->prune_unreachable || ctx->fn_reachable == NULL) {
+        return false;
     }
+    /* Fast path: split dependency module with zero reachable local definitions and no runtime hooks */
+    if (!ir_is_split_module(ctx) ||
+        ctx->options->emit_entry_wrapper ||
+        ctx->options->emit_trap_runtime ||
+        ctx->options->emit_test_runner) {
+        return false;
+    }
+    const SemanticProgram *prog = ctx->program;
+    size_t fcnt = prog->functions.count;
+    size_t gcnt = prog->globals.count;
+    for (size_t i = 0; i < fcnt; ++i) {
+        const SemanticFunction *fn = &prog->functions.data[i];
+        if (ctx->fn_reachable[i] && fn->body != NULL && ir_project_is_local(ctx, fn->project_id)) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < gcnt; ++i) {
+        const SemanticGlobal *g = &prog->globals.data[i];
+        if (ctx->global_reachable[i] && g->has_initializer &&
+            g->storage_kind != SEMANTIC_GLOBAL_EXTERNAL &&
+            ir_project_is_local(ctx, g->project_id)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /* ========================================================================= */
@@ -706,114 +722,283 @@ static StringView dup_membuf_to_sv(Arena *arena, LLVMMemoryBufferRef buf) {
 }
 
 /* ========================================================================= */
-/* Public entry point                                                        */
+/* Reusable split-module emission session                                    */
 /* ========================================================================= */
-IrEmitResult ae_ir_emit(
-    const SemanticProgram *program,
-    const IrEmitOptions *options,
-    Arena *result_arena
+struct IrEmitSession {
+    const SemanticProgram *program;
+    IrSessionOptions opts;
+    Arena *arena;
+    IrTargetTripleSpec tspec;
+    IrOptLevel eff_opt;
+    bool has_ssse3;
+    bool has_hw_sqrt;
+    bool has_hw_round;
+    bool has_fma;
+
+    LLVMTargetMachineRef target_machine;
+    LLVMTargetDataRef target_data;
+    LLVMContextRef llvm_ctx;
+    LLVMBuilderRef builder;
+
+    LLVMTypeRef i1_ty;
+    LLVMTypeRef i8_ty;
+    LLVMTypeRef i16_ty;
+    LLVMTypeRef i32_ty;
+    LLVMTypeRef i64_ty;
+    LLVMTypeRef usize_ty;
+    LLVMTypeRef f32_ty;
+    LLVMTypeRef f64_ty;
+    LLVMTypeRef void_ty;
+    LLVMTypeRef ptr_ty;
+
+    bool *fn_reachable;
+    bool *global_reachable;
+
+    bool types_lowered;
+    LLVMTypeRef *llvm_types;
+    IrStructFieldMap *struct_maps;
+    IrVariantLayoutInfo *variant_info;
+    IrAbiFnSig **abi_sigs;
+};
+
+static void emit_session_create_err(
+    Arena *err_arena,
+    DiagnosticSlice *out_diagnostics,
+    IrDiagnosticCode code,
+    const char *detail
 ) {
-    validate_inputs_or_abort(program, options, result_arena);
+    if (out_diagnostics == NULL || err_arena == NULL) return;
+    Diagnostic *d = (Diagnostic *)ae_arena_calloc(err_arena, 1, sizeof(Diagnostic));
+    d->stage = DIAGNOSTIC_STAGE_IR;
+    d->severity = DIAGNOSTIC_SEVERITY_ERROR;
+    d->code = (DiagnosticCode)code;
+    if (detail != NULL) {
+        size_t len = strlen(detail);
+        if (len > 0u) {
+            char *copy = ae_arena_strndup(err_arena, detail, len);
+            d->message = (StringView){(const uint8_t *)copy, len};
+        }
+    }
+    *out_diagnostics = ae_diagnostic_slice_make(d, 1u);
+}
+
+IrEmitSession *ae_ir_session_create(
+    const SemanticProgram *program,
+    const IrSessionOptions *options,
+    Arena *err_arena,
+    DiagnosticSlice *out_diagnostics
+) {
+    if (out_diagnostics != NULL) {
+        *out_diagnostics = ae_diagnostic_slice_make(NULL, 0u);
+    }
+    if (program == NULL || options == NULL) abort();
+    if (program->target.pointer_size != 4 && program->target.pointer_size != 8) abort();
+    if (program->has_entry && program->entry_function_id >= program->functions.count) abort();
     ensure_llvm_targets_initialized();
 
-    IrEmitResult result;
-    memset(&result, 0, sizeof(result));
+    IrEmitSession *sess = (IrEmitSession *)ae_calloc(1, sizeof(IrEmitSession));
+    sess->program = program;
+    sess->opts = *options;
+    sess->arena = ae_arena_create();
 
-    Arena *scratch = ae_arena_create();
-    IrContext ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.program = program;
-    ctx.options = options;
-    ctx.result_arena = result_arena;
-    ctx.scratch_arena = scratch;
-    ctx.diagnostics = ir_diag_vec_make(scratch);
-    ctx.string_cache = ir_str_cache_vec_make(scratch);
-    ctx.string_cache_index = ae_hash_index_make(scratch);
-
-    IrTargetTripleSpec tspec;
-    if (!resolve_target_spec(program->target.target, &tspec)) {
-        ir_emit_error(&ctx, IR_ERROR_UNSUPPORTED_TARGET, NULL, (Span){0, 0}, "unsupported target triple");
-        goto cleanup;
+    if (!resolve_target_spec(program->target.target, &sess->tspec)) {
+        emit_session_create_err(err_arena, out_diagnostics, IR_ERROR_UNSUPPORTED_TARGET, "unsupported target triple");
+        ae_ir_session_destroy(sess);
+        return NULL;
     }
 
     LLVMTargetRef llvm_target = NULL;
     char *err_msg = NULL;
-    if (LLVMGetTargetFromTriple(tspec.triple, &llvm_target, &err_msg) != 0) {
-        ir_emit_error(&ctx, IR_ERROR_UNSUPPORTED_TARGET, NULL, (Span){0, 0},
-                      err_msg != NULL ? err_msg : "LLVM target not registered");
+    if (LLVMGetTargetFromTriple(sess->tspec.triple, &llvm_target, &err_msg) != 0) {
+        emit_session_create_err(
+            err_arena, out_diagnostics, IR_ERROR_UNSUPPORTED_TARGET,
+            err_msg != NULL ? err_msg : "LLVM target not registered"
+        );
         if (err_msg != NULL) LLVMDisposeMessage(err_msg);
-        goto cleanup;
+        ae_ir_session_destroy(sess);
+        return NULL;
     }
 
-    const char *eff_cpu = tspec.cpu;
-    const char *eff_features = tspec.features;
+    const char *eff_cpu = sess->tspec.cpu;
+    const char *eff_features = sess->tspec.features;
     char cpu_err[256];
     if (!resolve_effective_cpu(
-            program->target.target, &tspec, options->cpu, scratch,
+            program->target.target, &sess->tspec, options->cpu, sess->arena,
             &eff_cpu, &eff_features, cpu_err, sizeof(cpu_err)
         )) {
-        ir_emit_error(&ctx, IR_ERROR_TARGET_MACHINE_FAILED, NULL, (Span){0, 0}, cpu_err);
-        goto cleanup;
+        emit_session_create_err(err_arena, out_diagnostics, IR_ERROR_TARGET_MACHINE_FAILED, cpu_err);
+        ae_ir_session_destroy(sess);
+        return NULL;
     }
 
-    IrOptLevel eff_opt = effective_opt_level(program, options->opt_level);
-    ctx.target_machine = LLVMCreateTargetMachine(
+    sess->eff_opt = effective_opt_level(program, options->opt_level);
+    sess->target_machine = LLVMCreateTargetMachine(
         llvm_target,
-        tspec.triple,
+        sess->tspec.triple,
         eff_cpu,
         eff_features,
-        to_llvm_codegen_opt(eff_opt),
+        to_llvm_codegen_opt(sess->eff_opt),
         to_llvm_reloc(program->target.target, options->reloc_mode),
         to_llvm_code_model(options->code_model)
     );
-    if (ctx.target_machine == NULL) {
-        ir_emit_error(&ctx, IR_ERROR_TARGET_MACHINE_FAILED, NULL, (Span){0, 0}, "LLVMCreateTargetMachine returned NULL");
-        goto cleanup;
+    if (sess->target_machine == NULL) {
+        emit_session_create_err(err_arena, out_diagnostics, IR_ERROR_TARGET_MACHINE_FAILED, "LLVMCreateTargetMachine returned NULL");
+        ae_ir_session_destroy(sess);
+        return NULL;
     }
 
     if (program->target.target.arch == SEMANTIC_ARCH_X86 ||
         program->target.target.arch == SEMANTIC_ARCH_X86_64) {
-        ctx.has_ssse3 = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "ssse3");
-        ctx.has_hw_sqrt = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "sse2");
-        ctx.has_hw_round = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "sse4.1");
-        ctx.has_fma = ir_llvm_has_feature(tspec.triple, eff_cpu, eff_features, "fma");
+        sess->has_ssse3 = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "ssse3");
+        sess->has_hw_sqrt = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "sse2");
+        sess->has_hw_round = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "sse4.1");
+        sess->has_fma = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "fma");
     } else if (program->target.target.arch == SEMANTIC_ARCH_AARCH64) {
-        ctx.has_hw_sqrt = true;
-        ctx.has_hw_round = true;
-        ctx.has_fma = true;
+        sess->has_hw_sqrt = true;
+        sess->has_hw_round = true;
+        sess->has_fma = true;
     }
 
-    ctx.target_data = LLVMCreateTargetDataLayout(ctx.target_machine);
-    ctx.llvm_ctx = LLVMContextCreate();
+    sess->target_data = LLVMCreateTargetDataLayout(sess->target_machine);
+    sess->llvm_ctx = LLVMContextCreate();
+    sess->builder = LLVMCreateBuilderInContext(sess->llvm_ctx);
+
+    sess->i1_ty = LLVMInt1TypeInContext(sess->llvm_ctx);
+    sess->i8_ty = LLVMInt8TypeInContext(sess->llvm_ctx);
+    sess->i16_ty = LLVMInt16TypeInContext(sess->llvm_ctx);
+    sess->i32_ty = LLVMInt32TypeInContext(sess->llvm_ctx);
+    sess->i64_ty = LLVMInt64TypeInContext(sess->llvm_ctx);
+    sess->usize_ty = (program->target.pointer_size == 4) ? sess->i32_ty : sess->i64_ty;
+    sess->f32_ty = LLVMFloatTypeInContext(sess->llvm_ctx);
+    sess->f64_ty = LLVMDoubleTypeInContext(sess->llvm_ctx);
+    sess->void_ty = LLVMVoidTypeInContext(sess->llvm_ctx);
+    sess->ptr_ty = LLVMPointerTypeInContext(sess->llvm_ctx, 0);
+
+    if (options->prune_unreachable) {
+        compute_reachability_masks(
+            program,
+            sess->arena,
+            options->emit_entry_wrapper_any,
+            options->emit_test_runner_any,
+            sess->has_hw_sqrt,
+            sess->has_fma,
+            sess->has_hw_round,
+            &sess->fn_reachable,
+            &sess->global_reachable
+        );
+    }
+
+    return sess;
+}
+
+const bool *ae_ir_session_fn_reachable(const IrEmitSession *session) {
+    return (session != NULL) ? session->fn_reachable : NULL;
+}
+
+const bool *ae_ir_session_global_reachable(const IrEmitSession *session) {
+    return (session != NULL) ? session->global_reachable : NULL;
+}
+
+void ae_ir_session_destroy(IrEmitSession *session) {
+    if (session == NULL) return;
+    if (session->builder != NULL) LLVMDisposeBuilder(session->builder);
+    if (session->llvm_ctx != NULL) LLVMContextDispose(session->llvm_ctx);
+    if (session->target_data != NULL) LLVMDisposeTargetData(session->target_data);
+    if (session->target_machine != NULL) LLVMDisposeTargetMachine(session->target_machine);
+    if (session->arena != NULL) ae_arena_destroy(session->arena);
+    ae_free(session);
+}
+
+IrEmitResult ae_ir_session_emit(
+    IrEmitSession *session,
+    const IrEmitOptions *options,
+    Arena *result_arena
+) {
+    if (session == NULL) abort();
+    validate_inputs_or_abort(session->program, options, result_arena);
+
+    IrEmitResult result;
+    memset(&result, 0, sizeof(result));
+
+    Arena *mod_scratch = ae_arena_create();
+    IrContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.program = session->program;
+    ctx.options = options;
+    ctx.result_arena = result_arena;
+    ctx.scratch_arena = mod_scratch;
+    ctx.type_arena = session->arena;
+    ctx.llvm_ctx = session->llvm_ctx;
+    ctx.builder = session->builder;
+    ctx.target_machine = session->target_machine;
+    ctx.target_data = session->target_data;
+    ctx.has_ssse3 = session->has_ssse3;
+    ctx.has_hw_sqrt = session->has_hw_sqrt;
+    ctx.has_hw_round = session->has_hw_round;
+    ctx.has_fma = session->has_fma;
+
+    ctx.i1_ty = session->i1_ty;
+    ctx.i8_ty = session->i8_ty;
+    ctx.i16_ty = session->i16_ty;
+    ctx.i32_ty = session->i32_ty;
+    ctx.i64_ty = session->i64_ty;
+    ctx.usize_ty = session->usize_ty;
+    ctx.f32_ty = session->f32_ty;
+    ctx.f64_ty = session->f64_ty;
+    ctx.void_ty = session->void_ty;
+    ctx.ptr_ty = session->ptr_ty;
+
+    ctx.diagnostics = ir_diag_vec_make(mod_scratch);
+    ctx.string_cache = ir_str_cache_vec_make(mod_scratch);
+    ctx.string_cache_index = ae_hash_index_make(mod_scratch);
 
     const char *mod_name = "ae_module";
     if (options->module_name.length > 0) {
-        mod_name = ir_sv_to_cstr(scratch, options->module_name);
+        mod_name = ir_sv_to_cstr(mod_scratch, options->module_name);
     }
-    ctx.module = LLVMModuleCreateWithNameInContext(mod_name, ctx.llvm_ctx);
-    ctx.builder = LLVMCreateBuilderInContext(ctx.llvm_ctx);
+    ctx.module = LLVMModuleCreateWithNameInContext(mod_name, session->llvm_ctx);
+    LLVMSetTarget(ctx.module, session->tspec.triple);
+    LLVMSetModuleDataLayout(ctx.module, session->target_data);
 
-    LLVMSetTarget(ctx.module, tspec.triple);
-    LLVMSetModuleDataLayout(ctx.module, ctx.target_data);
+    /* 0. Reuse session-level reachability masks (or compute per-module if session was unpruned) */
+    if (options->prune_unreachable) {
+        if (session->fn_reachable != NULL) {
+            ctx.fn_reachable = session->fn_reachable;
+            ctx.global_reachable = session->global_reachable;
+        } else {
+            compute_reachability_masks(
+                session->program,
+                mod_scratch,
+                options->emit_entry_wrapper,
+                options->emit_test_runner,
+                ctx.has_hw_sqrt,
+                ctx.has_fma,
+                ctx.has_hw_round,
+                &ctx.fn_reachable,
+                &ctx.global_reachable
+            );
+        }
+        ctx.skip_all_decls = compute_module_skip_all_decls(&ctx);
+    }
 
-    /* Cache core LLVM primitive types */
-    ctx.i1_ty = LLVMInt1TypeInContext(ctx.llvm_ctx);
-    ctx.i8_ty = LLVMInt8TypeInContext(ctx.llvm_ctx);
-    ctx.i16_ty = LLVMInt16TypeInContext(ctx.llvm_ctx);
-    ctx.i32_ty = LLVMInt32TypeInContext(ctx.llvm_ctx);
-    ctx.i64_ty = LLVMInt64TypeInContext(ctx.llvm_ctx);
-    ctx.usize_ty = (program->target.pointer_size == 4) ? ctx.i32_ty : ctx.i64_ty;
-    ctx.f32_ty = LLVMFloatTypeInContext(ctx.llvm_ctx);
-    ctx.f64_ty = LLVMDoubleTypeInContext(ctx.llvm_ctx);
-    ctx.void_ty = LLVMVoidTypeInContext(ctx.llvm_ctx);
-    ctx.ptr_ty = LLVMPointerTypeInContext(ctx.llvm_ctx, 0);
-
-    /* 0. Optional whole-program reachability pruning */
-    compute_reachability(&ctx);
-
-    /* 1. Lower types & validate layouts against LLVM DataLayout (skip for completely empty pruned split module) */
+    /* 1. Lazily lower & validate types ONCE per session (skip for completely empty pruned split module) */
     if (!ctx.skip_all_decls) {
-        if (!ir_lower_types(&ctx) || ctx.has_error) goto cleanup;
+        if (!session->types_lowered) {
+            ctx.scratch_arena = session->arena;
+            bool types_ok = ir_lower_types(&ctx) && !ctx.has_error;
+            ctx.scratch_arena = mod_scratch;
+            if (!types_ok) goto cleanup;
+            session->llvm_types = ctx.llvm_types;
+            session->struct_maps = ctx.struct_maps;
+            session->variant_info = ctx.variant_info;
+            session->abi_sigs = ctx.abi_sigs;
+            session->types_lowered = true;
+        } else {
+            ctx.llvm_types = session->llvm_types;
+            ctx.struct_maps = session->struct_maps;
+            ctx.variant_info = session->variant_info;
+            ctx.abi_sigs = session->abi_sigs;
+        }
 
         /* 2. Declare globals (with rodata) & functions (with C ABI signatures & linkage/visibility) */
         if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
@@ -840,6 +1025,9 @@ IrEmitResult ae_ir_emit(
     }
 
     /* 5. Run New Pass Manager optimization pipeline (zero fast-math / FMA contraction) */
+    IrOptLevel eff_opt = (options->opt_level != IR_OPT_DEFAULT)
+                             ? options->opt_level
+                             : session->eff_opt;
     const char *passes = to_pass_pipeline(eff_opt);
     if (passes != NULL && !ctx.skip_all_decls) {
         LLVMPassBuilderOptionsRef pb_opts = LLVMCreatePassBuilderOptions();
@@ -866,7 +1054,7 @@ IrEmitResult ae_ir_emit(
 
     /* 6. Emit requested artifacts into result_arena */
     char *dl_str = LLVMCopyStringRepOfTargetData(ctx.target_data);
-    result.output.target_triple = dup_cstr_to_sv(result_arena, tspec.triple);
+    result.output.target_triple = dup_cstr_to_sv(result_arena, session->tspec.triple);
     result.output.data_layout = dup_cstr_to_sv(result_arena, dl_str);
     LLVMDisposeMessage(dl_str);
 
@@ -936,11 +1124,42 @@ cleanup:
         }
     }
 
-    if (ctx.builder != NULL) LLVMDisposeBuilder(ctx.builder);
     if (ctx.module != NULL) LLVMDisposeModule(ctx.module);
-    if (ctx.llvm_ctx != NULL) LLVMContextDispose(ctx.llvm_ctx);
-    if (ctx.target_data != NULL) LLVMDisposeTargetData(ctx.target_data);
-    if (ctx.target_machine != NULL) LLVMDisposeTargetMachine(ctx.target_machine);
-    ae_arena_destroy(scratch);
+    ae_arena_destroy(mod_scratch);
     return result;
+}
+
+/* ========================================================================= */
+/* Public single-module entry point                                          */
+/* ========================================================================= */
+IrEmitResult ae_ir_emit(
+    const SemanticProgram *program,
+    const IrEmitOptions *options,
+    Arena *result_arena
+) {
+    validate_inputs_or_abort(program, options, result_arena);
+
+    IrSessionOptions sopts;
+    memset(&sopts, 0, sizeof(sopts));
+    sopts.cpu = options->cpu;
+    sopts.opt_level = options->opt_level;
+    sopts.reloc_mode = options->reloc_mode;
+    sopts.code_model = options->code_model;
+    sopts.prune_unreachable = options->prune_unreachable;
+    sopts.emit_entry_wrapper_any = options->emit_entry_wrapper;
+    sopts.emit_test_runner_any = options->emit_test_runner;
+
+    DiagnosticSlice sess_diags = ae_diagnostic_slice_make(NULL, 0u);
+    IrEmitSession *sess = ae_ir_session_create(program, &sopts, result_arena, &sess_diags);
+    if (sess == NULL) {
+        IrEmitResult fail;
+        memset(&fail, 0, sizeof(fail));
+        fail.ok = false;
+        fail.diagnostics = sess_diags;
+        return fail;
+    }
+
+    IrEmitResult res = ae_ir_session_emit(sess, options, result_arena);
+    ae_ir_session_destroy(sess);
+    return res;
 }

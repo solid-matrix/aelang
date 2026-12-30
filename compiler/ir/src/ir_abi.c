@@ -475,11 +475,11 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     if (ctx->abi_sigs[func_tid] != NULL) return ctx->abi_sigs[func_tid];
 
     const SemanticType *ft = &ctx->program->types.data[func_tid];
-    IrAbiFnSig *sig = (IrAbiFnSig *)ae_arena_calloc(ctx->scratch_arena, 1, sizeof(IrAbiFnSig));
+    IrAbiFnSig *sig = (IrAbiFnSig *)ae_arena_calloc(ctx->type_arena, 1, sizeof(IrAbiFnSig));
     size_t pcount = ft->data.func_info.parameter_types.count;
     sig->param_count = pcount;
     if (pcount > 0) {
-        sig->params = (IrAbiArgInfo *)ae_arena_calloc(ctx->scratch_arena, pcount, sizeof(IrAbiArgInfo));
+        sig->params = (IrAbiArgInfo *)ae_arena_calloc(ctx->type_arena, pcount, sizeof(IrAbiArgInfo));
     }
 
     SemanticCallConv cc = ft->data.func_info.call_conv;

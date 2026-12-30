@@ -182,6 +182,7 @@ typedef struct CliLinkRequest {
     const char *out_primary_path; /* Final artifact path in out/ */
     const char *out_implib_path;  /* Windows MSVC DLL implib path (NULL if none/no exports) */
     bool has_entry_exports;       /* Windows MSVC DLL: true => /IMPLIB, false => /NOIMPLIB */
+    bool is_release;              /* Release mode enables safe identical code folding */
     const CliLinkInputItem *inputs;
     size_t input_count;
     const CliResolvedPaths *paths;
@@ -238,6 +239,35 @@ bool cli_resolve_paths(
 );
 
 /* ========================================================================= */
+/* cli_cache.c                                                               */
+/* ========================================================================= */
+typedef struct CliSha256 {
+    uint32_t state[8];
+    uint64_t total_len;
+    uint8_t buf[64];
+    size_t buf_len;
+} CliSha256;
+
+void cli_sha256_init(CliSha256 *ctx);
+void cli_sha256_update(CliSha256 *ctx, const void *data, size_t len);
+void cli_sha256_update_u32(CliSha256 *ctx, uint32_t v);
+void cli_sha256_update_u64(CliSha256 *ctx, uint64_t v);
+void cli_sha256_update_cstr(CliSha256 *ctx, const char *s);
+void cli_sha256_update_sv(CliSha256 *ctx, StringView sv);
+void cli_sha256_final_hex(CliSha256 *ctx, char out_hex[65]);
+bool cli_cache_read_stamp_pair(
+    Arena *arena,
+    const char *stamp_path,
+    char out_line1[65],
+    char out_line2[65]
+);
+bool cli_cache_write_stamp_pair(
+    const char *stamp_path,
+    const char line1[65],
+    const char *line2
+);
+
+/* ========================================================================= */
 /* cli_diag.c                                                                */
 /* ========================================================================= */
 CliDiagContext cli_diag_ctx_make(const CliOptions *opts, const CliEnv *env);
@@ -267,7 +297,27 @@ CliProcessResult cli_run_process(
     const char *cwd,
     bool capture_output
 );
+typedef struct CliStreamChunkInfo {
+    bool is_stderr;
+    const char *full_buf;
+    size_t full_len;
+    size_t added_offset;
+    uint64_t now_ms;
+} CliStreamChunkInfo;
+
+/* Called whenever stdout/stderr receives new bytes (serialized across streams).
+ * Return true to reset the per-test/inactivity timeout deadline to now_ms + timeout_ms. */
+typedef bool (*CliStreamOnChunkFn)(void *user_ctx, const CliStreamChunkInfo *info);
+
 uint64_t cli_monotonic_ms(void);
+CliCaptureResult cli_run_process_streaming(
+    const char *const *argv,
+    size_t argc,
+    const char *cwd,
+    uint64_t timeout_ms,
+    CliStreamOnChunkFn on_chunk,
+    void *user_ctx
+);
 CliCaptureResult cli_run_process_captured(
     const char *const *argv,
     size_t argc,
@@ -330,6 +380,7 @@ int cli_test_execute(
 const char *cli_obj_extension(ProjectTarget target);
 const char *cli_static_lib_prefix(ProjectTarget target);
 const char *cli_static_lib_suffix(ProjectTarget target);
+int cli_compare_version_strings(const char *a, const char *b);
 char *cli_format_artifact_name(
     Arena *arena,
     ProjectTarget target,

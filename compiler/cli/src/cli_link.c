@@ -241,6 +241,51 @@ bool cli_archive_static_lib(
     return true;
 }
 
+/* Natural numeric-aware version string comparison (e.g. "14.44.35207" > "14.9.30000"). */
+int cli_compare_version_strings(const char *a, const char *b) {
+    if (a == NULL && b == NULL) return 0;
+    if (a == NULL) return -1;
+    if (b == NULL) return 1;
+
+    while (*a != '\0' || *b != '\0') {
+        bool da = (*a >= '0' && *a <= '9');
+        bool db = (*b >= '0' && *b <= '9');
+        if (da && db) {
+            const char *a_raw_start = a;
+            const char *b_raw_start = b;
+            while (*a == '0') ++a;
+            while (*b == '0') ++b;
+            const char *a_sig = a;
+            const char *b_sig = b;
+            while (*a >= '0' && *a <= '9') ++a;
+            while (*b >= '0' && *b <= '9') ++b;
+            size_t a_sig_len = (size_t)(a - a_sig);
+            size_t b_sig_len = (size_t)(b - b_sig);
+            if (a_sig_len != b_sig_len) {
+                return (a_sig_len < b_sig_len) ? -1 : 1;
+            }
+            if (a_sig_len > 0u) {
+                int cmp = memcmp(a_sig, b_sig, a_sig_len);
+                if (cmp != 0) return (cmp < 0) ? -1 : 1;
+            }
+            /* Numerically equal: break ties deterministically by raw digit length */
+            size_t a_raw_len = (size_t)(a - a_raw_start);
+            size_t b_raw_len = (size_t)(b - b_raw_start);
+            if (a_raw_len != b_raw_len) {
+                return (a_raw_len < b_raw_len) ? -1 : 1;
+            }
+        } else {
+            unsigned char ca = (unsigned char)*a;
+            unsigned char cb = (unsigned char)*b;
+            if (ca != cb) return (ca < cb) ? -1 : 1;
+            if (ca == '\0') break;
+            ++a;
+            ++b;
+        }
+    }
+    return 0;
+}
+
 /* ========================================================================= */
 /* Native MSVC / Windows SDK library path discovery (zero clang dependency)  */
 /* ========================================================================= */
@@ -259,7 +304,7 @@ static char *find_newest_subdir(Arena *arena, const char *parent_dir, const char
         if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0u) continue;
         if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
         if (plen > 0u && strncmp(fd.cFileName, required_prefix, plen) != 0) continue;
-        if (best[0] == '\0' || strcmp(fd.cFileName, best) > 0) {
+        if (best[0] == '\0' || cli_compare_version_strings(fd.cFileName, best) > 0) {
             snprintf(best, sizeof(best), "%s", fd.cFileName);
         }
     } while (FindNextFileA(h, &fd));
@@ -482,6 +527,7 @@ static bool invoke_lld(
     }
 
     bool use_generic_lld = false;
+    bool is_ms_link = false;
     char *tool = cli_find_executable(arena, primary_tool, paths->exe_dir, paths->ae_home);
     if (tool == NULL) {
         tool = cli_find_executable(arena, "lld", paths->exe_dir, paths->ae_home);
@@ -489,6 +535,7 @@ static bool invoke_lld(
     }
     if (tool == NULL && flavor == IR_LLD_COFF) {
         tool = cli_find_executable(arena, "link", paths->exe_dir, paths->ae_home);
+        if (tool != NULL) is_ms_link = true;
     }
     if (tool == NULL) {
         char msg[256];
@@ -506,7 +553,12 @@ static bool invoke_lld(
         push_arg(&proc_argv, &proc_argc, &proc_cap, flavor_flag);
     }
     for (size_t i = 0u; i < argc; ++i) {
-        push_arg(&proc_argv, &proc_argc, &proc_cap, argv[i]);
+        if (is_ms_link && strcmp(argv[i], "/OPT:SAFEICF") == 0) {
+            /* Microsoft link.exe does not accept LLD's /OPT:SAFEICF; stay safe with /OPT:NOICF */
+            push_arg(&proc_argv, &proc_argc, &proc_cap, "/OPT:NOICF");
+        } else {
+            push_arg(&proc_argv, &proc_argc, &proc_cap, argv[i]);
+        }
     }
 
     CliProcessResult pr = cli_run_process(arena, proc_argv, proc_argc, NULL, true);
@@ -613,6 +665,7 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "/NOLOGO");
         push_arg(&argv, &argc, &cap, machine);
         push_arg(&argv, &argc, &cap, "/OPT:REF");
+        push_arg(&argv, &argc, &cap, req->is_release ? "/OPT:SAFEICF" : "/OPT:NOICF");
         collect_msvc_libpaths(arena, pt.arch, &argv, &argc, &cap);
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:libcmt");
         push_arg(&argv, &argc, &cap, "/DEFAULTLIB:oldnames");
@@ -657,6 +710,9 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "-Bdynamic");
         push_arg(&argv, &argc, &cap, "--gc-sections");
+        if (req->is_release) {
+            push_arg(&argv, &argc, &cap, "--icf=safe");
+        }
         push_arg(&argv, &argc, &cap, "-L");
         push_arg(&argv, &argc, &cap, target_sysroot);
 
@@ -700,10 +756,11 @@ bool cli_link_artifact(
         ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
     } else if (pt.os == PROJECT_OS_LINUX && pt.abi == PROJECT_ABI_MUSL) {
         flavor = IR_LLD_ELF;
-        if (!require_sysroot_file(arena, dctx, target_sysroot, "crt1.o", req->target.triple) ||
+        bool is_dylib = (req->artifact_type == CLI_ARTIFACT_DYLIB);
+        if ((!is_dylib && !require_sysroot_file(arena, dctx, target_sysroot, "crt1.o", req->target.triple)) ||
             !require_sysroot_file(arena, dctx, target_sysroot, "crti.o", req->target.triple) ||
             !require_sysroot_file(arena, dctx, target_sysroot, "crtn.o", req->target.triple) ||
-            !require_sysroot_file(arena, dctx, target_sysroot, "libc.a", req->target.triple) ||
+            (!is_dylib && !require_sysroot_file(arena, dctx, target_sysroot, "libc.a", req->target.triple)) ||
             !require_sysroot_file(arena, dctx, target_sysroot, "libclang_rt.builtins.a", req->target.triple)) {
             ae_free(argv);
             (void)cli_remove_dir_recursive(stage_dir);
@@ -718,12 +775,18 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
         push_arg(&argv, &argc, &cap, "--gc-sections");
+        if (req->is_release) {
+            push_arg(&argv, &argc, &cap, "--icf=safe");
+        }
         push_arg(&argv, &argc, &cap, "-z");
         push_arg(&argv, &argc, &cap, "noexecstack");
         push_arg(&argv, &argc, &cap, "-L");
         push_arg(&argv, &argc, &cap, target_sysroot);
 
-        if (req->artifact_type == CLI_ARTIFACT_DYLIB) {
+        if (is_dylib) {
+            /* Do NOT statically link libc.a into a musl shared library: duplicating musl
+             * internals (TLS/malloc/__libc) inside a DSO conflicts with the host musl loader.
+             * Resolve libc symbols dynamically from the host process and hide compiler-rt. */
             char soname[256];
             snprintf(soname, sizeof(soname), "lib%s.so", req->output_base_name);
             push_arg(&argv, &argc, &cap, "-shared");
@@ -731,6 +794,7 @@ bool cli_link_artifact(
             push_arg(&argv, &argc, &cap, cli_arena_strdup(arena, soname));
             push_arg(&argv, &argc, &cap, "-rpath");
             push_arg(&argv, &argc, &cap, "$ORIGIN");
+            push_arg(&argv, &argc, &cap, "--exclude-libs=ALL");
         } else {
             push_arg(&argv, &argc, &cap, "-Bstatic");
         }
@@ -738,17 +802,21 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-o");
         push_arg(&argv, &argc, &cap, stage_primary);
 
-        if (req->artifact_type == CLI_ARTIFACT_EXE) {
+        if (!is_dylib) {
             push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crt1.o"));
         }
         push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crti.o"));
 
         push_link_inputs(arena, &argv, &argc, &cap, req->inputs, req->input_count, false);
 
-        push_arg(&argv, &argc, &cap, "--start-group");
-        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libc.a"));
-        push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
-        push_arg(&argv, &argc, &cap, "--end-group");
+        if (is_dylib) {
+            push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
+        } else {
+            push_arg(&argv, &argc, &cap, "--start-group");
+            push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libc.a"));
+            push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "libclang_rt.builtins.a"));
+            push_arg(&argv, &argc, &cap, "--end-group");
+        }
         push_arg(&argv, &argc, &cap, cli_path_join(arena, target_sysroot, "crtn.o"));
 
         ok = invoke_lld(arena, dctx, req->paths, flavor, argv, argc);
@@ -778,6 +846,9 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, emul);
         push_arg(&argv, &argc, &cap, "--eh-frame-hdr");
         push_arg(&argv, &argc, &cap, "--gc-sections");
+        if (req->is_release) {
+            push_arg(&argv, &argc, &cap, "--icf=safe");
+        }
         push_arg(&argv, &argc, &cap, "-z");
         push_arg(&argv, &argc, &cap, "noexecstack");
         push_arg(&argv, &argc, &cap, "-rpath");
@@ -858,6 +929,9 @@ bool cli_link_artifact(
         push_arg(&argv, &argc, &cap, "-rpath");
         push_arg(&argv, &argc, &cap, "@loader_path/../Frameworks");
         push_arg(&argv, &argc, &cap, "-dead_strip");
+        if (req->is_release) {
+            push_arg(&argv, &argc, &cap, "--icf=safe");
+        }
         if (is_arm64) {
             push_arg(&argv, &argc, &cap, "-adhoc_codesign");
         }

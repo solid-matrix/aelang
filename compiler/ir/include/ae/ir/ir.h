@@ -96,6 +96,38 @@ IrEmitResult ae_ir_emit(
     Arena *result_arena
 );
 
+/* Reusable split-module emission session sharing LLVMTargetMachine, LLVMContext,
+ * whole-program reachability, lowered LLVM types, and C ABI signatures across projects. */
+typedef struct IrEmitSession IrEmitSession;
+
+typedef struct IrSessionOptions {
+    StringView cpu;
+    IrOptLevel opt_level;
+    IrRelocMode reloc_mode;
+    IrCodeModel code_model;
+    bool prune_unreachable;
+    bool emit_entry_wrapper_any;
+    bool emit_test_runner_any;
+} IrSessionOptions;
+
+IrEmitSession *ae_ir_session_create(
+    const SemanticProgram *program,
+    const IrSessionOptions *options,
+    Arena *err_arena,
+    DiagnosticSlice *out_diagnostics
+);
+
+const bool *ae_ir_session_fn_reachable(const IrEmitSession *session);
+const bool *ae_ir_session_global_reachable(const IrEmitSession *session);
+
+IrEmitResult ae_ir_session_emit(
+    IrEmitSession *session,
+    const IrEmitOptions *options,
+    Arena *result_arena
+);
+
+void ae_ir_session_destroy(IrEmitSession *session);
+
 bool ae_ir_validate_cpu(
     SemanticTarget target,
     StringView cpu,

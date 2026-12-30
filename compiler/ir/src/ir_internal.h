@@ -85,6 +85,7 @@ typedef struct IrContext {
     const IrEmitOptions *options;
     Arena *result_arena;
     Arena *scratch_arena;
+    Arena *type_arena; /* Session-lifetime arena for lowered LLVM types & C ABI sigs */
 
     LLVMContextRef llvm_ctx;
     LLVMModuleRef module;
@@ -115,6 +116,7 @@ typedef struct IrContext {
 
     /* Indexed by SemanticRodataId (lazy in split-project mode, eager in whole-program mode) */
     LLVMValueRef *rodata_globals;
+    uint32_t rodata_emit_count;
 
     /* Indexed by SemanticGlobalId */
     LLVMValueRef *globals;

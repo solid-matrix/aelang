@@ -2978,6 +2978,78 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
     }
 }
 
+static void test_ir_session_split_module_bit_identical(void) {
+    const char *src =
+        "struct Acc { total: u64, count: u32 }\n"
+        "func step(a: Acc, s: String): Acc {\n"
+        "    let len_u64 = @itoi(u64, s.len);\n"
+        "    return Acc{ total = a.total + len_u64, count = a.count + 1_u32 };\n"
+        "}\n"
+        "@entry func main() {\n"
+        "    let s = String::make(\"hello\".data, 5u);\n"
+        "    let a = step(Acc{ total = 0_u64, count = 0_u32 }, s);\n"
+        "    if (a.total != 5_u64) { trap(\"bad total\"); }\n"
+        "}\n";
+
+    SemanticOptions sem_opts = make_sem_opts(
+        SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
+    );
+    IrEmitOptions base_opts = default_ir_opts();
+    base_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+    base_opts.opt_level = IR_OPT_O0;
+    base_opts.prune_unreachable = true;
+    base_opts.verify_module = true;
+
+    /* Run semantic analysis once via compile_single_app, then emit split modules (pid=0 core, pid=1 entry)
+     * both via a single shared IrEmitSession AND via two independent ae_ir_emit calls. */
+    CompiledIr ci = compile_single_app(src, sem_opts, base_opts);
+    TEST_ASSERT_TRUE(ci.ir.ok);
+    const SemanticProgram *prog = ci.sem.program;
+    TEST_ASSERT_EQUAL_UINT32(2u, prog->project_count);
+
+    IrSessionOptions sopts;
+    memset(&sopts, 0, sizeof(sopts));
+    sopts.opt_level = IR_OPT_O0;
+    sopts.reloc_mode = IR_RELOC_DEFAULT;
+    sopts.code_model = IR_CODE_MODEL_DEFAULT;
+    sopts.prune_unreachable = true;
+    sopts.emit_entry_wrapper_any = true;
+
+    Arena *sess_out = ae_arena_create();
+    Arena *solo_out = ae_arena_create();
+    DiagnosticSlice sdiags = ae_diagnostic_slice_make(NULL, 0u);
+    IrEmitSession *sess = ae_ir_session_create(prog, &sopts, sess_out, &sdiags);
+    TEST_ASSERT_NOT_NULL(sess);
+    TEST_ASSERT_NOT_NULL(ae_ir_session_fn_reachable(sess));
+    TEST_ASSERT_NOT_NULL(ae_ir_session_global_reachable(sess));
+
+    for (uint32_t pid = 0u; pid < 2u; ++pid) {
+        IrEmitOptions mo = base_opts;
+        mo.module_name = ae_string_view_from_cstr(pid == 0u ? "core" : "app");
+        mo.emit_project_id = pid;
+        mo.emit_entry_wrapper = (pid == 1u);
+        mo.emit_trap_runtime = (pid == 1u);
+
+        IrEmitResult r_sess = ae_ir_session_emit(sess, &mo, sess_out);
+        IrEmitResult r_solo = ae_ir_emit(prog, &mo, solo_out);
+        TEST_ASSERT_TRUE(r_sess.ok);
+        TEST_ASSERT_TRUE(r_solo.ok);
+        TEST_ASSERT_EQUAL_UINT64((uint64_t)r_solo.output.llvm_ir.length, (uint64_t)r_sess.output.llvm_ir.length);
+        TEST_ASSERT_EQUAL_MEMORY(
+            r_solo.output.llvm_ir.data, r_sess.output.llvm_ir.data, r_solo.output.llvm_ir.length
+        );
+        TEST_ASSERT_EQUAL_UINT64((uint64_t)r_solo.output.object.count, (uint64_t)r_sess.output.object.count);
+        TEST_ASSERT_EQUAL_MEMORY(
+            r_solo.output.object.data, r_sess.output.object.data, r_solo.output.object.count
+        );
+    }
+
+    ae_ir_session_destroy(sess);
+    ae_arena_destroy(solo_out);
+    ae_arena_destroy(sess_out);
+    destroy_compiled_ir(&ci);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -3001,6 +3073,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_simd_and_cpu_profiles);
     RUN_TEST(test_ir_variant_layout_and_nrvo);
     RUN_TEST(test_ir_attrs_lifetime_simd_cast_and_fastcc);
+    RUN_TEST(test_ir_session_split_module_bit_identical);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

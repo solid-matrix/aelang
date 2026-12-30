@@ -2568,6 +2568,437 @@ static void test_cli_cpu_option(void) {
     ae_arena_destroy(a);
 }
 
+static bool jsonl_extract_case_field_u64(
+    const char *jsonl,
+    const char *case_name,
+    const char *field_key,
+    uint64_t *out_val
+) {
+    if (jsonl == NULL || case_name == NULL || field_key == NULL) return false;
+    char name_pat[256];
+    snprintf(name_pat, sizeof(name_pat), "\"name\":\"%s\"", case_name);
+    const char *line = strstr(jsonl, name_pat);
+    if (line == NULL) return false;
+    const char *line_end = strchr(line, '\n');
+    const char *fk = strstr(line, field_key);
+    if (fk == NULL || (line_end != NULL && fk > line_end)) return false;
+    fk += strlen(field_key);
+    char *endp = NULL;
+    unsigned long long v = strtoull(fk, &endp, 10);
+    if (endp == fk) return false;
+    *out_val = (uint64_t)v;
+    return true;
+}
+
+static bool jsonl_case_has_substr(const char *jsonl, const char *case_name, const char *needle) {
+    if (jsonl == NULL || case_name == NULL || needle == NULL) return false;
+    char name_pat[256];
+    snprintf(name_pat, sizeof(name_pat), "\"name\":\"%s\"", case_name);
+    const char *line = strstr(jsonl, name_pat);
+    if (line == NULL) return false;
+    const char *line_end = strchr(line, '\n');
+    const char *hit = strstr(line, needle);
+    return hit != NULL && (line_end == NULL || hit < line_end);
+}
+
+/* ========================================================================= */
+/* Batch 13B-1: Numeric version compare, musl dylib, and safe ICF semantics  */
+/* ========================================================================= */
+static void test_cli_link_version_musl_dylib_and_icf(void) {
+    /* 1. Natural numeric version comparison (fixes "14.9" > "14.44" lexical bug) */
+    TEST_ASSERT_TRUE(cli_compare_version_strings("14.44.35207", "14.9.30000") > 0);
+    TEST_ASSERT_TRUE(cli_compare_version_strings("14.9.30000", "14.44.35207") < 0);
+    TEST_ASSERT_TRUE(cli_compare_version_strings("10.0.26100.0", "10.0.9999.0") > 0);
+    TEST_ASSERT_TRUE(cli_compare_version_strings("14.52.36000", "14.44.35207") > 0);
+    TEST_ASSERT_TRUE(cli_compare_version_strings("1.2.3", "1.10.0") < 0);
+    TEST_ASSERT_EQUAL_INT(0, cli_compare_version_strings("10.0.19041.0", "10.0.19041.0"));
+
+    Arena *a = ae_arena_create();
+
+    /* 2. Linux musl DYLIB (-shared) must link cleanly without bundling static libc.a */
+    if (cli_dir_exists(AE_SYSROOT_LIB_DIR)) {
+        char pdir[512], cfg[512], src[512];
+        make_path(pdir, sizeof(pdir), g_test_root, "musl_dylib_proj");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/lib.ae");
+        write_text_file(cfg, "[build]\noutput = \"muslmod\"\n[source]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@export(\"musl_add\")\n"
+            "func musl_add(a: i32, b: i32) cdecl: i32 {\n"
+            "    if (a == 0_i32 && b == 0_i32) { trap(\"zero\"); }\n"
+            "    return a + b;\n"
+            "}\n"
+        );
+        const char *argv[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "release",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, 10, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+
+        char so_path[512];
+        snprintf(so_path, sizeof(so_path), "%s/build/linux-x86_64-musl/release/out/libmuslmod.so", pdir);
+        size_t len = 0u;
+        uint8_t *bytes = cli_read_file_bytes(a, so_path, &len);
+        TEST_ASSERT_NOT_NULL(bytes);
+        TEST_ASSERT_TRUE(len >= 20u);
+        static const uint8_t kElf[4] = {0x7Fu, 'E', 'L', 'F'};
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(kElf, bytes, 4u);
+        /* e_type == ET_DYN (3) in little-endian ELF header offset 16..17 */
+        TEST_ASSERT_EQUAL_UINT8(3u, bytes[16]);
+        TEST_ASSERT_EQUAL_UINT8(0u, bytes[17]);
+        /* Must NOT embed static musl libc startup/internal state */
+        TEST_ASSERT_FALSE_MESSAGE(
+            bytes_contain_str(bytes, len, "__libc_start_main"),
+            "musl dylib must not statically bundle libc.a"
+        );
+    }
+
+    /* 3. Safe ICF in --mode release must NEVER merge writable @static or address-taken funcs */
+    {
+        char pdir[512], cfg[512], src[512];
+        make_path(pdir, sizeof(pdir), g_test_root, "safe_icf_proj");
+        make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+        make_path(src, sizeof(src), pdir, "src/main.ae");
+        write_text_file(cfg, "[build]\noutput = \"icfapp\"\n[source]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "let G1: &i32 = @static(0_i32);\n"
+            "let G2: &i32 = @static(0_i32);\n"
+            "func f_one(): i32 { return 77_i32; }\n"
+            "func f_two(): i32 { return 77_i32; }\n"
+            "@entry func main() {\n"
+            "    if (G1 == G2) { trap(\"writable static globals folded\"); }\n"
+            "    set G1 = 99_i32;\n"
+            "    if (*G2 != 0_i32) { trap(\"G2 aliased G1\"); }\n"
+            "    let p1: &func(): i32 = f_one;\n"
+            "    let p2: &func(): i32 = f_two;\n"
+            "    if (p1 == p2) { trap(\"address-taken funcs folded\"); }\n"
+            "    if (p1() + p2() != 154_i32) { trap(\"bad sum\"); }\n"
+            "}\n"
+        );
+        const char *argv[] = {"ae", "run", "-p", pdir, "--mode", "release", "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+
+#ifdef _WIN32
+        /* Also test native Windows MSVC lld-link /OPT:SAFEICF */
+#if defined(_M_ARM64) || defined(__aarch64__)
+        const char *msvc_target = "windows-aarch64-msvc";
+#elif defined(_M_X64) || defined(__x86_64__)
+        const char *msvc_target = "windows-x86_64-msvc";
+#else
+        const char *msvc_target = "windows-x86-msvc";
+#endif
+        const char *argv_msvc[] = {
+            "ae", "run", "-p", pdir, "--mode", "release",
+            "--target", msvc_target, "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cm = run_cli(a, 10, argv_msvc, g_test_root, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cm.rc, cm.err_text);
+#endif
+    }
+
+    ae_arena_destroy(a);
+}
+
+/* ========================================================================= */
+/* Batch 13B-2: Streaming ae test timing, per-test timeout reset & stderr    */
+/* ========================================================================= */
+static void test_cli_test_streaming_timing_and_timeout_reset(void) {
+    Arena *a = ae_arena_create();
+    char ws[512], repo_dir[512], testing_pkg[512], app_dir[512];
+    make_path(ws, sizeof(ws), g_test_root, "stream_test_ws");
+    make_path(repo_dir, sizeof(repo_dir), ws, "repo");
+    make_path(testing_pkg, sizeof(testing_pkg), repo_dir, "ae/testing");
+    make_path(app_dir, sizeof(app_dir), ws, "app");
+
+    /* Minimal testing dep */
+    {
+        char cfg[512], src[512];
+        make_path(cfg, sizeof(cfg), testing_pkg, "project.ae.toml");
+        make_path(src, sizeof(src), testing_pkg, "src/testing.ae");
+        write_text_file(cfg, "[build]\noutput = \"ae_testing\"\n[source]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@import(\"__ae_test_fail\") func raw_fail(p: &readonly u8, n: usize) cdecl;\n"
+            "@public func expect(cond: bool, msg: String) { if (!cond) { raw_fail(msg.data, msg.len); } }\n"
+        );
+    }
+
+    /* Batch with 3 sleeps (~220ms each, total ~660ms > 450ms per-test timeout!) + fast tests */
+    {
+        char cfg[512], src[512];
+        make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
+        make_path(src, sizeof(src), app_dir, "src/main.ae");
+#ifdef _WIN32
+        write_text_file(
+            cfg,
+            "[build]\noutput = \"stapp\"\n"
+            "[dependency]\nselect = [{ key = \"testing\", repo = \"ae/testing\", when = { test = true } }]\n"
+            "[library]\nselect = [{ key = \"k32\", kind = \"dynamic\", system = \"kernel32\" }]\n"
+            "[source]\ndir = \"src\"\n"
+        );
+        write_text_file(
+            src,
+            "@import(k32, \"Sleep\") func os_sleep(ms: u32) system;\n"
+            "func sleep_ms(ms: u32) { os_sleep(ms); }\n"
+            "@test func t1_fast() { let _x: i32 = 1_i32; }\n"
+            "@test func t2_sleep_a() { sleep_ms(220_u32); }\n"
+            "@test func t3_sleep_b() { sleep_ms(220_u32); }\n"
+            "@test func t4_sleep_c() { sleep_ms(220_u32); }\n"
+            "@test func t5_expect_err() { testing::expect(false, \"t5_stderr_preserved\"); }\n"
+        );
+#else
+        write_text_file(
+            cfg,
+            "[build]\noutput = \"stapp\"\n"
+            "[dependency]\nselect = [{ key = \"testing\", repo = \"ae/testing\", when = { test = true } }]\n"
+            "[source]\ndir = \"src\"\n"
+        );
+        write_text_file(
+            src,
+            "@import(\"usleep\") func c_usleep(usec: u32) cdecl: i32;\n"
+            "func sleep_ms(ms: u32) { let _r = c_usleep(ms * 1000_u32); }\n"
+            "@test func t1_fast() { let _x: i32 = 1_i32; }\n"
+            "@test func t2_sleep_a() { sleep_ms(220_u32); }\n"
+            "@test func t3_sleep_b() { sleep_ms(220_u32); }\n"
+            "@test func t4_sleep_c() { sleep_ms(220_u32); }\n"
+            "@test func t5_expect_err() { testing::expect(false, \"t5_stderr_preserved\"); }\n"
+        );
+#endif
+
+        /* Run in a single batch (-j 1) with --timeout 450: total batch time > 660ms,
+         * so old batch-wide timeout would have killed t3/t4; per-test reset lets t1..t4 all PASS! */
+        const char *argv[] = {
+            "ae", "test", "-p", app_dir, "-j", "1",
+            "--timeout", "450", "--diag-format=jsonl",
+            "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
+        };
+        CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc); /* t5_expect_err fails intentionally */
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t1_fast", "\"status\":\"pass\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t2_sleep_a", "\"status\":\"pass\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t3_sleep_b", "\"status\":\"pass\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t4_sleep_c", "\"status\":\"pass\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t5_expect_err", "\"status\":\"fail\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t5_expect_err", "t5_stderr_preserved"), c.out_text);
+
+        /* Verify true per-test timing (not avg_ms!): t1_fast < 100ms, t2_sleep_a >= 150ms */
+        uint64_t d_fast = 9999u, d_slow = 0u;
+        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t1_fast", "\"duration_ms\":", &d_fast));
+        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t2_sleep_a", "\"duration_ms\":", &d_slow));
+        TEST_ASSERT_TRUE_MESSAGE(d_fast < 100u, "t1_fast duration should not absorb slow sibling time");
+        TEST_ASSERT_TRUE_MESSAGE(d_slow >= 150u, "t2_sleep_a duration should reflect actual sleep time");
+    }
+
+    /* Also verify an actually hanging test inside a batch times out while subsequent test still passes */
+    {
+        char hdir[512], cfg[512], src[512];
+        make_path(hdir, sizeof(hdir), ws, "hang_app");
+        make_path(cfg, sizeof(cfg), hdir, "project.ae.toml");
+        make_path(src, sizeof(src), hdir, "src/main.ae");
+#ifdef _WIN32
+        write_text_file(
+            cfg,
+            "[build]\noutput = \"happ\"\n"
+            "[library]\nselect = [{ key = \"k32\", kind = \"dynamic\", system = \"kernel32\" }]\n"
+            "[source]\ndir = \"src\"\n"
+        );
+        write_text_file(
+            src,
+            "@import(k32, \"Sleep\") func os_sleep(ms: u32) system;\n"
+            "@test func t_before() { let _a: i32 = 1_i32; }\n"
+            "@test func t_hang() { os_sleep(3000_u32); }\n"
+            "@test func t_after() { let _b: i32 = 2_i32; }\n"
+        );
+#else
+        write_text_file(cfg, "[build]\noutput = \"happ\"\n[source]\ndir = \"src\"\n");
+        write_text_file(
+            src,
+            "@import(\"usleep\") func c_usleep(usec: u32) cdecl: i32;\n"
+            "@test func t_before() { let _a: i32 = 1_i32; }\n"
+            "@test func t_hang() { let _r = c_usleep(3000000_u32); }\n"
+            "@test func t_after() { let _b: i32 = 2_i32; }\n"
+        );
+#endif
+        const char *argv[] = {
+            "ae", "test", "-p", hdir, "-j", "1",
+            "--timeout", "250", "--diag-format=jsonl",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, c.rc);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t_before", "\"status\":\"pass\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t_hang", "\"status\":\"timeout\""), c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t_after", "\"status\":\"pass\""), c.out_text);
+    }
+
+    ae_arena_destroy(a);
+}
+
+/* ========================================================================= */
+/* Batch 13B-3: SHA-256 vectors + project-local incremental obj/link cache   */
+/* ========================================================================= */
+static void test_cli_incremental_cache_and_invalidation(void) {
+    /* 1. Verify FIPS 180-4 SHA-256 vectors */
+    {
+        CliSha256 h;
+        char hex[65];
+        cli_sha256_init(&h);
+        cli_sha256_final_hex(&h, hex);
+        TEST_ASSERT_EQUAL_STRING("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", hex);
+
+        cli_sha256_init(&h);
+        cli_sha256_update(&h, "abc", 3u);
+        cli_sha256_final_hex(&h, hex);
+        TEST_ASSERT_EQUAL_STRING("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hex);
+    }
+
+    Arena *a = ae_arena_create();
+    char ws[512], dep_dir[512], app_dir[512];
+    make_path(ws, sizeof(ws), g_test_root, "inc_cache_ws");
+    make_path(dep_dir, sizeof(dep_dir), ws, "mylib");
+    make_path(app_dir, sizeof(app_dir), ws, "myapp");
+
+    char dep_cfg[512], dep_src[512], app_cfg[512], app_src[512];
+    make_path(dep_cfg, sizeof(dep_cfg), dep_dir, "project.ae.toml");
+    make_path(dep_src, sizeof(dep_src), dep_dir, "src/lib.ae");
+    make_path(app_cfg, sizeof(app_cfg), app_dir, "project.ae.toml");
+    make_path(app_src, sizeof(app_src), app_dir, "src/main.ae");
+
+    write_text_file(dep_cfg, "[build]\noutput = \"mylib\"\n[source]\ndir = \"src\"\n");
+    write_text_file(
+        dep_src,
+        "@public func base_val(): i32 { return 40_i32; }\n"
+        "@public func extra_val(): i32 { return 100_i32; }\n"
+    );
+    write_text_file(
+        app_cfg,
+        "[build]\noutput = \"myapp\"\n"
+        "[dependency]\nselect = [{ key = \"mylib\", path = \"../mylib\" }]\n"
+        "[source]\ndir = \"src\"\n"
+    );
+    write_text_file(
+        app_src,
+        "@entry func main() {\n"
+        "    if (mylib::base_val() != 40_i32) { trap(\"bad base\"); }\n"
+        "}\n"
+    );
+
+    const char *obj_ext = cli_obj_extension(cli_host_target().proj_target);
+    char obj_dir[512], dep_stamp[512], dep_obj[512], entry_obj[512], entry_stamp[512], link_stamp[512];
+    snprintf(obj_dir, sizeof(obj_dir), "%s/build/%s/debug/obj", app_dir, AE_HOST_TARGET_STR);
+    snprintf(dep_stamp, sizeof(dep_stamp), "%s/dep_2.sha256", obj_dir);
+    snprintf(dep_obj, sizeof(dep_obj), "%s/dep_2%s", obj_dir, obj_ext);
+    snprintf(entry_obj, sizeof(entry_obj), "%s/myapp%s", obj_dir, obj_ext);
+    snprintf(entry_stamp, sizeof(entry_stamp), "%s/myapp.sha256", obj_dir);
+    snprintf(link_stamp, sizeof(link_stamp), "%s/myapp.link.sha256", obj_dir);
+
+    /* 2. Cold build 1: populates obj/ stamps and runs cleanly */
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    TEST_ASSERT_TRUE(cli_file_exists(dep_stamp));
+    TEST_ASSERT_TRUE(cli_file_exists(entry_stamp));
+    TEST_ASSERT_TRUE(cli_file_exists(link_stamp));
+
+    char dep_fine_1[65], dep_whole_1[65], entry_h_1[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_1, dep_whole_1));
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, entry_stamp, entry_h_1, NULL));
+
+    /* 3. Warm build 2 (no changes): stamps unchanged and runs cleanly */
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+
+    /* 4. Edit ONLY entry (same calls into mylib): dep fine hash MUST stay identical (dep skipped!) */
+    write_text_file(
+        app_src,
+        "@entry func main() {\n"
+        "    let v: i32 = mylib::base_val() + 2_i32;\n"
+        "    if (v != 42_i32) { trap(\"bad v2\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    char dep_fine_2[65], dep_whole_2[65], entry_h_2[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_2, dep_whole_2));
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, entry_stamp, entry_h_2, NULL));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(dep_fine_1, dep_fine_2, "unchanged dep fine stamp must stay cached");
+    TEST_ASSERT_TRUE_MESSAGE(strcmp(dep_whole_1, dep_whole_2) != 0, "whole stamp must update after entry edit");
+    TEST_ASSERT_TRUE_MESSAGE(strcmp(entry_h_1, entry_h_2) != 0, "entry stamp must invalidate on entry edit");
+
+    /* 5. Reachability change: entry starts calling previously pruned mylib::extra_val() -> dep MUST rebuild */
+    write_text_file(
+        app_src,
+        "@entry func main() {\n"
+        "    if (mylib::base_val() + mylib::extra_val() != 140_i32) { trap(\"bad reach\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    char dep_fine_3[65], dep_whole_3[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_3, dep_whole_3));
+    TEST_ASSERT_TRUE_MESSAGE(strcmp(dep_fine_2, dep_fine_3) != 0, "dep stamp must invalidate when reachable set grows");
+
+    /* 6. Dep source edit -> both dep and entry rebuild cleanly */
+    write_text_file(
+        dep_src,
+        "@public func base_val(): i32 { return 40_i32; }\n"
+        "@public func extra_val(): i32 { return 200_i32; }\n"
+    );
+    write_text_file(
+        app_src,
+        "@entry func main() {\n"
+        "    if (mylib::base_val() + mylib::extra_val() != 240_i32) { trap(\"bad dep edit\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+
+    /* 7. Cold vs warm object byte-for-byte identity */
+    size_t warm_e_len = 0u, warm_d_len = 0u;
+    uint8_t *warm_e = cli_read_file_bytes(a, entry_obj, &warm_e_len);
+    uint8_t *warm_d = cli_read_file_bytes(a, dep_obj, &warm_d_len);
+    TEST_ASSERT_NOT_NULL(warm_e);
+    TEST_ASSERT_NOT_NULL(warm_d);
+    {
+        const char *cln[] = {"ae", "clean", "-p", app_dir};
+        CliRunCapture cc = run_cli(a, 4, cln, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(0, cc.rc);
+
+        const char *bld[] = {"ae", "build", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cb = run_cli(a, 6, bld, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cb.rc, cb.err_text);
+    }
+    size_t cold_e_len = 0u, cold_d_len = 0u;
+    uint8_t *cold_e = cli_read_file_bytes(a, entry_obj, &cold_e_len);
+    uint8_t *cold_d = cli_read_file_bytes(a, dep_obj, &cold_d_len);
+    TEST_ASSERT_EQUAL_UINT64((uint64_t)warm_e_len, (uint64_t)cold_e_len);
+    TEST_ASSERT_EQUAL_MEMORY(warm_e, cold_e, warm_e_len);
+    TEST_ASSERT_EQUAL_UINT64((uint64_t)warm_d_len, (uint64_t)cold_d_len);
+    TEST_ASSERT_EQUAL_MEMORY(warm_d, cold_d, warm_d_len);
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -2594,6 +3025,9 @@ int main(void) {
     RUN_TEST(test_cli_macos_sdk_and_rpath);
     RUN_TEST(test_cli_e2e_test_framework);
     RUN_TEST(test_cli_cpu_option);
+    RUN_TEST(test_cli_link_version_musl_dylib_and_icf);
+    RUN_TEST(test_cli_test_streaming_timing_and_timeout_reset);
+    RUN_TEST(test_cli_incremental_cache_and_invalidation);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

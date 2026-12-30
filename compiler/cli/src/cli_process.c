@@ -360,8 +360,32 @@ CliProcessResult cli_run_process(
 /* ========================================================================= */
 /* Monotonic clock & separate stdout/stderr capture with timeout (ae test)   */
 /* ========================================================================= */
+#ifdef _WIN32
+static INIT_ONCE g_win_qpc_once = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER g_win_qpc_freq;
+
+static BOOL CALLBACK init_win_qpc_freq(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    if (!QueryPerformanceFrequency(&g_win_qpc_freq)) {
+        g_win_qpc_freq.QuadPart = 0;
+    }
+    return TRUE;
+}
+#endif
+
 uint64_t cli_monotonic_ms(void) {
 #ifdef _WIN32
+    InitOnceExecuteOnce(&g_win_qpc_once, init_win_qpc_freq, NULL, NULL);
+    if (g_win_qpc_freq.QuadPart > 0) {
+        LARGE_INTEGER now;
+        if (QueryPerformanceCounter(&now)) {
+            uint64_t ticks = (uint64_t)now.QuadPart;
+            uint64_t freq = (uint64_t)g_win_qpc_freq.QuadPart;
+            return (ticks / freq) * 1000u + ((ticks % freq) * 1000u) / freq;
+        }
+    }
     return (uint64_t)GetTickCount64();
 #else
     struct timespec ts;
@@ -408,8 +432,19 @@ static BOOL CALLBACK init_win_spawn_cs(PINIT_ONCE once, PVOID param, PVOID *ctx)
     return TRUE;
 }
 
+typedef struct WinStreamShared {
+    CRITICAL_SECTION lock;
+    HANDLE reset_event;
+    uint64_t timeout_ms;
+    uint64_t deadline_ms;
+    CliStreamOnChunkFn on_chunk;
+    void *user_ctx;
+} WinStreamShared;
+
 typedef struct WinPipeReaderCtx {
     HANDLE handle;
+    bool is_stderr;
+    WinStreamShared *shared;
     char *buf;
     size_t len;
     size_t cap;
@@ -420,17 +455,37 @@ static DWORD WINAPI win_pipe_reader_thread(LPVOID arg) {
     char chunk[4096];
     DWORD got = 0;
     while (ReadFile(rc->handle, chunk, sizeof(chunk), &got, NULL) && got > 0) {
+        EnterCriticalSection(&rc->shared->lock);
+        size_t added_offset = rc->len;
         cap_buf_append(&rc->buf, &rc->len, &rc->cap, chunk, (size_t)got);
+        if (rc->shared->on_chunk != NULL) {
+            uint64_t now = cli_monotonic_ms();
+            CliStreamChunkInfo info;
+            info.is_stderr = rc->is_stderr;
+            info.full_buf = rc->buf;
+            info.full_len = rc->len;
+            info.added_offset = added_offset;
+            info.now_ms = now;
+            if (rc->shared->on_chunk(rc->shared->user_ctx, &info) && rc->shared->timeout_ms > 0u) {
+                rc->shared->deadline_ms = now + rc->shared->timeout_ms;
+                if (rc->shared->reset_event != NULL) {
+                    SetEvent(rc->shared->reset_event);
+                }
+            }
+        }
+        LeaveCriticalSection(&rc->shared->lock);
     }
     return 0;
 }
 #endif
 
-CliCaptureResult cli_run_process_captured(
+CliCaptureResult cli_run_process_streaming(
     const char *const *argv,
     size_t argc,
     const char *cwd,
-    uint64_t timeout_ms
+    uint64_t timeout_ms,
+    CliStreamOnChunkFn on_chunk,
+    void *user_ctx
 ) {
     CliCaptureResult res;
     memset(&res, 0, sizeof(res));
@@ -494,22 +549,77 @@ CliCaptureResult cli_run_process_captured(
 
     res.spawned = true;
 
+    WinStreamShared shared;
+    memset(&shared, 0, sizeof(shared));
+    InitializeCriticalSection(&shared.lock);
+    shared.reset_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    shared.timeout_ms = timeout_ms;
+    shared.deadline_ms = (timeout_ms > 0u) ? (t0 + timeout_ms) : 0u;
+    shared.on_chunk = on_chunk;
+    shared.user_ctx = user_ctx;
+
     WinPipeReaderCtx out_ctx;
     WinPipeReaderCtx err_ctx;
     memset(&out_ctx, 0, sizeof(out_ctx));
     memset(&err_ctx, 0, sizeof(err_ctx));
     out_ctx.handle = out_r;
+    out_ctx.is_stderr = false;
+    out_ctx.shared = &shared;
     err_ctx.handle = err_r;
+    err_ctx.is_stderr = true;
+    err_ctx.shared = &shared;
 
     HANDLE th_out = CreateThread(NULL, 0, win_pipe_reader_thread, &out_ctx, 0, NULL);
     HANDLE th_err = CreateThread(NULL, 0, win_pipe_reader_thread, &err_ctx, 0, NULL);
 
-    DWORD wait_ms = (timeout_ms == 0u || timeout_ms >= 0xFFFFFFFEu) ? INFINITE : (DWORD)timeout_ms;
-    DWORD wr = WaitForSingleObject(pi.hProcess, wait_ms);
-    if (wr == WAIT_TIMEOUT) {
-        res.timed_out = true;
-        TerminateProcess(pi.hProcess, 137u);
-        WaitForSingleObject(pi.hProcess, 5000u);
+    for (;;) {
+        DWORD wait_ms = INFINITE;
+        if (timeout_ms > 0u) {
+            EnterCriticalSection(&shared.lock);
+            uint64_t dl = shared.deadline_ms;
+            LeaveCriticalSection(&shared.lock);
+            uint64_t now = cli_monotonic_ms();
+            if (now >= dl) {
+                res.timed_out = true;
+                TerminateProcess(pi.hProcess, 137u);
+                WaitForSingleObject(pi.hProcess, 5000u);
+                break;
+            }
+            uint64_t rem = dl - now;
+            wait_ms = (rem >= 0xFFFFFFFEu) ? 0xFFFFFFFDu : (DWORD)rem;
+        }
+
+        if (shared.reset_event != NULL && timeout_ms > 0u) {
+            HANDLE waits[2] = {pi.hProcess, shared.reset_event};
+            DWORD wr = WaitForMultipleObjects(2u, waits, FALSE, wait_ms);
+            if (wr == WAIT_OBJECT_0) {
+                break;
+            }
+            if (wr == WAIT_OBJECT_0 + 1u) {
+                continue;
+            }
+            if (wr == WAIT_TIMEOUT) {
+                EnterCriticalSection(&shared.lock);
+                uint64_t dl = shared.deadline_ms;
+                LeaveCriticalSection(&shared.lock);
+                if (cli_monotonic_ms() >= dl) {
+                    res.timed_out = true;
+                    TerminateProcess(pi.hProcess, 137u);
+                    WaitForSingleObject(pi.hProcess, 5000u);
+                    break;
+                }
+                continue;
+            }
+            break;
+        } else {
+            DWORD wr = WaitForSingleObject(pi.hProcess, wait_ms);
+            if (wr == WAIT_TIMEOUT) {
+                res.timed_out = true;
+                TerminateProcess(pi.hProcess, 137u);
+                WaitForSingleObject(pi.hProcess, 5000u);
+            }
+            break;
+        }
     }
 
     DWORD code = 1;
@@ -527,6 +637,8 @@ CliCaptureResult cli_run_process_captured(
     }
     CloseHandle(out_r);
     CloseHandle(err_r);
+    if (shared.reset_event != NULL) CloseHandle(shared.reset_event);
+    DeleteCriticalSection(&shared.lock);
 
     res.exit_code = (int)code;
     res.stdout_data = out_ctx.buf;
@@ -605,12 +717,14 @@ CliCaptureResult cli_run_process_captured(
     size_t err_len = 0, err_cap = 0;
     bool out_open = true;
     bool err_open = true;
+    uint64_t deadline_base = t0;
     char chunk[4096];
 
     while (out_open || err_open) {
         int poll_ms = -1;
         if (timeout_ms > 0u) {
-            uint64_t elapsed = cli_monotonic_ms() - t0;
+            uint64_t now = cli_monotonic_ms();
+            uint64_t elapsed = (now >= deadline_base) ? (now - deadline_base) : 0u;
             if (elapsed >= timeout_ms) {
                 res.timed_out = true;
                 kill(-pid, SIGKILL);
@@ -652,7 +766,15 @@ CliCaptureResult cli_run_process_captured(
             for (;;) {
                 ssize_t got = read(out_pipe[0], chunk, sizeof(chunk));
                 if (got > 0) {
+                    size_t added_offset = out_len;
                     cap_buf_append(&out_buf, &out_len, &out_cap, chunk, (size_t)got);
+                    if (on_chunk != NULL) {
+                        uint64_t now = cli_monotonic_ms();
+                        CliStreamChunkInfo info = {false, out_buf, out_len, added_offset, now};
+                        if (on_chunk(user_ctx, &info)) {
+                            deadline_base = now;
+                        }
+                    }
                 } else if (got == 0) {
                     out_open = false;
                     break;
@@ -668,7 +790,15 @@ CliCaptureResult cli_run_process_captured(
             for (;;) {
                 ssize_t got = read(err_pipe[0], chunk, sizeof(chunk));
                 if (got > 0) {
+                    size_t added_offset = err_len;
                     cap_buf_append(&err_buf, &err_len, &err_cap, chunk, (size_t)got);
+                    if (on_chunk != NULL) {
+                        uint64_t now = cli_monotonic_ms();
+                        CliStreamChunkInfo info = {true, err_buf, err_len, added_offset, now};
+                        if (on_chunk(user_ctx, &info)) {
+                            deadline_base = now;
+                        }
+                    }
                 } else if (got == 0) {
                     err_open = false;
                     break;
@@ -686,9 +816,35 @@ CliCaptureResult cli_run_process_captured(
     close(err_pipe[0]);
 
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno == EINTR) continue;
-        break;
+    if (!res.timed_out && timeout_ms > 0u) {
+        /* Guard against a child that closed stdout/stderr early and then hung */
+        for (;;) {
+            pid_t wr = waitpid(pid, &status, WNOHANG);
+            if (wr == pid) break;
+            if (wr < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            uint64_t now = cli_monotonic_ms();
+            uint64_t elapsed = (now >= deadline_base) ? (now - deadline_base) : 0u;
+            if (elapsed >= timeout_ms) {
+                res.timed_out = true;
+                kill(-pid, SIGKILL);
+                kill(pid, SIGKILL);
+                while (waitpid(pid, &status, 0) < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                break;
+            }
+            struct timespec ts = {0, 5000000L}; /* 5 ms */
+            (void)nanosleep(&ts, NULL);
+        }
+    } else {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
     }
     if (WIFEXITED(status)) {
         res.exit_code = WEXITSTATUS(status);
@@ -705,4 +861,13 @@ CliCaptureResult cli_run_process_captured(
     res.duration_ms = cli_monotonic_ms() - t0;
     return res;
 #endif
+}
+
+CliCaptureResult cli_run_process_captured(
+    const char *const *argv,
+    size_t argc,
+    const char *cwd,
+    uint64_t timeout_ms
+) {
+    return cli_run_process_streaming(argv, argc, cwd, timeout_ms, NULL, NULL);
 }
