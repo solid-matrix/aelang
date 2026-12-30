@@ -1331,8 +1331,8 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let old_and: u32 = Atomic::fetch_and_release$[u32](p32, 0xFFu32);\n"
         "    let old_or: u32 = Atomic::fetch_or_acq_rel$[u32](p32, 0x10u32);\n"
         "    let old_xor: u32 = Atomic::fetch_xor_seq_cst$[u32](p32, 0x01u32);\n"
-        "    let r1: Status$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
-        "    let r2: Status$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
+        "    let r1: StatusWith$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
+        "    let r2: StatusWith$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
         "    let r1v: &u32 = @var(0u32);\n"
         "    if (r1 is ::Error) { set r1v = r1 as ::Error; }\n"
         "    let r2v: &u32 = @var(0u32);\n"
@@ -1342,12 +1342,12 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Atomic::store_relaxed$[bool](pb, bl);\n"
         "    let bsw: bool = Atomic::swap_seq_cst$[bool](pb, true);\n"
         "    let bx: bool = Atomic::fetch_xor_acq_rel$[bool](pb, bsw);\n"
-        "    let bcas: Status$[bool] = Atomic::cas_seq_cst_relaxed$[bool](pb, bx, false);\n"
+        "    let bcas: StatusWith$[bool] = Atomic::cas_seq_cst_relaxed$[bool](pb, bx, false);\n"
         "    // reference atomics (&u32)\n"
         "    let pl: &u32 = Atomic::load_acquire$[&u32](pp);\n"
         "    Atomic::store_release$[&u32](pp, pl);\n"
         "    let psw: &u32 = Atomic::swap_acq_rel$[&u32](pp, p32);\n"
-        "    let pcas: Status$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
+        "    let pcas: StatusWith$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
         "    let _pr = @var(p32);\n"
         "    if (pcas is ::Error) { set _pr = pcas as ::Error; }\n"
         "    // Atomic fences, compiler fences & spin_loop\n"
@@ -1589,12 +1589,12 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
         "    words: [8192u]u64,\n"
         "    len: usize,\n"
         "}\n"
-        "func make_big(v: u64): Result$[Big64K, u32] {\n"
+        "func make_big(v: u64): ResultWith$[Big64K, u32] {\n"
         "    let b: &Big64K = @var(Big64K{ words = @zeroed([8192u]u64), len = 1u });\n"
         "    set b.words[0u] = v;\n"
-        "    return Result$[Big64K, u32]::Value{ *b };\n"
+        "    return ResultWith$[Big64K, u32]::Value{ *b };\n"
         "}\n"
-        "func read_big(r: Result$[Big64K, u32]): u64 {\n"
+        "func read_big(r: ResultWith$[Big64K, u32]): u64 {\n"
         "    let b: Big64K = r as ::Value;\n"
         "    return b.words[0u] + @itoi(u64, b.len);\n"
         "}\n"
@@ -2501,7 +2501,7 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "    let _uo = UnitOnly::B;\n"
             "    return a + b + c + d;\n"
             "}\n"
-            "func cas_probe(p: &u64, exp: u64, des: u64): core::Status$[u64] {\n"
+            "func cas_probe(p: &u64, exp: u64, des: u64): core::StatusWith$[u64] {\n"
             "    return core::Atomic::cas_acq_rel_acquire$[u64](p, exp, des);\n"
             "}\n"
             "@export(\"entry_layout\") func entry_layout(x: u64, p: &u64) cdecl: u64 {\n"
@@ -2558,7 +2558,7 @@ static void test_ir_variant_layout_and_nrvo(void) {
         /* Outer struct embedding OptU64, Res24, U8, ExitSt stays NON-PACKED */
         TEST_ASSERT_FALSE(sv_contains(ir, "= type <{ i8, [7 x i8],"));
 
-        /* Atomic::cas returns pure SSA Status$[u64] = { i8, i64 } with zero %cas.res alloca */
+        /* Atomic::cas returns pure SSA StatusWith$[u64] = { i8, i64 } with zero %cas.res alloca */
         StringView cas_fn = sv_extract_func_ir(ir, "cas_acq_rel_acquire");
         TEST_ASSERT_TRUE(cas_fn.length > 0u);
         TEST_ASSERT_TRUE(sv_contains(cas_fn, "{ i8, i64 }"));

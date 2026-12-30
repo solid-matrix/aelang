@@ -8,33 +8,33 @@ struct Reader {
     @internal pos: usize,
     @internal end: usize,
     @internal ctx: &Opaque,
-    @internal fill_fn: &func(&Opaque, Slice$[u8]): Result$[usize, Error],
+    @internal fill_fn: &func(&Opaque, Slice$[u8]): Result$[usize],
     @internal fixed: bool,
 }
 
 @internal
-func eof_fill(ctx: &Opaque, dst: Slice$[u8]): Result$[usize, Error] {
-    return Result$[usize, Error]::Value{ 0u };
+func eof_fill(ctx: &Opaque, dst: Slice$[u8]): Result$[usize] {
+    return Result$[usize]::Value{ 0u };
 }
 
 @internal
-func reader_fill_once(r: &Reader, dst: Slice$[u8]): Result$[usize, Error] {
+func reader_fill_once(r: &Reader, dst: Slice$[u8]): Result$[usize] {
     while (true) {
         match ((*(r.fill_fn))(*(r.ctx), dst))
         ::Value as got {
             if (got > dst.len) {
                 trap("Reader: out of range: source returned byte count exceeding buffer len");
             }
-            return Result$[usize, Error]::Value{ got };
+            return Result$[usize]::Value{ got };
         }
         ::Error as err {
             if (err.kind == ErrorKind::Interrupted) {
                 continue;
             }
-            return Result$[usize, Error]::Error{ err };
+            return Result$[usize]::Error{ err };
         }
     }
-    return Result$[usize, Error]::Value{ 0u };
+    return Result$[usize]::Value{ 0u };
 }
 
 @internal
@@ -56,13 +56,13 @@ func reader_rebase(r: &Reader) {
 }
 
 @internal
-func reader_fill_more(r: &Reader): Result$[usize, Error] {
+func reader_fill_more(r: &Reader): Result$[usize] {
     let cap = *(r.buffer_cap);
     if (*(r.end) == cap) {
         if (*(r.pos) > 0u) {
             reader_rebase(r);
         } else {
-            return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+            return Result$[usize]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
         }
     }
     let cur_end = *(r.end);
@@ -73,10 +73,10 @@ func reader_fill_more(r: &Reader): Result$[usize, Error] {
     match (reader_fill_once(r, dst))
     ::Value as got {
         set r.end = cur_end + got;
-        return Result$[usize, Error]::Value{ got };
+        return Result$[usize]::Value{ got };
     }
     ::Error as err {
-        return Result$[usize, Error]::Error{ err };
+        return Result$[usize]::Error{ err };
     }
 }
 
@@ -87,10 +87,10 @@ func reader_fill_more(r: &Reader): Result$[usize, Error] {
 @public
 func Reader::make(
     ctx: &Opaque,
-    fill_fn: &func(&Opaque, Slice$[u8]): Result$[usize, Error],
+    fill_fn: &func(&Opaque, Slice$[u8]): Result$[usize],
     buffer: Slice$[u8]
 ): Reader {
-    if (fill_fn == @null(&func(&Opaque, Slice$[u8]): Result$[usize, Error])) {
+    if (fill_fn == @null(&func(&Opaque, Slice$[u8]): Result$[usize])) {
         trap("Reader::make: invalid argument: requires non-null fill_fn");
     }
     if (buffer.len > 0u && buffer.data == @null(&u8)) {
@@ -184,52 +184,52 @@ func Reader::consume(r: &Reader, count: usize) {
 // =========================================================================
 
 @public
-func Reader::peek(r: &Reader): Result$[View$[u8], Error] {
+func Reader::peek(r: &Reader): Result$[View$[u8]] {
     if (*(r.pos) < *(r.end)) {
-        return Result$[View$[u8], Error]::Value{ Reader::buffered(r) };
+        return Result$[View$[u8]]::Value{ Reader::buffered(r) };
     }
     if (*(r.fixed)) {
-        return Result$[View$[u8], Error]::Value{ View$[u8]::empty() };
+        return Result$[View$[u8]]::Value{ View$[u8]::empty() };
     }
     if (*(r.buffer_cap) == 0u) {
-        return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+        return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
     }
     set r.pos = 0u;
     set r.end = 0u;
     match (reader_fill_more(r))
     ::Value {
-        return Result$[View$[u8], Error]::Value{ Reader::buffered(r) };
+        return Result$[View$[u8]]::Value{ Reader::buffered(r) };
     }
     ::Error as err {
-        return Result$[View$[u8], Error]::Error{ err };
+        return Result$[View$[u8]]::Error{ err };
     }
 }
 
 @public
-func Reader::peek_exact(r: &Reader, count: usize): Result$[View$[u8], Error] {
+func Reader::peek_exact(r: &Reader, count: usize): Result$[View$[u8]] {
     if (count == 0u) {
-        return Result$[View$[u8], Error]::Value{ View$[u8]::empty() };
+        return Result$[View$[u8]]::Value{ View$[u8]::empty() };
     }
     while (*(r.end) - *(r.pos) < count) {
         if (*(r.fixed)) {
-            return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
+            return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
         }
         let cap = *(r.buffer_cap);
         if (count > cap) {
-            return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+            return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
         }
         if (cap - *(r.pos) < count) {
             reader_rebase(r);
         }
         let res = reader_fill_more(r);
         if (res is ::Error) {
-            return Result$[View$[u8], Error]::Error{ res as ::Error };
+            return Result$[View$[u8]]::Error{ res as ::Error };
         }
         if ((res as ::Value) == 0u) {
-            return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
+            return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
         }
     }
-    return Result$[View$[u8], Error]::Value{
+    return Result$[View$[u8]]::Value{
         View$[u8]{
             data = @offset(*(r.ro_ptr), *(r.pos)),
             len = count,
@@ -238,19 +238,19 @@ func Reader::peek_exact(r: &Reader, count: usize): Result$[View$[u8], Error] {
 }
 
 @public
-func Reader::take(r: &Reader, count: usize): Result$[View$[u8], Error] {
+func Reader::take(r: &Reader, count: usize): Result$[View$[u8]] {
     match (Reader::peek_exact(r, count))
     ::Value as view {
         set r.pos = *(r.pos) + count;
-        return Result$[View$[u8], Error]::Value{ view };
+        return Result$[View$[u8]]::Value{ view };
     }
     ::Error as err {
-        return Result$[View$[u8], Error]::Error{ err };
+        return Result$[View$[u8]]::Error{ err };
     }
 }
 
 @public
-func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
+func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8]] {
     let scan_from = @var(*(r.pos));
     while (true) {
         let cur_end = *(r.end);
@@ -266,9 +266,9 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
                 let len = match_pos - start;
                 set r.pos = match_pos + 1u;
                 if (len == 0u) {
-                    return Result$[View$[u8], Error]::Value{ View$[u8]::empty() };
+                    return Result$[View$[u8]]::Value{ View$[u8]::empty() };
                 }
-                return Result$[View$[u8], Error]::Value{
+                return Result$[View$[u8]]::Value{
                     View$[u8]{ data = @offset(*(r.ro_ptr), start), len = len },
                 };
             }
@@ -276,58 +276,58 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
         if (*(r.fixed)) {
             let start = *(r.pos);
             if (start >= cur_end) {
-                return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+                return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
             }
             set r.pos = cur_end;
-            return Result$[View$[u8], Error]::Value{
+            return Result$[View$[u8]]::Value{
                 View$[u8]{ data = @offset(*(r.ro_ptr), start), len = cur_end - start },
             };
         }
         let cap = *(r.buffer_cap);
         if (cap == 0u) {
-            return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+            return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
         }
         if (cur_end == cap) {
             if (*(r.pos) > 0u) {
                 reader_rebase(r);
             } else {
-                return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+                return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
             }
         }
         set scan_from = *(r.end);
         let res = reader_fill_more(r);
         if (res is ::Error) {
-            return Result$[View$[u8], Error]::Error{ res as ::Error };
+            return Result$[View$[u8]]::Error{ res as ::Error };
         }
         if ((res as ::Value) == 0u) {
             let start = *(r.pos);
             let fin_end = *(r.end);
             if (start >= fin_end) {
-                return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+                return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
             }
             set r.pos = fin_end;
-            return Result$[View$[u8], Error]::Value{
+            return Result$[View$[u8]]::Value{
                 View$[u8]{ data = @offset(*(r.ro_ptr), start), len = fin_end - start },
             };
         }
     }
-    return Result$[View$[u8], Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+    return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
 }
 
 @public
-func Reader::take_line(r: &Reader): Result$[String, Error] {
+func Reader::take_line(r: &Reader): Result$[String] {
     match (Reader::take_until(r, b'\n'))
     ::Value as bytes {
         let out_len = @var(bytes.len);
         if (*out_len > 0u && *@offset(bytes.data, *out_len - 1u) == b'\r') {
             set out_len = *out_len - 1u;
         }
-        return Result$[String, Error]::Value{
+        return Result$[String]::Value{
             String::from_view(View$[u8]{ data = bytes.data, len = *out_len }),
         };
     }
     ::Error as err {
-        return Result$[String, Error]::Error{ err };
+        return Result$[String]::Error{ err };
     }
 }
 
@@ -336,27 +336,27 @@ func Reader::take_line(r: &Reader): Result$[String, Error] {
 // =========================================================================
 
 @public
-func Reader::read_byte(r: &Reader): Result$[u8, Error] {
+func Reader::read_byte(r: &Reader): Result$[u8] {
     let cur_pos = *(r.pos);
     if (cur_pos < *(r.end)) {
         let b = *@offset(*(r.ro_ptr), cur_pos);
         set r.pos = cur_pos + 1u;
-        return Result$[u8, Error]::Value{ b };
+        return Result$[u8]::Value{ b };
     }
     if (*(r.fixed)) {
-        return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+        return Result$[u8]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
     }
     if (*(r.buffer_cap) == 0u) {
         let one = @var_uninit([1u]u8);
         match (reader_fill_once(r, Slice$[u8]::from_array$[1u](one)))
         ::Value as got {
             if (got == 0u) {
-                return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+                return Result$[u8]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
             }
-            return Result$[u8, Error]::Value{ *(one[0u]) };
+            return Result$[u8]::Value{ *(one[0u]) };
         }
         ::Error as err {
-            return Result$[u8, Error]::Error{ err };
+            return Result$[u8]::Error{ err };
         }
     }
     set r.pos = 0u;
@@ -364,20 +364,20 @@ func Reader::read_byte(r: &Reader): Result$[u8, Error] {
     match (reader_fill_more(r))
     ::Value as got {
         if (got == 0u) {
-            return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
+            return Result$[u8]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
         }
         set r.pos = 1u;
-        return Result$[u8, Error]::Value{ *(*(r.buffer_ptr)) };
+        return Result$[u8]::Value{ *(*(r.buffer_ptr)) };
     }
     ::Error as err {
-        return Result$[u8, Error]::Error{ err };
+        return Result$[u8]::Error{ err };
     }
 }
 
 @public
-func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize, Error] {
+func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize] {
     if (dst.len == 0u) {
-        return Result$[usize, Error]::Value{ 0u };
+        return Result$[usize]::Value{ 0u };
     }
     let cur_pos = *(r.pos);
     let cur_end = *(r.end);
@@ -385,10 +385,10 @@ func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize, Error] {
         let take_n = usize::min(dst.len, cur_end - cur_pos);
         Memory::copy_bytes(dst.data, @offset(*(r.ro_ptr), cur_pos), take_n);
         Reader::consume(r, take_n);
-        return Result$[usize, Error]::Value{ take_n };
+        return Result$[usize]::Value{ take_n };
     }
     if (*(r.fixed)) {
-        return Result$[usize, Error]::Value{ 0u };
+        return Result$[usize]::Value{ 0u };
     }
     if (dst.len >= *(r.buffer_cap)) {
         return reader_fill_once(r, dst);
@@ -401,122 +401,122 @@ func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize, Error] {
     }
     let got = res as ::Value;
     if (got == 0u) {
-        return Result$[usize, Error]::Value{ 0u };
+        return Result$[usize]::Value{ 0u };
     }
     let take_n = usize::min(dst.len, got);
     Memory::copy_bytes(dst.data, *(r.buffer_ptr), take_n);
     set r.pos = take_n;
-    return Result$[usize, Error]::Value{ take_n };
+    return Result$[usize]::Value{ take_n };
 }
 
 @public
-func Reader::read_exact(r: &Reader, dst: Slice$[u8]): Status$[Error] {
+func Reader::read_exact(r: &Reader, dst: Slice$[u8]): Status {
     let offset = @var(0u);
     while (*offset < dst.len) {
         let rem = Slice$[u8]::sub(dst, *offset, dst.len - *offset);
         match (Reader::read(r, rem))
         ::Value as got {
             if (got == 0u) {
-                return Status$[Error]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
+                return Status::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
             }
             set offset = *offset + got;
         }
         ::Error as err {
-            return Status$[Error]::Error{ err };
+            return Status::Error{ err };
         }
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Reader::skip(r: &Reader, count: usize): Status$[Error] {
+func Reader::skip(r: &Reader, count: usize): Status {
     if (count == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let rem = @var(count);
     if (*(r.fixed) || *(r.buffer_cap) > 0u) {
         while (*rem > 0u) {
             let peek_res = Reader::peek(r);
             if (peek_res is ::Error) {
-                return Status$[Error]::Error{ peek_res as ::Error };
+                return Status::Error{ peek_res as ::Error };
             }
             let avail = peek_res as ::Value;
             if (avail.len == 0u) {
-                return Status$[Error]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
+                return Status::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
             }
             let step = usize::min(*rem, avail.len);
             Reader::consume(r, step);
             set rem = *rem - step;
         }
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let relay = @var_uninit([512u]u8);
     while (*rem > 0u) {
         let chunk = usize::min(*rem, 512u);
         let res = reader_fill_once(r, Slice$[u8]{ data = relay[0u], len = chunk });
         if (res is ::Error) {
-            return Status$[Error]::Error{ res as ::Error };
+            return Status::Error{ res as ::Error };
         }
         let got = res as ::Value;
         if (got == 0u) {
-            return Status$[Error]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
+            return Status::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
         }
         set rem = *rem - got;
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64, Error] {
+func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
     let total = @var(0_u64);
     if (*(r.fixed) || *(r.buffer_cap) > 0u) {
         while (true) {
             let peek_res = Reader::peek(r);
             if (peek_res is ::Error) {
-                return Result$[u64, Error]::Error{ peek_res as ::Error };
+                return Result$[u64]::Error{ peek_res as ::Error };
             }
             let chunk = peek_res as ::Value;
             if (chunk.len == 0u) {
-                return Result$[u64, Error]::Value{ *total };
+                return Result$[u64]::Value{ *total };
             }
             let wst = Writer::write(w, chunk);
             if (wst is ::Error) {
-                return Result$[u64, Error]::Error{ wst as ::Error };
+                return Result$[u64]::Error{ wst as ::Error };
             }
             Reader::consume(r, chunk.len);
             set total = *total + @itoi(u64, chunk.len);
         }
-        return Result$[u64, Error]::Value{ *total };
+        return Result$[u64]::Value{ *total };
     }
     let relay = @var_uninit([512u]u8);
     let relay_slice = Slice$[u8]::from_array$[512u](relay);
     while (true) {
         let rres = Reader::read(r, relay_slice);
         if (rres is ::Error) {
-            return Result$[u64, Error]::Error{ rres as ::Error };
+            return Result$[u64]::Error{ rres as ::Error };
         }
         let got = rres as ::Value;
         if (got == 0u) {
-            return Result$[u64, Error]::Value{ *total };
+            return Result$[u64]::Value{ *total };
         }
         let wst = Writer::write(w, View$[u8]{ data = relay[0u], len = got });
         if (wst is ::Error) {
-            return Result$[u64, Error]::Error{ wst as ::Error };
+            return Result$[u64]::Error{ wst as ::Error };
         }
         set total = *total + @itoi(u64, got);
     }
-    return Result$[u64, Error]::Value{ *total };
+    return Result$[u64]::Value{ *total };
 }
 
 @public
-func Reader::read_all(r: &Reader, dst: &Buffer): Result$[usize, Error] {
+func Reader::read_all(r: &Reader, dst: &Buffer): Result$[usize] {
     let start_len = Buffer::len(dst);
     let w = @var(Buffer::as_writer(dst));
     match (Reader::copy_to(r, w))
     ::Value {
-        return Result$[usize, Error]::Value{ Buffer::len(dst) - start_len };
+        return Result$[usize]::Value{ Buffer::len(dst) - start_len };
     }
     ::Error as err {
-        return Result$[usize, Error]::Error{ err };
+        return Result$[usize]::Error{ err };
     }
 }

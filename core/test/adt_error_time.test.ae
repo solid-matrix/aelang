@@ -1,7 +1,7 @@
 // Tests for Ordering, Option, Result, Status, ErrorKind, Error, trap_error, Duration, Time, SeekPos.
 
 @internal
-func sample_domain_format(w: &Writer, kind: ErrorKind, code: u32): Status$[Error] {
+func sample_domain_format(w: &Writer, kind: ErrorKind, code: u32): Status {
     if (code == 42_u32) {
         return Error::format_parts(w, "fs", kind, "missing.txt");
     }
@@ -37,23 +37,43 @@ func test_ordering_option_result_status() {
     t_assert_fmt$[Option$[u32]](o_none, "None", "opt fmt None");
     t_assert_fmt$[Option$[u32]](o_some, "Some(7)", "opt fmt Some");
 
-    // Result
-    let r_ok = Result$[u32, i32]::Value{ 10_u32 };
-    let r_err = Result$[u32, i32]::Error{ -3_i32 };
-    t_assert(Result$[u32, i32]::equal(r_ok, Result$[u32, i32]::Value{ 10_u32 }), "res eq value");
-    t_assert(!Result$[u32, i32]::equal(r_ok, r_err), "res ne");
-    t_assert(t_hash_of$[Result$[u32, i32]](r_ok) != t_hash_of$[Result$[u32, i32]](r_err), "res hash");
-    t_assert_fmt$[Result$[u32, i32]](r_ok, "Value(10)", "res fmt Value");
-    t_assert_fmt$[Result$[u32, i32]](r_err, "Error(-3)", "res fmt Error");
+    // Result (default Error)
+    let dr_ok = Result$[u32]::Value{ 10_u32 };
+    let dr_err = Result$[u32]::Error{ Error::from_kind(ErrorKind::NotFound) };
+    t_assert(Result$[u32]::equal(dr_ok, Result$[u32]::Value{ 10_u32 }), "res eq value");
+    t_assert(Result$[u32]::equal(dr_err, Result$[u32]::Error{ Error::from_kind(ErrorKind::NotFound) }), "res eq error");
+    t_assert(!Result$[u32]::equal(dr_ok, dr_err), "res ne");
+    t_assert(t_hash_of$[Result$[u32]](dr_ok) != t_hash_of$[Result$[u32]](dr_err), "res hash");
+    t_assert_fmt$[Result$[u32]](dr_ok, "Value(10)", "res fmt Value");
+    t_assert_fmt$[Result$[u32]](dr_err, "Error(not found)", "res fmt Error");
 
-    // Status
-    let s_ok = Status$[u32]::Success;
-    let s_err = Status$[u32]::Error{ 9_u32 };
-    t_assert(Status$[u32]::equal(s_ok, Status$[u32]::Success), "st eq success");
-    t_assert(!Status$[u32]::equal(s_ok, s_err), "st ne");
-    t_assert(t_hash_of$[Status$[u32]](s_ok) != t_hash_of$[Status$[u32]](s_err), "st hash");
-    t_assert_fmt$[Status$[u32]](s_ok, "Success", "st fmt Success");
-    t_assert_fmt$[Status$[u32]](s_err, "Error(9)", "st fmt Error");
+    // Status (default Error)
+    let ds_ok = Status::Success;
+    let ds_err = Status::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
+    t_assert(Status::equal(ds_ok, Status::Success), "st eq success");
+    t_assert(Status::equal(ds_err, Status::Error{ Error::from_kind(ErrorKind::OutOfMemory) }), "st eq error");
+    t_assert(!Status::equal(ds_ok, ds_err), "st ne");
+    t_assert(t_hash_of$[Status](ds_ok) != t_hash_of$[Status](ds_err), "st hash");
+    t_assert_fmt$[Status](ds_ok, "Success", "st fmt Success");
+    t_assert_fmt$[Status](ds_err, "Error(out of memory)", "st fmt Error");
+
+    // ResultWith (custom E)
+    let r_ok = ResultWith$[u32, i32]::Value{ 10_u32 };
+    let r_err = ResultWith$[u32, i32]::Error{ -3_i32 };
+    t_assert(ResultWith$[u32, i32]::equal(r_ok, ResultWith$[u32, i32]::Value{ 10_u32 }), "res_with eq value");
+    t_assert(!ResultWith$[u32, i32]::equal(r_ok, r_err), "res_with ne");
+    t_assert(t_hash_of$[ResultWith$[u32, i32]](r_ok) != t_hash_of$[ResultWith$[u32, i32]](r_err), "res_with hash");
+    t_assert_fmt$[ResultWith$[u32, i32]](r_ok, "Value(10)", "res_with fmt Value");
+    t_assert_fmt$[ResultWith$[u32, i32]](r_err, "Error(-3)", "res_with fmt Error");
+
+    // StatusWith (custom E)
+    let s_ok = StatusWith$[u32]::Success;
+    let s_err = StatusWith$[u32]::Error{ 9_u32 };
+    t_assert(StatusWith$[u32]::equal(s_ok, StatusWith$[u32]::Success), "st_with eq success");
+    t_assert(!StatusWith$[u32]::equal(s_ok, s_err), "st_with ne");
+    t_assert(t_hash_of$[StatusWith$[u32]](s_ok) != t_hash_of$[StatusWith$[u32]](s_err), "st_with hash");
+    t_assert_fmt$[StatusWith$[u32]](s_ok, "Success", "st_with fmt Success");
+    t_assert_fmt$[StatusWith$[u32]](s_err, "Error(9)", "st_with fmt Error");
 }
 
 @test
@@ -275,7 +295,7 @@ func test_variant_match_comprehensive() {
     t_assert_eq$[u64](*defer_sum, 217_u64, "match loop defer continue else");
 
     // 3. Match with break out of enclosing loop + chained `as ::Case`
-    let nested = Result$[Option$[i32], Error]::Value{ Option$[i32]::Some{ 42 } };
+    let nested = Result$[Option$[i32]]::Value{ Option$[i32]::Some{ 42 } };
     t_assert(nested is ::Value && (nested as ::Value) is ::Some, "chained is ::Case");
     t_assert_eq$[i32](nested as ::Value as ::Some, 42, "chained as ::Case");
 

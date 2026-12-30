@@ -223,12 +223,12 @@ func f32::to_be_bytes(value: f32): [4u]u8 {
 }
 
 @public
-func f32::format(w: &Writer, value: f32, spec: String): Status$[Error] {
+func f32::format(w: &Writer, value: f32, spec: String): Status {
     return fmt_f32_core(w, value, spec);
 }
 
 @public
-func f32::parse(s: String, spec: String): Result$[f32, Error] {
+func f32::parse(s: String, spec: String): Result$[f32] {
     return parse_f32_core(s, spec);
 }
 

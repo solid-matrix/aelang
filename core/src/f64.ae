@@ -223,12 +223,12 @@ func f64::to_be_bytes(value: f64): [8u]u8 {
 }
 
 @public
-func f64::format(w: &Writer, value: f64, spec: String): Status$[Error] {
+func f64::format(w: &Writer, value: f64, spec: String): Status {
     return fmt_f64_core(w, value, spec);
 }
 
 @public
-func f64::parse(s: String, spec: String): Result$[f64, Error] {
+func f64::parse(s: String, spec: String): Result$[f64] {
     return parse_f64_core(s, spec);
 }
 

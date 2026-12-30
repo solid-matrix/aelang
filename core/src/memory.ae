@@ -411,25 +411,25 @@ func Memory::is_aligned(addr: usize, align: usize): bool {
 }
 
 @public
-func Memory::align_up(addr: usize, align: usize): Result$[usize, Error] {
+func Memory::align_up(addr: usize, align: usize): Result$[usize] {
     if (!usize::is_power_of_two(align)) {
-        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
+        return Result$[usize]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
     match (usize::checked_add(addr, mask))
     ::Value as sum {
-        return Result$[usize, Error]::Value{ sum & ~mask };
+        return Result$[usize]::Value{ sum & ~mask };
     }
     ::Error as err {
-        return Result$[usize, Error]::Error{ err };
+        return Result$[usize]::Error{ err };
     }
 }
 
 @public
-func Memory::align_down(addr: usize, align: usize): Result$[usize, Error] {
+func Memory::align_down(addr: usize, align: usize): Result$[usize] {
     if (!usize::is_power_of_two(align)) {
-        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
+        return Result$[usize]::Error{ Error::from_kind(ErrorKind::InvalidArgument) };
     }
     let mask = align - 1u;
-    return Result$[usize, Error]::Value{ addr & ~mask };
+    return Result$[usize]::Value{ addr & ~mask };
 }

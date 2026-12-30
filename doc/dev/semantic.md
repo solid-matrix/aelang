@@ -835,7 +835,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
    - 校验全部声明注解的名称、实参形态、合法位置、重复与互斥约束，以及 `@intrinsic` 仅限 `core`；
    - 对 `@test` 与 `@expect_trap` / `@expect_trap("...")` 执行声明级注解与签名校验（仅限命名空间级非泛型无参无返回值默认调用约定有体函数，禁止与 `@public` 及 `@entry`/`@import`/`@export`/`@intrinsic` 混用，`@expect_trap` 仅允许附于 `@test` 且带参时须为非空单字符串字面量）；若当前构建为非测试构建或所属项目非入口项目，完成上述声明校验后直接忽略该 `@test` 声明，不登记入命名空间且不检查其函数体。
 2. **Stage 2 — `core` 契约校验与非泛型类型骨架 / 布局**
-   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`View$[T]`/`Result$[T, E]` 默认布局与字段/分支、19 个无符号位操作、1 个 `u64::mul_high`、2 个浮点 `sqrt`、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 93 项 `@intrinsic` 函数）；
+   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`View$[T]`/`StatusWith$[E]` 默认布局与字段/分支、19 个无符号位操作、1 个 `u64::mul_high`、2 个浮点 `sqrt`、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 93 项 `@intrinsic` 函数）；
    - 解析所有非泛型类型定义、字段/分支/枚举底层类型、`@align(N)` 与顶层声明签名；
    - 计算非泛型完整类型布局（检查按值包含环、`variant` 标签越界、`isize::MAX` 溢出与 `target.max_align` 上限），校验 `@public` 接口不泄露 `@internal` 名义类型与字段/关联声明可见性不宽于所属类型。
 3. **Stage 3 — 顶层常量求值、静态初值与 FFI 符号表**

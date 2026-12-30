@@ -8,7 +8,7 @@ variant SeekPos: u8 {
 }
 
 @internal
-func seek_pos_apply_delta(base: u64, delta: i64): Result$[u64, Error] {
+func seek_pos_apply_delta(base: u64, delta: i64): Result$[u64] {
     if (delta >= 0_i64) {
         return u64::checked_add(base, @bitcast(u64, delta));
     }
@@ -16,10 +16,10 @@ func seek_pos_apply_delta(base: u64, delta: i64): Result$[u64, Error] {
 }
 
 @public
-func SeekPos::resolve(pos: SeekPos, current: u64, total_len: u64): Result$[u64, Error] {
+func SeekPos::resolve(pos: SeekPos, current: u64, total_len: u64): Result$[u64] {
     match (pos)
     ::Start as offset {
-        return Result$[u64, Error]::Value{ offset };
+        return Result$[u64]::Value{ offset };
     }
     ::Current as delta {
         return seek_pos_apply_delta(current, delta);
@@ -61,9 +61,9 @@ func SeekPos::hash(h: &Hasher, pos: SeekPos) {
 }
 
 @public
-func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status$[Error] {
+func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     match (pos)
     ::Start as offset {

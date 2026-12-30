@@ -1354,7 +1354,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             "invalid core::View$[T] layout contract");
     }
 
-    /* Verify Status$[E]: u8 { Success, Error: E } */
+    /* Verify StatusWith$[E]: u8 { Success, Error: E } */
     bool status_ok = false;
     if (ctx->core_status_sym != NULL && ctx->core_status_sym->kind == SEMA_SYM_TYPE &&
         ctx->core_status_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_status_sym->is_generic &&
@@ -1384,7 +1384,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
         sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, cp, 0,
             ctx->core_status_sym ? ctx->core_status_sym->source : NULL,
             ctx->core_status_sym ? ctx->core_status_sym->span : (Span){0, 0},
-            "invalid core::Status$[E] layout contract");
+            "invalid core::StatusWith$[E] layout contract");
     }
 
     /* Validate every @intrinsic declaration in core & require all 90 trusted intrinsics exist */

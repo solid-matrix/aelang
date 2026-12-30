@@ -1541,7 +1541,7 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     SemaNamespace *core_root = ctx->projects[ctx->core_project_id].root_ns;
     ctx->core_string_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("String"));
     ctx->core_view_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("View"));
-    ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Status"));
+    ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("StatusWith"));
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
     ctx->core_simd_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Simd"));
     ctx->core_simd_mask_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("SimdMask"));

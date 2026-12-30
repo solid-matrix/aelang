@@ -81,9 +81,9 @@ func Ordering::hash(h: &Hasher, o: Ordering) {
 }
 
 @public
-func Ordering::format(w: &Writer, o: Ordering, spec: String): Status$[Error] {
+func Ordering::format(w: &Writer, o: Ordering, spec: String): Status {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     match (o)
     ::Less {

@@ -122,38 +122,38 @@ func Duration::hash(h: &Hasher, d: Duration) {
 }
 
 @public
-func Duration::checked_add(left: Duration, right: Duration): Result$[Duration, Error] {
+func Duration::checked_add(left: Duration, right: Duration): Result$[Duration] {
     let s_res = u64::checked_add(left.secs_val, right.secs_val);
     if (s_res is ::Error) {
-        return Result$[Duration, Error]::Error{ s_res as ::Error };
+        return Result$[Duration]::Error{ s_res as ::Error };
     }
     let s = @var(s_res as ::Value);
     let n = @var(left.nanos_val + right.nanos_val);
     if (*n >= DURATION_NANOS_PER_SEC_U32) {
         let carry_res = u64::checked_add(*s, 1_u64);
         if (carry_res is ::Error) {
-            return Result$[Duration, Error]::Error{ carry_res as ::Error };
+            return Result$[Duration]::Error{ carry_res as ::Error };
         }
         set s = carry_res as ::Value;
         set n = *n - DURATION_NANOS_PER_SEC_U32;
     }
-    return Result$[Duration, Error]::Value{ Duration{ secs_val = *s, nanos_val = *n } };
+    return Result$[Duration]::Value{ Duration{ secs_val = *s, nanos_val = *n } };
 }
 
 @public
-func Duration::checked_sub(left: Duration, right: Duration): Result$[Duration, Error] {
+func Duration::checked_sub(left: Duration, right: Duration): Result$[Duration] {
     if (Duration::compare(left, right) is ::Less) {
-        return Result$[Duration, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[Duration]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
     if (left.nanos_val >= right.nanos_val) {
-        return Result$[Duration, Error]::Value{
+        return Result$[Duration]::Value{
             Duration{
                 secs_val = left.secs_val - right.secs_val,
                 nanos_val = left.nanos_val - right.nanos_val,
             },
         };
     }
-    return Result$[Duration, Error]::Value{
+    return Result$[Duration]::Value{
         Duration{
             secs_val = left.secs_val - right.secs_val - 1_u64,
             nanos_val = left.nanos_val + DURATION_NANOS_PER_SEC_U32 - right.nanos_val,
@@ -184,7 +184,7 @@ func Duration::saturating_sub(left: Duration, right: Duration): Duration {
 }
 
 @internal
-func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: String): Status$[Error] {
+func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: String): Status {
     let st_w = fmt_u64_core(w, false, whole, "");
     if (st_w is ::Error) {
         return st_w;
@@ -215,9 +215,9 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
 }
 
 @public
-func Duration::format(w: &Writer, d: Duration, spec: String): Status$[Error] {
+func Duration::format(w: &Writer, d: Duration, spec: String): Status {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (d.secs_val == 0_u64 && d.nanos_val == 0_u32) {
         return Writer::write_string(w, "0s");

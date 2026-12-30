@@ -53,7 +53,7 @@ func String::find_byte(s: String, needle: u8): Option$[usize]
 /// ## Ownership
 /// 调用方须通过同一 `Allocator` 的 `raw_free` 归还内存。
 @public
-func Allocator::raw_alloc(self: &Allocator, size: usize, align: usize): Result$[&u8, Error]
+func Allocator::raw_alloc(self: &Allocator, size: usize, align: usize): Result$[&u8]
 ```
 
 ```ae

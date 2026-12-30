@@ -23,24 +23,24 @@ struct Buffer {
 }
 
 @internal @cold @noinline
-func buffer_grow_to(b: &Buffer, target_cap: usize): Status$[Error] {
+func buffer_grow_to(b: &Buffer, target_cap: usize): Status {
     let cur_cap = *(b.byte_cap);
     if (target_cap <= cur_cap) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     match (Allocator::realloc$[u8](*(b.alloc), *(b.data), cur_cap, target_cap))
     ::Value as data {
         set b.data = data;
         set b.byte_cap = target_cap;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     ::Error as err {
-        return Status$[Error]::Error{ err };
+        return Status::Error{ err };
     }
 }
 
 @internal
-func buffer_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
+func buffer_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
     return Buffer::push_view(@bitcast(&Buffer, ctx), data);
 }
 
@@ -59,13 +59,13 @@ func Buffer::new(alloc: Allocator): Buffer {
 }
 
 @public
-func Buffer::new_with_cap(alloc: Allocator, cap: usize): Result$[Buffer, Error] {
+func Buffer::new_with_cap(alloc: Allocator, cap: usize): Result$[Buffer] {
     if (cap == 0u) {
-        return Result$[Buffer, Error]::Value{ Buffer::new(alloc) };
+        return Result$[Buffer]::Value{ Buffer::new(alloc) };
     }
     match (Allocator::alloc$[u8](alloc, cap))
     ::Value as data {
-        return Result$[Buffer, Error]::Value{
+        return Result$[Buffer]::Value{
             Buffer{
                 data = data,
                 byte_len = 0u,
@@ -75,19 +75,19 @@ func Buffer::new_with_cap(alloc: Allocator, cap: usize): Result$[Buffer, Error] 
         };
     }
     ::Error as err {
-        return Result$[Buffer, Error]::Error{ err };
+        return Result$[Buffer]::Error{ err };
     }
 }
 
 @public
-func Buffer::new_from_view(alloc: Allocator, view: View$[u8]): Result$[Buffer, Error] {
+func Buffer::new_from_view(alloc: Allocator, view: View$[u8]): Result$[Buffer] {
     if (view.len == 0u) {
-        return Result$[Buffer, Error]::Value{ Buffer::new(alloc) };
+        return Result$[Buffer]::Value{ Buffer::new(alloc) };
     }
     match (Allocator::alloc$[u8](alloc, view.len))
     ::Value as data {
         Memory::copy_bytes(data, view.data, view.len);
-        return Result$[Buffer, Error]::Value{
+        return Result$[Buffer]::Value{
             Buffer{
                 data = data,
                 byte_len = view.len,
@@ -97,12 +97,12 @@ func Buffer::new_from_view(alloc: Allocator, view: View$[u8]): Result$[Buffer, E
         };
     }
     ::Error as err {
-        return Result$[Buffer, Error]::Error{ err };
+        return Result$[Buffer]::Error{ err };
     }
 }
 
 @public
-func Buffer::new_from_string(alloc: Allocator, src: String): Result$[Buffer, Error] {
+func Buffer::new_from_string(alloc: Allocator, src: String): Result$[Buffer] {
     return Buffer::new_from_view(alloc, String::as_view(src));
 }
 
@@ -174,28 +174,28 @@ func Buffer::at(b: &Buffer, index: usize): &u8 {
 }
 
 @public
-func Buffer::get(b: &readonly Buffer, index: usize): Result$[u8, Error] {
+func Buffer::get(b: &readonly Buffer, index: usize): Result$[u8] {
     if (index >= *(b.byte_len)) {
-        return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[u8]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[u8, Error]::Value{ *@offset(*(b.data), index) };
+    return Result$[u8]::Value{ *@offset(*(b.data), index) };
 }
 
 @public
-func Buffer::put(b: &Buffer, index: usize, byte: u8): Status$[Error] {
+func Buffer::put(b: &Buffer, index: usize, byte: u8): Status {
     if (index >= *(b.byte_len)) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Status::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
     set @offset(*(b.data), index) = byte;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Buffer::replace(b: &Buffer, index: usize, byte: u8): Result$[u8, Error] {
+func Buffer::replace(b: &Buffer, index: usize, byte: u8): Result$[u8] {
     if (index >= *(b.byte_len)) {
-        return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[u8]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[u8, Error]::Value{ Memory::replace$[u8](@offset(*(b.data), index), byte) };
+    return Result$[u8]::Value{ Memory::replace$[u8](@offset(*(b.data), index), byte) };
 }
 
 // =========================================================================
@@ -203,19 +203,19 @@ func Buffer::replace(b: &Buffer, index: usize, byte: u8): Result$[u8, Error] {
 // =========================================================================
 
 @public
-func Buffer::reserve(b: &Buffer, additional: usize): Status$[Error] {
+func Buffer::reserve(b: &Buffer, additional: usize): Status {
     if (additional == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
     let req_res = usize::checked_add(cur_len, additional);
     if (req_res is ::Error) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
+        return Status::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
     let required = req_res as ::Value;
     if (required <= cur_cap) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let new_cap = @var(BUFFER_MIN_CAP);
     if (cur_cap > 0u) {
@@ -236,34 +236,34 @@ func Buffer::reserve(b: &Buffer, additional: usize): Status$[Error] {
 }
 
 @public
-func Buffer::reserve_exact(b: &Buffer, additional: usize): Status$[Error] {
+func Buffer::reserve_exact(b: &Buffer, additional: usize): Status {
     if (additional == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     match (usize::checked_add(*(b.byte_len), additional))
     ::Value as required {
         return buffer_grow_to(b, required);
     }
     ::Error {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
+        return Status::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
 }
 
 @public
-func Buffer::shrink_to_fit(b: &Buffer): Status$[Error] {
+func Buffer::shrink_to_fit(b: &Buffer): Status {
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
     if (cur_len >= cur_cap) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     match (Allocator::realloc$[u8](*(b.alloc), *(b.data), cur_cap, cur_len))
     ::Value as data {
         set b.data = data;
         set b.byte_cap = cur_len;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     ::Error as err {
-        return Status$[Error]::Error{ err };
+        return Status::Error{ err };
     }
 }
 
@@ -280,11 +280,11 @@ func Buffer::truncate(b: &Buffer, new_len: usize) {
 }
 
 @public
-func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
+func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status {
     let cur_len = *(b.byte_len);
     if (new_len <= cur_len) {
         set b.byte_len = new_len;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let extra = new_len - cur_len;
     let st = Buffer::reserve(b, extra);
@@ -297,7 +297,7 @@ func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
     };
     Slice$[u8]::fill(tail, fill);
     set b.byte_len = new_len;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 // =========================================================================
@@ -305,7 +305,7 @@ func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
 // =========================================================================
 
 @internal @cold @noinline
-func buffer_push_byte_slow(b: &Buffer, byte: u8): Status$[Error] {
+func buffer_push_byte_slow(b: &Buffer, byte: u8): Status {
     let cur_len = *(b.byte_len);
     let st = Buffer::reserve(b, 1u);
     if (st is ::Error) {
@@ -313,11 +313,11 @@ func buffer_push_byte_slow(b: &Buffer, byte: u8): Status$[Error] {
     }
     set @offset(*(b.data), cur_len) = byte;
     set b.byte_len = cur_len + 1u;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @internal @cold @noinline
-func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status$[Error] {
+func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status {
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
     let old_base = @bitcast(usize, *(b.data));
@@ -344,49 +344,49 @@ func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status$[Error] {
     };
     Slice$[u8]::copy_from_view(dst, *src);
     set b.byte_len = cur_len + view.len;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
+func Buffer::push_byte(b: &Buffer, byte: u8): Status {
     let cur_len = *(b.byte_len);
     if (cur_len < *(b.byte_cap)) {
         set @offset(*(b.data), cur_len) = byte;
         set b.byte_len = cur_len + 1u;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     return buffer_push_byte_slow(b, byte);
 }
 
 @public
-func Buffer::push_rune(b: &Buffer, codepoint: u32): Status$[Error] {
+func Buffer::push_rune(b: &Buffer, codepoint: u32): Status {
     let buffer = @var_uninit([4u]u8);
     match (String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer)))
     ::Value as n {
         return Buffer::push_view(b, View$[u8]{ data = buffer[0u], len = n });
     }
     ::Error as err {
-        return Status$[Error]::Error{ err };
+        return Status::Error{ err };
     }
 }
 
 @public
-func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
+func Buffer::push_view(b: &Buffer, view: View$[u8]): Status {
     if (view.len == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
     if (cur_cap - cur_len >= view.len) {
         Memory::move_bytes(@offset(*(b.data), cur_len), view.data, view.len);
         set b.byte_len = cur_len + view.len;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     return buffer_push_view_slow(b, view);
 }
 
 @public
-func Buffer::push_string(b: &Buffer, src: String): Status$[Error] {
+func Buffer::push_string(b: &Buffer, src: String): Status {
     return Buffer::push_view(b, String::as_view(src));
 }
 
@@ -407,13 +407,13 @@ func Buffer::pop_byte(b: &Buffer): Option$[u8] {
 // =========================================================================
 
 @public
-func Buffer::write(b: &Buffer, data: View$[u8]): Result$[usize, Error] {
+func Buffer::write(b: &Buffer, data: View$[u8]): Result$[usize] {
     match (Buffer::push_view(b, data))
     ::Success {
-        return Result$[usize, Error]::Value{ data.len };
+        return Result$[usize]::Value{ data.len };
     }
     ::Error as err {
-        return Result$[usize, Error]::Error{ err };
+        return Result$[usize]::Error{ err };
     }
 }
 
@@ -423,20 +423,20 @@ func Buffer::as_writer(b: &Buffer): Writer {
 }
 
 @public
-func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8, Error] {
+func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8] {
     let cur_len = *(b.byte_len);
     if (cur_len == 0u) {
-        return Result$[&readonly u8, Error]::Value{ BUFFER_EMPTY_NUL[0u] };
+        return Result$[&readonly u8]::Value{ BUFFER_EMPTY_NUL[0u] };
     }
     let data = *(b.data);
     if (Memory::find_byte(data, cur_len, b'\0') is ::Some) {
-        return Result$[&readonly u8, Error]::Error{ Error::from_kind(ErrorKind::InvalidData) };
+        return Result$[&readonly u8]::Error{ Error::from_kind(ErrorKind::InvalidData) };
     }
     let st = Buffer::reserve(b, 1u);
     if (st is ::Error) {
-        return Result$[&readonly u8, Error]::Error{ st as ::Error };
+        return Result$[&readonly u8]::Error{ st as ::Error };
     }
     let buffer = *(b.data);
     set @offset(buffer, cur_len) = b'\0';
-    return Result$[&readonly u8, Error]::Value{ buffer };
+    return Result$[&readonly u8]::Value{ buffer };
 }

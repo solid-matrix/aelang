@@ -1,11 +1,68 @@
 @public
-variant Status$[E]: u8 {
+variant Status: u8 {
+    Success,
+    Error: Error,
+}
+
+@public
+func Status::equal(left: Status, right: Status): bool {
+    match (left)
+    ::Success {
+        return right is ::Success;
+    }
+    ::Error as le {
+        match (right)
+        ::Success {
+            return false;
+        }
+        ::Error as re {
+            return Error::equal(le, re);
+        }
+    }
+}
+
+@public
+func Status::hash(h: &Hasher, st: Status) {
+    match (st)
+    ::Success {
+        Hasher::write_u8(h, 0_u8);
+    }
+    ::Error as err {
+        Hasher::write_u8(h, 1_u8);
+        Error::hash(h, err);
+    }
+}
+
+@public
+func Status::format(w: &Writer, st: Status, spec: String): Status {
+    if (spec.len != 0u) {
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    match (st)
+    ::Success {
+        return Writer::write_string(w, "Success");
+    }
+    ::Error as err {
+        let st1 = Writer::write_string(w, "Error(");
+        if (st1 is ::Error) {
+            return st1;
+        }
+        let st2 = Error::format(w, err, "");
+        if (st2 is ::Error) {
+            return st2;
+        }
+        return Writer::write_byte(w, b')');
+    }
+}
+
+@public
+variant StatusWith$[E]: u8 {
     Success,
     Error: E,
 }
 
 @public
-func Status$[E]::equal(left: Status$[E], right: Status$[E]): bool
+func StatusWith$[E]::equal(left: StatusWith$[E], right: StatusWith$[E]): bool
     require E::equal(E, E): bool
 {
     match (left)
@@ -24,7 +81,7 @@ func Status$[E]::equal(left: Status$[E], right: Status$[E]): bool
 }
 
 @public
-func Status$[E]::hash(h: &Hasher, st: Status$[E])
+func StatusWith$[E]::hash(h: &Hasher, st: StatusWith$[E])
     require E::hash(&Hasher, E)
 {
     match (st)
@@ -38,11 +95,11 @@ func Status$[E]::hash(h: &Hasher, st: Status$[E])
 }
 
 @public
-func Status$[E]::format(w: &Writer, st: Status$[E], spec: String): Status$[Error]
-    require E::format(&Writer, E, String): Status$[Error]
+func StatusWith$[E]::format(w: &Writer, st: StatusWith$[E], spec: String): Status
+    require E::format(&Writer, E, String): Status
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     match (st)
     ::Success {

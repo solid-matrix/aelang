@@ -1427,11 +1427,11 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "@entry func main() {\n"
             "    let v: &u32 = @var(42u32);\n"
             "    let a: u32 = Atomic::load_acquire$[u32](v);\n"
-            "    let cas_r: Status$[u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
+            "    let cas_r: StatusWith$[u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
             "    let pv: & &u32 = @var(v);\n"
             "    let loaded_p: &u32 = Atomic::load_relaxed$[&u32](pv);\n"
             "    let sw_p: &u32 = Atomic::swap_acq_rel$[&u32](pv, loaded_p);\n"
-            "    let cas_p: Status$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
+            "    let cas_p: StatusWith$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
             "    let b: u32 = Memory::volatile_load$[u32](v);\n"
             "    let raw: &readonly u8 = @bitcast(&readonly u8, v);\n"
             "    let c: u32 = Memory::unaligned_load$[u32](raw);\n"
@@ -1443,7 +1443,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "    Atomic::spin_loop();\n"
             "    let ok_ref: bool = need_ref$[&u32](v) && R1 && R2 && R3 && R4 && R5;\n"
             "    let o: Option$[u32] = Option$[u32]::Some{ a + b + c };\n"
-            "    let r: Result$[u32, i32] = Result$[u32, i32]::Value{ u32::count_ones(a) };\n"
+            "    let r: ResultWith$[u32, i32] = ResultWith$[u32, i32]::Value{ u32::count_ones(a) };\n"
             "    let sf32: f32 = Intrinsics::sqrt_f32(4.0_f32);\n"
             "    let sf64: f64 = Intrinsics::sqrt_f64(9.0_f64);\n"
             "    let mh: u64 = Intrinsics::mul_high_u64(u64::MAX, u64::MAX);\n"
@@ -1550,7 +1550,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
              "@public struct String { wrong: usize }\n"
              "@public struct View$[T] { data: &readonly T, len: usize }\n"
-             "@public variant Status$[E]: u8 { Success, Error: E }\n"
+             "@public variant StatusWith$[E]: u8 { Success, Error: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
         };
@@ -1567,7 +1567,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
              "@public @intrinsic struct usize;\n@public @intrinsic struct f32;\n@public @intrinsic struct f64;\n"
              "@public struct String { data: &readonly u8, len: usize }\n"
              "@public struct View$[T] { data: &readonly T, len: usize }\n"
-             "@public variant Status$[E]: u8 { Success, Error: E }\n"
+             "@public variant StatusWith$[E]: u8 { Success, Error: E }\n"
              "@public @intrinsic func trap(message: String): never;\n",
              false},
         };
