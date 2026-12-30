@@ -126,8 +126,114 @@ static void test_signature_and_expression_errors(void) {
     test_assert_err_str("variant V:;", SYNTAX_ERROR_EXPECTED_TYPE, 10, 10);
 }
 
+static void assert_deep_nesting_error(const char *prefix, const char *open_rep, const char *mid, const char *close_rep, const char *suffix, const char *label) {
+    const size_t depth = 1050u;
+    size_t plen = strlen(prefix), olen = strlen(open_rep), mlen = strlen(mid), clen = strlen(close_rep), slen = strlen(suffix);
+    size_t total = plen + depth * olen + mlen + depth * clen + slen;
+    char *buf = (char *)ae_malloc(total + 1u);
+    size_t pos = 0;
+    memcpy(buf + pos, prefix, plen); pos += plen;
+    for (size_t i = 0; i < depth; ++i) { memcpy(buf + pos, open_rep, olen); pos += olen; }
+    memcpy(buf + pos, mid, mlen); pos += mlen;
+    for (size_t i = 0; i < depth; ++i) { memcpy(buf + pos, close_rep, clen); pos += clen; }
+    memcpy(buf + pos, suffix, slen); pos += slen;
+    buf[pos] = '\0';
+
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    SyntaxParseResult r = test_parse_str(sm, arena, label, buf, NULL);
+    TEST_ASSERT_NULL_MESSAGE(r.program, label);
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(1u, r.diagnostics.count, label);
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(SYNTAX_ERROR_NESTING_TOO_DEEP, r.diagnostics.data[0].code, label);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+    ae_free(buf);
+}
+
+static void test_parser_edge_diagnostics(void) {
+    /* All 21 reserved keywords rejected as identifier */
+    static const char *const kKeywords[21] = {
+        "func", "struct", "union", "variant", "enum",
+        "let", "set", "require",
+        "if", "else", "while", "defer",
+        "break", "continue", "return", "never",
+        "readonly", "writeonly", "noaccess",
+        "is", "as"
+    };
+    for (size_t i = 0; i < 21u; ++i) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "let %s: T;", kKeywords[i]);
+        test_assert_err_str(buf, SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
+    }
+
+    /* Associated prefix disambiguation error cases */
+    test_assert_err_str("func A$[]::f();", SYNTAX_ERROR_EXPECTED_GENERIC_PARAMETER, 8, 8);
+    test_assert_err_str("func A$[T,]::f();", SYNTAX_ERROR_TRAILING_COMMA, 9, 10);
+    test_assert_err_str("let A$[]::x:T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 7, 7);
+    test_assert_err_str("let A$[T,]::x:T;", SYNTAX_ERROR_TRAILING_COMMA, 8, 9);
+
+    /* Deep nesting protection across all recursive grammar constructs */
+    assert_deep_nesting_error("let x:", "[1]", "T", "", ";", "deep_arr.ae");
+    assert_deep_nesting_error("let x:", "& ", "T", "", ";", "deep_ref.ae");
+    assert_deep_nesting_error("let x:T=", "-", "1", "", ";", "deep_unary.ae");
+    assert_deep_nesting_error("let x:", "T$[", "U", "]", ";", "deep_gen.ae");
+    assert_deep_nesting_error("let x:T=", "@f(", "1", ")", ";", "deep_at.ae");
+    assert_deep_nesting_error("func f()", "{", "", "}", "", "deep_blk.ae");
+    assert_deep_nesting_error("func f(){", "defer ", "return;", "", "}", "deep_defer.ae");
+    assert_deep_nesting_error("func f(){if(a){}", "else if(a){}", "", "", "}", "deep_elif.ae");
+    assert_deep_nesting_error("let x:T=", "f(", "1", ")", ";", "deep_call.ae");
+    assert_deep_nesting_error("let x:T=", "T{", "1", "}", ";", "deep_comp.ae");
+}
+
+static void test_diag_binary_plus_not_expr_start(void) {
+    /* Binary-only '+' is NOT an expression start (must match '/' behavior everywhere) */
+    test_assert_err_str("func f(){+1;}", SYNTAX_ERROR_EXPECTED_STATEMENT, 9, 9);
+    test_assert_err_str("func f(){defer +1;}", SYNTAX_ERROR_EXPECTED_STATEMENT, 15, 15);
+    test_assert_err_str("let x:T$[+];", SYNTAX_ERROR_EXPECTED_GENERIC_ARGUMENT, 9, 9);
+    test_assert_err_str("let x:T=@f(+);", SYNTAX_ERROR_EXPECTED_TYPE_OR_EXPR, 11, 11);
+    test_assert_err_str("let x:T$[&i32 +];", SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET, 14, 14);
+    test_assert_err_str("let x:T=@f(&i32 +);", SYNTAX_ERROR_EXPECTED_RIGHT_PAREN, 16, 16);
+}
+
+static void test_diag_composite_error_priority(void) {
+    /* Composite literal error priority: lexical errors and EOF must NOT be masked as MIXED_COMPOSITE_ELEMENTS (602) */
+    test_assert_err_str("let x:T=T{a=1,#};", SYNTAX_ERROR_INVALID_CHARACTER, 14, 15);
+    test_assert_err_str("let x:T=T{#};", SYNTAX_ERROR_INVALID_CHARACTER, 10, 11);
+    {
+        const uint8_t bad_utf8[] = {'l','e','t',' ','x',':','T','=','T','{','a','=','1',',',0xFF,'}',';'};
+        test_assert_err_bytes(bad_utf8, sizeof(bad_utf8), SYNTAX_ERROR_INVALID_UTF8, 14, 15, "COMP-UTF8");
+        const uint8_t bad_nul[] = {'l','e','t',' ','x',':','T','=','T','{','a','=','1',',',0x00,'}',';'};
+        test_assert_err_bytes(bad_nul, sizeof(bad_nul), SYNTAX_ERROR_EMBEDDED_NUL, 14, 15, "COMP-NUL");
+        const uint8_t bad_peek_utf8[] = {'l','e','t',' ','x',':','T','=','T','{','a','=','1',',','b','/','/',0xFF,'\n','=','2','}',';'};
+        test_assert_err_bytes(bad_peek_utf8, sizeof(bad_peek_utf8), SYNTAX_ERROR_INVALID_UTF8, 17, 18, "COMP-PEEK-UTF8");
+    }
+    test_assert_err_str("let x:T=T{a=1,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 14, 14);
+    test_assert_err_str("let x:T=T{1,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 12, 12);
+    test_assert_err_str("let x:T=T{", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 10, 10);
+    test_assert_err_str("let x:T=T{a=1,,b=2};", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 14, 14);
+    test_assert_err_str("let x:T=T{1,,2};", SYNTAX_ERROR_EXPECTED_EXPRESSION, 12, 12);
+    test_assert_err_str("let x:T=T{a=1,b};", SYNTAX_ERROR_MIXED_COMPOSITE_ELEMENTS, 14, 15);
+    test_assert_err_str("let x:T=T{1,a=#};", SYNTAX_ERROR_MIXED_COMPOSITE_ELEMENTS, 12, 13);
+}
+
+static void test_diag_type_body_eof(void) {
+    /* EOF right after '{' or trailing comma in struct/union/variant/enum bodies expects '}' */
+    test_assert_err_str("struct S {", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 10, 10);
+    test_assert_err_str("struct S { a: i32,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 18, 18);
+    test_assert_err_str("union U {", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 9, 9);
+    test_assert_err_str("union U { a: i32,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 17, 17);
+    test_assert_err_str("variant V: u8 {", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 15, 15);
+    test_assert_err_str("variant V: u8 { A,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 18, 18);
+    test_assert_err_str("enum E: u8 {", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 12, 12);
+    test_assert_err_str("enum E: u8 { A,", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 15, 15);
+}
+
 void run_syntax_diag_tests(void) {
     RUN_TEST(test_signature_and_expression_errors);
     RUN_TEST(test_error_priorities);
     RUN_TEST(test_all_diag_codes);
+    RUN_TEST(test_parser_edge_diagnostics);
+    RUN_TEST(test_diag_binary_plus_not_expr_start);
+    RUN_TEST(test_diag_composite_error_priority);
+    RUN_TEST(test_diag_type_body_eof);
 }

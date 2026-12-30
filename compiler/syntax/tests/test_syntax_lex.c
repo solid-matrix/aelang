@@ -339,10 +339,174 @@ static void test_comment_collection(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_lex_utf8_and_number_edges(void) {
+    /* Valid UTF-8 boundary scalars in comments, runes, and strings */
+    test_assert_ok_str("// \xC2\x80 \xDF\xBF \xE0\xA0\x80 \xED\x9F\xBF \xEE\x80\x80 \xEF\xBF\xBF \xF0\x90\x80\x80 \xF4\x8F\xBF\xBF\n");
+    test_assert_ok_str("let a: T = '\xC2\x80'; let b: T = '\xDF\xBF'; let c: T = '\xE0\xA0\x80'; let d: T = '\xED\x9F\xBF';");
+    test_assert_ok_str("let e: T = '\xEE\x80\x80'; let f: T = '\xF0\x90\x80\x80'; let g: T = '\xF4\x8F\xBF\xBF';");
+    test_assert_ok_str("let s: T = \"\xC2\x80\xDF\xBF\xE0\xA0\x80\xED\x9F\xBF\xEE\x80\x80\xF0\x90\x80\x80\xF4\x8F\xBF\xBF\";");
+
+    /* Invalid UTF-8 exact maximal-subpart spans */
+    {
+        const uint8_t u_cont[] = {0x80, 0x41};
+        const uint8_t u_c1[] = {0xC1, 0x80};
+        const uint8_t u_e0_overlong[] = {0xE0, 0x9F, 0x80};
+        const uint8_t u_e0_trunc[] = {0xE0, 0xA0, 0x41};
+        const uint8_t u_ed_trunc[] = {0xED, 0x9F, 0x41};
+        const uint8_t u_f0_overlong[] = {0xF0, 0x8F, 0x80, 0x80};
+        const uint8_t u_f4_high[] = {0xF4, 0x90, 0x80, 0x80};
+        const uint8_t u_f4_trunc[] = {0xF4, 0x8F, 0x80, 0x41};
+        const uint8_t u_f5[] = {0xF5, 0x80, 0x80, 0x80};
+        assert_direct_err_bytes(u_cont, sizeof(u_cont), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-cont");
+        assert_direct_err_bytes(u_c1, sizeof(u_c1), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-c1");
+        assert_direct_err_bytes(u_e0_overlong, sizeof(u_e0_overlong), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-e0-overlong");
+        assert_direct_err_bytes(u_e0_trunc, sizeof(u_e0_trunc), SYNTAX_ERROR_INVALID_UTF8, 0, 2, "UTF8-e0-trunc");
+        assert_direct_err_bytes(u_ed_trunc, sizeof(u_ed_trunc), SYNTAX_ERROR_INVALID_UTF8, 0, 2, "UTF8-ed-trunc");
+        assert_direct_err_bytes(u_f0_overlong, sizeof(u_f0_overlong), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-f0-overlong");
+        assert_direct_err_bytes(u_f4_high, sizeof(u_f4_high), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-f4-high");
+        assert_direct_err_bytes(u_f4_trunc, sizeof(u_f4_trunc), SYNTAX_ERROR_INVALID_UTF8, 0, 3, "UTF8-f4-trunc");
+        assert_direct_err_bytes(u_f5, sizeof(u_f5), SYNTAX_ERROR_INVALID_UTF8, 0, 1, "UTF8-f5");
+    }
+
+    /* Double BOM via SourceManager: only first BOM is stripped, second BOM is INVALID_CHARACTER [0,3) */
+    {
+        const uint8_t dbl_bom[] = {0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 'l', 'e', 't', ' ', 'x', ':', 'T', ';'};
+        test_assert_err_bytes(dbl_bom, sizeof(dbl_bom), SYNTAX_ERROR_INVALID_CHARACTER, 0, 3, "DOUBLE-BOM");
+    }
+
+    /* Embedded NUL in rune, \x escape, \u escape, and after backslash */
+    {
+        const uint8_t nul_rune[] = {'l','e','t',' ','x',':','T','=','\'',0x00,'\'',';'};
+        const uint8_t nul_hex[] = {'l','e','t',' ','x',':','T','=','"','\\','x','0',0x00,'"',';'};
+        const uint8_t nul_uni[] = {'l','e','t',' ','x',':','T','=','"','\\','u','{','4',0x00,'}','"',';'};
+        const uint8_t nul_esc[] = {'l','e','t',' ','x',':','T','=','"','\\',0x00,'"',';'};
+        test_assert_err_bytes(nul_rune, sizeof(nul_rune), SYNTAX_ERROR_EMBEDDED_NUL, 9, 10, "NUL-rune");
+        test_assert_err_bytes(nul_hex, sizeof(nul_hex), SYNTAX_ERROR_EMBEDDED_NUL, 12, 13, "NUL-hex");
+        test_assert_err_bytes(nul_uni, sizeof(nul_uni), SYNTAX_ERROR_EMBEDDED_NUL, 13, 14, "NUL-uni");
+        test_assert_err_bytes(nul_esc, sizeof(nul_esc), SYNTAX_ERROR_EMBEDDED_NUL, 10, 11, "NUL-esc");
+    }
+
+    /* Bare CR terminates rune & string literals */
+    test_assert_err_str("let x:T='a\r';", SYNTAX_ERROR_UNTERMINATED_RUNE, 8, 10);
+    test_assert_err_str("let x:T=\"a\r\";", SYNTAX_ERROR_UNTERMINATED_STRING, 8, 10);
+
+    /* Escape edge cases: boundaries & priority */
+    test_assert_ok_str("let x:T='\\x00'; let y:T='\\x7f'; let z:T=\"\\u{000041}\\u{D7FF}\\u{E000}\\u{10FFFF}\";");
+    test_assert_err_str("let x:T='\\x0';", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 9, 12);
+    test_assert_err_str("let x:T='\\x0G';", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 9, 13);
+    test_assert_err_str("let x:T=\"\\x0\n\";", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 9, 12);
+    test_assert_err_str("let x:T=\"\\u\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 11);
+    test_assert_err_str("let x:T=\"\\u41\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 12);
+    test_assert_err_str("let x:T=\"\\u{41\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 14);
+    test_assert_err_str("let x:T=\"\\u{41\n\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 14);
+    test_assert_err_str("let x:T=\"\\u{41g}\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 16);
+    test_assert_err_str("let x:T=\"\\u{D800g}\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 9, 18);
+    test_assert_err_str("let x:T=\"\\u{DFFF}\";", SYNTAX_ERROR_INVALID_UNICODE_SCALAR, 9, 17);
+    test_assert_err_str("let x:T='\\", SYNTAX_ERROR_UNTERMINATED_RUNE, 8, 10);
+    test_assert_err_str("let x:T=\"\\\n\";", SYNTAX_ERROR_UNTERMINATED_STRING, 8, 10);
+    test_assert_err_str("let x:T='ab\\q';", SYNTAX_ERROR_INVALID_ESCAPE, 11, 13);
+
+    /* Numeric edge cases (valid) */
+    test_assert_ok_str("let a:T=0_u8; let b:T=0_i64; let c:T=0_f32; let d:T=0_f64; let e:T=0.0; let f:T=0e0; let g:T=0e+0; let h:T=0e-0;");
+    test_assert_ok_str("let a:T=0b_0; let b:T=0o_0; let c:T=0x_0; let d:T=0x1_f32_u8; let e:T=1.5e+0_1_f64; let f:T=1_0_0_i; let g:T=1_0_0_u;");
+
+    /* Numeric edge cases (invalid & exact spans) */
+    test_assert_err_str("let x:T=0B1;", SYNTAX_ERROR_INVALID_NUMERIC_PREFIX, 8, 11);
+    test_assert_err_str("let x:T=0O7;", SYNTAX_ERROR_INVALID_NUMERIC_PREFIX, 8, 11);
+    test_assert_err_str("let x:T=0b;", SYNTAX_ERROR_MISSING_DIGITS, 8, 10);
+    test_assert_err_str("let x:T=0o;", SYNTAX_ERROR_MISSING_DIGITS, 8, 10);
+    test_assert_err_str("let x:T=0b_2;", SYNTAX_ERROR_INVALID_DIGIT, 8, 12);
+    test_assert_err_str("let x:T=0x_z;", SYNTAX_ERROR_INVALID_DIGIT, 8, 12);
+    test_assert_err_str("let x:T=00;", SYNTAX_ERROR_LEADING_ZERO, 8, 10);
+    test_assert_err_str("let x:T=0_0;", SYNTAX_ERROR_LEADING_ZERO, 8, 11);
+    test_assert_err_str("let x:T=0_1;", SYNTAX_ERROR_LEADING_ZERO, 8, 11);
+    test_assert_err_str("let x:T=00.5;", SYNTAX_ERROR_LEADING_ZERO, 8, 12);
+    test_assert_err_str("let x:T=0_0.5;", SYNTAX_ERROR_LEADING_ZERO, 8, 13);
+    test_assert_err_str("let x:T=1_;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 10);
+    test_assert_err_str("let x:T=1.2_;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 12);
+    test_assert_err_str("let x:T=1_.2;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 12);
+    test_assert_err_str("let x:T=1_e2;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 12);
+    test_assert_err_str("let x:T=1.0_e2;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 14);
+    test_assert_err_str("let x:T=1e_2;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 12);
+    test_assert_err_str("let x:T=1e+_2;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 13);
+    test_assert_err_str("let x:T=1e2_;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 12);
+    test_assert_err_str("let x:T=1__i32;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 14);
+    test_assert_err_str("let x:T=1.0__f32;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 16);
+    test_assert_err_str("let x:T=0x_;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 11);
+    test_assert_err_str("let x:T=0x__1;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 13);
+    test_assert_err_str("let x:T=0x1__2;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 14);
+    test_assert_err_str("let x:T=1e;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 10);
+    test_assert_err_str("let x:T=1e-;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 11);
+    test_assert_err_str("let x:T=1e+a;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 12);
+    test_assert_err_str("let x:T=1.0E2;", SYNTAX_ERROR_INVALID_EXPONENT, 8, 13);
+    test_assert_err_str("let x:T=1_f16;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 13);
+    test_assert_err_str("let x:T=1.0_i32;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 15);
+    test_assert_err_str("let x:T=1e2_u32;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 15);
+    test_assert_err_str("let x:T=0b1_f32;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 15);
+    test_assert_err_str("let x:T=0o7_f64;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 15);
+    test_assert_err_str("let x:T=0b1f32;", SYNTAX_ERROR_INVALID_NUMERIC_SUFFIX, 8, 14);
+    test_assert_err_str("let x:T=1i32_foo;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 16);
+    test_assert_err_str("let x:T=1f32x;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 13);
+    test_assert_err_str("let x:T=1_i_x;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 13);
+    test_assert_err_str("let x:T=0x1_u8x;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 15);
+    test_assert_err_str("let x:T=1.0e+1e-2;", SYNTAX_ERROR_INVALID_NUMBER, 8, 17);
+
+    /* '1.e5' and '1._2' stop decimal before '.' -> DotExpr */
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        SyntaxParseResult r = test_parse_str(sm, arena, "dot_e.ae", "let x:T=1.e5;", NULL);
+        TEST_ASSERT_NOT_NULL(r.program);
+        const SyntaxDotExpr *dot = (const SyntaxDotExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, dot->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, dot->expression->kind);
+        test_assert_ident(dot->member, "e5", "1.e5 member");
+
+        r = test_parse_str(sm, arena, "dot_u.ae", "let x:T=1._2;", NULL);
+        TEST_ASSERT_NOT_NULL(r.program);
+        dot = (const SyntaxDotExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, dot->header.kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, dot->expression->kind);
+        test_assert_ident(dot->member, "_2", "1._2 member");
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* Comment collection with comments inside lookahead regions and bare CR */
+    {
+        SourceManager *sm = ae_source_manager_create();
+        Arena *arena = ae_arena_create();
+        const char *code =
+            "let A // c1\r"
+            "::x: T = T{ a // c2\r"
+            "= 1 };\r";
+        const Source *src = ae_source_manager_add_buffer(sm, "cr_lookahead.ae", ae_string_view_from_cstr(code));
+        SyntaxParseResult r = ae_syntax_parse_ex(src, true, arena);
+        TEST_ASSERT_NOT_NULL(r.program);
+        TEST_ASSERT_EQUAL_size_t(2u, r.program->comments.count);
+        TEST_ASSERT_EQUAL_UINT32(1u, r.program->comments.data[0].line);
+        TEST_ASSERT_TRUE(r.program->comments.data[0].is_inline);
+        TEST_ASSERT_EQUAL_UINT32(2u, r.program->comments.data[1].line);
+        TEST_ASSERT_TRUE(r.program->comments.data[1].is_inline);
+        ae_arena_destroy(arena);
+        ae_source_manager_destroy(sm);
+    }
+}
+
+static void test_lex_non_exponent_e_adjacency_span(void) {
+    /* Non-exponent 'e' inside adjacent identifier MUST NOT swallow following '+2' / '-2' */
+    test_assert_err_str("let x:T=1true+2;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 13);
+    test_assert_err_str("let x:T=1_size-2;", SYNTAX_ERROR_INVALID_DIGIT_SEPARATOR, 8, 14);
+    test_assert_err_str("let x:T=1e2true+3;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 15);
+    test_assert_err_str("let x:T=1.5true-2;", SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, 8, 15);
+}
+
 void run_syntax_lex_tests(void) {
     RUN_TEST(test_source_bytes);
     RUN_TEST(test_lex);
     RUN_TEST(test_numbers);
     RUN_TEST(test_literals);
     RUN_TEST(test_comment_collection);
+    RUN_TEST(test_lex_utf8_and_number_edges);
+    RUN_TEST(test_lex_non_exponent_e_adjacency_span);
 }

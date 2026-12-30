@@ -408,6 +408,102 @@ static void test_core_corpus(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_syntax_kind_predicates_and_comments_on_error(void) {
+    /* Exhaustive check of all 47 SyntaxKind category predicates */
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(SYNTAX_KIND_PROGRAM));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(SYNTAX_KIND_PROGRAM));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_expr(SYNTAX_KIND_PROGRAM));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_type(SYNTAX_KIND_PROGRAM));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(SYNTAX_KIND_PROGRAM));
+
+    static const SyntaxKind kDecls[] = {
+        SYNTAX_KIND_STRUCT_DECL, SYNTAX_KIND_UNION_DECL, SYNTAX_KIND_VARIANT_DECL,
+        SYNTAX_KIND_ENUM_DECL, SYNTAX_KIND_LET_DECL, SYNTAX_KIND_FUNC_DECL
+    };
+    for (size_t i = 0; i < sizeof(kDecls) / sizeof(kDecls[0]); ++i) {
+        TEST_ASSERT_TRUE(ae_syntax_kind_is_decl(kDecls[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(kDecls[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_expr(kDecls[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_type(kDecls[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(kDecls[i]));
+    }
+
+    static const SyntaxKind kStmts[] = {
+        SYNTAX_KIND_BLOCK_STMT, SYNTAX_KIND_LET_STMT, SYNTAX_KIND_SET_STMT,
+        SYNTAX_KIND_IF_STMT, SYNTAX_KIND_WHILE_STMT, SYNTAX_KIND_DEFER_STMT,
+        SYNTAX_KIND_BREAK_STMT, SYNTAX_KIND_CONTINUE_STMT, SYNTAX_KIND_RETURN_STMT,
+        SYNTAX_KIND_EXPR_STMT
+    };
+    for (size_t i = 0; i < sizeof(kStmts) / sizeof(kStmts[0]); ++i) {
+        TEST_ASSERT_TRUE(ae_syntax_kind_is_stmt(kStmts[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(kStmts[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_expr(kStmts[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_type(kStmts[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(kStmts[i]));
+    }
+
+    static const SyntaxKind kExprs[] = {
+        SYNTAX_KIND_UNARY_EXPR, SYNTAX_KIND_BINARY_EXPR, SYNTAX_KIND_IS_EXPR,
+        SYNTAX_KIND_AS_EXPR, SYNTAX_KIND_DOT_EXPR, SYNTAX_KIND_CALL_EXPR,
+        SYNTAX_KIND_INDEX_EXPR, SYNTAX_KIND_PARENTHESIZED_EXPR, SYNTAX_KIND_BUILTIN_EXPR,
+        SYNTAX_KIND_INTEGER_LITERAL_EXPR, SYNTAX_KIND_FLOAT_LITERAL_EXPR,
+        SYNTAX_KIND_RUNE_LITERAL_EXPR, SYNTAX_KIND_STRING_LITERAL_EXPR,
+        SYNTAX_KIND_COMPOSITE_LITERAL_EXPR
+    };
+    for (size_t i = 0; i < sizeof(kExprs) / sizeof(kExprs[0]); ++i) {
+        TEST_ASSERT_TRUE(ae_syntax_kind_is_expr(kExprs[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(kExprs[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(kExprs[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_type(kExprs[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(kExprs[i]));
+    }
+
+    static const SyntaxKind kTypes[] = {
+        SYNTAX_KIND_REFERENCE_TYPE, SYNTAX_KIND_ARRAY_TYPE, SYNTAX_KIND_FUNC_TYPE
+    };
+    for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); ++i) {
+        TEST_ASSERT_TRUE(ae_syntax_kind_is_type(kTypes[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(kTypes[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(kTypes[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_expr(kTypes[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(kTypes[i]));
+    }
+
+    static const SyntaxKind kAux[] = {
+        SYNTAX_KIND_IDENTIFIER, SYNTAX_KIND_NAME_SEGMENT, SYNTAX_KIND_ANNOTATION,
+        SYNTAX_KIND_GENERIC_PARAMETER, SYNTAX_KIND_ASSOCIATED, SYNTAX_KIND_CALL_PARAMETER,
+        SYNTAX_KIND_STATIC_REQUIRE, SYNTAX_KIND_CAPABILITY_REQUIRE, SYNTAX_KIND_FIELD,
+        SYNTAX_KIND_VARIANT_CASE, SYNTAX_KIND_ENUM_MEMBER, SYNTAX_KIND_NAMED_ELEMENT
+    };
+    for (size_t i = 0; i < sizeof(kAux) / sizeof(kAux[0]); ++i) {
+        TEST_ASSERT_TRUE(ae_syntax_kind_is_aux(kAux[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(kAux[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(kAux[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_expr(kAux[i]));
+        TEST_ASSERT_FALSE(ae_syntax_kind_is_type(kAux[i]));
+    }
+
+    /* NAMED belongs to both EXPR and TYPE */
+    TEST_ASSERT_TRUE(ae_syntax_kind_is_expr(SYNTAX_KIND_NAMED));
+    TEST_ASSERT_TRUE(ae_syntax_kind_is_type(SYNTAX_KIND_NAMED));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_decl(SYNTAX_KIND_NAMED));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_stmt(SYNTAX_KIND_NAMED));
+    TEST_ASSERT_FALSE(ae_syntax_kind_is_aux(SYNTAX_KIND_NAMED));
+
+    /* ae_syntax_parse_ex with collect_comments=true on parse error yields NULL program */
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const Source *src = ae_source_manager_add_buffer(
+        sm, "err_cm.ae", AE_STRING_VIEW_LIT("// leading\nlet x: = 1;\n")
+    );
+    SyntaxParseResult r = ae_syntax_parse_ex(src, true, arena);
+    TEST_ASSERT_NULL(r.program);
+    TEST_ASSERT_EQUAL_size_t(1u, r.diagnostics.count);
+    TEST_ASSERT_EQUAL_UINT16(SYNTAX_ERROR_EXPECTED_TYPE, r.diagnostics.data[0].code);
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = argv[0];
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -415,6 +511,7 @@ int main(int argc, char **argv) {
     }
     UNITY_BEGIN();
     RUN_TEST(test_api);
+    RUN_TEST(test_syntax_kind_predicates_and_comments_on_error);
     run_syntax_lex_tests();
     run_syntax_ast_tests();
     run_syntax_diag_tests();
