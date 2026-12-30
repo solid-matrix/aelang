@@ -728,6 +728,7 @@ IrEmitResult ae_ir_emit(
     ctx.scratch_arena = scratch;
     ctx.diagnostics = ir_diag_vec_make(scratch);
     ctx.string_cache = ir_str_cache_vec_make(scratch);
+    ctx.string_cache_index = ae_hash_index_make(scratch);
 
     IrTargetTripleSpec tspec;
     if (!resolve_target_spec(program->target.target, &tspec)) {

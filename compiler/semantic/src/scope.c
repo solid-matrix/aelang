@@ -359,43 +359,57 @@ bool sema_parse_annotations(
     return ok;
 }
 
+static bool ns_sym_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaNamespace *ns = (const SemaNamespace *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(ns->symbols.data[existing_idx]->name, *name);
+}
+
+static bool ns_child_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaNamespace *ns = (const SemaNamespace *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(ns->children.data[existing_idx]->name, *name);
+}
+
+static bool proj_root_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaProject *proj = (const SemaProject *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(proj->root_table.data[existing_idx].name, *name);
+}
+
+static bool assoc_decl_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaSymbol *type_sym = (const SemaSymbol *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(type_sym->assoc_decls.data[existing_idx]->name, *name);
+}
+
+static bool fn_local_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaFnCtx *fn_ctx = (const SemaFnCtx *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(fn_ctx->scope_locals.data[existing_idx].name, *name);
+}
+
 SemaSymbol *sema_lookup_in_ns(const SemaNamespace *ns, StringView name) {
-    for (size_t i = 0; i < ns->symbols.count; ++i) {
-        if (ae_string_view_equal(ns->symbols.data[i]->name, name)) {
-            return ns->symbols.data[i];
-        }
-    }
-    return NULL;
+    uint32_t idx = ae_hash_index_find(&ns->sym_index, ae_hash_sv(name), &name, ns_sym_eq_sv, ns);
+    return (idx != AE_HASH_INDEX_EMPTY) ? ns->symbols.data[idx] : NULL;
 }
 
 SemaNamespace *sema_lookup_child_ns(const SemaNamespace *ns, StringView name) {
-    for (size_t i = 0; i < ns->children.count; ++i) {
-        if (ae_string_view_equal(ns->children.data[i]->name, name)) {
-            return ns->children.data[i];
-        }
-    }
-    return NULL;
+    uint32_t idx = ae_hash_index_find(&ns->child_index, ae_hash_sv(name), &name, ns_child_eq_sv, ns);
+    return (idx != AE_HASH_INDEX_EMPTY) ? ns->children.data[idx] : NULL;
 }
 
 const SemaRootEntry *sema_lookup_root(const SemaProject *proj, StringView name) {
-    for (size_t i = 0; i < proj->root_table.count; ++i) {
-        if (ae_string_view_equal(proj->root_table.data[i].name, name)) {
-            return &proj->root_table.data[i];
-        }
-    }
-    return NULL;
+    uint32_t idx = ae_hash_index_find(&proj->root_index, ae_hash_sv(name), &name, proj_root_eq_sv, proj);
+    return (idx != AE_HASH_INDEX_EMPTY) ? &proj->root_table.data[idx] : NULL;
 }
 
 SemaAssocDecl *sema_find_assoc_decl(const SemaSymbol *type_sym, StringView name) {
     if (type_sym == NULL) {
         return NULL;
     }
-    for (size_t i = 0; i < type_sym->assoc_decls.count; ++i) {
-        if (ae_string_view_equal(type_sym->assoc_decls.data[i]->name, name)) {
-            return type_sym->assoc_decls.data[i];
-        }
-    }
-    return NULL;
+    uint32_t idx = ae_hash_index_find(&type_sym->assoc_index, ae_hash_sv(name), &name, assoc_decl_eq_sv, type_sym);
+    return (idx != AE_HASH_INDEX_EMPTY) ? type_sym->assoc_decls.data[idx] : NULL;
 }
 
 bool sema_symbol_visible_from(const SemaSymbol *sym, uint32_t from_project_id) {
@@ -430,11 +444,9 @@ bool sema_check_no_shadowing(
 ) {
     /* 1. Function lexical scopes & generic parameters */
     if (fn_ctx != NULL) {
-        for (size_t i = 0; i < fn_ctx->scope_locals.count; ++i) {
-            if (ae_string_view_equal(fn_ctx->scope_locals.data[i].name, name)) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, span);
-                return false;
-            }
+        if (ae_hash_index_find(&fn_ctx->scope_local_index, ae_hash_sv(name), &name, fn_local_eq_sv, fn_ctx) != AE_HASH_INDEX_EMPTY) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, span);
+            return false;
         }
         if (fn_ctx->subst != NULL) {
             for (size_t i = 0; i < fn_ctx->subst->count; ++i) {
@@ -485,12 +497,10 @@ bool sema_resolve_named_head(
 
     /* 1. Lexical scopes (inner to outer) */
     if (fn_ctx != NULL) {
-        for (size_t i = fn_ctx->scope_locals.count; i > 0; --i) {
-            SemaLocalEntry *e = &fn_ctx->scope_locals.data[i - 1];
-            if (ae_string_view_equal(e->name, name)) {
-                if (out_local != NULL) *out_local = e;
-                return true;
-            }
+        uint32_t lidx = ae_hash_index_find(&fn_ctx->scope_local_index, ae_hash_sv(name), &name, fn_local_eq_sv, fn_ctx);
+        if (lidx != AE_HASH_INDEX_EMPTY) {
+            if (out_local != NULL) *out_local = &fn_ctx->scope_locals.data[lidx];
+            return true;
         }
         if (fn_ctx->subst != NULL) {
             for (size_t i = fn_ctx->subst->count; i > 0; --i) {
@@ -555,7 +565,9 @@ static SemaNamespace *create_namespace(
     ns->project_id = project_id;
     ns->parent = parent;
     ns->symbols = sema_sym_vec_make(ctx->scratch);
+    ns->sym_index = ae_hash_index_make(ctx->scratch);
     ns->children = sema_ns_vec_make(ctx->scratch);
+    ns->child_index = ae_hash_index_make(ctx->scratch);
     if (parent == NULL || parent->full_path.length == 0) {
         ns->full_path = name;
     } else {
@@ -599,7 +611,9 @@ static SemaNamespace *ensure_unit_namespace(
         SemaNamespace *child = sema_lookup_child_ns(cur, seg);
         if (child == NULL) {
             child = create_namespace(ctx, project_id, cur, seg);
+            uint32_t cidx = (uint32_t)cur->children.count;
             sema_ns_vec_push(&cur->children, child);
+            ae_hash_index_insert_unique(&cur->child_index, ae_hash_sv(seg), cidx);
         }
         cur = child;
         pos = next + 1;
@@ -717,7 +731,9 @@ static void add_root_entry(
         );
         return;
     }
+    uint32_t ridx = (uint32_t)proj->root_table.count;
     sema_root_entry_vec_push(&proj->root_table, entry);
+    ae_hash_index_insert_unique(&proj->root_index, ae_hash_sv(entry.name), ridx);
 }
 
 static void check_subns_shadowing_recursive(
@@ -828,6 +844,7 @@ void sema_stage1_collect(SemaContext *ctx) {
         ctx->projects[p].input = pi;
         ctx->projects[p].root_ns = create_namespace(ctx, p, NULL, AE_STRING_VIEW_LIT(""));
         ctx->projects[p].root_table = sema_root_entry_vec_make(ctx->scratch);
+        ctx->projects[p].root_index = ae_hash_index_make(ctx->scratch);
         if (pi->is_core) ctx->core_project_id = p;
         if (pi->is_entry) ctx->entry_project_id = p;
     }
@@ -999,7 +1016,10 @@ void sema_stage1_collect(SemaContext *ctx) {
                 sym->global_id = SEMANTIC_INVALID_ID;
                 sym->func_id = SEMANTIC_INVALID_ID;
                 sym->assoc_decls = sema_assoc_vec_make(ctx->scratch);
+                sym->assoc_index = ae_hash_index_make(ctx->scratch);
+                uint32_t sidx = (uint32_t)ns->symbols.count;
                 sema_sym_vec_push(&ns->symbols, sym);
+                ae_hash_index_insert_unique(&ns->sym_index, ae_hash_sv(name), sidx);
                 if (sk == SEMA_SYM_FUNC && parsed_anns.is_test) {
                     sema_sym_vec_push(&ctx->test_syms, sym);
                 }
@@ -1112,7 +1132,9 @@ void sema_stage1_collect(SemaContext *ctx) {
                 ad->binding_type_id = SEMANTIC_INVALID_ID;
                 ad->global_id = SEMANTIC_INVALID_ID;
                 ad->func_id = SEMANTIC_INVALID_ID;
+                uint32_t aidx = (uint32_t)owner->assoc_decls.count;
                 sema_assoc_vec_push(&owner->assoc_decls, ad);
+                ae_hash_index_insert_unique(&owner->assoc_index, ae_hash_sv(name), aidx);
             }
         }
     }

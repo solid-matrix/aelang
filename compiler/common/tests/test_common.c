@@ -10,6 +10,8 @@
 #include <ae/common/source.h>
 #include <ae/common/diagnostic.h>
 #include <ae/common/diagnostic.h>
+#include <ae/common/hash_table.h>
+#include <ae/common/hash_table.h>
 
 #include <errno.h>
 #include <stdalign.h>
@@ -727,6 +729,77 @@ static void test_all_abort_preconditions(void) {
     }
 }
 
+static bool test_u32_eq(const void *ctx, uint32_t existing, const void *key) {
+    const uint32_t *arr = (const uint32_t *)ctx;
+    uint32_t target = *(const uint32_t *)key;
+    return arr[existing] == target;
+}
+
+static void test_hash_index_operations(void) {
+    Arena *arena = ae_arena_create();
+    AeHashIndex map = ae_hash_index_make(arena);
+
+    /* Empty table lookup */
+    uint32_t keys[1024];
+    uint32_t probe = 42u;
+    TEST_ASSERT_EQUAL_UINT32(AE_HASH_INDEX_EMPTY, ae_hash_index_find(&map, ae_hash_u32(AE_FNV1A_64_OFFSET, probe), &probe, test_u32_eq, keys));
+
+    /* Deterministic hash repeatability */
+    StringView sv = AE_STRING_VIEW_LIT("deterministic_key");
+    TEST_ASSERT_EQUAL_UINT64(ae_hash_sv(sv), ae_hash_sv(AE_STRING_VIEW_LIT("deterministic_key")));
+
+    /* Insert 512 entries with growth & duplicate rejection */
+    for (uint32_t i = 0; i < 512u; ++i) {
+        keys[i] = i * 7u + 3u;
+        uint64_t h = ae_hash_u32(AE_FNV1A_64_OFFSET, keys[i]);
+        uint32_t existing = AE_HASH_INDEX_EMPTY;
+        TEST_ASSERT_TRUE(ae_hash_index_insert(&map, h, &keys[i], i, test_u32_eq, keys, &existing));
+        TEST_ASSERT_FALSE(ae_hash_index_insert(&map, h, &keys[i], i + 1000u, test_u32_eq, keys, &existing));
+        TEST_ASSERT_EQUAL_UINT32(i, existing);
+    }
+    TEST_ASSERT_EQUAL_UINT64(512u, map.count);
+    for (uint32_t i = 0; i < 512u; ++i) {
+        uint64_t h = ae_hash_u32(AE_FNV1A_64_OFFSET, keys[i]);
+        TEST_ASSERT_EQUAL_UINT32(i, ae_hash_index_find(&map, h, &keys[i], test_u32_eq, keys));
+    }
+
+    /* Forced hash collisions (all same hash = 0x12345678) + tombstone removal + compaction */
+    AeHashIndex cmap = ae_hash_index_make(arena);
+    for (uint32_t i = 0; i < 40u; ++i) {
+        keys[i] = 1000u + i;
+        TEST_ASSERT_TRUE(ae_hash_index_insert(&cmap, UINT64_C(0x12345678), &keys[i], i, test_u32_eq, keys, NULL));
+    }
+    for (uint32_t i = 0; i < 40u; i += 2u) {
+        TEST_ASSERT_TRUE(ae_hash_index_remove(&cmap, UINT64_C(0x12345678), &keys[i], test_u32_eq, keys));
+        TEST_ASSERT_FALSE(ae_hash_index_remove(&cmap, UINT64_C(0x12345678), &keys[i], test_u32_eq, keys));
+    }
+    TEST_ASSERT_EQUAL_UINT64(20u, cmap.count);
+    for (uint32_t i = 0; i < 40u; ++i) {
+        uint32_t found = ae_hash_index_find(&cmap, UINT64_C(0x12345678), &keys[i], test_u32_eq, keys);
+        if ((i & 1u) == 0u) {
+            TEST_ASSERT_EQUAL_UINT32(AE_HASH_INDEX_EMPTY, found);
+        } else {
+            TEST_ASSERT_EQUAL_UINT32(i, found);
+        }
+    }
+    /* Repeated insert/remove churn must compact tombstones without unbounded growth */
+    size_t cap_before = cmap.capacity;
+    for (uint32_t round = 0; round < 100u; ++round) {
+        keys[500u + round] = 9000u + round;
+        uint64_t h = ae_hash_u32(AE_FNV1A_64_OFFSET, keys[500u + round]);
+        TEST_ASSERT_TRUE(ae_hash_index_insert(&cmap, h, &keys[500u + round], 500u + round, test_u32_eq, keys, NULL));
+        TEST_ASSERT_TRUE(ae_hash_index_remove(&cmap, h, &keys[500u + round], test_u32_eq, keys));
+    }
+    TEST_ASSERT_EQUAL_UINT64(20u, cmap.count);
+    TEST_ASSERT_EQUAL_UINT64(cap_before, cmap.capacity);
+
+    ae_hash_index_clear(&cmap);
+    TEST_ASSERT_EQUAL_UINT64(0u, cmap.count);
+    TEST_ASSERT_EQUAL_UINT32(AE_HASH_INDEX_EMPTY, ae_hash_index_find(&cmap, UINT64_C(0x12345678), &keys[1], test_u32_eq, keys));
+
+    ae_arena_destroy(arena);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = argv[0];
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -741,6 +814,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_string_view_operations);
     RUN_TEST(test_source_manager_and_locations);
     RUN_TEST(test_diagnostic_values_and_slice);
+    RUN_TEST(test_hash_index_operations);
     RUN_TEST(test_all_abort_preconditions);
     return UNITY_END();
 }

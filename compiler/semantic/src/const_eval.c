@@ -61,16 +61,23 @@ bool sema_eval_is_direct_zeroed(const SyntaxNode *expr) {
     return sv_eq_lit(be->name->value, "zeroed");
 }
 
+static bool rodata_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    const StringView *bytes = (const StringView *)key;
+    return ae_string_view_equal(ctx->rodata.data[existing_idx].bytes, *bytes);
+}
+
 SemanticRodataId sema_intern_rodata(SemaContext *ctx, StringView bytes) {
-    for (size_t i = 0; i < ctx->rodata.count; ++i) {
-        if (ae_string_view_equal(ctx->rodata.data[i].bytes, bytes)) {
-            return ctx->rodata.data[i].id;
-        }
+    uint64_t h = ae_hash_sv(bytes);
+    uint32_t found = ae_hash_index_find(&ctx->rodata_index, h, &bytes, rodata_eq_sv, ctx);
+    if (found != AE_HASH_INDEX_EMPTY) {
+        return ctx->rodata.data[found].id;
     }
     SemanticRodata rd;
     rd.id = (SemanticRodataId)ctx->rodata.count;
     rd.bytes = ae_string_view_clone(ctx->result_arena, bytes);
     sema_rodata_vec_push(&ctx->rodata, rd);
+    ae_hash_index_insert_unique(&ctx->rodata_index, h, (uint32_t)rd.id);
     return rd.id;
 }
 

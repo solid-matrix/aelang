@@ -43,9 +43,22 @@ static bool unpack_ref_stmt(
     return false;
 }
 
+static bool stmt_local_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaFnCtx *fn_ctx = (const SemaFnCtx *)eq_ctx;
+    const StringView *name = (const StringView *)key;
+    return ae_string_view_equal(fn_ctx->scope_locals.data[existing_idx].name, *name);
+}
+
 static void pop_locals_to_depth(SemaFnCtx *fn_ctx, uint32_t target_depth) {
     while (fn_ctx->scope_locals.count > 0 &&
            fn_ctx->scope_locals.data[fn_ctx->scope_locals.count - 1].scope_depth > target_depth) {
+        uint32_t popped_idx = (uint32_t)(fn_ctx->scope_locals.count - 1);
+        StringView name = fn_ctx->scope_locals.data[popped_idx].name;
+        uint64_t h = ae_hash_sv(name);
+        uint32_t found = ae_hash_index_find(&fn_ctx->scope_local_index, h, &name, stmt_local_eq_sv, fn_ctx);
+        if (found == popped_idx) {
+            (void)ae_hash_index_remove(&fn_ctx->scope_local_index, h, &name, stmt_local_eq_sv, fn_ctx);
+        }
         fn_ctx->scope_locals.count -= 1;
     }
 }
@@ -85,7 +98,11 @@ static SemanticLocalId push_local(
     le.init_ast = init_ast;
     le.const_state = 0;
     le.span = span;
+    uint32_t idx = (uint32_t)fn_ctx->scope_locals.count;
     sema_local_entry_vec_push(&fn_ctx->scope_locals, le);
+    (void)ae_hash_index_insert(
+        &fn_ctx->scope_local_index, ae_hash_sv(name), &name, idx, stmt_local_eq_sv, fn_ctx, NULL
+    );
     return lid;
 }
 
@@ -498,6 +515,7 @@ void sema_check_func_body(
     fn_ctx.cap_reqs = cap_reqs;
     fn_ctx.cap_req_count = cap_req_count;
     fn_ctx.scope_locals = sema_local_entry_vec_make(ctx->scratch);
+    fn_ctx.scope_local_index = ae_hash_index_make(ctx->scratch);
     fn_ctx.hir_locals = sema_local_vec_make(is_def_check ? ctx->scratch : ctx->result_arena);
 
     if (is_def_check) {

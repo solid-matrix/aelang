@@ -20,6 +20,107 @@ static bool generic_args_equal(const SemaGenericArg *a, const SemaGenericArg *b,
     return true;
 }
 
+static uint64_t hash_generic_args(uint64_t h, const SemaGenericArg *args, size_t count) {
+    h = ae_hash_u64(h, (uint64_t)count);
+    for (size_t i = 0; i < count; ++i) {
+        if (args[i].is_const) {
+            h = ae_hash_u32(h, args[i].is_dependent ? 2u : 1u);
+            h = ae_hash_u64(
+                h,
+                args[i].is_dependent
+                    ? (uint64_t)(uintptr_t)args[i].const_expr
+                    : args[i].const_usize
+            );
+        } else {
+            h = ae_hash_u32(h, 0u);
+            h = ae_hash_u32(h, args[i].type_id);
+        }
+    }
+    return h;
+}
+
+typedef struct SemaGTypeKey {
+    SemaSymbol *template_sym;
+    const SemaGenericArg *args;
+    size_t arg_count;
+} SemaGTypeKey;
+
+static uint64_t hash_gtype_key(const SemaGTypeKey *k) {
+    uint64_t h = ae_hash_ptr(AE_FNV1A_64_OFFSET, k->template_sym);
+    return hash_generic_args(h, k->args, k->arg_count);
+}
+
+static bool gtype_inst_eq(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    const SemaGenericTypeInst *inst = &ctx->gtype_insts.data[existing_idx];
+    const SemaGTypeKey *k = (const SemaGTypeKey *)key;
+    return inst->template_sym == k->template_sym &&
+           inst->arg_count == k->arg_count &&
+           generic_args_equal(inst->args, k->args, k->arg_count);
+}
+
+typedef struct SemaGGlobalKey {
+    SemaAssocDecl *assoc_decl;
+    const SemaGenericArg *owner_args;
+    size_t owner_arg_count;
+} SemaGGlobalKey;
+
+static uint64_t hash_gglobal_key(const SemaGGlobalKey *k) {
+    uint64_t h = ae_hash_ptr(AE_FNV1A_64_OFFSET, k->assoc_decl);
+    return hash_generic_args(h, k->owner_args, k->owner_arg_count);
+}
+
+static bool gglobal_inst_eq(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    const SemaGenericGlobalInst *gi = &ctx->gglobal_insts.data[existing_idx];
+    const SemaGGlobalKey *k = (const SemaGGlobalKey *)key;
+    return gi->assoc_decl == k->assoc_decl &&
+           gi->owner_arg_count == k->owner_arg_count &&
+           generic_args_equal(gi->owner_args, k->owner_args, k->owner_arg_count);
+}
+
+typedef struct SemaGFuncKey {
+    const SyntaxFuncDecl *ast_decl;
+    const SemaGenericArg *args;
+    size_t total_arg_count;
+} SemaGFuncKey;
+
+static uint64_t hash_gfunc_key(const SemaGFuncKey *k) {
+    uint64_t h = ae_hash_ptr(AE_FNV1A_64_OFFSET, k->ast_decl);
+    return hash_generic_args(h, k->args, k->total_arg_count);
+}
+
+static bool gfunc_inst_eq(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    const SemaGenericFuncInst *fi = &ctx->gfunc_insts.data[existing_idx];
+    const SemaGFuncKey *k = (const SemaGFuncKey *)key;
+    return fi->ast_decl == k->ast_decl &&
+           fi->total_arg_count == k->total_arg_count &&
+           generic_args_equal(fi->args, k->args, k->total_arg_count);
+}
+
+static bool failed_generic_decl_eq(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const SemaContext *ctx = (const SemaContext *)eq_ctx;
+    return ctx->failed_generic_decls.data[existing_idx] == (const SyntaxFuncDecl *)key;
+}
+
+static void mark_failed_generic_decl(SemaContext *ctx, const SyntaxFuncDecl *fd) {
+    if (fd == NULL) return;
+    uint64_t h = ae_hash_ptr(AE_FNV1A_64_OFFSET, fd);
+    if (ae_hash_index_find(&ctx->failed_generic_decl_index, h, fd, failed_generic_decl_eq, ctx) != AE_HASH_INDEX_EMPTY) {
+        return;
+    }
+    uint32_t idx = (uint32_t)ctx->failed_generic_decls.count;
+    sema_func_decl_vec_push(&ctx->failed_generic_decls, fd);
+    ae_hash_index_insert_unique(&ctx->failed_generic_decl_index, h, idx);
+}
+
+static bool is_failed_generic_decl(const SemaContext *ctx, const SyntaxFuncDecl *fd) {
+    if (fd == NULL) return false;
+    uint64_t h = ae_hash_ptr(AE_FNV1A_64_OFFSET, fd);
+    return ae_hash_index_find(&ctx->failed_generic_decl_index, h, fd, failed_generic_decl_eq, ctx) != AE_HASH_INDEX_EMPTY;
+}
+
 static SyntaxNodeSlice get_type_gparams(const SemaSymbol *sym) {
     if (sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) return ((const SyntaxStructDecl *)sym->ast_decl)->generic_parameters;
     if (sym->ast_decl->kind == SYNTAX_KIND_UNION_DECL) return ((const SyntaxUnionDecl *)sym->ast_decl)->generic_parameters;
@@ -427,12 +528,11 @@ SemanticTypeId sema_instantiate_generic_type(
     }
 
     /* 2. Check existing concrete instance cache */
-    for (size_t i = 0; i < ctx->gtype_insts.count; ++i) {
-        const SemaGenericTypeInst *inst = &ctx->gtype_insts.data[i];
-        if (inst->template_sym == template_sym && inst->arg_count == arg_count &&
-            generic_args_equal(inst->args, args, arg_count)) {
-            return inst->concrete_tid;
-        }
+    SemaGTypeKey gkey = {template_sym, args, arg_count};
+    uint64_t ghash = hash_gtype_key(&gkey);
+    uint32_t found_gtype = ae_hash_index_find(&ctx->gtype_inst_index, ghash, &gkey, gtype_inst_eq, ctx);
+    if (found_gtype != AE_HASH_INDEX_EMPTY) {
+        return ctx->gtype_insts.data[found_gtype].concrete_tid;
     }
 
     if (ctx->gtype_insts.count >= SEMA_MAX_INSTANTIATIONS) {
@@ -517,9 +617,9 @@ SemanticTypeId sema_instantiate_generic_type(
     gi.concrete_tid = t.id;
     gi.layout_state = is_intrinsic_simd ? 2 : 0;
     sema_gtype_inst_vec_push(&ctx->gtype_insts, gi);
+    (void)ae_hash_index_insert(&ctx->gtype_inst_index, ghash, &gkey, gidx, gtype_inst_eq, ctx, NULL);
 
-    SemaTypeOrigin origin = {t.id, template_sym, gidx};
-    sema_type_origin_vec_push(&ctx->type_origins, origin);
+    sema_register_type_origin(ctx, t.id, template_sym, gidx);
 
     if (is_intrinsic_simd) {
         return t.id;
@@ -547,22 +647,22 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
     Span use_span
 ) {
     /* Cache lookup */
-    for (size_t i = 0; i < ctx->gglobal_insts.count; ++i) {
-        SemaGenericGlobalInst *gi = &ctx->gglobal_insts.data[i];
-        if (gi->assoc_decl == assoc_decl && gi->owner_arg_count == owner_arg_count &&
-            generic_args_equal(gi->owner_args, owner_args, owner_arg_count)) {
-            if (gi->eval_state == 1) {
-                /* Taking the symbol address of an already-registered static/const storage object
-                 * does not depend on its initializer value (allows self/mutual address references,
-                 * matching non-generic static objects; @thread_local is rejected by const_eval). */
-                if (gi->is_storage_obj && gi->global_id != SEMANTIC_INVALID_ID) {
-                    return gi;
-                }
-                sema_emit_error(ctx, SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, use_project_id, use_unit_index, use_source, use_span);
-                return NULL;
+    SemaGGlobalKey glkey = {assoc_decl, owner_args, owner_arg_count};
+    uint64_t glhash = hash_gglobal_key(&glkey);
+    uint32_t found_gl = ae_hash_index_find(&ctx->gglobal_inst_index, glhash, &glkey, gglobal_inst_eq, ctx);
+    if (found_gl != AE_HASH_INDEX_EMPTY) {
+        SemaGenericGlobalInst *gi = &ctx->gglobal_insts.data[found_gl];
+        if (gi->eval_state == 1) {
+            /* Taking the symbol address of an already-registered static/const storage object
+             * does not depend on its initializer value (allows self/mutual address references,
+             * matching non-generic static objects; @thread_local is rejected by const_eval). */
+            if (gi->is_storage_obj && gi->global_id != SEMANTIC_INVALID_ID) {
+                return gi;
             }
-            return (gi->eval_state == 2) ? gi : NULL;
+            sema_emit_error(ctx, SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, use_project_id, use_unit_index, use_source, use_span);
+            return NULL;
         }
+        return (gi->eval_state == 2) ? gi : NULL;
     }
 
     SemaSymbol *owner = assoc_decl->owner_type_sym;
@@ -599,6 +699,7 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
     gi.global_id = SEMANTIC_INVALID_ID;
     gi.eval_state = 1;
     sema_gglobal_inst_vec_push(&ctx->gglobal_insts, gi);
+    (void)ae_hash_index_insert(&ctx->gglobal_inst_index, glhash, &glkey, (uint32_t)idx, gglobal_inst_eq, ctx, NULL);
 
     /* Check storage primitive (@static/@const/@thread_local) */
     const SyntaxNode *init = ld->initializer;
@@ -758,12 +859,11 @@ SemanticFunctionId sema_instantiate_func(
     }
 
     /* Check cache for existing concrete instance */
-    for (size_t i = 0; i < ctx->gfunc_insts.count; ++i) {
-        const SemaGenericFuncInst *fi = &ctx->gfunc_insts.data[i];
-        if (fi->ast_decl == decl && fi->total_arg_count == total &&
-            generic_args_equal(fi->args, combined, total)) {
-            return fi->concrete_fid;
-        }
+    SemaGFuncKey fkey = {decl, combined, total};
+    uint64_t fhash = hash_gfunc_key(&fkey);
+    uint32_t found_gf = ae_hash_index_find(&ctx->gfunc_inst_index, fhash, &fkey, gfunc_inst_eq, ctx);
+    if (found_gf != AE_HASH_INDEX_EMPTY) {
+        return ctx->gfunc_insts.data[found_gf].concrete_fid;
     }
 
     if (ctx->gfunc_insts.count >= SEMA_MAX_INSTANTIATIONS || ctx->inst_depth >= SEMA_MAX_INST_DEPTH) {
@@ -892,7 +992,9 @@ SemanticFunctionId sema_instantiate_func(
     inst.concrete_fid = fn.id;
     inst.inst_depth = ctx->inst_depth + 1u;
     inst.body_checked = (decl->body == NULL);
+    uint32_t gf_idx = (uint32_t)ctx->gfunc_insts.count;
     sema_gfunc_inst_vec_push(&ctx->gfunc_insts, inst);
+    (void)ae_hash_index_insert(&ctx->gfunc_inst_index, fhash, &fkey, gf_idx, gfunc_inst_eq, ctx, NULL);
 
     return fn.id;
 }
@@ -905,6 +1007,8 @@ void sema_drain_generic_func_worklist(SemaContext *ctx) {
         /* Copy value because checking the body may push new entries and reallocate gfunc_insts.data! */
         SemaGenericFuncInst inst = ctx->gfunc_insts.data[i];
         if (inst.ast_decl->body == NULL) continue;
+        /* Skip re-checking generic templates that already failed Stage 4 definition check */
+        if (is_failed_generic_decl(ctx, inst.ast_decl)) continue;
 
         StringView *pnames = NULL;
         if (inst.total_arg_count > 0) {
@@ -1280,7 +1384,7 @@ static void def_check_generic_type(SemaContext *ctx, SemaSymbol *sym) {
     }
 }
 
-static void def_check_generic_func(
+static void def_check_generic_func_impl(
     SemaContext *ctx,
     uint32_t project_id,
     uint32_t unit_index,
@@ -1415,6 +1519,23 @@ static void def_check_generic_func(
         ctx, project_id, unit_index, ns, source,
         fd, owner_type_sym, SEMANTIC_INVALID_ID, &subst, caps, cap_count, true
     );
+}
+
+static void def_check_generic_func(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const SemaNamespace *ns,
+    const Source *source,
+    const SyntaxFuncDecl *fd,
+    const SemaParsedAnnotations *anns,
+    SemaSymbol *owner_type_sym
+) {
+    size_t errs_before = ctx->error_count;
+    def_check_generic_func_impl(ctx, project_id, unit_index, ns, source, fd, anns, owner_type_sym);
+    if (ctx->error_count > errs_before) {
+        mark_failed_generic_decl(ctx, fd);
+    }
 }
 
 static void stage4_walk_ns(SemaContext *ctx, const SemaNamespace *ns) {

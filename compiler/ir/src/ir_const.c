@@ -90,15 +90,21 @@ LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid) {
     return g;
 }
 
-LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
-    for (size_t i = 0; i < ctx->string_cache.count; ++i) {
-        if (ae_string_view_equal(ctx->string_cache.data[i].bytes, bytes)) {
-            return ctx->string_cache.data[i].global_ptr;
-        }
-    }
+static bool ir_str_cache_eq_sv(const void *eq_ctx, uint32_t existing_idx, const void *key) {
+    const IrContext *ctx = (const IrContext *)eq_ctx;
+    const StringView *bytes = (const StringView *)key;
+    return ae_string_view_equal(ctx->string_cache.data[existing_idx].bytes, *bytes);
+}
 
+LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
     if (bytes.length == 0 || bytes.data == NULL) {
         return LLVMConstPointerNull(ctx->ptr_ty);
+    }
+
+    uint64_t h = ae_hash_sv(bytes);
+    uint32_t found = ae_hash_index_find(&ctx->string_cache_index, h, &bytes, ir_str_cache_eq_sv, ctx);
+    if (found != AE_HASH_INDEX_EMPTY) {
+        return ctx->string_cache.data[found].global_ptr;
     }
 
     LLVMValueRef init = ir_const_bytes(ctx->llvm_ctx, bytes.data, bytes.length);
@@ -113,7 +119,9 @@ LLVMValueRef ir_get_or_create_string_global(IrContext *ctx, StringView bytes) {
 
     uint8_t *copy = (uint8_t *)ae_arena_memdup(ctx->scratch_arena, bytes.data, bytes.length);
     IrStringCacheEntry entry = {{copy, bytes.length}, g};
+    uint32_t idx = (uint32_t)ctx->string_cache.count;
     ir_str_cache_vec_push(&ctx->string_cache, entry);
+    ae_hash_index_insert_unique(&ctx->string_cache_index, h, idx);
     return g;
 }
 

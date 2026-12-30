@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <ae/common/hash_table.h>
 #include <ae/common/vector.h>
 #include <ae/semantic/semantic.h>
 
@@ -123,7 +124,7 @@ typedef struct SemaSymType {
         } param;
         struct {
             SemaSymbol *template_sym;
-            SemaGenericArg *args;
+            const SemaGenericArg *args;
             size_t arg_count;
         } generic_app;
         struct {
@@ -137,7 +138,7 @@ typedef struct SemaSymType {
             SemanticTypeId pointee_tid;
         } ref_info;
         struct {
-            SemanticTypeId *param_tids;
+            const SemanticTypeId *param_tids;
             size_t param_count;
             SemanticCallConv call_conv;
             SemanticReturnKind return_kind;
@@ -156,6 +157,7 @@ typedef enum SemaSymbolKind {
 AE_VECTOR_DECLARE(SemaAssocDeclPtrVector, sema_assoc_vec, SemaAssocDecl *);
 AE_VECTOR_DECLARE(SemaSymbolPtrVector, sema_sym_vec, SemaSymbol *);
 AE_VECTOR_DECLARE(SemaNamespacePtrVector, sema_ns_vec, SemaNamespace *);
+AE_VECTOR_DECLARE(SemaFuncDeclPtrVector, sema_func_decl_vec, const SyntaxFuncDecl *);
 AE_VECTOR_DECLARE(SemaSymTypeVector, sema_symtype_vec, SemaSymType);
 AE_VECTOR_DECLARE(SemanticTypeVector, sema_type_vec, SemanticType);
 AE_VECTOR_DECLARE(SemanticRodataVector, sema_rodata_vec, SemanticRodata);
@@ -216,6 +218,7 @@ struct SemaSymbol {
     SemaVisibility *field_vis; /* Length = fields.count for struct/union */
     size_t field_vis_count;
     SemaAssocDeclPtrVector assoc_decls;
+    AeHashIndex assoc_index;
 
     /* LET */
     SemanticTypeId binding_type_id;
@@ -242,7 +245,9 @@ struct SemaNamespace {
     uint32_t project_id;
     SemaNamespace *parent;
     SemaSymbolPtrVector symbols;
+    AeHashIndex sym_index;
     SemaNamespacePtrVector children;
+    AeHashIndex child_index;
     bool has_public_descendant;
 };
 
@@ -269,6 +274,7 @@ typedef struct SemaProject {
     const SemanticProjectInput *input;
     SemaNamespace *root_ns;
     SemaRootEntryVector root_table;
+    AeHashIndex root_index;
 } SemaProject;
 
 /* Compile-time evaluation values */
@@ -445,6 +451,7 @@ struct SemaFnCtx {
     const SemaCapReq *cap_reqs;
     size_t cap_req_count;
     SemaLocalEntryVector scope_locals;
+    AeHashIndex scope_local_index;
     SemanticLocalVector hir_locals;
 };
 
@@ -494,22 +501,32 @@ typedef struct SemaContext {
     size_t error_count;
 
     SemanticTypeVector types;
+    AeHashIndex type_intern_index;
     SemaTypeOriginVector type_origins;
+    AeHashIndex type_origin_index;
     SemaSymTypeVector sym_types;
+    AeHashIndex sym_type_index;
     SemanticRodataVector rodata;
+    AeHashIndex rodata_index;
     SemanticGlobalVector globals;
     SemanticFunctionVector functions;
     SemaSymbolPtrVector test_syms;
     SemanticTestCaseVector tests;
 
     SemaGenericTypeInstVector gtype_insts;
+    AeHashIndex gtype_inst_index;
     SemaGenericGlobalInstVector gglobal_insts;
+    AeHashIndex gglobal_inst_index;
     SemaGenericFuncInstVector gfunc_insts;
+    AeHashIndex gfunc_inst_index;
+    SemaFuncDeclPtrVector failed_generic_decls;
+    AeHashIndex failed_generic_decl_index;
     SemaTypeExpandStack type_expand_stack;
     SemaReqCheckStack req_check_stack;
     uint32_t inst_depth;
 
     SemaExtSymVector ext_syms;
+    AeHashIndex ext_sym_index;
     SemaPendingCAbiCheckVector pending_cabi;
     SemaPendingGInstLayoutVector pending_ginst_layouts;
     uint32_t ref_type_depth;
@@ -646,6 +663,7 @@ bool sema_resolve_named_head(
 void sema_stage2_types_and_core(SemaContext *ctx);
 const SemanticType *sema_get_type(const SemaContext *ctx, SemanticTypeId tid);
 const SemaSymType *sema_get_sym_type(const SemaContext *ctx, SemanticTypeId tid);
+void sema_register_type_origin(SemaContext *ctx, SemanticTypeId tid, SemaSymbol *sym, uint32_t ginst);
 SemaSymbol *sema_type_origin_sym(const SemaContext *ctx, SemanticTypeId tid, uint32_t *out_ginst);
 bool sema_type_is_integer(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_type_is_signed_int(const SemaContext *ctx, SemanticTypeId tid);
@@ -993,7 +1011,7 @@ StringView sema_format_location_string(
     StringView prefix_msg,
     bool has_prefix
 );
-void sema_sort_diagnostics(SemaDiagEntryVector *diags);
+void sema_sort_diagnostics(Arena *scratch, SemaDiagEntryVector *diags);
 SemanticProgram *sema_freeze_program(SemaContext *ctx);
 
 #endif
