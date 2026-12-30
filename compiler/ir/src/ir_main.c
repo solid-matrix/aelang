@@ -982,6 +982,9 @@ IrEmitResult ae_ir_session_emit(
     }
 
     /* 1. Lazily lower & validate types ONCE per session (skip for completely empty pruned split module) */
+    IrOptLevel eff_opt = (options->opt_level != IR_OPT_DEFAULT)
+                             ? options->opt_level
+                             : session->eff_opt;
     if (!ctx.skip_all_decls) {
         if (!session->types_lowered) {
             ctx.scratch_arena = session->arena;
@@ -1000,6 +1003,9 @@ IrEmitResult ae_ir_session_emit(
             ctx.abi_sigs = session->abi_sigs;
         }
 
+        /* 1b. Initialize per-module DWARF / CodeView debug info (DEBUG builds only) */
+        ir_debug_init(&ctx, eff_opt != IR_OPT_O0);
+
         /* 2. Declare globals (with rodata) & functions (with C ABI signatures & linkage/visibility) */
         if (!ir_declare_globals(&ctx) || ctx.has_error) goto cleanup;
         if (!ir_declare_functions(&ctx) || ctx.has_error) goto cleanup;
@@ -1008,9 +1014,13 @@ IrEmitResult ae_ir_session_emit(
         if (!ir_init_globals(&ctx) || ctx.has_error) goto cleanup;
         if (!ir_lower_functions(&ctx) || ctx.has_error) goto cleanup;
     }
+    ir_debug_clear_location(&ctx);
     if (!ir_emit_entry_wrapper(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_emit_trap_runtime(&ctx) || ctx.has_error) goto cleanup;
     if (!ir_emit_test_runner(&ctx) || ctx.has_error) goto cleanup;
+
+    /* 3b. Finalize DIBuilder BEFORE LLVMVerifyModule, passes, and LLVMCloneModule */
+    ir_debug_finalize(&ctx);
 
     /* 4. Verify module before optimization */
     if (options->verify_module && !ctx.skip_all_decls) {
@@ -1025,9 +1035,6 @@ IrEmitResult ae_ir_session_emit(
     }
 
     /* 5. Run New Pass Manager optimization pipeline (zero fast-math / FMA contraction) */
-    IrOptLevel eff_opt = (options->opt_level != IR_OPT_DEFAULT)
-                             ? options->opt_level
-                             : session->eff_opt;
     const char *passes = to_pass_pipeline(eff_opt);
     if (passes != NULL && !ctx.skip_all_decls) {
         LLVMPassBuilderOptionsRef pb_opts = LLVMCreatePassBuilderOptions();
@@ -1124,6 +1131,9 @@ cleanup:
         }
     }
 
+    /* Clear shared session builder's debug location & dispose DIBuilder BEFORE disposing module */
+    ir_debug_clear_location(&ctx);
+    ir_debug_dispose(&ctx);
     if (ctx.module != NULL) LLVMDisposeModule(ctx.module);
     ae_arena_destroy(mod_scratch);
     return result;

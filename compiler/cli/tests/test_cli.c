@@ -2999,6 +2999,193 @@ static void test_cli_incremental_cache_and_invalidation(void) {
     ae_arena_destroy(a);
 }
 
+/* ========================================================================= */
+/* Batch 10B: End-to-end DWARF sections, MSVC PDB output & conflict checks   */
+/* ========================================================================= */
+static void test_cli_debug_info_and_msvc_pdb(void) {
+    Arena *a = ae_arena_create();
+    char ws[512], app_dir[512], cfg[512], src[512];
+    make_path(ws, sizeof(ws), g_test_root, "dbg_info_ws");
+    make_path(app_dir, sizeof(app_dir), ws, "dbgapp");
+    make_path(cfg, sizeof(cfg), app_dir, "project.ae.toml");
+    make_path(src, sizeof(src), app_dir, "src/main.ae");
+
+    write_text_file(cfg, "[build]\noutput = \"dbgapp\"\n[source]\ndir = \"src\"\n");
+    write_text_file(
+        src,
+        "func compute(a: i32, b: i32): i32 {\n"
+        "    let sum = @var(a + b);\n"
+        "    return *sum;\n"
+        "}\n"
+        "@entry func main() {\n"
+        "    if (compute(20_i32, 22_i32) != 42_i32) { trap(\"bad\"); }\n"
+        "}\n"
+        "@test func test_compute() {\n"
+        "    if (compute(3_i32, 4_i32) != 7_i32) { trap(\"bad test\"); }\n"
+        "}\n"
+    );
+
+    /* 1. Linux ELF debug binary contains .debug_info and .debug_line; release does NOT */
+    if (cli_dir_exists(AE_SYSROOT_LIB_DIR)) {
+        const char *argv_dbg[] = {
+            "ae", "build", "-p", app_dir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "debug",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cd = run_cli(a, 10, argv_dbg, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cd.rc, cd.err_text);
+
+        char elf_dbg[512];
+        snprintf(elf_dbg, sizeof(elf_dbg), "%s/build/linux-x86_64-musl/debug/out/dbgapp", app_dir);
+        size_t dlen = 0u;
+        uint8_t *dbytes = cli_read_file_bytes(a, elf_dbg, &dlen);
+        TEST_ASSERT_NOT_NULL(dbytes);
+        TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(dbytes, dlen, ".debug_info"), "ELF debug missing .debug_info");
+        TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(dbytes, dlen, ".debug_line"), "ELF debug missing .debug_line");
+
+        const char *argv_rel[] = {
+            "ae", "build", "-p", app_dir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "release",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cr = run_cli(a, 10, argv_rel, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
+
+        char elf_rel[512];
+        snprintf(elf_rel, sizeof(elf_rel), "%s/build/linux-x86_64-musl/release/out/dbgapp", app_dir);
+        size_t rlen = 0u;
+        uint8_t *rbytes = cli_read_file_bytes(a, elf_rel, &rlen);
+        TEST_ASSERT_NOT_NULL(rbytes);
+        TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(rbytes, rlen, ".debug_info"), "ELF release must not contain .debug_info");
+        TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(rbytes, rlen, ".debug_line"), "ELF release must not contain .debug_line");
+    }
+
+    /* 2. [copy_to_output] conflict check reserves <output>.pdb in windows-*-msvc debug mode ONLY */
+    {
+        char cdir[512], ccfg[512], csrc[512], cfile[512];
+        make_path(cdir, sizeof(cdir), ws, "pdb_conflict");
+        make_path(ccfg, sizeof(ccfg), cdir, "project.ae.toml");
+        make_path(csrc, sizeof(csrc), cdir, "src/main.ae");
+        make_path(cfile, sizeof(cfile), cdir, "res/dbgapp.pdb");
+        write_text_file(
+            ccfg,
+            "[build]\noutput = \"dbgapp\"\n"
+            "[source]\ndir = \"src\"\n"
+            "[copy_to_output]\nselect = [{ files = [\"res/dbgapp.pdb\"], strip_prefix = \"res\" }]\n"
+        );
+        write_text_file(csrc, "@entry func main() {}\n");
+        write_text_file(cfile, "dummy");
+
+        /* MSVC debug -> MUST fail with DRIVER-0008 (DEPLOY_CONFLICT) */
+        const char *argv_bad[] = {
+            "ae", "check", "-p", cdir,
+            "--target", "windows-x86_64-msvc",
+            "--mode", "debug",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cbad = run_cli(a, 10, argv_bad, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, cbad.rc);
+        assert_contains(cbad.err_text, "DRIVER-0008", "MSVC debug must reserve <output>.pdb");
+        assert_contains(cbad.err_text, "dbgapp.pdb", "conflict message mentions pdb name");
+
+        /* MSVC release -> NO pdb reserved, check passes */
+        const char *argv_rel[] = {
+            "ae", "check", "-p", cdir,
+            "--target", "windows-x86_64-msvc",
+            "--mode", "release",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture crel = run_cli(a, 10, argv_rel, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, crel.rc, crel.err_text);
+
+        /* Windows GNU debug -> uses DWARF, NO pdb reserved, check passes */
+        const char *argv_gnu[] = {
+            "ae", "check", "-p", cdir,
+            "--target", "windows-x86_64-gnu",
+            "--mode", "debug",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cgnu = run_cli(a, 10, argv_gnu, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cgnu.rc, cgnu.err_text);
+    }
+
+#ifdef _WIN32
+    /* 3. Native Windows MSVC debug build produces <output>.pdb + basename-only RSDS path + test PDB + cache recovery */
+    {
+#if defined(_M_ARM64) || defined(__aarch64__)
+        const char *msvc_target = "windows-aarch64-msvc";
+#elif defined(_M_X64) || defined(__x86_64__)
+        const char *msvc_target = "windows-x86_64-msvc";
+#else
+        const char *msvc_target = "windows-x86-msvc";
+#endif
+        const char *argv_run[] = {
+            "ae", "run", "-p", app_dir,
+            "--target", msvc_target,
+            "--mode", "debug",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture crun = run_cli(a, 10, argv_run, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, crun.rc, crun.err_text);
+
+        char exe_path[512], pdb_path[512];
+        snprintf(exe_path, sizeof(exe_path), "%s/build/%s/debug/out/dbgapp.exe", app_dir, msvc_target);
+        snprintf(pdb_path, sizeof(pdb_path), "%s/build/%s/debug/out/dbgapp.pdb", app_dir, msvc_target);
+        TEST_ASSERT_TRUE(cli_file_exists(exe_path));
+        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(pdb_path), "MSVC debug exe must emit dbgapp.pdb");
+
+        /* PE binary must embed deterministic basename 'dbgapp.pdb' and NEVER leak '.ae_stage' */
+        size_t elen = 0u;
+        uint8_t *ebytes = cli_read_file_bytes(a, exe_path, &elen);
+        TEST_ASSERT_NOT_NULL(ebytes);
+        TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(ebytes, elen, "dbgapp.pdb"), "PE missing RSDS pdb basename");
+        TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(ebytes, elen, ".ae_stage"), "PE leaked .ae_stage path");
+
+        /* Deleting .pdb must trigger link cache miss and regenerate .pdb */
+        cli_remove_file_if_exists(pdb_path);
+        TEST_ASSERT_FALSE(cli_file_exists(pdb_path));
+        const char *argv_bld[] = {
+            "ae", "build", "-p", app_dir,
+            "--target", msvc_target,
+            "--mode", "debug",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cbld = run_cli(a, 10, argv_bld, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cbld.rc, cbld.err_text);
+        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(pdb_path), "warm rebuild must restore deleted .pdb");
+
+        /* Release build produces NO .pdb */
+        const char *argv_mrel[] = {
+            "ae", "build", "-p", app_dir,
+            "--target", msvc_target,
+            "--mode", "release",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cmrel = run_cli(a, 10, argv_mrel, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cmrel.rc, cmrel.err_text);
+        char rel_pdb[512];
+        snprintf(rel_pdb, sizeof(rel_pdb), "%s/build/%s/release/out/dbgapp.pdb", app_dir, msvc_target);
+        TEST_ASSERT_FALSE_MESSAGE(cli_file_exists(rel_pdb), "MSVC release must not emit .pdb");
+
+        /* Test build emits test/dbgapp_test.pdb */
+        const char *argv_tst[] = {
+            "ae", "test", "-p", app_dir,
+            "--target", msvc_target,
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture ctst = run_cli(a, 8, argv_tst, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ctst.rc, ctst.err_text);
+        char test_pdb[512];
+        snprintf(test_pdb, sizeof(test_pdb), "%s/build/%s/debug/test/dbgapp_test.pdb", app_dir, msvc_target);
+        TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(test_pdb), "MSVC debug test must emit dbgapp_test.pdb");
+    }
+#endif
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -3028,6 +3215,7 @@ int main(void) {
     RUN_TEST(test_cli_link_version_musl_dylib_and_icf);
     RUN_TEST(test_cli_test_streaming_timing_and_timeout_reset);
     RUN_TEST(test_cli_incremental_cache_and_invalidation);
+    RUN_TEST(test_cli_debug_info_and_msvc_pdb);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

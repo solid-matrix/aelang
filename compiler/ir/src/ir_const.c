@@ -488,6 +488,8 @@ bool ir_init_globals(IrContext *ctx) {
         } else {
             LLVMSetInitializer(gv, init_val);
         }
+
+        ir_debug_emit_global(ctx, g, ctx->globals[i]);
     }
     return true;
 }

@@ -3050,6 +3050,206 @@ static void test_ir_session_split_module_bit_identical(void) {
     destroy_compiled_ir(&ci);
 }
 
+/* ========================================================================= */
+/* 18. COMP-20b: DWARF v4 & CodeView debug info emission (DEBUG vs RELEASE)  */
+/* ========================================================================= */
+static void test_ir_debug_info_dwarf_and_codeview(void) {
+    const char *src =
+        "struct OpaqueCtx;\n"
+        "struct Node {\n"
+        "    val: i32,\n"
+        "    next: &Node,\n"
+        "    cb: &func(&Node): i32,\n"
+        "}\n"
+        "struct Big32 { a: u64, b: u64, c: u64, d: u64 }\n"
+        "union NumBits { i: u64, f: f64 }\n"
+        "enum SignKind: i8 { Neg = -5_i8, Zero = 0_i8, Pos = 7_i8 }\n"
+        "variant Expr: u8 { Empty, Lit: i32, Pair: Big32 }\n"
+        "let G_COUNTER: &i32 = @static(10_i32);\n"
+        "let G_CONST: &readonly u64 = @const(42_u64);\n"
+        "let G_TLS: &i32 = @thread_local(3_i32);\n"
+        "func node_val(n: &Node): i32 {\n"
+        "    if (n == @zeroed(&Node)) { return 0_i32; }\n"
+        "    return *(n.val);\n"
+        "}\n"
+        "func sum_big(big: Big32, opq: &OpaqueCtx, sk: SignKind): u64 {\n"
+        "    let _p = opq;\n"
+        "    let acc = @var(big.a + big.d);\n"
+        "    defer {\n"
+        "        let dtmp = @var(1_u64);\n"
+        "        set acc = *acc + *dtmp;\n"
+        "    }\n"
+        "    if (sk == SignKind::Neg) {\n"
+        "        let inner: u64 = *acc + 5_u64;\n"
+        "        return inner;\n"
+        "    }\n"
+        "    let v = core::Simd$[f32, 4u]::splat(1.0_f32);\n"
+        "    let m = core::Simd$[f32, 4u]::lanes_equal(v, v);\n"
+        "    let _any = core::SimdMask$[f32, 4u]::any(m);\n"
+        "    let nb = NumBits{ i = *G_CONST };\n"
+        "    let ex = Expr::Pair{ big };\n"
+        "    if (ex is Expr::Pair) {\n"
+        "        let p = ex as Expr::Pair;\n"
+        "        set acc = *acc + p.b + nb.i;\n"
+        "    }\n"
+        "    return *acc;\n"
+        "}\n"
+        "@entry func main() {\n"
+        "    let n = @var(Node{ val = 7_i32, next = @zeroed(&Node), cb = node_val });\n"
+        "    let big = Big32{ a = 1_u64, b = 2_u64, c = 3_u64, d = 4_u64 };\n"
+        "    let r = sum_big(big, @zeroed(&OpaqueCtx), SignKind::Pos);\n"
+        "    let cb_fn = *(n.cb);\n"
+        "    set G_COUNTER = *G_COUNTER + cb_fn(n) + *G_TLS;\n"
+        "    if (r == 0_u64) { core::trap(\"bad\"); }\n"
+        "}\n";
+
+    /* 1. Linux x86_64 DEBUG: DWARF v4 metadata, CU, SP, locals, lexical blocks, globals, types, dual emit */
+    {
+        IrEmitOptions opts = default_ir_opts();
+        opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+        opts.opt_level = IR_OPT_O0;
+        opts.verify_module = true;
+        opts.emit_entry_wrapper = true;
+        opts.emit_trap_runtime = true;
+
+        CompiledIr ci = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(ci.ir.output.assembly.length > 0u);
+
+        StringView ir = ci.ir.output.llvm_ir;
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DICompileUnit("), "missing DICompileUnit");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DISubprogram("), "missing DISubprogram");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DILocalVariable("), "missing DILocalVariable");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DILexicalBlock("), "missing DILexicalBlock");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DILocation("), "missing DILocation");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DIGlobalVariableExpression("), "missing DIGlobalVariableExpression");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "\"Dwarf Version\", i32 4"), "missing Dwarf Version 4");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "\"Debug Info Version\""), "missing Debug Info Version");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(ir, "\"CodeView\""), "Linux must not emit CodeView flag");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"Node\""), "missing struct Node DIType");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"NumBits\""), "missing union NumBits DIType");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"SignKind\""), "missing enum SignKind DIType");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"Expr\""), "missing variant Expr DIType");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"acc\""), "missing local var acc");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"big\""), "missing param var big");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"G_COUNTER\""), "missing global var G_COUNTER");
+
+        /* Assembly contains DWARF .file / .loc directives and .debug_info section */
+        TEST_ASSERT_TRUE_MESSAGE(
+            sv_contains(ci.ir.output.assembly, ".loc\t") || sv_contains(ci.ir.output.assembly, ".loc "),
+            "Linux debug asm missing .loc"
+        );
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ci.ir.output.assembly, ".debug_info"), "Linux debug asm missing .debug_info");
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 2. Windows MSVC DEBUG: CodeView flag (no Dwarf Version), passes verifier & emits COFF .obj */
+    {
+        IrEmitOptions opts = default_ir_opts();
+        opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        opts.opt_level = IR_OPT_O0;
+        opts.verify_module = true;
+        opts.emit_entry_wrapper = true;
+        opts.emit_trap_runtime = true;
+
+        CompiledIr ci = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+
+        StringView ir = ci.ir.output.llvm_ir;
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "!DICompileUnit("), "MSVC missing DICompileUnit");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "\"CodeView\", i32 1"), "MSVC missing CodeView flag");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(ir, "\"Dwarf Version\""), "MSVC must not emit Dwarf Version");
+        /* COFF object contains .debug$S and .debug$T CodeView sections */
+        StringView obj_sv = {(const uint8_t *)ci.ir.output.object.data, ci.ir.output.object.count};
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(obj_sv, ".debug$S"), "MSVC debug obj missing .debug$S");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(obj_sv, ".debug$T"), "MSVC debug obj missing .debug$T");
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 3. Cross-target DEBUG matrix (Windows MinGW, macOS arm64, Linux aarch64, Windows x86 MSVC) + DEBUG with O2 */
+    {
+        const struct {
+            SemanticOs os;
+            SemanticArch arch;
+            SemanticAbi abi;
+            IrOptLevel opt;
+            bool expect_cv;
+        } kCases[5] = {
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O0, false},
+            {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, IR_OPT_O0, false},
+            {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, IR_OPT_O0, false},
+            {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, IR_OPT_O0, true},
+            {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O2, false},
+        };
+        for (size_t i = 0; i < 5u; ++i) {
+            IrEmitOptions opts = default_ir_opts();
+            opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+            opts.opt_level = kCases[i].opt;
+            opts.verify_module = true;
+            opts.emit_entry_wrapper = true;
+            opts.emit_trap_runtime = true;
+
+            CompiledIr ci = compile_single_app(
+                src,
+                make_sem_opts(kCases[i].os, kCases[i].arch, kCases[i].abi, SEMANTIC_BUILD_MODE_DEBUG),
+                opts
+            );
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+            if (kCases[i].expect_cv) {
+                TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "\"CodeView\", i32 1"));
+            } else {
+                TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "\"Dwarf Version\", i32 4"));
+            }
+            destroy_compiled_ir(&ci);
+        }
+    }
+
+    /* 4. RELEASE mode MUST emit ZERO debug metadata across both DWARF & MSVC targets */
+    {
+        IrEmitOptions opts = default_ir_opts();
+        opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        opts.opt_level = IR_OPT_O2;
+        opts.verify_module = true;
+        opts.emit_entry_wrapper = true;
+        opts.emit_trap_runtime = true;
+
+        CompiledIr ci_lin = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci_lin.ir.ok);
+        TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "!DICompileUnit("));
+        TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "!DISubprogram("));
+        TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "!dbg"));
+        TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "\"Dwarf Version\""));
+        destroy_compiled_ir(&ci_lin);
+
+        CompiledIr ci_win = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci_win.ir.ok);
+        TEST_ASSERT_FALSE(sv_contains(ci_win.ir.output.llvm_ir, "!DICompileUnit("));
+        TEST_ASSERT_FALSE(sv_contains(ci_win.ir.output.llvm_ir, "\"CodeView\""));
+        StringView wobj = {(const uint8_t *)ci_win.ir.output.object.data, ci_win.ir.output.object.count};
+        TEST_ASSERT_FALSE(sv_contains(wobj, ".debug$S"));
+        destroy_compiled_ir(&ci_win);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -3074,6 +3274,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_variant_layout_and_nrvo);
     RUN_TEST(test_ir_attrs_lifetime_simd_cast_and_fastcc);
     RUN_TEST(test_ir_session_split_module_bit_identical);
+    RUN_TEST(test_ir_debug_info_dwarf_and_codeview);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

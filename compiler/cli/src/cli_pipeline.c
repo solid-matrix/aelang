@@ -179,7 +179,7 @@ static void hash_build_env_header(
     bool whole_program_module,
     bool verify_module
 ) {
-    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V1");
+    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V2");
     cli_sha256_update_cstr(h, AE_VERSION_STRING);
     cli_sha256_update_cstr(h, AE_HOST_TARGET_STR);
     cli_sha256_update_u32(h, (uint32_t)sizeof(void *));
@@ -733,6 +733,15 @@ static int run_compile_pipeline(
         reserved_implib_name = (char *)ae_arena_calloc(arena, nl, 1u);
         snprintf(reserved_implib_name, nl, "%s.lib", base_output);
     }
+    char *reserved_pdb_name = NULL;
+    if (art_type != CLI_ARTIFACT_STATIC_LIB &&
+        opts->mode == PROJECT_BUILD_MODE_DEBUG &&
+        target.proj_target.os == PROJECT_OS_WINDOWS &&
+        target.proj_target.abi == PROJECT_ABI_MSVC) {
+        size_t nl = strlen(artifact_base) + 5u;
+        reserved_pdb_name = (char *)ae_arena_calloc(arena, nl, 1u);
+        snprintf(reserved_pdb_name, nl, "%s.pdb", artifact_base);
+    }
 
     bool ci_paths = path_is_case_insensitive(target.proj_target);
     for (size_t i = 0; i < graph->all_copy_mappings.count; ++i) {
@@ -746,6 +755,12 @@ static int run_compile_pipeline(
         if (reserved_implib_name != NULL && paths_conflict_rel(reserved_implib_name, dst_rel, ci_paths)) {
             char msg[512];
             snprintf(msg, sizeof(msg), "copy_to_output target '%s' conflicts with reserved import library '%s'", dst_rel, reserved_implib_name);
+            cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_DEPLOY_CONFLICT, msg);
+            goto cleanup;
+        }
+        if (reserved_pdb_name != NULL && paths_conflict_rel(reserved_pdb_name, dst_rel, ci_paths)) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "copy_to_output target '%s' conflicts with reserved debug symbol file '%s'", dst_rel, reserved_pdb_name);
             cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_DEPLOY_CONFLICT, msg);
             goto cleanup;
         }
@@ -1209,6 +1224,7 @@ static int run_compile_pipeline(
         lreq.output_base_name = artifact_base;
         lreq.out_primary_path = out_primary_path;
         lreq.out_implib_path = (reserved_implib_name != NULL) ? cli_path_join(arena, run_dir, reserved_implib_name) : NULL;
+        lreq.out_pdb_path = (reserved_pdb_name != NULL) ? cli_path_join(arena, run_dir, reserved_pdb_name) : NULL;
         lreq.has_entry_exports = has_entry_exports;
         lreq.is_release = (opts->mode == PROJECT_BUILD_MODE_RELEASE);
         lreq.inputs = linputs;
@@ -1220,12 +1236,13 @@ static int run_compile_pipeline(
         {
             CliSha256 lh;
             cli_sha256_init(&lh);
-            cli_sha256_update_cstr(&lh, "LINK-V1");
+            cli_sha256_update_cstr(&lh, "LINK-V2");
             cli_sha256_update(&lh, whole_inputs_hex, 64u);
             cli_sha256_update_u32(&lh, (uint32_t)lreq.windows_subsystem);
             cli_sha256_update_cstr(&lh, lreq.output_base_name);
             cli_sha256_update_cstr(&lh, lreq.out_primary_path);
             cli_sha256_update_cstr(&lh, lreq.out_implib_path);
+            cli_sha256_update_cstr(&lh, lreq.out_pdb_path);
             cli_sha256_update_u32(&lh, lreq.has_entry_exports ? 1u : 0u);
             cli_sha256_update_u32(&lh, lreq.is_release ? 1u : 0u);
             cli_sha256_update_cstr(&lh, paths.sysroot_dir);
@@ -1261,12 +1278,14 @@ static int run_compile_pipeline(
         }
 
         bool need_implib = (lreq.out_implib_path != NULL && lreq.has_entry_exports);
+        bool need_pdb = (lreq.out_pdb_path != NULL);
         char l_l1[65];
         bool link_hit = !any_obj_rebuilt && ext_libs_readable &&
                         cli_cache_read_stamp_pair(arena, link_stamp_path, l_l1, NULL) &&
                         strcmp(l_l1, link_hex) == 0 &&
                         cli_file_exists(out_primary_path) &&
-                        (!need_implib || cli_file_exists(lreq.out_implib_path));
+                        (!need_implib || cli_file_exists(lreq.out_implib_path)) &&
+                        (!need_pdb || cli_file_exists(lreq.out_pdb_path));
         if (!link_hit) {
             if (!cli_link_artifact(arena, dctx, &lreq)) {
                 goto cleanup;
