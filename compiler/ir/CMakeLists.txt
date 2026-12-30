@@ -128,10 +128,15 @@ else()
 endif()
 
 set(_ae_ir_sources
+    src/ir_util.c
+    src/ir_reach.c
     src/ir_types.c
     src/ir_abi.c
     src/ir_const.c
     src/ir_debug.c
+    src/ir_runtime.c
+    src/ir_simd.c
+    src/ir_intrinsic.c
     src/ir_codegen.c
     src/ir_main.c
 )

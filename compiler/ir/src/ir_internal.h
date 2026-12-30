@@ -162,7 +162,7 @@ typedef struct IrContext {
 } IrContext;
 
 /* ========================================================================= */
-/* ir_main.c helpers                                                         */
+/* ir_util.c (zero-out-degree helpers, linkage & LLVM attr primitives)       */
 /* ========================================================================= */
 void ir_emit_error(
     IrContext *ctx,
@@ -183,6 +183,39 @@ bool ir_is_split_module(const IrContext *ctx);
 bool ir_project_is_local(const IrContext *ctx, uint32_t project_id);
 bool ir_fn_is_reachable(const IrContext *ctx, SemanticFunctionId fid);
 bool ir_global_is_reachable(const IrContext *ctx, SemanticGlobalId gid);
+void ir_apply_linkage_and_vis(
+    IrContext *ctx,
+    LLVMValueRef gv_or_fn,
+    SemanticLinkage linkage,
+    bool is_entry_project,
+    bool is_definition
+);
+void ir_add_fn_nounwind(IrContext *ctx, LLVMValueRef fn);
+void ir_add_call_nounwind(IrContext *ctx, LLVMValueRef call_inst);
+void ir_emit_memcpy_typed(
+    IrContext *ctx,
+    LLVMValueRef dst_ptr,
+    unsigned dst_align,
+    LLVMValueRef src_ptr,
+    unsigned src_align,
+    uint64_t size
+);
+
+/* ========================================================================= */
+/* ir_reach.c (whole-program HIR BFS reachability pruning)                   */
+/* ========================================================================= */
+void ir_compute_reachability_masks(
+    const SemanticProgram *prog,
+    Arena *arena,
+    bool emit_entry_wrapper_any,
+    bool emit_test_runner_any,
+    bool has_hw_sqrt,
+    bool has_fma,
+    bool has_hw_round,
+    bool **out_fn_reachable,
+    bool **out_global_reachable
+);
+bool ir_compute_module_skip_all_decls(const IrContext *ctx);
 
 /* ========================================================================= */
 /* ir_types.c                                                                */
@@ -281,19 +314,48 @@ void ir_debug_declare_local(
 );
 
 /* ========================================================================= */
-/* ir_codegen.c                                                              */
+/* ir_runtime.c (trap hooks, @entry wrapper, trap runtime & test runner)     */
 /* ========================================================================= */
-bool ir_declare_functions(IrContext *ctx);
-bool ir_lower_functions(IrContext *ctx);
+void ir_ensure_trap_decl(IrContext *ctx);
+void ir_emit_trap_with_reason(
+    IrContext *ctx,
+    const Source *source,
+    StringView qualified_name,
+    const char *reason,
+    Span span
+);
 bool ir_emit_entry_wrapper(IrContext *ctx);
 bool ir_emit_trap_runtime(IrContext *ctx);
 bool ir_emit_test_runner(IrContext *ctx);
 
 /* ========================================================================= */
+/* ir_simd.c (Simd$[T, N] & SimdMask$[T, N] intrinsic lowering)              */
+/* ========================================================================= */
+bool ir_lower_simd_intrinsic(
+    IrContext *ctx,
+    const SemanticFunction *fn,
+    LLVMValueRef llvm_fn
+);
+
+/* ========================================================================= */
+/* ir_intrinsic.c (core/math/memory/atomic @intrinsic lowering)              */
+/* ========================================================================= */
+bool ir_lower_intrinsic_function(
+    IrContext *ctx,
+    const SemanticFunction *fn,
+    LLVMValueRef llvm_fn
+);
+
+/* ========================================================================= */
+/* ir_codegen.c (function declarations & HIR body/expr/stmt lowering)        */
+/* ========================================================================= */
+bool ir_declare_functions(IrContext *ctx);
+bool ir_lower_functions(IrContext *ctx);
+
+/* ========================================================================= */
 /* ir_tools_llvm.cpp / ir_tools_stub.c helpers                               */
 /* ========================================================================= */
 bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu);
-bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature);
 uint64_t ir_llvm_query_feature_mask(
     const char *triple,
     const char *cpu,

@@ -18,22 +18,6 @@ static bool stub_in_list(const char *s, const char *const *list, size_t count) {
     return false;
 }
 
-static bool stub_has_feature_token(const char *features, const char *feature) {
-    if (features == NULL || feature == NULL || feature[0] == '\0') return false;
-    size_t flen = strlen(feature);
-    const char *p = features;
-    while (*p != '\0') {
-        const char *comma = strchr(p, ',');
-        size_t tok_len = comma != NULL ? (size_t)(comma - p) : strlen(p);
-        if (tok_len == flen + 1u && p[0] == '+' && memcmp(p + 1, feature, flen) == 0) {
-            return true;
-        }
-        if (comma == NULL) break;
-        p = comma + 1;
-    }
-    return false;
-}
-
 bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu) {
     if (triple == NULL || cpu == NULL || cpu[0] == '\0') return false;
     static const char *const kX86Cpus[] = {
@@ -55,41 +39,6 @@ bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu) {
         return stub_in_list(cpu, kArm64Cpus, sizeof(kArm64Cpus) / sizeof(kArm64Cpus[0]));
     }
     return stub_in_list(cpu, kX86Cpus, sizeof(kX86Cpus) / sizeof(kX86Cpus[0]));
-}
-
-bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature) {
-    if (triple == NULL || feature == NULL || feature[0] == '\0') return false;
-    if (stub_has_feature_token(features, feature)) return true;
-    if (cpu == NULL || cpu[0] == '\0') return false;
-
-    static const char *const kFmaCpus[] = {
-        "x86-64-v3", "x86-64-v4",
-        "haswell", "broadwell", "skylake", "skylake-avx512", "icelake-client",
-        "icelake-server", "tigerlake", "alderlake", "sapphirerapids",
-        "znver1", "znver2", "znver3", "znver4", "znver5",
-    };
-    static const char *const kSse41Cpus[] = {
-        "x86-64-v2", "x86-64-v3", "x86-64-v4",
-        "nehalem", "westmere", "sandybridge", "ivybridge", "haswell",
-        "broadwell", "skylake", "skylake-avx512", "icelake-client",
-        "icelake-server", "tigerlake", "alderlake", "sapphirerapids",
-        "znver1", "znver2", "znver3", "znver4", "znver5",
-    };
-
-    if (strcmp(feature, "sse2") == 0) {
-        return strncmp(triple, "x86_64", 6) == 0 || strcmp(cpu, "pentium4") == 0 || strcmp(cpu, "core2") == 0;
-    }
-    if (strcmp(feature, "fma") == 0) {
-        return stub_in_list(cpu, kFmaCpus, sizeof(kFmaCpus) / sizeof(kFmaCpus[0]));
-    }
-    if (strcmp(feature, "sse4.1") == 0) {
-        return stub_in_list(cpu, kSse41Cpus, sizeof(kSse41Cpus) / sizeof(kSse41Cpus[0]));
-    }
-    if (strcmp(feature, "ssse3") == 0) {
-        return strcmp(cpu, "core2") == 0 ||
-               stub_in_list(cpu, kSse41Cpus, sizeof(kSse41Cpus) / sizeof(kSse41Cpus[0]));
-    }
-    return false;
 }
 
 static uint64_t stub_apply_feature_tokens(uint64_t mask, const char *features, SemanticArch arch) {
