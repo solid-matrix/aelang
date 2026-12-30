@@ -1,13 +1,17 @@
 add_library(ae_semantic STATIC
     src/target.c
+    src/sema_util.c
     src/scope.c
-    src/types.c
+    src/type_pool.c
+    src/type_layout.c
+    src/const_repr.c
+    src/builtins.c
     src/const_eval.c
-    src/ffi_core.c
+    src/core_contract.c
+    src/ffi.c
     src/generics.c
     src/check_expr.c
     src/check_stmt.c
-    src/lower_hir.c
     src/semantic.c
 )
 
