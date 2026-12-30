@@ -214,11 +214,11 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     require T::mul(T, T): T
     require T::div(T, T): T
     require T::rem(T, T): T
-    require T::checked_add(T, T): Result$[T, Error]
-    require T::checked_sub(T, T): Result$[T, Error]
-    require T::checked_mul(T, T): Result$[T, Error]
-    require T::checked_div(T, T): Result$[T, Error]
-    require T::checked_rem(T, T): Result$[T, Error]
+    require T::checked_add(T, T): Result$[T]
+    require T::checked_sub(T, T): Result$[T]
+    require T::checked_mul(T, T): Result$[T]
+    require T::checked_div(T, T): Result$[T]
+    require T::checked_rem(T, T): Result$[T]
     require T::saturating_add(T, T): T
     require T::saturating_sub(T, T): T
     require T::saturating_mul(T, T): T
@@ -235,15 +235,15 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     require T::trailing_zeros(T): u32
     require T::byte_swap(T): T
     require T::is_power_of_two(T): bool
-    require T::next_power_of_two(T): Result$[T, Error]
+    require T::next_power_of_two(T): Result$[T]
     require T::min(T, T): T
     require T::max(T, T): T
     require T::clamp(T, T, T): T
     require T::equal(T, T): bool
     require T::compare(T, T): Ordering
     require T::hash(&Hasher, T)
-    require T::format(&Writer, T, String): Status$[Error]
-    require T::parse(String, String): Result$[T, Error]
+    require T::format(&Writer, T, String): Status
+    require T::parse(String, String): Result$[T]
     require T::random(&Random): T
     require T::random_range(&Random, T, T): T
     require T::random_range_inclusive(&Random, T, T): T
@@ -314,13 +314,13 @@ func check_sint_contract$[T](r: &Random, lo: T, hi: T, min_val: T, max_val: T)
     require T::mul(T, T): T
     require T::div(T, T): T
     require T::rem(T, T): T
-    require T::checked_negate(T): Result$[T, Error]
-    require T::checked_abs(T): Result$[T, Error]
-    require T::checked_add(T, T): Result$[T, Error]
-    require T::checked_sub(T, T): Result$[T, Error]
-    require T::checked_mul(T, T): Result$[T, Error]
-    require T::checked_div(T, T): Result$[T, Error]
-    require T::checked_rem(T, T): Result$[T, Error]
+    require T::checked_negate(T): Result$[T]
+    require T::checked_abs(T): Result$[T]
+    require T::checked_add(T, T): Result$[T]
+    require T::checked_sub(T, T): Result$[T]
+    require T::checked_mul(T, T): Result$[T]
+    require T::checked_div(T, T): Result$[T]
+    require T::checked_rem(T, T): Result$[T]
     require T::saturating_negate(T): T
     require T::saturating_abs(T): T
     require T::saturating_add(T, T): T
@@ -344,8 +344,8 @@ func check_sint_contract$[T](r: &Random, lo: T, hi: T, min_val: T, max_val: T)
     require T::equal(T, T): bool
     require T::compare(T, T): Ordering
     require T::hash(&Hasher, T)
-    require T::format(&Writer, T, String): Status$[Error]
-    require T::parse(String, String): Result$[T, Error]
+    require T::format(&Writer, T, String): Status
+    require T::parse(String, String): Result$[T]
     require T::random(&Random): T
     require T::random_range(&Random, T, T): T
     require T::random_range_inclusive(&Random, T, T): T

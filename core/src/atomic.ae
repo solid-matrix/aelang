@@ -201,39 +201,39 @@ func Atomic::fetch_xor_seq_cst$[T](ptr: &T, value: T): T
 // =========================================================================
 
 @public @intrinsic
-func Atomic::cas_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_acquire_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_acquire_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_release_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_release_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 // =========================================================================
@@ -241,37 +241,37 @@ func Atomic::cas_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): Status$[
 // =========================================================================
 
 @public @intrinsic
-func Atomic::cas_weak_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_relaxed_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_acquire_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_acquire_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_acquire_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_release_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_release_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_acq_rel_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_acq_rel_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_seq_cst_relaxed$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_seq_cst_acquire$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));
 
 @public @intrinsic
-func Atomic::cas_weak_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): Status$[T]
+func Atomic::cas_weak_seq_cst_seq_cst$[T](ptr: &T, expected: T, desired: T): StatusWith$[T]
     require (@is_type(T, bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize) || @is_ref(T));

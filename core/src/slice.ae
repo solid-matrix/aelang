@@ -39,28 +39,28 @@ func Slice$[T]::at(s: Slice$[T], index: usize): &T {
 }
 
 @public
-func Slice$[T]::get(s: Slice$[T], index: usize): Result$[T, Error] {
+func Slice$[T]::get(s: Slice$[T], index: usize): Result$[T] {
     if (index >= s.len) {
-        return Result$[T, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[T]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Value{ *@offset(s.data, index) };
+    return Result$[T]::Value{ *@offset(s.data, index) };
 }
 
 @public
-func Slice$[T]::put(s: Slice$[T], index: usize, value: T): Status$[Error] {
+func Slice$[T]::put(s: Slice$[T], index: usize, value: T): Status {
     if (index >= s.len) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Status::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
     set @offset(s.data, index) = value;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Slice$[T]::replace(s: Slice$[T], index: usize, value: T): Result$[T, Error] {
+func Slice$[T]::replace(s: Slice$[T], index: usize, value: T): Result$[T] {
     if (index >= s.len) {
-        return Result$[T, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[T]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Value{ Memory::replace$[T](@offset(s.data, index), value) };
+    return Result$[T]::Value{ Memory::replace$[T](@offset(s.data, index), value) };
 }
 
 @public

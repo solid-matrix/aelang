@@ -22,7 +22,7 @@ func t_assert(cond: bool, msg: String) {
 @internal
 func t_assert_eq$[T](actual: T, expected: T, msg: String)
     require T::equal(T, T): bool
-    require T::format(&Writer, T, String): Status$[Error]
+    require T::format(&Writer, T, String): Status
 {
     if (!T::equal(actual, expected)) {
         let buf = @var_uninit([512u]u8);
@@ -47,7 +47,7 @@ func t_assert_eq_val$[T](actual: T, expected: T, msg: String)
 
 @internal
 func t_assert_fmt$[T](value: T, expected: String, msg: String)
-    require T::format(&Writer, T, String): Status$[Error]
+    require T::format(&Writer, T, String): Status
 {
     let buf = @var_uninit([256u]u8);
     let w = @var(Writer::from_array$[256u](buf));
@@ -143,7 +143,7 @@ func tracking_alloc_proc(
             return @null(&u8);
         }
         set t.alloc_calls = *(t.alloc_calls) + 1u;
-        let res = @var(Result$[&u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) });
+        let res = @var(Result$[&u8]::Error{ Error::from_kind(ErrorKind::OutOfMemory) });
         if (op == Allocator::OP_ALLOC_ZEROED) {
             set res = Allocator::alloc_raw_zeroed(b, new_len, align);
         } else {

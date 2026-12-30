@@ -55,26 +55,34 @@ struct FixedArena {
 
 ```ae
 @public
-variant Result$[T, E]: u8 {
-    Ok: T,
-    Err: E,
+variant ResultWith$[T, E]: u8 {
+    Value: T,
+    Error: E,
 }
 
 @public
-func Result$[T, E]::equal(left: Result$[T, E], right: Result$[T, E]): bool
+func ResultWith$[T, E]::equal(left: ResultWith$[T, E], right: ResultWith$[T, E]): bool
     require T::equal(T, T): bool
     require E::equal(E, E): bool
 {
-    if (left is Result$[T, E]::Ok) {
-        if (right is Result$[T, E]::Ok) {
-            return T::equal(left as Result$[T, E]::Ok, right as Result$[T, E]::Ok);
+    match (left)
+    ::Value as lv {
+        match (right)
+        ::Value as rv {
+            return T::equal(lv, rv);
         }
-        return false;
-    } else {
-        if (right is Result$[T, E]::Err) {
-            return E::equal(left as Result$[T, E]::Err, right as Result$[T, E]::Err);
+        ::Error {
+            return false;
         }
-        return false;
+    }
+    ::Error as le {
+        match (right)
+        ::Value {
+            return false;
+        }
+        ::Error as re {
+            return E::equal(le, re);
+        }
     }
 }
 ```

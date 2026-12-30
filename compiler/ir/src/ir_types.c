@@ -292,7 +292,7 @@ static LLVMTypeRef lower_variant_type(IrContext *ctx, const SemanticType *t) {
         }
     }
 
-    /* Case 2: Single-type-payload variant (e.g. Option$[T], Status$[E], ExitStatus) ->
+    /* Case 2: Single-type-payload variant (e.g. Option$[T], Status, StatusWith$[E], ExitStatus) ->
      * non-packed { tag_ty, P (, [tail x i8]) }. Preserves natural alignment, prevents
      * outer struct packed cascading, and eliminates <=16B FCA byte shredding (COMP-01). */
     if (payload_cases > 0u && same_payload_ty && common_pty != NULL) {
@@ -324,7 +324,7 @@ static LLVMTypeRef lower_variant_type(IrContext *ctx, const SemanticType *t) {
         }
     }
 
-    /* Case 3: Multi-payload variant (e.g. Result$[T, E]) -> non-packed { tag_ty, [words x chunk_ty] (, [rem x i8]) } */
+    /* Case 3: Multi-payload variant (e.g. Result$[T], ResultWith$[T, E]) -> non-packed { tag_ty, [words x chunk_ty] (, [rem x i8]) } */
     if (t->size > poff) {
         uint64_t payload_region = t->size - poff;
         uint64_t target_align = max_payload_align;

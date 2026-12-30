@@ -127,84 +127,84 @@ func i64::clamp(value: i64, min: i64, max: i64): i64 {
 }
 
 @public
-func i64::checked_negate(value: i64): Result$[i64, Error] {
+func i64::checked_negate(value: i64): Result$[i64] {
     if (value == i64::MIN) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[i64, Error]::Value{ -value };
+    return Result$[i64]::Value{ -value };
 }
 
 @public
-func i64::checked_abs(value: i64): Result$[i64, Error] {
+func i64::checked_abs(value: i64): Result$[i64] {
     if (value == i64::MIN) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0_i64) {
-        return Result$[i64, Error]::Value{ -value };
+        return Result$[i64]::Value{ -value };
     }
-    return Result$[i64, Error]::Value{ value };
+    return Result$[i64]::Value{ value };
 }
 
 @public
-func i64::checked_add(left: i64, right: i64): Result$[i64, Error] {
+func i64::checked_add(left: i64, right: i64): Result$[i64] {
     if (right > 0_i64 && left > i64::MAX - right) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0_i64 && left < i64::MIN - right) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[i64, Error]::Value{ left + right };
+    return Result$[i64]::Value{ left + right };
 }
 
 @public
-func i64::checked_sub(left: i64, right: i64): Result$[i64, Error] {
+func i64::checked_sub(left: i64, right: i64): Result$[i64] {
     if (right < 0_i64 && left > i64::MAX + right) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0_i64 && left < i64::MIN + right) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[i64, Error]::Value{ left - right };
+    return Result$[i64]::Value{ left - right };
 }
 
 @public
-func i64::checked_mul(left: i64, right: i64): Result$[i64, Error] {
+func i64::checked_mul(left: i64, right: i64): Result$[i64] {
     if (left == 0_i64 || right == 0_i64) {
-        return Result$[i64, Error]::Value{ 0_i64 };
+        return Result$[i64]::Value{ 0_i64 };
     }
     if ((left == i64::MIN && right == -1_i64) || (left == -1_i64 && right == i64::MIN)) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
         if ((left < 0_i64) == (right < 0_i64)) {
-            return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+            return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
         }
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[i64, Error]::Value{ prod };
+    return Result$[i64]::Value{ prod };
 }
 
 @public
-func i64::checked_div(left: i64, right: i64): Result$[i64, Error] {
+func i64::checked_div(left: i64, right: i64): Result$[i64] {
     if (right == 0_i64) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
     if (left == i64::MIN && right == -1_i64) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[i64, Error]::Value{ left / right };
+    return Result$[i64]::Value{ left / right };
 }
 
 @public
-func i64::checked_rem(left: i64, right: i64): Result$[i64, Error] {
+func i64::checked_rem(left: i64, right: i64): Result$[i64] {
     if (right == 0_i64) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
     if (left == i64::MIN && right == -1_i64) {
-        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[i64, Error]::Value{ left % right };
+    return Result$[i64]::Value{ left % right };
 }
 
 @public
@@ -326,12 +326,12 @@ func i64::hash(h: &Hasher, value: i64) {
 }
 
 @public
-func i64::format(w: &Writer, value: i64, spec: String): Status$[Error] {
+func i64::format(w: &Writer, value: i64, spec: String): Status {
     return fmt_i64_core(w, value, spec);
 }
 
 @public
-func i64::parse(s: String, spec: String): Result$[i64, Error] {
+func i64::parse(s: String, spec: String): Result$[i64] {
     return parse_i64_bounded(s, spec, 9223372036854775807_u64, 9223372036854775808_u64);
 }
 

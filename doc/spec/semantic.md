@@ -1213,7 +1213,7 @@ func write(a: &[4u]i32, i: usize, p: &i32) {
 - `::Case as name` 仅允许用于单个分支项（多分支合并 `::A, ::B` 不得携带 `as`），要求 `Case` 具有载荷。进入该分支时将活动载荷按值复制并绑定为不可变局部绑定 `name`，作用域限于该分支块，且不得遮蔽外层可见名称；该绑定不属于编译期常量。
 - 对有载荷分支省略 `as name` 合法，表示不提取载荷。
 - **穷尽性**：省略 `else` 时须覆盖该 `variant` 的全部分支；提供 `else` 时须至少存在一个未显式列出的分支（已覆盖全部分支时再写 `else` 报编译错误）。
-- 泛型函数定义期内，对已知泛型 `variant`（如 `Result$[T, E]`、`Option$[T]`）按定义期规则完整检查分支、穷尽性与载荷绑定类型；对未知类型形参 `T` 使用 `match` 报编译错误。
+- 泛型函数定义期内，对已知泛型 `variant`（如 `Result$[T]`、`ResultWith$[T, E]`、`Option$[T]`）按定义期规则完整检查分支、穷尽性与载荷绑定类型；对未知类型形参 `T` 使用 `match` 报编译错误。
 - `break` 与 `continue` 仍作用于词法最内层循环；分支块内登记的 `defer` 在退出该分支块时执行。
 
 ### 循环（`while`、`break`、`continue`）
@@ -1783,7 +1783,7 @@ func is_ready(ready: &readonly bool): bool {
 
 #### 比较交换
 
-比较交换（CAS）依次接收目标引用、期望值和新值，返回 `Status$[T]`。成功时原子地写入新值，返回 `Success`。失败时只执行读取，以 `Error` 返回实际读到的值。`cas` 仅在实际值与期望值不相等时失败，`cas_weak` 允许二者相等时伪失败。
+比较交换（CAS）依次接收目标引用、期望值和新值，返回 `StatusWith$[T]`。成功时原子地写入新值，返回 `Success`。失败时只执行读取，以 `Error` 返回实际读到的值。`cas` 仅在实际值与期望值不相等时失败，`cas_weak` 允许二者相等时伪失败。
 
 函数名依次写出成功序和失败序，即使两者相同也不省略。强、弱两种形式均仅提供下列九种组合。
 
@@ -1796,7 +1796,7 @@ func is_ready(ready: &readonly bool): bool {
 | `seq_cst` | `relaxed`、`acquire`、`seq_cst` |
 
 ```aelang
-func replace(p: &u32, expected: u32, desired: u32): Status$[u32] {
+func replace(p: &u32, expected: u32, desired: u32): StatusWith$[u32] {
     return Atomic::cas_acq_rel_acquire$[u32](p, expected, desired);
 }
 ```
@@ -2037,7 +2037,7 @@ func setup() {
    }
 
    @public
-   variant Status$[E]: u8 {
+   variant StatusWith$[E]: u8 {
        Success,
        Error: E,
    }

@@ -1,11 +1,89 @@
 @public
-variant Result$[T, E]: u8 {
+variant Result$[T]: u8 {
+    Value: T,
+    Error: Error,
+}
+
+@public
+func Result$[T]::equal(left: Result$[T], right: Result$[T]): bool
+    require T::equal(T, T): bool
+{
+    match (left)
+    ::Value as lv {
+        match (right)
+        ::Value as rv {
+            return T::equal(lv, rv);
+        }
+        ::Error {
+            return false;
+        }
+    }
+    ::Error as le {
+        match (right)
+        ::Value {
+            return false;
+        }
+        ::Error as re {
+            return Error::equal(le, re);
+        }
+    }
+}
+
+@public
+func Result$[T]::hash(h: &Hasher, res: Result$[T])
+    require T::hash(&Hasher, T)
+{
+    match (res)
+    ::Value as val {
+        Hasher::write_u8(h, 0_u8);
+        T::hash(h, val);
+    }
+    ::Error as err {
+        Hasher::write_u8(h, 1_u8);
+        Error::hash(h, err);
+    }
+}
+
+@public
+func Result$[T]::format(w: &Writer, res: Result$[T], spec: String): Status
+    require T::format(&Writer, T, String): Status
+{
+    if (spec.len != 0u) {
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+    }
+    match (res)
+    ::Value as val {
+        let st1 = Writer::write_string(w, "Value(");
+        if (st1 is ::Error) {
+            return st1;
+        }
+        let st2 = T::format(w, val, "");
+        if (st2 is ::Error) {
+            return st2;
+        }
+        return Writer::write_byte(w, b')');
+    }
+    ::Error as err {
+        let st1 = Writer::write_string(w, "Error(");
+        if (st1 is ::Error) {
+            return st1;
+        }
+        let st2 = Error::format(w, err, "");
+        if (st2 is ::Error) {
+            return st2;
+        }
+        return Writer::write_byte(w, b')');
+    }
+}
+
+@public
+variant ResultWith$[T, E]: u8 {
     Value: T,
     Error: E,
 }
 
 @public
-func Result$[T, E]::equal(left: Result$[T, E], right: Result$[T, E]): bool
+func ResultWith$[T, E]::equal(left: ResultWith$[T, E], right: ResultWith$[T, E]): bool
     require T::equal(T, T): bool
     require E::equal(E, E): bool
 {
@@ -31,7 +109,7 @@ func Result$[T, E]::equal(left: Result$[T, E], right: Result$[T, E]): bool
 }
 
 @public
-func Result$[T, E]::hash(h: &Hasher, res: Result$[T, E])
+func ResultWith$[T, E]::hash(h: &Hasher, res: ResultWith$[T, E])
     require T::hash(&Hasher, T)
     require E::hash(&Hasher, E)
 {
@@ -47,12 +125,12 @@ func Result$[T, E]::hash(h: &Hasher, res: Result$[T, E])
 }
 
 @public
-func Result$[T, E]::format(w: &Writer, res: Result$[T, E], spec: String): Status$[Error]
-    require T::format(&Writer, T, String): Status$[Error]
-    require E::format(&Writer, E, String): Status$[Error]
+func ResultWith$[T, E]::format(w: &Writer, res: ResultWith$[T, E], spec: String): Status
+    require T::format(&Writer, T, String): Status
+    require E::format(&Writer, E, String): Status
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     match (res)
     ::Value as val {

@@ -127,84 +127,84 @@ func isize::clamp(value: isize, min: isize, max: isize): isize {
 }
 
 @public
-func isize::checked_negate(value: isize): Result$[isize, Error] {
+func isize::checked_negate(value: isize): Result$[isize] {
     if (value == isize::MIN) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[isize, Error]::Value{ -value };
+    return Result$[isize]::Value{ -value };
 }
 
 @public
-func isize::checked_abs(value: isize): Result$[isize, Error] {
+func isize::checked_abs(value: isize): Result$[isize] {
     if (value == isize::MIN) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (value < 0i) {
-        return Result$[isize, Error]::Value{ -value };
+        return Result$[isize]::Value{ -value };
     }
-    return Result$[isize, Error]::Value{ value };
+    return Result$[isize]::Value{ value };
 }
 
 @public
-func isize::checked_add(left: isize, right: isize): Result$[isize, Error] {
+func isize::checked_add(left: isize, right: isize): Result$[isize] {
     if (right > 0i && left > isize::MAX - right) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right < 0i && left < isize::MIN - right) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[isize, Error]::Value{ left + right };
+    return Result$[isize]::Value{ left + right };
 }
 
 @public
-func isize::checked_sub(left: isize, right: isize): Result$[isize, Error] {
+func isize::checked_sub(left: isize, right: isize): Result$[isize] {
     if (right < 0i && left > isize::MAX + right) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     if (right > 0i && left < isize::MIN + right) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[isize, Error]::Value{ left - right };
+    return Result$[isize]::Value{ left - right };
 }
 
 @public
-func isize::checked_mul(left: isize, right: isize): Result$[isize, Error] {
+func isize::checked_mul(left: isize, right: isize): Result$[isize] {
     if (left == 0i || right == 0i) {
-        return Result$[isize, Error]::Value{ 0i };
+        return Result$[isize]::Value{ 0i };
     }
     if ((left == isize::MIN && right == -1i) || (left == -1i && right == isize::MIN)) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
     let prod = left * right;
     if (prod / left != right) {
         if ((left < 0i) == (right < 0i)) {
-            return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+            return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
         }
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[isize, Error]::Value{ prod };
+    return Result$[isize]::Value{ prod };
 }
 
 @public
-func isize::checked_div(left: isize, right: isize): Result$[isize, Error] {
+func isize::checked_div(left: isize, right: isize): Result$[isize] {
     if (right == 0i) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
     if (left == isize::MIN && right == -1i) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[isize, Error]::Value{ left / right };
+    return Result$[isize]::Value{ left / right };
 }
 
 @public
-func isize::checked_rem(left: isize, right: isize): Result$[isize, Error] {
+func isize::checked_rem(left: isize, right: isize): Result$[isize] {
     if (right == 0i) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
     if (left == isize::MIN && right == -1i) {
-        return Result$[isize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[isize]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[isize, Error]::Value{ left % right };
+    return Result$[isize]::Value{ left % right };
 }
 
 @public
@@ -306,19 +306,19 @@ func isize::hash(h: &Hasher, value: isize) {
 }
 
 @public
-func isize::format(w: &Writer, value: isize, spec: String): Status$[Error] {
+func isize::format(w: &Writer, value: isize, spec: String): Status {
     return fmt_i64_core(w, @itoi(i64, value), spec);
 }
 
 @public
-func isize::parse(s: String, spec: String): Result$[isize, Error] {
+func isize::parse(s: String, spec: String): Result$[isize] {
     let max_pos = @itoi(u64, isize::MAX);
     match (parse_i64_bounded(s, spec, max_pos, max_pos + 1_u64))
     ::Value as v {
-        return Result$[isize, Error]::Value{ @itoi(isize, v) };
+        return Result$[isize]::Value{ @itoi(isize, v) };
     }
     ::Error as err {
-        return Result$[isize, Error]::Error{ err };
+        return Result$[isize]::Error{ err };
     }
 }
 

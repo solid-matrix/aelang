@@ -1,13 +1,13 @@
 @public
 struct Error {
-    format_fn: &func(&Writer, ErrorKind, u32): Status$[Error],
+    format_fn: &func(&Writer, ErrorKind, u32): Status,
     kind: ErrorKind,
     code: u32,
 }
 
 @public
 func Error::make(
-    format_fn: &func(&Writer, ErrorKind, u32): Status$[Error],
+    format_fn: &func(&Writer, ErrorKind, u32): Status,
     kind: ErrorKind,
     code: u32
 ): Error {
@@ -21,7 +21,7 @@ func Error::make(
 @public
 func Error::from_kind(kind: ErrorKind): Error {
     return Error{
-        format_fn = @null(&func(&Writer, ErrorKind, u32): Status$[Error]),
+        format_fn = @null(&func(&Writer, ErrorKind, u32): Status),
         kind = kind,
         code = 0_u32,
     };
@@ -53,7 +53,7 @@ func Error::format_parts(
     domain: String,
     kind: ErrorKind,
     message: String
-): Status$[Error] {
+): Status {
     if (domain.len != 0u) {
         let st1 = Writer::write_string(w, domain);
         if (st1 is ::Error) {
@@ -75,15 +75,15 @@ func Error::format_parts(
         }
         return Writer::write_string(w, message);
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Error::format(w: &Writer, err: Error, spec: String): Status$[Error] {
+func Error::format(w: &Writer, err: Error, spec: String): Status {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    if (err.format_fn != @null(&func(&Writer, ErrorKind, u32): Status$[Error])) {
+    if (err.format_fn != @null(&func(&Writer, ErrorKind, u32): Status)) {
         return (err.format_fn)(w, err.kind, err.code);
     }
     return ErrorKind::format(w, err.kind, "");

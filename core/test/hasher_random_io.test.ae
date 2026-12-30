@@ -173,12 +173,12 @@ struct CountingSink {
 }
 
 @internal
-func counting_sink_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
+func counting_sink_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
     let s = @bitcast(&CountingSink, ctx);
     set s.drains = *(s.drains) + 1u;
     let buffered = Writer::buffered(w);
     if (*(s.len) + buffered.len + data.len > 32u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+        return Status::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
     }
     if (buffered.len > 0u) {
         Memory::copy_bytes(@offset(s.out[0u], *(s.len)), buffered.data, buffered.len);
@@ -189,7 +189,7 @@ func counting_sink_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Err
         Memory::copy_bytes(@offset(s.out[0u], *(s.len)), data.data, data.len);
         set s.len = *(s.len) + data.len;
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @test
@@ -259,21 +259,21 @@ struct ChunkedSource {
 }
 
 @internal
-func chunked_fill(ctx: &Opaque, dst: Slice$[u8]): Result$[usize, Error] {
+func chunked_fill(ctx: &Opaque, dst: Slice$[u8]): Result$[usize] {
     let s = @bitcast(&ChunkedSource, ctx);
     set s.calls = *(s.calls) + 1u;
     if (*(s.interrupt_every) > 0u && *(s.calls) % *(s.interrupt_every) == 0u) {
-        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::Interrupted) };
+        return Result$[usize]::Error{ Error::from_kind(ErrorKind::Interrupted) };
     }
     let data = *(s.data);
     let pos = *(s.pos);
     if (pos >= data.len) {
-        return Result$[usize, Error]::Value{ 0u };
+        return Result$[usize]::Value{ 0u };
     }
     let take = usize::min(usize::min(dst.len, *(s.max_chunk)), data.len - pos);
     Memory::copy_bytes(dst.data, @offset(data.data, pos), take);
     set s.pos = pos + take;
-    return Result$[usize, Error]::Value{ take };
+    return Result$[usize]::Value{ take };
 }
 
 @test
@@ -378,5 +378,5 @@ func test_reader_memory_buffered_and_unbuffered() {
 
 @test @expect_trap("Reader::make: invalid argument")
 func test_reader_make_null_fn_trap() {
-    Reader::make(@null(&Opaque), @null(&func(&Opaque, Slice$[u8]): Result$[usize, Error]), Slice$[u8]::empty());
+    Reader::make(@null(&Opaque), @null(&func(&Opaque, Slice$[u8]): Result$[usize]), Slice$[u8]::empty());
 }

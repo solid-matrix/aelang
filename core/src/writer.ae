@@ -5,40 +5,40 @@ struct Writer {
     @internal buffer: Slice$[u8],
     @internal pos: usize,
     @internal ctx: &Opaque,
-    @internal drain_fn: &func(&Opaque, &Writer, View$[u8]): Status$[Error],
+    @internal drain_fn: &func(&Opaque, &Writer, View$[u8]): Status,
 }
 
 @internal
-func slice_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
+func slice_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
     if (data.len == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
-    return Status$[Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
+    return Status::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
 }
 
 @internal
-func truncating_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
+func truncating_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
     let rem = Writer::remaining(w);
     if (rem > 0u && data.len > 0u) {
         let take = usize::min(rem, data.len);
         Writer::write(w, View$[u8]::sub(data, 0u, take));
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @internal
-func discard_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Error] {
+func discard_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
     set w.pos = 0u;
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
 func Writer::make(
     ctx: &Opaque,
-    drain_fn: &func(&Opaque, &Writer, View$[u8]): Status$[Error],
+    drain_fn: &func(&Opaque, &Writer, View$[u8]): Status,
     buffer: Slice$[u8]
 ): Writer {
-    if (drain_fn == @null(&func(&Opaque, &Writer, View$[u8]): Status$[Error])) {
+    if (drain_fn == @null(&func(&Opaque, &Writer, View$[u8]): Status)) {
         trap("Writer::make: invalid argument: requires non-null drain_fn");
     }
     if (buffer.len > 0u && buffer.data == @null(&u8)) {
@@ -140,9 +140,9 @@ func Writer::consume(w: &Writer, count: usize) {
 }
 
 @public
-func Writer::write(w: &Writer, data: View$[u8]): Status$[Error] {
+func Writer::write(w: &Writer, data: View$[u8]): Status {
     if (data.len == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let buffer = *(w.buffer);
     let cur_pos = *(w.pos);
@@ -151,31 +151,31 @@ func Writer::write(w: &Writer, data: View$[u8]): Status$[Error] {
         let dst = Slice$[u8]::sub(buffer, cur_pos, data.len);
         Slice$[u8]::copy_from_view(dst, data);
         set w.pos = cur_pos + data.len;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     return (*(w.drain_fn))(*(w.ctx), w, data);
 }
 
 @public
-func Writer::write_byte(w: &Writer, byte: u8): Status$[Error] {
+func Writer::write_byte(w: &Writer, byte: u8): Status {
     let buffer = *(w.buffer);
     let cur_pos = *(w.pos);
     if (cur_pos < buffer.len) {
         set @offset(buffer.data, cur_pos) = byte;
         set w.pos = cur_pos + 1u;
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let one = @var([1u]u8{ byte });
     return (*(w.drain_fn))(*(w.ctx), w, View$[u8]::from_array$[1u](one));
 }
 
 @public
-func Writer::write_string(w: &Writer, s: String): Status$[Error] {
+func Writer::write_string(w: &Writer, s: String): Status {
     return Writer::write(w, String::as_view(s));
 }
 
 @public
-func Writer::write_line(w: &Writer, s: String): Status$[Error] {
+func Writer::write_line(w: &Writer, s: String): Status {
     let st = Writer::write_string(w, s);
     if (st is ::Error) {
         return st;
@@ -184,21 +184,21 @@ func Writer::write_line(w: &Writer, s: String): Status$[Error] {
 }
 
 @public
-func Writer::write_rune(w: &Writer, codepoint: u32): Status$[Error] {
+func Writer::write_rune(w: &Writer, codepoint: u32): Status {
     let buffer = @var_uninit([4u]u8);
     match (String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer)))
     ::Value as n {
         return Writer::write(w, View$[u8]{ data = buffer[0u], len = n });
     }
     ::Error as err {
-        return Status$[Error]::Error{ err };
+        return Status::Error{ err };
     }
 }
 
 @public
-func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status$[Error] {
+func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status {
     if (count == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     let chunk = @var_uninit([64u]u8);
     let chunk_len = usize::min(count, 64u);
@@ -212,13 +212,13 @@ func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status$[Error] {
         }
         set rem = *rem - step;
     }
-    return Status$[Error]::Success;
+    return Status::Success;
 }
 
 @public
-func Writer::flush(w: &Writer): Status$[Error] {
+func Writer::flush(w: &Writer): Status {
     if (*(w.pos) == 0u) {
-        return Status$[Error]::Success;
+        return Status::Success;
     }
     return (*(w.drain_fn))(*(w.ctx), w, View$[u8]::empty());
 }

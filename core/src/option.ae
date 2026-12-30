@@ -60,11 +60,11 @@ func Option$[T]::hash(h: &Hasher, opt: Option$[T])
 }
 
 @public
-func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Error]
-    require T::format(&Writer, T, String): Status$[Error]
+func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status
+    require T::format(&Writer, T, String): Status
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     match (opt)
     ::None {

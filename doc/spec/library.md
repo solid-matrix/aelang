@@ -120,11 +120,11 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 | 相等 | `T::equal(T, T): bool` | 仅纯值与只读视图 |
 | 全序 | `T::compare(T, T): Ordering` | 仅纯值与只读视图；浮点使用 `partial_compare` / `total_compare` |
 | 哈希 | `T::hash(&Hasher, T)` | 仅纯值与只读视图；浮点、可写视图与拥有型资源不提供 |
-| 格式化 | `T::format(&Writer, T, String): Status$[Error]` | 仅纯值与只读视图 |
-| 解析 | `T::parse(String, String): Result$[T, Error]` | — |
+| 格式化 | `T::format(&Writer, T, String): Status` | 仅纯值与只读视图 |
+| 解析 | `T::parse(String, String): Result$[T]` | — |
 | 随机生成 | `T::random(&Random): T`、`T::random_range(&Random, T, T): T`、`T::random_range_inclusive(&Random, T, T): T` | 区间采样分别为 `[min, max)` 与 `[min, max]`（浮点无闭区间） |
 | 零元 / 幺元 | `T::zero(): T`、`T::one(): T` | 加法 / 乘法单位元 |
 | 算术 | `T::{add,sub,mul,div,rem}(T, T): T`、`T::negate(T): T` | 整型默认回绕（`div`/`rem` 非法时 `trap`）；浮点遵循 IEEE 754（无 `rem`）；无符号无 `negate` |
-| 检查算术 | `T::checked_{add,sub,mul,div,rem}(T, T): Result$[T, Error]`、`T::checked_negate(T): Result$[T, Error]` | 溢出/下溢/除零返回 `Error`；按类型能力提供子集 |
+| 检查算术 | `T::checked_{add,sub,mul,div,rem}(T, T): Result$[T]`、`T::checked_negate(T): Result$[T]` | 溢出/下溢/除零返回 `Error`；按类型能力提供子集 |
 | 饱和算术 | `T::saturating_{add,sub,mul}(T, T): T`、`T::saturating_negate(T): T` | 越界钳位至边界；按类型能力提供子集 |
 | 位运算 | `T::bit_{and,or,xor}(T, T): T`、`T::bit_not(T): T`、`T::shift_{left,right}(T, usize): T` | 整型与位集类类型 |

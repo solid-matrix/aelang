@@ -39,11 +39,11 @@ func View$[T]::at(v: View$[T], index: usize): &readonly T {
 }
 
 @public
-func View$[T]::get(v: View$[T], index: usize): Result$[T, Error] {
+func View$[T]::get(v: View$[T], index: usize): Result$[T] {
     if (index >= v.len) {
-        return Result$[T, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[T]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Value{ *@offset(v.data, index) };
+    return Result$[T]::Value{ *@offset(v.data, index) };
 }
 
 @public
@@ -345,11 +345,11 @@ func View$[T]::hash(h: &Hasher, v: View$[T])
 }
 
 @public
-func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
-    require T::format(&Writer, T, String): Status$[Error]
+func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status
+    require T::format(&Writer, T, String): Status
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let st_open = Writer::write_byte(w, b'[');
     if (st_open is ::Error) {
