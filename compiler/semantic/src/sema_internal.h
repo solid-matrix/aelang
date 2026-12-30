@@ -562,7 +562,7 @@ bool sema_resolve_target_layout(SemanticTarget target, SemanticTargetLayout *out
 bool sema_target_supports_atomic(const SemanticTargetLayout *layout, uint64_t type_size);
 
 /* ========================================================================= */
-/* semantic.c (diagnostics & helpers)                                        */
+/* sema_util.c (diagnostics, literal decoding & symbol/location naming)      */
 /* ========================================================================= */
 void sema_emit_error(
     SemaContext *ctx,
@@ -600,6 +600,29 @@ bool sema_decode_string_literal(
     StringView *out_bytes
 );
 bool sema_decode_rune_literal(StringView raw_lit, uint32_t *out_scalar);
+StringView sema_make_qualified_name(
+    Arena *arena,
+    const SemaNamespace *ns,
+    const SemaSymbol *owner_type_sym,
+    StringView decl_name
+);
+StringView sema_make_internal_link_name(
+    SemaContext *ctx,
+    uint32_t project_id,
+    const SemaNamespace *ns,
+    const SemaSymbol *owner_type_sym,
+    StringView decl_name,
+    const SemaGenericArg *args,
+    size_t arg_count
+);
+StringView sema_format_location_string(
+    Arena *arena,
+    const Source *source,
+    Span span,
+    StringView qualified_name,
+    StringView prefix_msg,
+    bool has_prefix
+);
 
 /* ========================================================================= */
 /* scope.c (Stage 1: namespaces, symbols, annotations & lookup)              */
@@ -641,12 +664,6 @@ const SemaRootEntry *sema_lookup_root(const SemaProject *proj, StringView name);
 SemaAssocDecl *sema_find_assoc_decl(const SemaSymbol *type_sym, StringView name);
 bool sema_symbol_visible_from(const SemaSymbol *sym, uint32_t from_project_id);
 bool sema_assoc_visible_from(const SemaAssocDecl *ad, uint32_t from_project_id);
-bool sema_field_visible_from(
-    const SemaContext *ctx,
-    SemanticTypeId tid,
-    size_t field_idx,
-    uint32_t from_project_id
-);
 bool sema_resolve_named_head(
     SemaContext *ctx,
     uint32_t project_id,
@@ -663,9 +680,8 @@ bool sema_resolve_named_head(
 );
 
 /* ========================================================================= */
-/* types.c (Stage 2: type interning, equality, layout & visibility)          */
+/* type_pool.c (type pool, interning, predicates & structural equality)      */
 /* ========================================================================= */
-void sema_stage2_types_and_core(SemaContext *ctx);
 const SemanticType *sema_get_type(const SemaContext *ctx, SemanticTypeId tid);
 const SemaSymType *sema_get_sym_type(const SemaContext *ctx, SemanticTypeId tid);
 void sema_register_type_origin(SemaContext *ctx, SemanticTypeId tid, SemaSymbol *sym, uint32_t ginst);
@@ -680,6 +696,35 @@ bool sema_type_is_complete(const SemaContext *ctx, SemanticTypeId tid);
 uint64_t sema_type_int_bit_width(const SemaContext *ctx, SemanticTypeId tid);
 uint64_t sema_type_int_mask(const SemaContext *ctx, SemanticTypeId tid);
 bool sema_ref_can_narrow(SyntaxReferenceModifier from, SyntaxReferenceModifier to);
+bool sema_unpack_ref_type(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    SyntaxReferenceModifier *out_mod,
+    SemanticTypeId *out_pointee
+);
+bool sema_unpack_array_type(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    SemanticTypeId *out_elem,
+    bool *out_has_len,
+    uint64_t *out_len
+);
+bool sema_unpack_func_type(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    const SemanticTypeId **out_params,
+    size_t *out_param_count,
+    SemanticCallConv *out_cc,
+    SemanticReturnKind *out_ret_kind,
+    SemanticTypeId *out_ret_tid
+);
+bool sema_unpack_generic_nominal(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    SemaSymbol **out_sym,
+    const SemaGenericArg **out_args,
+    size_t *out_count
+);
 bool sema_types_equal(const SemaContext *ctx, SemanticTypeId a, SemanticTypeId b, bool def_mode);
 bool sema_type_assignable(const SemaContext *ctx, SemanticTypeId src, SemanticTypeId dst, bool def_mode);
 SemanticTypeId sema_intern_ref(
@@ -721,6 +766,11 @@ SemanticTypeId sema_intern_sym_generic_app(
     const SemaGenericArg *args,
     size_t arg_count
 );
+
+/* ========================================================================= */
+/* type_layout.c (Stage 2: type resolution, layout & member visibility)      */
+/* ========================================================================= */
+void sema_stage2_types_and_core(SemaContext *ctx);
 SemanticTypeId sema_resolve_type(
     SemaContext *ctx,
     uint32_t project_id,
@@ -750,6 +800,12 @@ bool sema_check_public_type_exposure(
     Span span,
     SemanticTypeId tid
 );
+bool sema_field_visible_from(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    size_t field_idx,
+    uint32_t from_project_id
+);
 bool sema_lookup_record_field(
     SemaContext *ctx,
     SemanticTypeId tid,
@@ -769,9 +825,8 @@ bool sema_lookup_variant_case(
 );
 
 /* ========================================================================= */
-/* const_eval.c (Stage 3 & compile-time evaluation)                          */
+/* const_repr.c (literal parsing, rodata, byte serialization & HIR lowering) */
 /* ========================================================================= */
-void sema_stage3_consts_and_ffi(SemaContext *ctx);
 bool sema_parse_int_literal(
     SemaContext *ctx,
     StringView raw,
@@ -785,6 +840,59 @@ bool sema_parse_float_literal(
     SemanticTypeId *out_tid,
     uint64_t *out_bits
 );
+bool sema_eval_is_direct_zeroed(const SyntaxNode *expr);
+SemanticRodataId sema_intern_rodata(SemaContext *ctx, StringView bytes);
+bool sema_eval_has_reloc(const SemaEvalVal *v);
+SemaEvalVal sema_eval_make_zero(SemaContext *ctx, SemanticTypeId tid);
+SemaEvalVal sema_eval_copy_value(SemaContext *ctx, SemaEvalVal v);
+SemaEvalVal sema_eval_make_string_const(
+    SemaContext *ctx,
+    SemanticTypeId struct_tid,
+    StringView bytes
+);
+bool sema_eval_serialize_bytes(
+    const SemaContext *ctx,
+    const SemaEvalVal *v,
+    uint8_t *bytes,
+    uint8_t *known
+);
+bool sema_eval_deserialize_bytes(
+    SemaContext *ctx,
+    SemanticTypeId dst_tid,
+    const uint8_t *bytes,
+    const uint8_t *known,
+    SemaEvalVal *out_val
+);
+SemanticConstValue sema_eval_to_hir_const(SemaContext *ctx, const SemaEvalVal *v);
+
+/* ========================================================================= */
+/* builtins.c (unified pure compile-time query builtins)                     */
+/* ========================================================================= */
+typedef enum SemaQueryBuiltinStatus {
+    SEMA_QUERY_BUILTIN_NONE = 0,
+    SEMA_QUERY_BUILTIN_OK = 1,
+    SEMA_QUERY_BUILTIN_ERROR = 2,
+} SemaQueryBuiltinStatus;
+
+bool sema_is_storage_primitive_builtin(StringView bname);
+SemaQueryBuiltinStatus sema_try_eval_query_builtin(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const SemaNamespace *ns,
+    const Source *source,
+    const SyntaxBuiltinExpr *be,
+    const SemaTypeSubst *subst,
+    SemaFnCtx *fn_ctx,
+    bool materialize_value,
+    SemaEvalVal *out_val,
+    bool *out_is_dependent
+);
+
+/* ========================================================================= */
+/* const_eval.c (Stage 3 & compile-time evaluation)                          */
+/* ========================================================================= */
+void sema_stage3_consts_and_ffi(SemaContext *ctx);
 bool sema_eval_const_expr(
     SemaContext *ctx,
     uint32_t project_id,
@@ -812,14 +920,9 @@ bool sema_eval_usize_const(
 );
 bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym);
 bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad);
-SemaEvalVal sema_eval_copy_value(SemaContext *ctx, SemaEvalVal v);
-bool sema_eval_has_reloc(const SemaEvalVal *v);
-SemanticConstValue sema_eval_to_hir_const(SemaContext *ctx, const SemaEvalVal *v);
-bool sema_eval_is_direct_zeroed(const SyntaxNode *expr);
-SemanticRodataId sema_intern_rodata(SemaContext *ctx, StringView bytes);
 
 /* ========================================================================= */
-/* ffi_core.c (core contract, FFI symbols, C ABI & @entry)                   */
+/* core_contract.c (core built-in & @intrinsic signature verification)       */
 /* ========================================================================= */
 void sema_verify_core_contract(SemaContext *ctx);
 bool sema_classify_core_intrinsic_func(
@@ -830,6 +933,10 @@ bool sema_classify_core_intrinsic_func(
     const SyntaxFuncDecl *decl,
     SemanticIntrinsicInfo *out_info
 );
+
+/* ========================================================================= */
+/* ffi.c (FFI symbols, C ABI, target atomics & Stage 6 @entry/link names)    */
+/* ========================================================================= */
 bool sema_check_ffi_decl(
     SemaContext *ctx,
     uint32_t project_id,
@@ -989,34 +1096,5 @@ const SemanticStmt *sema_check_stmt(
     const SyntaxNode *node,
     bool *out_has_normal_succ
 );
-
-/* ========================================================================= */
-/* lower_hir.c (names, diagnostics sorting & freezing)                       */
-/* ========================================================================= */
-StringView sema_make_qualified_name(
-    Arena *arena,
-    const SemaNamespace *ns,
-    const SemaSymbol *owner_type_sym,
-    StringView decl_name
-);
-StringView sema_make_internal_link_name(
-    SemaContext *ctx,
-    uint32_t project_id,
-    const SemaNamespace *ns,
-    const SemaSymbol *owner_type_sym,
-    StringView decl_name,
-    const SemaGenericArg *args,
-    size_t arg_count
-);
-StringView sema_format_location_string(
-    Arena *arena,
-    const Source *source,
-    Span span,
-    StringView qualified_name,
-    StringView prefix_msg,
-    bool has_prefix
-);
-void sema_sort_diagnostics(Arena *scratch, SemaDiagEntryVector *diags);
-SemanticProgram *sema_freeze_program(SemaContext *ctx);
 
 #endif

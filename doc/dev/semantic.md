@@ -790,16 +790,21 @@ SemanticAnalyzeResult ae_semantic_analyze(
 
 ### 5.1 内部模块划分（`compiler/semantic/src/`）
 
-建议按职责正交拆分为以下私有实现单元，禁止暴露至公开头文件：
+按职责正交拆分为以下私有实现单元，禁止暴露至公开头文件：
 
-- `target.c`：内置目标契约表（第 2 节）与原子宽度支持校验；
-- `scope.c`：项目命名空间树、`core` 公开层级挂载、同级唯一性与严格全项目零遮蔽查表；
-- `types.c`：规范化类型驻留表（`TypeId`）、结构化同型/权限收窄判定、泛型类型展开栈与按值包含环检测、目标布局计算；
-- `const_eval.c`：需求驱动常量与可重定位静态初值求值器、三色依赖环检测、精确十进制浮点转 IEEE 754、端序字节序列化（`@bitcast` 与 `union` 字节掩码）、局部 `let` 惰性常量链求值；
+- `target.c`：内置目标契约表（第 2 节）、目标特性掩码与原子宽度支持校验；
+- `sema_util.c`：零出度基础设施叶模块（公共切片与内部向量定义、诊断发射、`sema_arena_printf`、字符串/字符转义解码、确定性 `link_name` / `qualified_name` / `@location` 格式化）；
+- `scope.c`：项目命名空间树、`core` 公开层级挂载、注解校验、同级唯一性与严格全项目零遮蔽查表；
+- `type_pool.c`：规范化类型驻留表（`TypeId` / `SemaSymType`）、基础类型谓词、引用/数组/函数/泛型解包与结构化同型/权限收窄判定；
+- `type_layout.c`：AST 类型解析、按值包含环检测、目标布局计算、`@public` 接口泄露校验、字段/分支查找与 Stage 2 驱动；
+- `const_repr.c`：整数与精确十进制浮点字面量解析、只读字节池（`rodata`）去重、全零值构造、端序字节序列化/反序列化（`@bitcast` 与 `union` 字节掩码）及 `SemaEvalVal -> SemanticConstValue` 降低；
+- `builtins.c`：18 项纯编译期查询与构造内建算子（`@zeroed`/`@null`/`@sizeof`/`@alignof`/`@offsetof`/`@is_type`/`@is_scalar`/`@is_ref`/`@target_*`/`@build_mode`/`@line`/`@column`/`@function`/`@location`/`@embed`）及存储原语判定的单一权威实现，由 `const_eval.c` 与 `check_expr.c` 共享调用；
+- `const_eval.c`：需求驱动常量与可重定位静态初值求值器（按表达式种类拆分为独立静态辅助函数）、三色依赖环检测、局部 `let` 惰性常量链求值与 Stage 3 驱动；
+- `core_contract.c`：`core` 受信任声明与核心 `@intrinsic`（含 `Simd`、`Memory`、`Atomic`、`Intrinsics` 等）签名契约校验；
+- `ffi.c`：全局 FFI 逻辑符号表、C ABI 递归检查、目标原子宽度校验与 Stage 6 `@entry`/测试收集/链接名分配；
 - `generics.c`：泛型定义阶段符号化检查（含依赖常量表达式结构匹配与递归能力约束环检测）、按需单态化实例缓存与实例化深度/数量上限保护；
-- `check_expr.c` / `check_stmt.c`：自底向上表达式类型检查、局部 `let` 可选类型单向定型（`type == NULL` 时直接取初值完整静态类型，含 `@var`/`@var_uninit` 产出 `&T`）、复合字面量保序降低、存储原语、`set`、`defer`、返回完备性与结构化不可达 `INFO` 分析；
-- `ffi_core.c`：`@public` 接口泄露检查、全局 FFI 逻辑符号表与 C ABI 递归检查、`@entry` 判定、`core` 受信任声明与 93 项核心 `@intrinsic` 契约（含 `Memory`、`Atomic` 泛型原子内建、`u64::mul_high` 与浮点 `sqrt`）校验；
-- `lower_hir.c`：只读字节池去重、确定性 `link_name` / `qualified_name` 生成与 `SemanticProgram` 冻结。
+- `check_expr.c` / `check_stmt.c`：自底向上表达式类型检查（按表达式种类拆分为独立静态辅助函数）、局部 `let` 可选类型单向定型、复合字面量保序降低、存储原语、`set`、`defer`、返回完备性与结构化不可达 `INFO` 分析；
+- `semantic.c`：零入度顶层流水线调度入口（输入契约校验、Stage 1–6 阶段屏障编排、诊断确定性排序去重与 `SemanticProgram` 冻结）。
 
 ### 5.2 6 阶段执行流水线
 
