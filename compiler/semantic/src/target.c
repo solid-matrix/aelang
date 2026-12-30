@@ -100,3 +100,49 @@ bool sema_target_supports_atomic(
     }
     return type_size <= (uint64_t)layout->max_atomic_size;
 }
+
+uint64_t ae_semantic_baseline_feature_mask(SemanticTarget target) {
+    switch (target.arch) {
+    case SEMANTIC_ARCH_X86:
+    case SEMANTIC_ARCH_X86_64:
+        return (uint64_t)SEMANTIC_FEATURE_SSE2;
+    case SEMANTIC_ARCH_AARCH64:
+        return (uint64_t)SEMANTIC_FEATURE_NEON | (uint64_t)SEMANTIC_FEATURE_FMA;
+    default:
+        return 0ull;
+    }
+}
+
+bool ae_semantic_target_feature_bit(StringView name, uint64_t *out_bit) {
+    static const struct {
+        const char *name;
+        uint64_t bit;
+    } kFeatures[] = {
+        {"sse2",      (uint64_t)SEMANTIC_FEATURE_SSE2},
+        {"ssse3",     (uint64_t)SEMANTIC_FEATURE_SSSE3},
+        {"sse4.1",    (uint64_t)SEMANTIC_FEATURE_SSE4_1},
+        {"sse4.2",    (uint64_t)SEMANTIC_FEATURE_SSE4_2},
+        {"popcnt",    (uint64_t)SEMANTIC_FEATURE_POPCNT},
+        {"lzcnt",     (uint64_t)SEMANTIC_FEATURE_LZCNT},
+        {"bmi1",      (uint64_t)SEMANTIC_FEATURE_BMI1},
+        {"bmi2",      (uint64_t)SEMANTIC_FEATURE_BMI2},
+        {"avx",       (uint64_t)SEMANTIC_FEATURE_AVX},
+        {"avx2",      (uint64_t)SEMANTIC_FEATURE_AVX2},
+        {"fma",       (uint64_t)SEMANTIC_FEATURE_FMA},
+        {"aes",       (uint64_t)SEMANTIC_FEATURE_AES},
+        {"pclmulqdq", (uint64_t)SEMANTIC_FEATURE_PCLMULQDQ},
+        {"avx512f",   (uint64_t)SEMANTIC_FEATURE_AVX512F},
+        {"neon",      (uint64_t)SEMANTIC_FEATURE_NEON},
+        {"crc",       (uint64_t)SEMANTIC_FEATURE_CRC},
+        {"pmull",     (uint64_t)SEMANTIC_FEATURE_PMULL},
+        {"sha2",      (uint64_t)SEMANTIC_FEATURE_SHA2},
+        {"dotprod",   (uint64_t)SEMANTIC_FEATURE_DOTPROD},
+    };
+    for (size_t i = 0u; i < sizeof(kFeatures) / sizeof(kFeatures[0]); ++i) {
+        if (ae_string_view_equal(name, ae_string_view_from_cstr(kFeatures[i].name))) {
+            if (out_bit != NULL) *out_bit = kFeatures[i].bit;
+            return true;
+        }
+    }
+    return false;
+}

@@ -75,10 +75,33 @@ typedef struct SemanticTargetLayout {
     uint8_t max_atomic_size; /* Max lock-free atomic width in bytes */
 } SemanticTargetLayout;
 
+typedef enum SemanticTargetFeature {
+    SEMANTIC_FEATURE_SSE2      = 1ull << 0,
+    SEMANTIC_FEATURE_SSSE3     = 1ull << 1,
+    SEMANTIC_FEATURE_SSE4_1    = 1ull << 2,
+    SEMANTIC_FEATURE_SSE4_2    = 1ull << 3,
+    SEMANTIC_FEATURE_POPCNT    = 1ull << 4,
+    SEMANTIC_FEATURE_LZCNT     = 1ull << 5,
+    SEMANTIC_FEATURE_BMI1      = 1ull << 6,
+    SEMANTIC_FEATURE_BMI2      = 1ull << 7,
+    SEMANTIC_FEATURE_AVX       = 1ull << 8,
+    SEMANTIC_FEATURE_AVX2      = 1ull << 9,
+    SEMANTIC_FEATURE_FMA       = 1ull << 10,
+    SEMANTIC_FEATURE_AES       = 1ull << 11,
+    SEMANTIC_FEATURE_PCLMULQDQ = 1ull << 12,
+    SEMANTIC_FEATURE_AVX512F   = 1ull << 13,
+    SEMANTIC_FEATURE_NEON      = 1ull << 14,
+    SEMANTIC_FEATURE_CRC       = 1ull << 15,
+    SEMANTIC_FEATURE_PMULL     = 1ull << 16,
+    SEMANTIC_FEATURE_SHA2      = 1ull << 17,
+    SEMANTIC_FEATURE_DOTPROD   = 1ull << 18,
+} SemanticTargetFeature;
+
 typedef struct SemanticOptions {
     SemanticTarget target;
     SemanticBuildMode mode;
     SemanticBuildKind kind;
+    uint64_t target_feature_mask; /* Bitwise OR of SemanticTargetFeature; 0 => baseline for target */
 } SemanticOptions;
 
 typedef enum SemanticLibraryKind {
@@ -647,6 +670,8 @@ typedef struct SemanticFunction {
     SemanticLinkage linkage;
     SemanticIntrinsicInfo intrinsic;
     bool is_entry;
+    bool is_cold;
+    bool is_noinline;
     uint32_t parameter_count;
     SemanticLocalSlice locals; /* Parameters occupy [0, parameter_count) */
     const SemanticStmt *body;  /* NULL for IMPORT_* and INTRINSIC */
@@ -786,6 +811,9 @@ typedef struct SemanticAnalyzeResult {
     const SemanticProgram *program;
     DiagnosticSlice diagnostics;
 } SemanticAnalyzeResult;
+
+uint64_t ae_semantic_baseline_feature_mask(SemanticTarget target);
+bool ae_semantic_target_feature_bit(StringView name, uint64_t *out_bit);
 
 SemanticAnalyzeResult ae_semantic_analyze(
     const SemanticInput *input,

@@ -392,6 +392,39 @@ static void test_fmt_decl_signature(void) {
         (const char *)l_comp_all.data
     );
 
+    /* @cold / @noinline are preserved by ae_fmt_source but omitted from ae_fmt_decl_signature */
+    {
+        const char *hint_code =
+            "@public @cold @noinline\n"
+            "func grow_slow(x: usize): usize {\n"
+            "    return x + 1u;\n"
+            "}\n"
+            "\n"
+            "@cold\n"
+            "func private_slow() {}\n";
+        const Source *hsrc = ae_source_manager_add_buffer(sm, "hints.ae", ae_string_view_from_cstr(hint_code));
+        FmtResult fr = ae_fmt_source(hsrc, arena);
+        TEST_ASSERT_TRUE(fr.ok);
+        TEST_ASSERT_EQUAL_STRING(hint_code, (const char *)fr.formatted.data);
+
+        SyntaxParseResult hpr = ae_syntax_parse(hsrc, arena);
+        TEST_ASSERT_NOT_NULL(hpr.program);
+        TEST_ASSERT_EQUAL_UINT64(2u, hpr.program->declarations.count);
+
+        StringView sig_pub = ae_fmt_decl_signature(hsrc, hpr.program->declarations.data[0], false, arena);
+        TEST_ASSERT_EQUAL_STRING(
+            "@public\n"
+            "func grow_slow(x: usize): usize",
+            (const char *)sig_pub.data
+        );
+
+        StringView sig_priv = ae_fmt_decl_signature(hsrc, hpr.program->declarations.data[1], true, arena);
+        TEST_ASSERT_EQUAL_STRING(
+            "func private_slow()",
+            (const char *)sig_priv.data
+        );
+    }
+
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }

@@ -887,6 +887,28 @@ func test_float_fma_and_rounding_scalar_and_simd() {
     t_assert_eq$[f32](Simd$[f32, 8u]::extract(re8, 5u), 2.0_f32, "v8 round_even[2.5]=2");
 }
 
+@cold @noinline
+func simd_cold_helper(v: i32): i32 {
+    return v * 3 + 1;
+}
+
+@test
+func test_target_feature_and_cold_noinline() {
+    if (@target_arch("x86_64") || @target_arch("x86")) {
+        t_assert(@target_feature("sse2"), "x86/x86_64 baseline always has sse2");
+        t_assert(!@target_feature("neon"), "x86/x86_64 never has neon");
+        if (@target_feature("avx2")) {
+            t_assert(@target_feature("avx"), "avx2 implies avx");
+            t_assert(@target_feature("sse4.2"), "avx2 implies sse4.2");
+        }
+    } else if (@target_arch("aarch64")) {
+        t_assert(@target_feature("neon"), "aarch64 baseline always has neon");
+        t_assert(@target_feature("fma"), "aarch64 baseline always has fma");
+        t_assert(!@target_feature("avx2"), "aarch64 never has avx2");
+    }
+    t_assert_eq$[i32](simd_cold_helper(7), 22, "@cold @noinline helper");
+}
+
 @test @expect_trap
 func test_simd_extract_oob_traps() {
     let v = Simd$[i32, 4u]::splat(1);

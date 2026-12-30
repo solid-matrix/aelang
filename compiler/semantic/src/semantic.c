@@ -459,6 +459,9 @@ SemanticAnalyzeResult ae_semantic_analyze(
     ctx.input = input;
     ctx.options = options;
     ctx.target = layout;
+    ctx.target_feature_mask = (options->target_feature_mask != 0ull)
+                                  ? options->target_feature_mask
+                                  : ae_semantic_baseline_feature_mask(options->target);
     ctx.result_arena = result_arena;
     ctx.scratch = scratch;
     ctx.project_count = (uint32_t)input->projects.count;

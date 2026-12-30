@@ -613,6 +613,31 @@ bool ae_ir_validate_cpu(
     return resolve_effective_cpu(target, &tspec, cpu, NULL, &eff_cpu, &eff_features, err_buf, err_cap);
 }
 
+bool ae_ir_query_target_feature_mask(
+    SemanticTarget target,
+    StringView cpu,
+    uint64_t *out_mask,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (out_mask != NULL) *out_mask = 0ull;
+    ensure_llvm_targets_initialized();
+    IrTargetTripleSpec tspec;
+    if (!resolve_target_spec(target, &tspec)) {
+        write_cpu_err(err_buf, err_cap, "unsupported target triple");
+        return false;
+    }
+    Arena *tmp = ae_arena_create();
+    const char *eff_cpu = NULL;
+    const char *eff_features = NULL;
+    bool ok = resolve_effective_cpu(target, &tspec, cpu, tmp, &eff_cpu, &eff_features, err_buf, err_cap);
+    if (ok && out_mask != NULL) {
+        *out_mask = ir_llvm_query_feature_mask(tspec.triple, eff_cpu, eff_features, target.arch);
+    }
+    ae_arena_destroy(tmp);
+    return ok;
+}
+
 static void validate_inputs_or_abort(
     const SemanticProgram *program,
     const IrEmitOptions *options,
@@ -847,12 +872,15 @@ IrEmitSession *ae_ir_session_create(
         return NULL;
     }
 
+    uint64_t fmask = ir_llvm_query_feature_mask(
+        sess->tspec.triple, eff_cpu, eff_features, program->target.target.arch
+    );
     if (program->target.target.arch == SEMANTIC_ARCH_X86 ||
         program->target.target.arch == SEMANTIC_ARCH_X86_64) {
-        sess->has_ssse3 = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "ssse3");
-        sess->has_hw_sqrt = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "sse2");
-        sess->has_hw_round = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "sse4.1");
-        sess->has_fma = ir_llvm_has_feature(sess->tspec.triple, eff_cpu, eff_features, "fma");
+        sess->has_ssse3 = (fmask & (uint64_t)SEMANTIC_FEATURE_SSSE3) != 0ull;
+        sess->has_hw_sqrt = (fmask & (uint64_t)SEMANTIC_FEATURE_SSE2) != 0ull;
+        sess->has_hw_round = (fmask & (uint64_t)SEMANTIC_FEATURE_SSE4_1) != 0ull;
+        sess->has_fma = (fmask & (uint64_t)SEMANTIC_FEATURE_FMA) != 0ull;
     } else if (program->target.target.arch == SEMANTIC_ARCH_AARCH64) {
         sess->has_hw_sqrt = true;
         sess->has_hw_round = true;

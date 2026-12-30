@@ -84,6 +84,69 @@ extern "C" bool ir_llvm_has_feature(const char *triple, const char *cpu, const c
     return sti->checkFeatures(std::string("+") + feature);
 }
 
+extern "C" uint64_t ir_llvm_query_feature_mask(
+    const char *triple,
+    const char *cpu,
+    const char *features,
+    SemanticArch arch
+) {
+    uint64_t mask = 0ull;
+    if (arch == SEMANTIC_ARCH_AARCH64) {
+        mask |= (uint64_t)SEMANTIC_FEATURE_NEON | (uint64_t)SEMANTIC_FEATURE_FMA;
+    }
+    if (triple == nullptr) return mask;
+    llvm::Triple tt(triple);
+    std::string err;
+    const llvm::Target *target = llvm::TargetRegistry::lookupTarget(tt, err);
+    if (target == nullptr) return mask;
+    std::unique_ptr<llvm::MCSubtargetInfo> sti(
+        target->createMCSubtargetInfo(tt, cpu != nullptr ? cpu : "", features != nullptr ? features : "")
+    );
+    if (!sti) return mask;
+
+    if (arch == SEMANTIC_ARCH_X86 || arch == SEMANTIC_ARCH_X86_64) {
+        struct FeatEntry {
+            const char *llvm_check;
+            uint64_t bit;
+        };
+        static const FeatEntry kX86Feats[] = {
+            {"+sse2",    (uint64_t)SEMANTIC_FEATURE_SSE2},
+            {"+ssse3",   (uint64_t)SEMANTIC_FEATURE_SSSE3},
+            {"+sse4.1",  (uint64_t)SEMANTIC_FEATURE_SSE4_1},
+            {"+sse4.2",  (uint64_t)SEMANTIC_FEATURE_SSE4_2},
+            {"+popcnt",  (uint64_t)SEMANTIC_FEATURE_POPCNT},
+            {"+lzcnt",   (uint64_t)SEMANTIC_FEATURE_LZCNT},
+            {"+bmi",     (uint64_t)SEMANTIC_FEATURE_BMI1},
+            {"+bmi2",    (uint64_t)SEMANTIC_FEATURE_BMI2},
+            {"+avx",     (uint64_t)SEMANTIC_FEATURE_AVX},
+            {"+avx2",    (uint64_t)SEMANTIC_FEATURE_AVX2},
+            {"+fma",     (uint64_t)SEMANTIC_FEATURE_FMA},
+            {"+aes",     (uint64_t)SEMANTIC_FEATURE_AES},
+            {"+pclmul",  (uint64_t)SEMANTIC_FEATURE_PCLMULQDQ},
+            {"+avx512f", (uint64_t)SEMANTIC_FEATURE_AVX512F},
+        };
+        for (const FeatEntry &e : kX86Feats) {
+            if (sti->checkFeatures(e.llvm_check)) {
+                mask |= e.bit;
+            }
+        }
+    } else if (arch == SEMANTIC_ARCH_AARCH64) {
+        if (sti->checkFeatures("+crc")) {
+            mask |= (uint64_t)SEMANTIC_FEATURE_CRC;
+        }
+        if (sti->checkFeatures("+aes")) {
+            mask |= (uint64_t)SEMANTIC_FEATURE_AES | (uint64_t)SEMANTIC_FEATURE_PMULL;
+        }
+        if (sti->checkFeatures("+sha2")) {
+            mask |= (uint64_t)SEMANTIC_FEATURE_SHA2;
+        }
+        if (sti->checkFeatures("+dotprod")) {
+            mask |= (uint64_t)SEMANTIC_FEATURE_DOTPROD;
+        }
+    }
+    return mask;
+}
+
 extern "C" bool ae_ir_write_archive(
     IrArchiveKind kind,
     const char *out_path,

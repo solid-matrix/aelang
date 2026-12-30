@@ -71,6 +71,10 @@ typedef struct SemaParsedAnnotations {
     bool is_intrinsic;
     bool is_export;
     bool is_import;
+    bool is_cold;
+    bool is_noinline;
+    Span cold_span;
+    Span noinline_span;
     bool has_align;
     const SyntaxNode *align_expr;
     Span align_span;
@@ -487,6 +491,7 @@ typedef struct SemaContext {
     const SemanticInput *input;
     const SemanticOptions *options;
     SemanticTargetLayout target;
+    uint64_t target_feature_mask;
     Arena *result_arena;
     Arena *scratch;
 

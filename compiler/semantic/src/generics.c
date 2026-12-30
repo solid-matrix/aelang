@@ -972,6 +972,8 @@ SemanticFunctionId sema_instantiate_func(
     fn.return_kind = rk;
     fn.linkage = anns->is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
     fn.intrinsic = intr;
+    fn.is_cold = anns->is_cold;
+    fn.is_noinline = anns->is_noinline;
     fn.parameter_count = (uint32_t)pcount;
     fn.source = decl_source;
     fn.span = decl->name->header.span;

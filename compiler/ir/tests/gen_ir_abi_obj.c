@@ -168,6 +168,7 @@ static const char *const kAeAbiPart2 =
 
 static SemanticOptions host_semantic_options(void) {
     SemanticOptions o;
+    memset(&o, 0, sizeof(o));
 #if defined(_WIN32)
     o.target.os = SEMANTIC_OS_WINDOWS;
     o.target.abi = SEMANTIC_ABI_MSVC;

@@ -135,6 +135,14 @@ bool ae_ir_validate_cpu(
     size_t err_cap
 );
 
+bool ae_ir_query_target_feature_mask(
+    SemanticTarget target,
+    StringView cpu,
+    uint64_t *out_mask,
+    char *err_buf,
+    size_t err_cap
+);
+
 /* ========================================================================= */
 /* In-process archive, COFF import library, and LLD linker bridge            */
 /* ========================================================================= */

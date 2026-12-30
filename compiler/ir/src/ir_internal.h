@@ -294,5 +294,11 @@ bool ir_emit_test_runner(IrContext *ctx);
 /* ========================================================================= */
 bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu);
 bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature);
+uint64_t ir_llvm_query_feature_mask(
+    const char *triple,
+    const char *cpu,
+    const char *features,
+    SemanticArch arch
+);
 
 #endif
