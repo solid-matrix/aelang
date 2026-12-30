@@ -879,6 +879,15 @@ IrEmitResult ae_ir_emit(
         result.output.bitcode = dup_membuf_to_bytes(result_arena, bc_buf);
         LLVMDisposeMemoryBuffer(bc_buf);
     }
+    /* LLVMTargetMachineEmitToMemoryBuffer runs IR-mutating CodeGen passes (CodeGenPrepare,
+     * AtomicExpand, StackColoring prep) in place. Clone ctx.module when emitting both object
+     * and assembly so the second emit sees the exact same clean IR and matches .o bit-for-bit. */
+    LLVMModuleRef asm_mod = NULL;
+    if ((options->emit_flags & IR_EMIT_OBJECT) != 0u &&
+        (options->emit_flags & IR_EMIT_ASSEMBLY) != 0u) {
+        asm_mod = LLVMCloneModule(ctx.module);
+    }
+
     if ((options->emit_flags & IR_EMIT_OBJECT) != 0u) {
         LLVMMemoryBufferRef obj_buf = NULL;
         char *emsg = NULL;
@@ -886,6 +895,7 @@ IrEmitResult ae_ir_emit(
             ir_emit_error(&ctx, IR_ERROR_OBJECT_EMIT_FAILED, NULL, (Span){0, 0},
                           emsg != NULL ? emsg : "object emission failed");
             if (emsg != NULL) LLVMDisposeMessage(emsg);
+            if (asm_mod != NULL) LLVMDisposeModule(asm_mod);
             goto cleanup;
         }
         if (emsg != NULL) LLVMDisposeMessage(emsg);
@@ -895,15 +905,20 @@ IrEmitResult ae_ir_emit(
     if ((options->emit_flags & IR_EMIT_ASSEMBLY) != 0u) {
         LLVMMemoryBufferRef asm_buf = NULL;
         char *emsg = NULL;
-        if (LLVMTargetMachineEmitToMemoryBuffer(ctx.target_machine, ctx.module, LLVMAssemblyFile, &emsg, &asm_buf) != 0) {
+        LLVMModuleRef emit_m = (asm_mod != NULL) ? asm_mod : ctx.module;
+        if (LLVMTargetMachineEmitToMemoryBuffer(ctx.target_machine, emit_m, LLVMAssemblyFile, &emsg, &asm_buf) != 0) {
             ir_emit_error(&ctx, IR_ERROR_OBJECT_EMIT_FAILED, NULL, (Span){0, 0},
                           emsg != NULL ? emsg : "assembly emission failed");
             if (emsg != NULL) LLVMDisposeMessage(emsg);
+            if (asm_mod != NULL) LLVMDisposeModule(asm_mod);
             goto cleanup;
         }
         if (emsg != NULL) LLVMDisposeMessage(emsg);
         result.output.assembly = dup_membuf_to_sv(result_arena, asm_buf);
         LLVMDisposeMemoryBuffer(asm_buf);
+    }
+    if (asm_mod != NULL) {
+        LLVMDisposeModule(asm_mod);
     }
 
     result.ok = true;

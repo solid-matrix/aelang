@@ -3,8 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef struct IrLifetimeSlot {
+    LLVMValueRef alloca_ptr;
+    uint64_t size;
+} IrLifetimeSlot;
+
 typedef struct IrBlockScope {
     size_t defer_start;
+    size_t local_lifetime_start;
     bool is_loop_body;
     LLVMBasicBlockRef loop_break_bb;
     LLVMBasicBlockRef loop_cond_bb;
@@ -23,10 +29,38 @@ typedef struct IrFnGen {
     size_t defer_count;
     size_t defer_cap;
 
+    IrLifetimeSlot *local_lifetimes;
+    size_t local_lifetime_count;
+    size_t local_lifetime_cap;
+
+    IrLifetimeSlot *expr_lifetimes;
+    size_t expr_lifetime_count;
+    size_t expr_lifetime_cap;
+
     IrBlockScope *scope_stack;
     size_t scope_count;
     size_t scope_cap;
 } IrFnGen;
+
+static void add_fn_nounwind(IrContext *ctx, LLVMValueRef fn) {
+    unsigned k_nw = LLVMGetEnumAttributeKindForName("nounwind", 8);
+    if (k_nw != 0u) {
+        LLVMAddAttributeAtIndex(
+            fn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nw, 0)
+        );
+    }
+}
+
+static void add_call_nounwind(IrContext *ctx, LLVMValueRef call_inst) {
+    unsigned k_nw = LLVMGetEnumAttributeKindForName("nounwind", 8);
+    if (k_nw != 0u) {
+        LLVMAddCallSiteAttribute(
+            call_inst, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nw, 0)
+        );
+    }
+}
 
 static void apply_func_linkage_and_vis(
     IrContext *ctx,
@@ -91,6 +125,7 @@ static void ensure_trap_decl(IrContext *ctx) {
     ctx->trap_fn = LLVMAddFunction(ctx->module, "__ae_trap", ctx->trap_fn_ty);
     LLVMSetLinkage(ctx->trap_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(ctx->trap_fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, ctx->trap_fn);
     unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
     unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
     if (k_nr != 0u) {
@@ -131,14 +166,53 @@ static void emit_trap_with_reason(
     LLVMBuildUnreachable(ctx->builder);
 }
 
+static bool expr_is_guaranteed_non_null(const IrFnGen *fg, const SemanticExpr *expr) {
+    if (expr == NULL) return false;
+    switch (expr->kind) {
+    case SEMANTIC_EXPR_LOCAL_REF: {
+        SemanticLocalId lid = expr->data.local_id;
+        return lid < fg->sem_fn->locals.count && fg->sem_fn->locals.data[lid].is_stack_storage;
+    }
+    case SEMANTIC_EXPR_GLOBAL_REF:
+    case SEMANTIC_EXPR_FUNC_REF:
+        return true;
+    case SEMANTIC_EXPR_CONST:
+        switch (expr->data.const_val.kind) {
+        case SEMANTIC_CONST_GLOBAL_ADDR:
+        case SEMANTIC_CONST_FUNC_ADDR:
+        case SEMANTIC_CONST_RODATA_PTR:
+            return true;
+        case SEMANTIC_CONST_NUMERIC_ADDR:
+            return expr->data.const_val.data.int_bits != 0u;
+        default:
+            return false;
+        }
+    case SEMANTIC_EXPR_FIELD_ACCESS:
+        return expr->data.field_access.is_ref_projection &&
+               expr_is_guaranteed_non_null(fg, expr->data.field_access.base);
+    case SEMANTIC_EXPR_INDEX:
+        /* Reference index projection always enforces bounds check (< array.len),
+         * so a projection from a live non-null array object cannot wrap to null. */
+        return expr->data.index_expr.is_ref_projection &&
+               expr_is_guaranteed_non_null(fg, expr->data.index_expr.base);
+    case SEMANTIC_EXPR_BUILTIN:
+        return expr->data.builtin.op == SEMANTIC_BUILTIN_REF_NARROW &&
+               expr_is_guaranteed_non_null(fg, expr->data.builtin.operand);
+    default:
+        return false;
+    }
+}
+
 static void emit_debug_null_check(
     IrFnGen *fg,
+    const SemanticExpr *ptr_expr,
     LLVMValueRef ptr_val,
     const char *reason,
     Span op_span
 ) {
     IrContext *ctx = fg->ctx;
     if (ctx->program->mode != SEMANTIC_BUILD_MODE_DEBUG) return;
+    if (expr_is_guaranteed_non_null(fg, ptr_expr)) return;
 
     LLVMValueRef is_null = LLVMBuildICmp(
         ctx->builder, LLVMIntEQ, ptr_val, LLVMConstPointerNull(ctx->ptr_ty), "null.chk"
@@ -179,6 +253,58 @@ static void push_defer(IrFnGen *fg, const SemanticStmt *stmt) {
     fg->defer_stack[fg->defer_count++] = stmt;
 }
 
+static void push_local_lifetime(IrFnGen *fg, LLVMValueRef alloca_ptr, uint64_t size) {
+    if (alloca_ptr == NULL) return;
+    if (fg->local_lifetime_count == fg->local_lifetime_cap) {
+        size_t new_cap = fg->local_lifetime_cap == 0 ? 16 : fg->local_lifetime_cap * 2;
+        IrLifetimeSlot *nl = (IrLifetimeSlot *)ae_arena_calloc(
+            fg->ctx->scratch_arena, new_cap, sizeof(IrLifetimeSlot)
+        );
+        if (fg->local_lifetime_count > 0) {
+            memcpy(nl, fg->local_lifetimes, fg->local_lifetime_count * sizeof(IrLifetimeSlot));
+        }
+        fg->local_lifetimes = nl;
+        fg->local_lifetime_cap = new_cap;
+    }
+    ir_emit_lifetime_start(fg->ctx, alloca_ptr, size);
+    fg->local_lifetimes[fg->local_lifetime_count++] = (IrLifetimeSlot){alloca_ptr, size};
+}
+
+static void emit_local_lifetimes_down_to(IrFnGen *fg, size_t target_count) {
+    if (block_is_terminated(fg->ctx)) return;
+    for (size_t i = fg->local_lifetime_count; i > target_count; --i) {
+        IrLifetimeSlot s = fg->local_lifetimes[i - 1];
+        ir_emit_lifetime_end(fg->ctx, s.alloca_ptr, s.size);
+    }
+}
+
+static void push_expr_lifetime(IrFnGen *fg, LLVMValueRef alloca_ptr, uint64_t size) {
+    if (alloca_ptr == NULL) return;
+    if (fg->expr_lifetime_count == fg->expr_lifetime_cap) {
+        size_t new_cap = fg->expr_lifetime_cap == 0 ? 16 : fg->expr_lifetime_cap * 2;
+        IrLifetimeSlot *nl = (IrLifetimeSlot *)ae_arena_calloc(
+            fg->ctx->scratch_arena, new_cap, sizeof(IrLifetimeSlot)
+        );
+        if (fg->expr_lifetime_count > 0) {
+            memcpy(nl, fg->expr_lifetimes, fg->expr_lifetime_count * sizeof(IrLifetimeSlot));
+        }
+        fg->expr_lifetimes = nl;
+        fg->expr_lifetime_cap = new_cap;
+    }
+    ir_emit_lifetime_start(fg->ctx, alloca_ptr, size);
+    fg->expr_lifetimes[fg->expr_lifetime_count++] = (IrLifetimeSlot){alloca_ptr, size};
+}
+
+static void flush_expr_lifetimes_to(IrFnGen *fg, size_t mark) {
+    if (!block_is_terminated(fg->ctx)) {
+        for (size_t i = fg->expr_lifetime_count; i > mark; --i) {
+            IrLifetimeSlot s = fg->expr_lifetimes[i - 1];
+            ir_emit_lifetime_end(fg->ctx, s.alloca_ptr, s.size);
+        }
+    }
+    fg->expr_lifetime_count = mark;
+}
+
 static void push_scope(IrFnGen *fg, bool is_loop, LLVMBasicBlockRef brk_bb, LLVMBasicBlockRef cond_bb) {
     if (fg->scope_count == fg->scope_cap) {
         size_t new_cap = fg->scope_cap == 0 ? 8 : fg->scope_cap * 2;
@@ -191,7 +317,7 @@ static void push_scope(IrFnGen *fg, bool is_loop, LLVMBasicBlockRef brk_bb, LLVM
         fg->scope_stack = ns;
         fg->scope_cap = new_cap;
     }
-    IrBlockScope s = {fg->defer_count, is_loop, brk_bb, cond_bb};
+    IrBlockScope s = {fg->defer_count, fg->local_lifetime_count, is_loop, brk_bb, cond_bb};
     fg->scope_stack[fg->scope_count++] = s;
 }
 
@@ -265,13 +391,18 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
     IrContext *ctx = fg->ctx;
     const SemanticExpr *callee_expr = expr->data.call.callee;
 
-    /* Determine whether this is a direct call to core::trap (exempt from post-call never guard) */
+    /* Determine direct call metadata (core::trap and guaranteed-noreturn aelang definitions) */
     bool is_direct_core_trap = false;
+    bool is_guaranteed_noreturn = false;
     if (callee_expr->kind == SEMANTIC_EXPR_FUNC_REF) {
         const SemanticFunction *cfn = &ctx->program->functions.data[callee_expr->data.func_id];
         if (cfn->linkage == SEMANTIC_LINKAGE_INTRINSIC &&
             cfn->intrinsic.kind == SEMANTIC_INTRINSIC_TRAP) {
             is_direct_core_trap = true;
+        }
+        if (cfn->return_kind == SEMANTIC_RETURN_NEVER &&
+            (cfn->body != NULL || cfn->linkage == SEMANTIC_LINKAGE_INTRINSIC)) {
+            is_guaranteed_noreturn = true;
         }
     }
 
@@ -286,9 +417,13 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
     size_t acnt = expr->data.call.arguments.count;
     LLVMValueRef *raw_args = NULL;
     bool *arg_in_slot = NULL;
+    LLVMValueRef *temp_arg_slots = NULL;
+    uint64_t *temp_arg_sizes = NULL;
     if (acnt > 0) {
         raw_args = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(LLVMValueRef));
         arg_in_slot = (bool *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(bool));
+        temp_arg_slots = (LLVMValueRef *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(LLVMValueRef));
+        temp_arg_sizes = (uint64_t *)ae_arena_calloc(ctx->scratch_arena, acnt, sizeof(uint64_t));
         for (size_t i = 0; i < acnt; ++i) {
             const SemanticExpr *aexpr = expr->data.call.arguments.data[i];
             const IrAbiArgInfo *pinfo = &csig->params[i];
@@ -301,13 +436,17 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
             if ((pinfo->kind == IR_ABI_ARG_BYVAL || pinfo->kind == IR_ABI_ARG_INDIRECT) &&
                 ir_is_mem_agg(ctx, pinfo->orig_tid)) {
                 /* Materialize large indirect/byval argument directly into its call slot (zero double-copy). */
+                uint64_t asz = ctx->program->types.data[pinfo->orig_tid].size;
                 LLVMValueRef slot = ir_abi_create_entry_alloca(
                     ctx, fg->llvm_fn, pinfo->orig_ty, pinfo->align, "call.arg"
                 );
+                ir_emit_lifetime_start(ctx, slot, asz);
                 lower_expr_into(fg, aexpr, slot, pinfo->align);
                 if (block_is_terminated(ctx) || ctx->has_error) return NULL;
                 raw_args[i] = slot;
                 arg_in_slot[i] = true;
+                temp_arg_slots[i] = slot;
+                temp_arg_sizes[i] = asz;
                 continue;
             }
             raw_args[i] = lower_expr(fg, aexpr);
@@ -315,13 +454,13 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         }
     }
 
-    /* 2. DEBUG null check on callee before invoking (skip for direct known non-null function symbol) */
-    if (callee_expr->kind != SEMANTIC_EXPR_FUNC_REF) {
-        emit_debug_null_check(fg, callee_val, "null function call", expr->data.call.op_span);
-    }
+    /* 2. DEBUG null check on callee before invoking (skipped for guaranteed non-null targets) */
+    emit_debug_null_check(fg, callee_expr, callee_val, "null function call", expr->data.call.op_span);
 
     /* 3. Prepare ABI-classified LLVM call arguments */
     LLVMValueRef sret_slot = NULL;
+    bool sret_is_fresh_temp = false;
+    uint64_t sret_sz = 0u;
     size_t llvm_acnt = acnt + (csig->has_sret ? 1u : 0u);
     LLVMValueRef *llvm_args = NULL;
     if (llvm_acnt > 0) {
@@ -329,10 +468,17 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
     }
     size_t out_i = 0;
     if (csig->has_sret) {
+        sret_sz = ctx->program->types.data[csig->ret.orig_tid].size;
         if (direct_sret_dst != NULL && ir_is_mem_agg(ctx, csig->ret.orig_tid)) {
             sret_slot = direct_sret_dst;
         } else {
             sret_slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, csig->ret.orig_ty, csig->ret.align, "call.sret");
+            sret_is_fresh_temp = true;
+            if (ir_is_mem_agg(ctx, csig->ret.orig_tid)) {
+                push_expr_lifetime(fg, sret_slot, sret_sz);
+            } else {
+                ir_emit_lifetime_start(ctx, sret_slot, sret_sz);
+            }
         }
         llvm_args[out_i++] = sret_slot;
     }
@@ -344,12 +490,15 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
                 llvm_args[out_i++] = raw_args[i];
                 continue;
             }
+            uint64_t asz = ctx->program->types.data[pinfo->orig_tid].size;
             LLVMValueRef tmp = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, pinfo->orig_ty, pinfo->align, "call.arg");
+            ir_emit_lifetime_start(ctx, tmp, asz);
+            temp_arg_slots[i] = tmp;
+            temp_arg_sizes[i] = asz;
             if (arg_zeroed) {
-                const SemanticType *at = &ctx->program->types.data[pinfo->orig_tid];
                 LLVMBuildMemSet(
                     ctx->builder, tmp, LLVMConstInt(ctx->i8_ty, 0, 0),
-                    LLVMConstInt(ctx->usize_ty, at->size, 0), pinfo->align
+                    LLVMConstInt(ctx->usize_ty, asz, 0), pinfo->align
                 );
             } else {
                 store_val_into_slot(fg, pinfo->orig_tid, raw_args[i], tmp, pinfo->align);
@@ -372,7 +521,7 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         ctx->builder, csig->llvm_fn_type, callee_val, llvm_args, (unsigned)llvm_acnt, cname
     );
     bool is_never = (ft->data.func_info.return_kind == SEMANTIC_RETURN_NEVER);
-    ir_abi_apply_call_attrs(ctx, call_inst, csig, is_never);
+    ir_abi_apply_call_attrs(ctx, call_inst, csig, is_guaranteed_noreturn);
 
     if (is_never) {
         if (is_direct_core_trap) {
@@ -386,6 +535,13 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         return NULL;
     }
 
+    /* End lifetimes of call-local byval/indirect argument slots immediately after call returns. */
+    for (size_t i = acnt; i > 0; --i) {
+        if (temp_arg_slots[i - 1] != NULL) {
+            ir_emit_lifetime_end(ctx, temp_arg_slots[i - 1], temp_arg_sizes[i - 1]);
+        }
+    }
+
     if (csig->ret.kind == IR_ABI_ARG_IGNORE) {
         return NULL;
     }
@@ -395,11 +551,16 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         }
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, csig->ret.orig_ty, sret_slot, "call.sret.val");
         LLVMSetAlignment(ld, csig->ret.align);
+        if (sret_is_fresh_temp) {
+            ir_emit_lifetime_end(ctx, sret_slot, sret_sz);
+        }
         return ld;
     }
     if (ir_is_mem_agg(ctx, csig->ret.orig_tid)) {
         /* Direct large aggregate return (e.g. AArch64 24B/32B HFA) */
+        uint64_t rsz = ctx->program->types.data[csig->ret.orig_tid].size;
         LLVMValueRef hslot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, csig->ret.orig_ty, csig->ret.align, "call.hfa");
+        push_expr_lifetime(fg, hslot, rsz);
         LLVMValueRef st = LLVMBuildStore(ctx->builder, call_inst, hslot);
         LLVMSetAlignment(st, csig->ret.align);
         return hslot;
@@ -469,6 +630,7 @@ static LLVMValueRef lower_builtin_expr(IrFnGen *fg, const SemanticExpr *expr) {
         if (dst_agg) {
             unsigned al = ir_align_u(st->align > dt->align ? st->align : dt->align);
             LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, dst_ty, al, "bc.agg");
+            push_expr_lifetime(fg, slot, dt->size);
             if (is_direct_zeroed_expr(expr->data.builtin.operand)) {
                 LLVMBuildMemSet(
                     ctx->builder, slot, LLVMConstInt(ctx->i8_ty, 0, 0),
@@ -512,10 +674,12 @@ static LLVMValueRef lower_builtin_expr(IrFnGen *fg, const SemanticExpr *expr) {
         unsigned al = ir_align_u(st->align > dt->align ? st->align : dt->align);
         LLVMTypeRef buf_ty = LLVMArrayType2(ctx->i8_ty, dt->size);
         LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, buf_ty, al, "bc.tmp");
+        ir_emit_lifetime_start(ctx, slot, dt->size);
         LLVMValueRef sto = LLVMBuildStore(ctx->builder, src, slot);
         LLVMSetAlignment(sto, ir_align_u(st->align));
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, dst_ty, slot, "bc.ld");
         LLVMSetAlignment(ld, ir_align_u(dt->align));
+        ir_emit_lifetime_end(ctx, slot, dt->size);
         return ld;
     }
 
@@ -544,6 +708,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
                 LLVMValueRef slot = ir_abi_create_entry_alloca(
                     ctx, fg->llvm_fn, ir_get_llvm_type(ctx, expr->type_id), al, "zero.agg"
                 );
+                push_expr_lifetime(fg, slot, t->size);
                 LLVMBuildMemSet(
                     ctx->builder, slot, LLVMConstInt(ctx->i8_ty, 0, 0),
                     LLVMConstInt(ctx->usize_ty, t->size, 0), al
@@ -562,10 +727,12 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         const SemanticType *t = &ctx->program->types.data[expr->type_id];
         unsigned al = ir_align_u(t->align);
         LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, expected_ty, al, "const.coerce");
+        ir_emit_lifetime_start(ctx, slot, t->size);
         LLVMValueRef st = LLVMBuildStore(ctx->builder, cv, slot);
         LLVMSetAlignment(st, al);
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, expected_ty, slot, "const.val");
         LLVMSetAlignment(ld, al);
+        ir_emit_lifetime_end(ctx, slot, t->size);
         return ld;
     }
 
@@ -600,12 +767,13 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             return LLVMBuildXor(ctx->builder, opv, LLVMConstAllOnes(LLVMTypeOf(opv)), "bnot");
 
         case SYNTAX_OPERATOR_DEREFERENCE: {
-            emit_debug_null_check(fg, opv, "null pointer dereference", expr->data.unary.op_span);
+            emit_debug_null_check(fg, expr->data.unary.operand, opv, "null pointer dereference", expr->data.unary.op_span);
             SemanticTypeId ptid = ot->data.ref_info.pointee_type_id;
             const SemanticType *pt = &ctx->program->types.data[ptid];
             if (ir_is_mem_agg(ctx, ptid)) {
                 unsigned al = ir_align_u(pt->align);
                 LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, ptid), al, "deref.agg");
+                push_expr_lifetime(fg, slot, pt->size);
                 emit_memcpy_typed(ctx, slot, al, opv, al, pt->size);
                 return slot;
             }
@@ -640,8 +808,10 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             }
 
             LLVMPositionBuilderAtEnd(ctx->builder, rhs_bb);
+            size_t rhs_lt_mark = fg->expr_lifetime_count;
             LLVMValueRef rv = lower_expr(fg, expr->data.binary.right);
             if (ctx->has_error) return NULL;
+            flush_expr_lifetimes_to(fg, rhs_lt_mark);
             LLVMBasicBlockRef rhs_end_bb = LLVMGetInsertBlock(ctx->builder);
             bool rhs_falls = !block_is_terminated(ctx);
             if (rhs_falls) {
@@ -779,7 +949,10 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         uint32_t fidx = expr->data.field_access.field_index;
 
         if (expr->data.field_access.is_ref_projection) {
-            emit_debug_null_check(fg, base, "null pointer field projection", expr->data.field_access.op_span);
+            emit_debug_null_check(
+                fg, expr->data.field_access.base, base,
+                "null pointer field projection", expr->data.field_access.op_span
+            );
             SemanticTypeId ref_tid = expr->data.field_access.base->type_id;
             SemanticTypeId rec_tid = ctx->program->types.data[ref_tid].data.ref_info.pointee_type_id;
             const SemanticType *rt = &ctx->program->types.data[rec_tid];
@@ -810,6 +983,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
                 LLVMValueRef slot = ir_abi_create_entry_alloca(
                     ctx, fg->llvm_fn, ir_get_llvm_type(ctx, expr->type_id), fal, "field.agg"
                 );
+                push_expr_lifetime(fg, slot, ft->size);
                 emit_memcpy_typed(ctx, slot, fal, fptr, fal, ft->size);
                 return slot;
             }
@@ -825,10 +999,12 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         const SemanticType *ft = &ctx->program->types.data[expr->type_id];
         unsigned al = ir_align_u(rt->align > ft->align ? rt->align : ft->align);
         LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, rec_tid), al, "union.tmp");
+        ir_emit_lifetime_start(ctx, slot, rt->size);
         LLVMValueRef st = LLVMBuildStore(ctx->builder, base, slot);
         LLVMSetAlignment(st, ir_align_u(rt->align));
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, ir_get_llvm_type(ctx, expr->type_id), slot, "union.field");
         LLVMSetAlignment(ld, ir_align_u(ft->align));
+        ir_emit_lifetime_end(ctx, slot, rt->size);
         return ld;
     }
 
@@ -841,7 +1017,10 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         SemanticTypeId arr_tid = expr->data.index_expr.base->type_id;
         if (is_ref) {
             /* Spec: evaluate e then i; in DEBUG check base != null BEFORE bounds check */
-            emit_debug_null_check(fg, base, "null pointer index projection", expr->data.index_expr.op_span);
+            emit_debug_null_check(
+                fg, expr->data.index_expr.base, base,
+                "null pointer index projection", expr->data.index_expr.op_span
+            );
             arr_tid = ctx->program->types.data[arr_tid].data.ref_info.pointee_type_id;
         }
         const SemanticType *at = &ctx->program->types.data[arr_tid];
@@ -850,25 +1029,35 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         const SemanticType *et = &ctx->program->types.data[etid];
         LLVMTypeRef ety = ir_get_llvm_type(ctx, etid);
 
-        /* Always-on bounds check (DEBUG & RELEASE) */
-        LLVMValueRef oob = LLVMBuildICmp(
-            ctx->builder, LLVMIntUGE, idx, LLVMConstInt(ctx->usize_ty, len, 0), "idx.oob"
-        );
-        LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.trap");
-        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.ok");
-        LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
+        /* Always-on bounds check (DEBUG & RELEASE); elided in IR only when index is a
+         * compile-time constant strictly < len (semantic analysis remains untouched). */
+        const SemanticExpr *idx_expr = expr->data.index_expr.index;
+        bool index_known_in_bounds = (idx_expr->kind == SEMANTIC_EXPR_CONST &&
+                                      idx_expr->data.const_val.kind == SEMANTIC_CONST_INT &&
+                                      idx_expr->data.const_val.data.int_bits < len);
+        if (!index_known_in_bounds) {
+            LLVMValueRef oob = LLVMBuildICmp(
+                ctx->builder, LLVMIntUGE, idx, LLVMConstInt(ctx->usize_ty, len, 0), "idx.oob"
+            );
+            LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.trap");
+            LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.ok");
+            LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
 
-        LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
-        emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
-                              "index out of bounds", expr->data.index_expr.op_span);
+            LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
+            emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
+                                  "index out of bounds", expr->data.index_expr.op_span);
 
-        LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
+            LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
+        }
         if (is_ref) {
             return LLVMBuildGEP2(ctx->builder, ety, base, &idx, 1, "idx.proj");
         }
         LLVMValueRef arr_ptr = base;
+        bool arr_is_tmp = false;
         if (!ir_is_mem_agg(ctx, arr_tid)) {
             arr_ptr = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, arr_tid), ir_align_u(at->align), "arr.tmp");
+            ir_emit_lifetime_start(ctx, arr_ptr, at->size);
+            arr_is_tmp = true;
             LLVMValueRef st = LLVMBuildStore(ctx->builder, base, arr_ptr);
             LLVMSetAlignment(st, ir_align_u(at->align));
         }
@@ -876,11 +1065,14 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         if (ir_is_mem_agg(ctx, etid)) {
             unsigned eal = ir_align_u(et->align);
             LLVMValueRef eslot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ety, eal, "arr.elem.agg");
+            push_expr_lifetime(fg, eslot, et->size);
             emit_memcpy_typed(ctx, eslot, eal, ep, eal, et->size);
+            if (arr_is_tmp) ir_emit_lifetime_end(ctx, arr_ptr, at->size);
             return eslot;
         }
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, ety, ep, "arr.elem");
         LLVMSetAlignment(ld, ir_align_u(et->align));
+        if (arr_is_tmp) ir_emit_lifetime_end(ctx, arr_ptr, at->size);
         return ld;
     }
 
@@ -930,8 +1122,11 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             );
         }
         LLVMValueRef vptr = base;
+        bool v_is_tmp = false;
         if (!v_is_mem) {
             vptr = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "var.tmp");
+            ir_emit_lifetime_start(ctx, vptr, vt->size);
+            v_is_tmp = true;
             LLVMValueRef st = LLVMBuildStore(ctx->builder, base, vptr);
             LLVMSetAlignment(st, ir_align_u(vt->align));
         }
@@ -943,11 +1138,14 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             LLVMValueRef pslot = ir_abi_create_entry_alloca(
                 ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vc->payload_type_id), pal, "var.payload.agg"
             );
+            push_expr_lifetime(fg, pslot, pt->size);
             emit_memcpy_typed(ctx, pslot, pal, pptr, pal, pt->size);
+            if (v_is_tmp) ir_emit_lifetime_end(ctx, vptr, vt->size);
             return pslot;
         }
         LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, ir_get_llvm_type(ctx, vc->payload_type_id), pptr, "var.payload");
         LLVMSetAlignment(ld, ir_align_u(pt->align));
+        if (v_is_tmp) ir_emit_lifetime_end(ctx, vptr, vt->size);
         return ld;
     }
 
@@ -957,6 +1155,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
         if (ir_is_mem_agg(ctx, expr->type_id)) {
             unsigned al = ir_align_u(t->align);
             LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, lty, al, "comp.agg");
+            push_expr_lifetime(fg, slot, t->size);
             lower_expr_into(fg, expr, slot, al);
             return slot;
         }
@@ -996,6 +1195,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             uint32_t fidx = expr->data.composite.items.data[0].target_index;
             const SemanticType *ft = &ctx->program->types.data[t->data.record.fields.data[fidx].type_id];
             LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, lty, ir_align_u(t->align), "union.lit");
+            ir_emit_lifetime_start(ctx, slot, t->size);
             if (is_direct_zeroed_expr(expr->data.composite.items.data[0].value)) {
                 LLVMBuildMemSet(
                     ctx->builder, slot, LLVMConstInt(ctx->i8_ty, 0, 0),
@@ -1011,6 +1211,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             }
             LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, lty, slot, "union.val");
             LLVMSetAlignment(ld, ir_align_u(t->align));
+            ir_emit_lifetime_end(ctx, slot, t->size);
             return ld;
         }
         if (t->kind == SEMANTIC_TYPE_VARIANT) {
@@ -1031,6 +1232,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             }
 
             LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, lty, ir_align_u(t->align), "var.lit");
+            ir_emit_lifetime_start(ctx, slot, t->size);
             LLVMValueRef zst = LLVMBuildStore(ctx->builder, LLVMConstNull(lty), slot);
             LLVMSetAlignment(zst, ir_align_u(t->align));
             LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), slot);
@@ -1044,6 +1246,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
             }
             LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, lty, slot, "var.val");
             LLVMSetAlignment(ld, ir_align_u(t->align));
+            ir_emit_lifetime_end(ctx, slot, t->size);
             return ld;
         }
         ir_emit_error(ctx, IR_ERROR_UNSUPPORTED_CONSTRUCT, fg->sem_fn->source, expr->span, "unexpected composite type");
@@ -1088,7 +1291,7 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
     if (expr->kind == SEMANTIC_EXPR_UNARY && expr->data.unary.op == SYNTAX_OPERATOR_DEREFERENCE) {
         LLVMValueRef opv = lower_expr(fg, expr->data.unary.operand);
         if (opv == NULL || ctx->has_error) return;
-        emit_debug_null_check(fg, opv, "null pointer dereference", expr->data.unary.op_span);
+        emit_debug_null_check(fg, expr->data.unary.operand, opv, "null pointer dereference", expr->data.unary.op_span);
         emit_memcpy_typed(ctx, dst_ptr, dal, opv, tal, t->size);
         return;
     }
@@ -1234,6 +1437,7 @@ static void lower_block(IrFnGen *fg, const SemanticStmt *block_stmt, bool is_loo
     IrContext *ctx = fg->ctx;
     push_scope(fg, is_loop, brk_bb, cond_bb);
     size_t my_defer_start = fg->scope_stack[fg->scope_count - 1].defer_start;
+    size_t my_lt_start = fg->scope_stack[fg->scope_count - 1].local_lifetime_start;
 
     for (size_t i = 0; i < block_stmt->data.block.statements.count; ++i) {
         if (block_is_terminated(ctx) || ctx->has_error) break;
@@ -1241,9 +1445,12 @@ static void lower_block(IrFnGen *fg, const SemanticStmt *block_stmt, bool is_loo
     }
 
     if (!block_is_terminated(ctx) && !ctx->has_error) {
+        /* Strictly run all block defers BEFORE ending stack lifetimes of this block's locals. */
         emit_defers_down_to(fg, my_defer_start);
+        emit_local_lifetimes_down_to(fg, my_lt_start);
     }
     fg->defer_count = my_defer_start;
+    fg->local_lifetime_count = my_lt_start;
     fg->scope_count -= 1;
 }
 
@@ -1260,13 +1467,16 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
         SemanticLocalId lid = stmt->data.local_init.local_id;
         const SemanticLocal *loc = &fg->sem_fn->locals.data[lid];
         const SemanticExpr *init = stmt->data.local_init.initializer;
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         if (loc->is_stack_storage) {
+            const SemanticType *st = &ctx->program->types.data[loc->storage_type_id];
             if (init == NULL) {
-                /* @var_uninit(T): alloca already exists in entry block, no initial store */
+                /* @var_uninit(T): start lifetime at declaration point, no initial store */
+                push_local_lifetime(fg, fg->local_vals[lid], st->size);
                 return;
             }
-            const SemanticType *st = &ctx->program->types.data[loc->storage_type_id];
             if (is_direct_zeroed_expr(init)) {
+                push_local_lifetime(fg, fg->local_vals[lid], st->size);
                 LLVMBuildMemSet(
                     ctx->builder, fg->local_vals[lid],
                     LLVMConstInt(ctx->i8_ty, 0, 0),
@@ -1274,52 +1484,76 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                     ir_align_u(st->align)
                 );
             } else if (ir_is_mem_agg(ctx, loc->storage_type_id)) {
+                push_local_lifetime(fg, fg->local_vals[lid], st->size);
                 lower_expr_into(fg, init, fg->local_vals[lid], ir_align_u(st->align));
             } else {
                 LLVMValueRef val = lower_expr(fg, init);
-                if (val == NULL || ctx->has_error) return;
+                if (val == NULL || ctx->has_error) {
+                    fg->expr_lifetime_count = expr_lt_mark;
+                    return;
+                }
+                push_local_lifetime(fg, fg->local_vals[lid], st->size);
                 LLVMValueRef sto = LLVMBuildStore(ctx->builder, val, fg->local_vals[lid]);
                 LLVMSetAlignment(sto, ir_align_u(st->align));
             }
         } else if (ir_is_mem_agg(ctx, loc->type_id)) {
             const SemanticType *lt = &ctx->program->types.data[loc->type_id];
+            push_local_lifetime(fg, fg->local_vals[lid], lt->size);
             lower_expr_into(fg, init, fg->local_vals[lid], ir_align_u(lt->align));
         } else {
             LLVMValueRef val = lower_expr(fg, init);
-            if (val == NULL || ctx->has_error) return;
+            if (val == NULL || ctx->has_error) {
+                fg->expr_lifetime_count = expr_lt_mark;
+                return;
+            }
             fg->local_vals[lid] = val;
         }
+        flush_expr_lifetimes_to(fg, expr_lt_mark);
         return;
     }
 
     case SEMANTIC_STMT_SET: {
         /* Evaluate lhs first, then rhs, then DEBUG null check on lhs, then store/memcpy/memset 0 */
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         LLVMValueRef dst = lower_expr(fg, stmt->data.set_stmt.lhs);
-        if (dst == NULL || ctx->has_error) return;
+        if (dst == NULL || ctx->has_error) {
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
         const SemanticType *ref_t = &ctx->program->types.data[stmt->data.set_stmt.lhs->type_id];
         SemanticTypeId ptid = ref_t->data.ref_info.pointee_type_id;
         const SemanticType *pt = &ctx->program->types.data[ptid];
         if (is_direct_zeroed_expr(stmt->data.set_stmt.rhs)) {
-            emit_debug_null_check(fg, dst, "null pointer write", stmt->data.set_stmt.op_span);
+            emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
             LLVMBuildMemSet(
                 ctx->builder, dst,
                 LLVMConstInt(ctx->i8_ty, 0, 0),
                 LLVMConstInt(ctx->usize_ty, pt->size, 0),
                 ir_align_u(pt->align)
             );
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
             return;
         }
         LLVMValueRef val = lower_expr(fg, stmt->data.set_stmt.rhs);
-        if (val == NULL || ctx->has_error) return;
-        emit_debug_null_check(fg, dst, "null pointer write", stmt->data.set_stmt.op_span);
+        if (val == NULL || ctx->has_error) {
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
+        emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
         store_val_into_slot(fg, ptid, val, dst, ir_align_u(pt->align));
+        flush_expr_lifetimes_to(fg, expr_lt_mark);
         return;
     }
 
     case SEMANTIC_STMT_IF: {
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         LLVMValueRef cond_b = lower_expr(fg, stmt->data.if_stmt.condition);
-        if (cond_b == NULL || ctx->has_error) return;
+        if (cond_b == NULL || ctx->has_error) {
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
         LLVMValueRef cond = LLVMBuildICmp(ctx->builder, LLVMIntNE, cond_b, LLVMConstInt(ctx->i8_ty, 0, 0), "if.c");
+        flush_expr_lifetimes_to(fg, expr_lt_mark);
 
         LLVMBasicBlockRef then_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "if.then");
         LLVMBasicBlockRef else_bb = stmt->data.if_stmt.else_branch != NULL
@@ -1357,9 +1591,14 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
 
         LLVMBuildBr(ctx->builder, cond_bb);
         LLVMPositionBuilderAtEnd(ctx->builder, cond_bb);
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         LLVMValueRef cond_b = lower_expr(fg, stmt->data.while_stmt.condition);
-        if (cond_b == NULL || ctx->has_error) return;
+        if (cond_b == NULL || ctx->has_error) {
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
         LLVMValueRef cond = LLVMBuildICmp(ctx->builder, LLVMIntNE, cond_b, LLVMConstInt(ctx->i8_ty, 0, 0), "while.c");
+        flush_expr_lifetimes_to(fg, expr_lt_mark);
         LLVMBuildCondBr(ctx->builder, cond, body_bb, end_bb);
 
         LLVMPositionBuilderAtEnd(ctx->builder, body_bb);
@@ -1381,7 +1620,10 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
         for (size_t i = fg->scope_count; i > 0; --i) {
             const IrBlockScope *sc = &fg->scope_stack[i - 1];
             if (sc->is_loop_body) {
+                size_t saved_lt = fg->local_lifetime_count;
                 emit_defers_down_to(fg, sc->defer_start);
+                emit_local_lifetimes_down_to(fg, sc->local_lifetime_start);
+                fg->local_lifetime_count = saved_lt;
                 if (!block_is_terminated(ctx)) {
                     LLVMBuildBr(
                         ctx->builder,
@@ -1396,6 +1638,7 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
     }
 
     case SEMANTIC_STMT_RETURN: {
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         const SemanticType *fn_ft = &ctx->program->types.data[fg->sem_fn->signature_type_id];
         bool can_direct_sret = fg->sig->has_sret &&
                                stmt->data.return_stmt.value != NULL &&
@@ -1407,17 +1650,31 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
             ret_is_zeroed = is_direct_zeroed_expr(stmt->data.return_stmt.value);
             if (can_direct_sret) {
                 lower_expr_into(fg, stmt->data.return_stmt.value, fg->sret_ptr, fg->sig->ret.align);
-                if (block_is_terminated(ctx) || ctx->has_error) return;
+                if (block_is_terminated(ctx) || ctx->has_error) {
+                    fg->expr_lifetime_count = expr_lt_mark;
+                    return;
+                }
             } else if (!(fg->sig->has_sret && ret_is_zeroed)) {
                 rval = lower_expr(fg, stmt->data.return_stmt.value);
-                if (rval == NULL || ctx->has_error) return;
+                if (rval == NULL || ctx->has_error) {
+                    fg->expr_lifetime_count = expr_lt_mark;
+                    return;
+                }
             }
         }
-        /* Unwind all active defers across the entire function before returning */
+        /* Unwind all active defers across the entire function BEFORE ending any local lifetimes. */
+        size_t saved_lt = fg->local_lifetime_count;
         emit_defers_down_to(fg, 0);
-        if (block_is_terminated(ctx)) return;
+        if (block_is_terminated(ctx)) {
+            fg->local_lifetime_count = saved_lt;
+            fg->expr_lifetime_count = expr_lt_mark;
+            return;
+        }
 
         if (fg->sig->ret.kind == IR_ABI_ARG_IGNORE) {
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
+            emit_local_lifetimes_down_to(fg, 0);
+            fg->local_lifetime_count = saved_lt;
             LLVMBuildRetVoid(ctx->builder);
         } else if (fg->sig->has_sret) {
             if (!can_direct_sret) {
@@ -1433,25 +1690,40 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                     store_val_into_slot(fg, fg->sig->ret.orig_tid, rval, fg->sret_ptr, fg->sig->ret.align);
                 }
             }
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
+            emit_local_lifetimes_down_to(fg, 0);
+            fg->local_lifetime_count = saved_lt;
             LLVMBuildRetVoid(ctx->builder);
         } else if (ret_is_zeroed && fg->sig->ret.kind == IR_ABI_ARG_DIRECT &&
                    fg->sig->ret.coerced_ty != fg->sig->ret.orig_ty) {
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
+            emit_local_lifetimes_down_to(fg, 0);
+            fg->local_lifetime_count = saved_lt;
             LLVMBuildRet(ctx->builder, LLVMConstNull(fg->sig->ret.coerced_ty));
         } else if (ir_is_mem_agg(ctx, fg->sig->ret.orig_tid)) {
             /* Direct large aggregate return (e.g. AArch64 24B/32B HFA) */
             LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, fg->sig->ret.coerced_ty, rval, "ret.hfa");
             LLVMSetAlignment(ld, fg->sig->ret.align);
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
+            emit_local_lifetimes_down_to(fg, 0);
+            fg->local_lifetime_count = saved_lt;
             LLVMBuildRet(ctx->builder, ld);
         } else {
             LLVMValueRef packed = ir_abi_pack_value(ctx, fg->llvm_fn, &fg->sig->ret, rval);
+            flush_expr_lifetimes_to(fg, expr_lt_mark);
+            emit_local_lifetimes_down_to(fg, 0);
+            fg->local_lifetime_count = saved_lt;
             LLVMBuildRet(ctx->builder, packed);
         }
         return;
     }
 
-    case SEMANTIC_STMT_EXPR:
+    case SEMANTIC_STMT_EXPR: {
+        size_t expr_lt_mark = fg->expr_lifetime_count;
         (void)lower_expr(fg, stmt->data.expr_stmt.expression);
+        flush_expr_lifetimes_to(fg, expr_lt_mark);
         return;
+    }
     }
 }
 
@@ -1780,6 +2052,7 @@ static bool lower_simd_intrinsic(
             LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
             LLVMValueRef lv = LLVMBuildExtractElement(ctx->builder, v, ci, "vsqrt.e");
             LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, &lv, 1, "vsqrt.r");
+            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
             out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vsqrt.out");
         }
         LLVMBuildRet(ctx->builder, out);
@@ -1819,6 +2092,7 @@ static bool lower_simd_intrinsic(
             LLVMValueRef lc = LLVMBuildExtractElement(ctx->builder, c, ci, "vfma.c");
             LLVMValueRef args[3] = {la, lb, lc};
             LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, args, 3, "vfma.r");
+            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
             out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vfma.out");
         }
         LLVMBuildRet(ctx->builder, out);
@@ -1847,6 +2121,7 @@ static bool lower_simd_intrinsic(
             LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
             LLVMValueRef lv = LLVMBuildExtractElement(ctx->builder, v, ci, "vrnd.e");
             LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, &lv, 1, "vrnd.r");
+            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
             out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vrnd.out");
         }
         LLVMBuildRet(ctx->builder, out);
@@ -2182,6 +2457,105 @@ static bool lower_simd_intrinsic(
         } else if (!is_flt && dst_flt) {
             LLVMBuildRet(ctx->builder, is_sgn ? LLVMBuildSIToFP(ctx->builder, v, dst_ty, "vcast.sitofp")
                                               : LLVMBuildUIToFP(ctx->builder, v, dst_ty, "vcast.uitofp"));
+        } else if ((ctx->program->target.target.arch == SEMANTIC_ARCH_X86 ||
+                    ctx->program->target.target.arch == SEMANTIC_ARCH_X86_64) &&
+                   dst_et->size <= 4u) {
+            /* x86/x86-64 SSE2/AVX2 vectorized saturating float-to-int lowering:
+             * avoids LLVM SDAG scalarization of llvm.fptosi/ui.sat into 41 scalar ops
+             * while matching IEEE/LLVM saturation bit-for-bit on NaN, +/-Inf, and bounds. */
+            LLVMTypeRef flt_ety = (et->kind == SEMANTIC_TYPE_F32) ? ctx->f32_ty : ctx->f64_ty;
+            LLVMTypeRef i32_vec_ty = LLVMVectorType(ctx->i32_ty, lanes);
+            LLVMValueRef fzero = simd_splat_val(ctx, LLVMConstReal(flt_ety, 0.0), lanes);
+            LLVMValueRef izero_dst = LLVMConstNull(dst_ty);
+            LLVMValueRef izero_i32 = LLVMConstNull(i32_vec_ty);
+
+            if (dst_sgn) {
+                bool is_f32_to_i32 = (et->kind == SEMANTIC_TYPE_F32 && dst_et->size == 4u);
+                double lo_d = -2147483648.0;
+                double hi_d = 2147483647.0;
+                if (dst_et->size == 1u) {
+                    lo_d = -128.0;
+                    hi_d = 127.0;
+                } else if (dst_et->size == 2u) {
+                    lo_d = -32768.0;
+                    hi_d = 32767.0;
+                }
+                LLVMValueRef flo = simd_splat_val(ctx, LLVMConstReal(flt_ety, lo_d), lanes);
+                LLVMValueRef s1_cmp = LLVMBuildFCmp(ctx->builder, LLVMRealOGT, v, flo, "vcast.gtmin");
+                LLVMValueRef s1 = LLVMBuildSelect(ctx->builder, s1_cmp, v, flo, "vcast.clmin");
+                LLVMValueRef is_ord = LLVMBuildFCmp(ctx->builder, LLVMRealORD, v, v, "vcast.ord");
+
+                if (is_f32_to_i32) {
+                    /* 2^31 - 1 is not exact in f32 (rounds up to 2^31 = 2147483648.0f).
+                     * Clamp >= 2^31 to 0.0f before fptosi (zero UB) and select INT32_MAX in i32. */
+                    LLVMValueRef fhi_excl = simd_splat_val(ctx, LLVMConstReal(flt_ety, 2147483648.0), lanes);
+                    LLVMValueRef is_ge_max = LLVMBuildFCmp(ctx->builder, LLVMRealOGE, v, fhi_excl, "vcast.gemax");
+                    LLVMValueRef lt_max = LLVMBuildFCmp(ctx->builder, LLVMRealOLT, s1, fhi_excl, "vcast.ltmax");
+                    LLVMValueRef safe_v = LLVMBuildSelect(ctx->builder, lt_max, s1, fzero, "vcast.safe");
+                    LLVMValueRef conv = LLVMBuildFPToSI(ctx->builder, safe_v, i32_vec_ty, "vcast.si");
+                    LLVMValueRef imax = simd_splat_val(ctx, LLVMConstInt(ctx->i32_ty, 0x7FFFFFFFu, 0), lanes);
+                    LLVMValueRef sat = LLVMBuildSelect(ctx->builder, is_ge_max, imax, conv, "vcast.sat");
+                    LLVMValueRef res = LLVMBuildSelect(ctx->builder, is_ord, sat, izero_i32, "vcast.res");
+                    LLVMBuildRet(ctx->builder, res);
+                } else {
+                    /* Both lo_d and hi_d are exact in flt_ety (i8/i16 from f32/f64, i32 from f64). */
+                    LLVMValueRef fhi = simd_splat_val(ctx, LLVMConstReal(flt_ety, hi_d), lanes);
+                    LLVMValueRef s2_cmp = LLVMBuildFCmp(ctx->builder, LLVMRealOLT, s1, fhi, "vcast.ltmax");
+                    LLVMValueRef safe_v = LLVMBuildSelect(ctx->builder, s2_cmp, s1, fhi, "vcast.safe");
+                    LLVMValueRef conv32 = LLVMBuildFPToSI(ctx->builder, safe_v, i32_vec_ty, "vcast.si");
+                    LLVMValueRef conv = (dst_et->size < 4u)
+                                            ? LLVMBuildTrunc(ctx->builder, conv32, dst_ty, "vcast.tr")
+                                            : conv32;
+                    LLVMValueRef res = LLVMBuildSelect(ctx->builder, is_ord, conv, izero_dst, "vcast.res");
+                    LLVMBuildRet(ctx->builder, res);
+                }
+            } else {
+                /* Unsigned saturation: NaN and <= 0 both clamp cleanly to 0.0 -> 0! */
+                LLVMValueRef s1_cmp = LLVMBuildFCmp(ctx->builder, LLVMRealOGT, v, fzero, "vcast.gtz");
+                LLVMValueRef s1 = LLVMBuildSelect(ctx->builder, s1_cmp, v, fzero, "vcast.clz");
+
+                if (dst_et->size < 4u) {
+                    /* u8 (255.0) and u16 (65535.0) are exact in both f32 and f64 and fit in non-negative i32. */
+                    double hi_d = (dst_et->size == 1u) ? 255.0 : 65535.0;
+                    LLVMValueRef fhi = simd_splat_val(ctx, LLVMConstReal(flt_ety, hi_d), lanes);
+                    LLVMValueRef s2_cmp = LLVMBuildFCmp(ctx->builder, LLVMRealOLT, s1, fhi, "vcast.ltmax");
+                    LLVMValueRef safe_v = LLVMBuildSelect(ctx->builder, s2_cmp, s1, fhi, "vcast.safe");
+                    LLVMValueRef conv32 = LLVMBuildFPToSI(ctx->builder, safe_v, i32_vec_ty, "vcast.si");
+                    LLVMBuildRet(ctx->builder, LLVMBuildTrunc(ctx->builder, conv32, dst_ty, "vcast.tr"));
+                } else if (et->kind == SEMANTIC_TYPE_F64) {
+                    /* f64 -> u32: 0.0, 2^31, and 2^32 - 1 are all exact in f64.
+                     * Subtract 2^31 ONLY on lanes >= 2^31 (Sterbenz-exact, keeps value >= 0 so
+                     * truncation direction toward zero is preserved), convert via fptosi, then flip bit 31. */
+                    LLVMValueRef fhi = simd_splat_val(ctx, LLVMConstReal(flt_ety, 4294967295.0), lanes);
+                    LLVMValueRef s2_cmp = LLVMBuildFCmp(ctx->builder, LLVMRealOLT, s1, fhi, "vcast.ltmax");
+                    LLVMValueRef s2 = LLVMBuildSelect(ctx->builder, s2_cmp, s1, fhi, "vcast.safe");
+                    LLVMValueRef fbias = simd_splat_val(ctx, LLVMConstReal(flt_ety, 2147483648.0), lanes);
+                    LLVMValueRef hi_mask = LLVMBuildFCmp(ctx->builder, LLVMRealOGE, s2, fbias, "vcast.hi");
+                    LLVMValueRef sub = LLVMBuildFSub(ctx->builder, s2, fbias, "vcast.sub");
+                    LLVMValueRef shifted = LLVMBuildSelect(ctx->builder, hi_mask, sub, s2, "vcast.sh");
+                    LLVMValueRef conv = LLVMBuildFPToSI(ctx->builder, shifted, i32_vec_ty, "vcast.si");
+                    LLVMValueRef sign_bit = simd_splat_val(ctx, LLVMConstInt(ctx->i32_ty, 0x80000000u, 0), lanes);
+                    LLVMValueRef xor_mask = LLVMBuildSelect(ctx->builder, hi_mask, sign_bit, izero_i32, "vcast.xm");
+                    LLVMBuildRet(ctx->builder, LLVMBuildXor(ctx->builder, conv, xor_mask, "vcast.res"));
+                } else {
+                    /* f32 -> u32: 2^32 - 1 rounds to 2^32 (4294967296.0f). Clamp >= 2^32 to 0.0f before
+                     * Sterbenz-exact 2^31 split + fptosi, then select 0xFFFFFFFF for lanes >= 2^32. */
+                    LLVMValueRef fhi_excl = simd_splat_val(ctx, LLVMConstReal(flt_ety, 4294967296.0), lanes);
+                    LLVMValueRef is_ge_max = LLVMBuildFCmp(ctx->builder, LLVMRealOGE, v, fhi_excl, "vcast.gemax");
+                    LLVMValueRef lt_max = LLVMBuildFCmp(ctx->builder, LLVMRealOLT, s1, fhi_excl, "vcast.ltmax");
+                    LLVMValueRef s2 = LLVMBuildSelect(ctx->builder, lt_max, s1, fzero, "vcast.safe");
+                    LLVMValueRef fbias = simd_splat_val(ctx, LLVMConstReal(flt_ety, 2147483648.0), lanes);
+                    LLVMValueRef hi_mask = LLVMBuildFCmp(ctx->builder, LLVMRealOGE, s2, fbias, "vcast.hi");
+                    LLVMValueRef sub = LLVMBuildFSub(ctx->builder, s2, fbias, "vcast.sub");
+                    LLVMValueRef shifted = LLVMBuildSelect(ctx->builder, hi_mask, sub, s2, "vcast.sh");
+                    LLVMValueRef conv = LLVMBuildFPToSI(ctx->builder, shifted, i32_vec_ty, "vcast.si");
+                    LLVMValueRef sign_bit = simd_splat_val(ctx, LLVMConstInt(ctx->i32_ty, 0x80000000u, 0), lanes);
+                    LLVMValueRef xor_mask = LLVMBuildSelect(ctx->builder, hi_mask, sign_bit, izero_i32, "vcast.xm");
+                    LLVMValueRef combined = LLVMBuildXor(ctx->builder, conv, xor_mask, "vcast.comb");
+                    LLVMValueRef umax = simd_splat_val(ctx, LLVMConstInt(ctx->i32_ty, 0xFFFFFFFFu, 0), lanes);
+                    LLVMBuildRet(ctx->builder, LLVMBuildSelect(ctx->builder, is_ge_max, umax, combined, "vcast.res"));
+                }
+            }
         } else {
             const char *iname = dst_sgn ? "llvm.fptosi.sat" : "llvm.fptoui.sat";
             unsigned iid = LLVMLookupIntrinsicID(iname, strlen(iname));
@@ -2437,6 +2811,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
         const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
         LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], &p0, 1, "sqrt.soft");
+        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
         LLVMBuildRet(ctx->builder, res);
         return true;
     }
@@ -2465,6 +2840,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
         const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
         LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], args, 3, "fma.soft");
+        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
         LLVMBuildRet(ctx->builder, res);
         return true;
     }
@@ -2490,6 +2866,7 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
         const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
         const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
         LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], &p0, 1, "frnd.soft");
+        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
         LLVMBuildRet(ctx->builder, res);
         return true;
     }
@@ -2722,6 +3099,8 @@ bool ir_declare_functions(IrContext *ctx) {
 
         bool is_def = (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) ||
                       (fn->body != NULL && ir_project_is_local(ctx, fn->project_id));
+        bool is_guaranteed_noreturn = (fn->return_kind == SEMANTIC_RETURN_NEVER) &&
+                                      (fn->body != NULL || fn->linkage == SEMANTIC_LINKAGE_INTRINSIC);
         char *lname = ir_abi_llvm_func_name(ctx, fn->link_name, sig);
 
         LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, lname);
@@ -2740,7 +3119,7 @@ bool ir_declare_functions(IrContext *ctx) {
                 for (size_t k = 0; k < i; ++k) {
                     if (ctx->functions[k] == existing) ctx->functions[k] = lfn;
                 }
-                ir_abi_apply_fn_attrs(ctx, lfn, sig, fn->return_kind == SEMANTIC_RETURN_NEVER);
+                ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
             }
             apply_func_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, true);
             ctx->functions[i] = lfn;
@@ -2748,7 +3127,7 @@ bool ir_declare_functions(IrContext *ctx) {
         }
 
         LLVMValueRef lfn = LLVMAddFunction(ctx->module, lname, sig->llvm_fn_type);
-        ir_abi_apply_fn_attrs(ctx, lfn, sig, fn->return_kind == SEMANTIC_RETURN_NEVER);
+        ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
         apply_func_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, is_def);
         ctx->functions[i] = lfn;
     }
@@ -2944,6 +3323,7 @@ bool ir_emit_entry_wrapper(IrContext *ctx) {
     LLVMValueRef main_fn = LLVMAddFunction(ctx->module, "main", main_ty);
     LLVMSetLinkage(main_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(main_fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, main_fn);
 
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "entry");
     LLVMPositionBuilderAtEnd(ctx->builder, entry);
@@ -2953,7 +3333,7 @@ bool ir_emit_entry_wrapper(IrContext *ctx) {
     LLVMValueRef call_inst = LLVMBuildCall2(
         ctx->builder, esig->llvm_fn_type, ctx->functions[efn->id], NULL, 0, ""
     );
-    ir_abi_apply_call_attrs(ctx, call_inst, esig, efn->return_kind == SEMANTIC_RETURN_NEVER);
+    ir_abi_apply_call_attrs(ctx, call_inst, esig, efn->return_kind == SEMANTIC_RETURN_NEVER && efn->body != NULL);
 
     if (efn->return_kind == SEMANTIC_RETURN_NEVER) {
         emit_trap_with_reason(ctx, efn->source, efn->qualified_name, "never function returned", efn->span);
@@ -2981,6 +3361,7 @@ static LLVMValueRef get_or_declare_rt_extern(
     LLVMValueRef fn = LLVMAddFunction(ctx->module, name, fn_ty);
     LLVMSetLinkage(fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(fn, call_conv);
+    add_fn_nounwind(ctx, fn);
     if (is_dllimport) {
         LLVMSetDLLStorageClass(fn, LLVMDLLImportStorageClass);
     }
@@ -3082,6 +3463,7 @@ static LLVMValueRef get_or_emit_rt_write_raw(IrContext *ctx, LLVMTypeRef *out_ty
     LLVMValueRef fn = existing != NULL ? existing : LLVMAddFunction(ctx->module, "__ae_rt_write_raw", fn_ty);
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, fn);
 
     LLVMValueRef fd_kind = LLVMGetParam(fn, 0);
     LLVMValueRef buf_ptr = LLVMGetParam(fn, 1);
@@ -3214,6 +3596,7 @@ static LLVMValueRef get_or_emit_rt_terminate(IrContext *ctx, LLVMTypeRef *out_ty
     LLVMValueRef fn = existing != NULL ? existing : LLVMAddFunction(ctx->module, "__ae_rt_terminate", fn_ty);
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, fn);
     unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
     if (k_nr != 0u) {
         LLVMAddAttributeAtIndex(
@@ -3320,6 +3703,7 @@ static LLVMValueRef emit_test_parse_u32_helper(IrContext *ctx, LLVMTypeRef *out_
     LLVMValueRef fn = LLVMAddFunction(ctx->module, "__ae_test_parse_u32", fn_ty);
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, fn);
 
     LLVMValueRef s_ptr = LLVMGetParam(fn, 0);
     LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
@@ -3389,6 +3773,7 @@ static LLVMValueRef emit_test_write_mark_helper(
     LLVMValueRef fn = LLVMAddFunction(ctx->module, "__ae_test_write_mark", fn_ty);
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, fn);
 
     LLVMValueRef is_end = LLVMGetParam(fn, 0);
     LLVMValueRef idx_val = LLVMGetParam(fn, 1);
@@ -3487,6 +3872,7 @@ static LLVMValueRef get_or_add_test_hook_fn(IrContext *ctx, const char *name, LL
     LLVMValueRef fn = existing != NULL ? existing : LLVMAddFunction(ctx->module, name, fn_ty);
     set_rt_hook_visibility(ctx, fn);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, fn);
     if (is_noreturn) {
         unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
         unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
@@ -3604,6 +3990,7 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMValueRef main_fn = LLVMAddFunction(ctx->module, "main", main_ty);
     LLVMSetLinkage(main_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(main_fn, LLVMCCallConv);
+    add_fn_nounwind(ctx, main_fn);
 
     size_t test_count = ctx->program->tests.count;
     if (test_count == 0u) {
@@ -3730,7 +4117,8 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMValueRef one_fn = LLVMBuildLoad2(ctx->builder, ctx->ptr_ty, one_fn_slot, "one.fn");
     LLVMSetAlignment(one_fn, (unsigned)ctx->program->target.pointer_align);
     LLVMValueRef one_call = LLVMBuildCall2(ctx->builder, test_fn_ty, one_fn, NULL, 0, "");
-    LLVMSetInstructionCallConv(one_call, LLVMCCallConv);
+    LLVMSetInstructionCallConv(one_call, ir_abi_default_call_conv(ctx));
+    add_call_nounwind(ctx, one_call);
     LLVMValueRef one_fc = LLVMBuildLoad2(ctx->builder, ctx->i32_ty, fail_count_g, "one.fc");
     LLVMSetAlignment(one_fc, 4);
     LLVMValueRef one_failed = LLVMBuildICmp(ctx->builder, LLVMIntNE, one_fc, LLVMConstInt(ctx->i32_ty, 0, 0), "one.failed");
@@ -3773,7 +4161,8 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMValueRef b_fn = LLVMBuildLoad2(ctx->builder, ctx->ptr_ty, b_fn_slot, "b.fn");
     LLVMSetAlignment(b_fn, (unsigned)ctx->program->target.pointer_align);
     LLVMValueRef b_call = LLVMBuildCall2(ctx->builder, test_fn_ty, b_fn, NULL, 0, "");
-    LLVMSetInstructionCallConv(b_call, LLVMCCallConv);
+    LLVMSetInstructionCallConv(b_call, ir_abi_default_call_conv(ctx));
+    add_call_nounwind(ctx, b_call);
 
     LLVMValueRef b_fc = LLVMBuildLoad2(ctx->builder, ctx->i32_ty, fail_count_g, "b.fc");
     LLVMSetAlignment(b_fc, 4);
@@ -3832,7 +4221,8 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMValueRef d_fn = LLVMBuildLoad2(ctx->builder, ctx->ptr_ty, d_fn_slot, "d.fn");
     LLVMSetAlignment(d_fn, (unsigned)ctx->program->target.pointer_align);
     LLVMValueRef d_call = LLVMBuildCall2(ctx->builder, test_fn_ty, d_fn, NULL, 0, "");
-    LLVMSetInstructionCallConv(d_call, LLVMCCallConv);
+    LLVMSetInstructionCallConv(d_call, ir_abi_default_call_conv(ctx));
+    add_call_nounwind(ctx, d_call);
     LLVMValueRef d_fc = LLVMBuildLoad2(ctx->builder, ctx->i32_ty, fail_count_g, "d.fc");
     LLVMSetAlignment(d_fc, 4);
     LLVMValueRef d_failed = LLVMBuildICmp(ctx->builder, LLVMIntNE, d_fc, LLVMConstInt(ctx->i32_ty, 0, 0), "d.failed");

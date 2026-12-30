@@ -459,6 +459,17 @@ static IrAbiArgInfo classify_value_c_abi(
     return info;
 }
 
+unsigned ir_abi_default_call_conv(const IrContext *ctx) {
+    const SemanticTarget target = ctx->program->target.target;
+    /* On Windows x86_64, LLVM's fastcc still passes 256-bit YMM vectors indirectly via pointer
+     * (forcing 32B stack alignment and spill). Native x86_vectorcallcc passes up to 6 XMM/YMM/ZMM
+     * vectors directly in ymm0..ymm5 while preserving Win64 callee-saved xmm6..xmm15. */
+    if (target.os == SEMANTIC_OS_WINDOWS && target.arch == SEMANTIC_ARCH_X86_64) {
+        return LLVMX86VectorCallCallConv;
+    }
+    return LLVMFastCallConv;
+}
+
 const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     if (func_tid >= ctx->program->types.count) return NULL;
     if (ctx->abi_sigs[func_tid] != NULL) return ctx->abi_sigs[func_tid];
@@ -472,10 +483,13 @@ const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid) {
     }
 
     SemanticCallConv cc = ft->data.func_info.call_conv;
+    sig->is_default_cc = (cc == SEMANTIC_CALL_CONV_DEFAULT);
     const SemanticTarget target = ctx->program->target.target;
-    if (cc == SEMANTIC_CALL_CONV_SYSTEM &&
-        target.os == SEMANTIC_OS_WINDOWS &&
-        target.arch == SEMANTIC_ARCH_X86) {
+    if (sig->is_default_cc) {
+        sig->llvm_call_conv = ir_abi_default_call_conv(ctx);
+    } else if (cc == SEMANTIC_CALL_CONV_SYSTEM &&
+               target.os == SEMANTIC_OS_WINDOWS &&
+               target.arch == SEMANTIC_ARCH_X86) {
         sig->llvm_call_conv = LLVMX86StdcallCallConv;
     } else {
         sig->llvm_call_conv = LLVMCCallConv;
@@ -612,20 +626,77 @@ static void add_attr_target(
     }
 }
 
+static void add_bool_range_attr(
+    IrContext *ctx,
+    LLVMValueRef target,
+    bool is_call,
+    LLVMAttributeIndex idx,
+    const IrAbiArgInfo *info
+) {
+#if defined(AE_LLVM_VERSION_MAJOR) && AE_LLVM_VERSION_MAJOR >= 19
+    if (info->kind != IR_ABI_ARG_DIRECT || info->coerced_ty != ctx->i8_ty) {
+        return;
+    }
+    if (info->orig_tid == SEMANTIC_INVALID_ID ||
+        ctx->program->types.data[info->orig_tid].kind != SEMANTIC_TYPE_BOOL) {
+        return;
+    }
+    unsigned k_range = LLVMGetEnumAttributeKindForName("range", 5);
+    if (k_range != 0u) {
+        uint64_t lo = 0u;
+        uint64_t hi = 2u;
+        add_attr_target(
+            ctx, target, is_call, idx,
+            LLVMCreateConstantRangeAttribute(ctx->llvm_ctx, k_range, 8u, &lo, &hi)
+        );
+    }
+#else
+    (void)ctx;
+    (void)target;
+    (void)is_call;
+    (void)idx;
+    (void)info;
+#endif
+}
+
 static void apply_sig_attrs_common(
     IrContext *ctx,
     LLVMValueRef target,
     bool is_call,
     const IrAbiFnSig *sig,
-    bool is_never
+    bool is_guaranteed_noreturn
 ) {
-    (void)is_never;
+    unsigned k_nounwind = LLVMGetEnumAttributeKindForName("nounwind", 8);
+    unsigned k_noreturn = LLVMGetEnumAttributeKindForName("noreturn", 8);
+    unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
     unsigned k_zext = LLVMGetEnumAttributeKindForName("zeroext", 7);
     unsigned k_sext = LLVMGetEnumAttributeKindForName("signext", 7);
     unsigned k_byval = LLVMGetEnumAttributeKindForName("byval", 5);
     unsigned k_sret = LLVMGetEnumAttributeKindForName("sret", 4);
     unsigned k_align = LLVMGetEnumAttributeKindForName("align", 5);
     unsigned k_alignstack = LLVMGetEnumAttributeKindForName("alignstack", 10);
+    unsigned k_noalias = LLVMGetEnumAttributeKindForName("noalias", 7);
+    unsigned k_readonly = LLVMGetEnumAttributeKindForName("readonly", 8);
+    unsigned k_nonnull = LLVMGetEnumAttributeKindForName("nonnull", 7);
+    unsigned k_noundef = LLVMGetEnumAttributeKindForName("noundef", 7);
+    unsigned k_deref = LLVMGetEnumAttributeKindForName("dereferenceable", 15);
+
+    if (k_nounwind != 0u) {
+        add_attr_target(ctx, target, is_call, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                        LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nounwind, 0));
+    }
+    /* Guardrail: only emit noreturn/cold for guaranteed-never-returning internal aelang definitions
+     * (never for @import declarations or indirect function pointer calls). */
+    if (is_guaranteed_noreturn) {
+        if (k_noreturn != 0u) {
+            add_attr_target(ctx, target, is_call, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noreturn, 0));
+        }
+        if (k_cold != 0u) {
+            add_attr_target(ctx, target, is_call, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_cold, 0));
+        }
+    }
 
     if (sig->ret.kind == IR_ABI_ARG_DIRECT) {
         if (sig->ret.is_zeroext && k_zext != 0u) {
@@ -635,10 +706,12 @@ static void apply_sig_attrs_common(
             add_attr_target(ctx, target, is_call, LLVMAttributeReturnIndex,
                             LLVMCreateEnumAttribute(ctx->llvm_ctx, k_sext, 0));
         }
+        add_bool_range_attr(ctx, target, is_call, LLVMAttributeReturnIndex, &sig->ret);
     }
 
     unsigned llvm_idx = 1u;
     if (sig->has_sret) {
+        uint64_t ret_sz = ctx->program->types.data[sig->ret.orig_tid].size;
         if (k_sret != 0u) {
             add_attr_target(ctx, target, is_call, llvm_idx,
                             LLVMCreateTypeAttribute(ctx->llvm_ctx, k_sret, sig->ret.orig_ty));
@@ -646,6 +719,22 @@ static void apply_sig_attrs_common(
         if (k_align != 0u) {
             add_attr_target(ctx, target, is_call, llvm_idx,
                             LLVMCreateEnumAttribute(ctx->llvm_ctx, k_align, sig->ret.align));
+        }
+        if (k_noalias != 0u) {
+            add_attr_target(ctx, target, is_call, llvm_idx,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noalias, 0));
+        }
+        if (k_nonnull != 0u) {
+            add_attr_target(ctx, target, is_call, llvm_idx,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nonnull, 0));
+        }
+        if (k_noundef != 0u) {
+            add_attr_target(ctx, target, is_call, llvm_idx,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noundef, 0));
+        }
+        if (k_deref != 0u && ret_sz > 0u) {
+            add_attr_target(ctx, target, is_call, llvm_idx,
+                            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_deref, ret_sz));
         }
         llvm_idx += 1u;
     }
@@ -664,6 +753,8 @@ static void apply_sig_attrs_common(
                 add_attr_target(ctx, target, is_call, llvm_idx,
                                 LLVMCreateEnumAttribute(ctx->llvm_ctx, k_alignstack, p->alignstack));
             }
+            /* Note: never add noundef to ordinary scalar params (protects @var_uninit reads). */
+            add_bool_range_attr(ctx, target, is_call, llvm_idx, p);
         } else if (p->kind == IR_ABI_ARG_BYVAL) {
             if (k_byval != 0u) {
                 add_attr_target(ctx, target, is_call, llvm_idx,
@@ -673,19 +764,84 @@ static void apply_sig_attrs_common(
                 add_attr_target(ctx, target, is_call, llvm_idx,
                                 LLVMCreateEnumAttribute(ctx->llvm_ctx, k_align, p->align));
             }
+        } else if (p->kind == IR_ABI_ARG_INDIRECT) {
+            uint64_t param_sz = ctx->program->types.data[p->orig_tid].size;
+            if (sig->is_default_cc) {
+                if (k_noalias != 0u) {
+                    add_attr_target(ctx, target, is_call, llvm_idx,
+                                    LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noalias, 0));
+                }
+                if (k_readonly != 0u) {
+                    add_attr_target(ctx, target, is_call, llvm_idx,
+                                    LLVMCreateEnumAttribute(ctx->llvm_ctx, k_readonly, 0));
+                }
+            }
+            if (k_nonnull != 0u) {
+                add_attr_target(ctx, target, is_call, llvm_idx,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nonnull, 0));
+            }
+            if (k_noundef != 0u) {
+                add_attr_target(ctx, target, is_call, llvm_idx,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noundef, 0));
+            }
+            if (k_align != 0u) {
+                add_attr_target(ctx, target, is_call, llvm_idx,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_align, p->align));
+            }
+            if (k_deref != 0u && param_sz > 0u) {
+                add_attr_target(ctx, target, is_call, llvm_idx,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_deref, param_sz));
+            }
         }
         llvm_idx += 1u;
     }
 }
 
-void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_never) {
+void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_guaranteed_noreturn) {
     LLVMSetFunctionCallConv(fn, sig->llvm_call_conv);
-    apply_sig_attrs_common(ctx, fn, false, sig, is_never);
+    apply_sig_attrs_common(ctx, fn, false, sig, is_guaranteed_noreturn);
 }
 
-void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_never) {
+void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_guaranteed_noreturn) {
     LLVMSetInstructionCallConv(call_inst, sig->llvm_call_conv);
-    apply_sig_attrs_common(ctx, call_inst, true, sig, is_never);
+    apply_sig_attrs_common(ctx, call_inst, true, sig, is_guaranteed_noreturn);
+}
+
+static void emit_lifetime_intrinsic(
+    IrContext *ctx,
+    bool is_start,
+    LLVMValueRef alloca_ptr,
+    uint64_t size
+) {
+    if (alloca_ptr == NULL) return;
+    const char *name = is_start ? "llvm.lifetime.start" : "llvm.lifetime.end";
+    unsigned iid = LLVMLookupIntrinsicID(name, strlen(name));
+    if (iid == 0u) return;
+    LLVMTypeRef overloads[1] = {ctx->ptr_ty};
+    size_t overload_cnt = LLVMIntrinsicIsOverloaded(iid) ? 1u : 0u;
+    LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(
+        ctx->module, iid, overload_cnt ? overloads : NULL, overload_cnt
+    );
+    LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(
+        ctx->llvm_ctx, iid, overload_cnt ? overloads : NULL, overload_cnt
+    );
+    unsigned pcnt = LLVMCountParamTypes(ifn_ty);
+    if (pcnt == 1u) {
+        /* LLVM 22+: void @llvm.lifetime.{start,end}(ptr) */
+        LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &alloca_ptr, 1u, "");
+    } else if (pcnt == 2u) {
+        /* LLVM 18-21: void @llvm.lifetime.{start,end}.p0(i64, ptr) */
+        LLVMValueRef args[2] = {LLVMConstInt(ctx->i64_ty, size, 0), alloca_ptr};
+        LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 2u, "");
+    }
+}
+
+void ir_emit_lifetime_start(IrContext *ctx, LLVMValueRef alloca_ptr, uint64_t size) {
+    emit_lifetime_intrinsic(ctx, true, alloca_ptr, size);
+}
+
+void ir_emit_lifetime_end(IrContext *ctx, LLVMValueRef alloca_ptr, uint64_t size) {
+    emit_lifetime_intrinsic(ctx, false, alloca_ptr, size);
 }
 
 LLVMValueRef ir_abi_create_entry_alloca(
@@ -733,6 +889,7 @@ LLVMValueRef ir_abi_pack_value(
 
     LLVMTypeRef buf_ty = LLVMArrayType2(ctx->i8_ty, buf_sz);
     LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fn, buf_ty, buf_align, "abi.pack");
+    ir_emit_lifetime_start(ctx, slot, buf_sz);
     if (buf_sz > orig_sz) {
         LLVMBuildMemSet(
             ctx->builder, slot,
@@ -751,6 +908,7 @@ LLVMValueRef ir_abi_pack_value(
         LLVMValueRef ptr1 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, slot, &off8, 1, "abi.eb1.ptr");
         LLVMValueRef v1 = LLVMBuildLoad2(ctx->builder, info->eb_tys[1], ptr1, "abi.eb1");
         LLVMSetAlignment(v1, buf_align > 8u ? 8u : buf_align);
+        ir_emit_lifetime_end(ctx, slot, buf_sz);
         LLVMValueRef agg = LLVMGetUndef(info->coerced_ty);
         agg = LLVMBuildInsertValue(ctx->builder, agg, v0, 0, "abi.pack0");
         agg = LLVMBuildInsertValue(ctx->builder, agg, v1, 1, "abi.pack1");
@@ -759,6 +917,7 @@ LLVMValueRef ir_abi_pack_value(
 
     LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, info->coerced_ty, slot, "abi.packed");
     LLVMSetAlignment(ld, buf_align);
+    ir_emit_lifetime_end(ctx, slot, buf_sz);
     return ld;
 }
 
@@ -786,6 +945,7 @@ LLVMValueRef ir_abi_unpack_value(
 
     LLVMTypeRef buf_ty = LLVMArrayType2(ctx->i8_ty, buf_sz);
     LLVMValueRef slot = ir_abi_create_entry_alloca(ctx, fn, buf_ty, buf_align, "abi.unpack");
+    ir_emit_lifetime_start(ctx, slot, buf_sz);
     if (info->is_sysv_two_eb) {
         LLVMValueRef v0 = LLVMBuildExtractValue(ctx->builder, passed_val, 0, "abi.ueb0");
         LLVMValueRef v1 = LLVMBuildExtractValue(ctx->builder, passed_val, 1, "abi.ueb1");
@@ -802,5 +962,6 @@ LLVMValueRef ir_abi_unpack_value(
 
     LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, info->orig_ty, slot, "abi.unpacked");
     LLVMSetAlignment(ld, info->align);
+    ir_emit_lifetime_end(ctx, slot, buf_sz);
     return ld;
 }

@@ -68,6 +68,7 @@ typedef struct IrAbiArgInfo {
 
 typedef struct IrAbiFnSig {
     unsigned llvm_call_conv;
+    bool is_default_cc;
     IrAbiArgInfo ret;
     IrAbiArgInfo *params;      /* Length = param_count */
     size_t param_count;
@@ -169,10 +170,13 @@ LLVMTypeRef ir_get_llvm_type(const IrContext *ctx, SemanticTypeId tid);
 /* ========================================================================= */
 /* ir_abi.c                                                                  */
 /* ========================================================================= */
+unsigned ir_abi_default_call_conv(const IrContext *ctx);
 const IrAbiFnSig *ir_abi_get_fn_sig(IrContext *ctx, SemanticTypeId func_tid);
 char *ir_abi_llvm_func_name(IrContext *ctx, StringView link_name, const IrAbiFnSig *sig);
-void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_never);
-void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_never);
+void ir_abi_apply_fn_attrs(IrContext *ctx, LLVMValueRef fn, const IrAbiFnSig *sig, bool is_guaranteed_noreturn);
+void ir_abi_apply_call_attrs(IrContext *ctx, LLVMValueRef call_inst, const IrAbiFnSig *sig, bool is_guaranteed_noreturn);
+void ir_emit_lifetime_start(IrContext *ctx, LLVMValueRef alloca_ptr, uint64_t size);
+void ir_emit_lifetime_end(IrContext *ctx, LLVMValueRef alloca_ptr, uint64_t size);
 LLVMValueRef ir_abi_create_entry_alloca(
     IrContext *ctx,
     LLVMValueRef fn,
