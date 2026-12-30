@@ -79,7 +79,11 @@ LLVMValueRef ir_get_rodata_global(IrContext *ctx, SemanticRodataId rid) {
     const SemanticRodata *rd = &ctx->program->rodata.data[rid];
     LLVMValueRef init = ir_const_bytes(ctx->llvm_ctx, rd->bytes.data, rd->bytes.length);
     char name[64];
-    snprintf(name, sizeof(name), ".rodata.%u", (unsigned)rid);
+    if (ir_is_split_module(ctx)) {
+        snprintf(name, sizeof(name), ".rodata.%u", (unsigned)ctx->rodata_emit_count++);
+    } else {
+        snprintf(name, sizeof(name), ".rodata.%u", (unsigned)rid);
+    }
     LLVMValueRef g = LLVMAddGlobal(ctx->module, LLVMTypeOf(init), name);
     LLVMSetInitializer(g, init);
     LLVMSetLinkage(g, LLVMPrivateLinkage);

@@ -224,6 +224,70 @@ static void run_single_isolated_case(
     }
 }
 
+typedef struct BatchStreamState {
+    const uint32_t *test_indices;
+    size_t count;
+    size_t cur_idx;
+    bool cur_started;
+    size_t scan_cursor;
+    uint64_t start_ms[128];
+    uint64_t end_ms[128];
+    bool has_start[128];
+    bool has_end[128];
+} BatchStreamState;
+
+static bool batch_stream_on_chunk(void *user_ctx, const CliStreamChunkInfo *info) {
+    if (info->is_stderr) return false;
+    BatchStreamState *st = (BatchStreamState *)user_ctx;
+    bool reset_timeout = false;
+
+    /* Back up up to 64 bytes before newly arrived chunk to match markers split across read() boundaries */
+    size_t search_from = st->scan_cursor;
+    if (info->added_offset > 64u && info->added_offset - 64u > search_from) {
+        search_from = info->added_offset - 64u;
+    }
+
+    while (st->cur_idx < st->count) {
+        uint32_t tidx = st->test_indices[st->cur_idx];
+        if (!st->cur_started) {
+            char begin_tok[64];
+            int blen = snprintf(begin_tok, sizeof(begin_tok), "\n__AE_TEST_MARK_BEGIN__ %u\n", (unsigned)tidx);
+            const char *found = find_bytes(info->full_buf, info->full_len, search_from, begin_tok, (size_t)blen);
+            if (found == NULL) break;
+            st->has_start[st->cur_idx] = true;
+            st->start_ms[st->cur_idx] = info->now_ms;
+            st->cur_started = true;
+            st->scan_cursor = (size_t)(found - info->full_buf) + (size_t)blen;
+            search_from = st->scan_cursor;
+            reset_timeout = true;
+        } else {
+            char end_ok_tok[64], end_fail_tok[64];
+            int oklen = snprintf(end_ok_tok, sizeof(end_ok_tok), "\n__AE_TEST_MARK_END__ %u 0\n", (unsigned)tidx);
+            int flen = snprintf(end_fail_tok, sizeof(end_fail_tok), "\n__AE_TEST_MARK_END__ %u 135\n", (unsigned)tidx);
+            const char *oe_ok = find_bytes(info->full_buf, info->full_len, search_from, end_ok_tok, (size_t)oklen);
+            const char *oe_fl = find_bytes(info->full_buf, info->full_len, search_from, end_fail_tok, (size_t)flen);
+            const char *found = NULL;
+            size_t flen_hit = 0u;
+            if (oe_ok != NULL && (oe_fl == NULL || oe_ok < oe_fl)) {
+                found = oe_ok;
+                flen_hit = (size_t)oklen;
+            } else if (oe_fl != NULL) {
+                found = oe_fl;
+                flen_hit = (size_t)flen;
+            }
+            if (found == NULL) break;
+            st->has_end[st->cur_idx] = true;
+            st->end_ms[st->cur_idx] = info->now_ms;
+            st->cur_started = false;
+            st->scan_cursor = (size_t)(found - info->full_buf) + flen_hit;
+            search_from = st->scan_cursor;
+            st->cur_idx += 1u;
+            reset_timeout = true;
+        }
+    }
+    return reset_timeout;
+}
+
 static void run_normal_batch(
     const char *test_exe_path,
     const char *cwd,
@@ -247,7 +311,16 @@ static void run_normal_batch(
             argv[2u + i] = num_bufs[i];
         }
 
-        CliCaptureResult rp = cli_run_process_captured(argv, 2u + chunk, cwd, timeout_ms);
+        BatchStreamState bstate;
+        memset(&bstate, 0, sizeof(bstate));
+        bstate.test_indices = test_indices + pos;
+        bstate.count = chunk;
+
+        CliCaptureResult rp = cli_run_process_streaming(
+            argv, 2u + chunk, cwd, timeout_ms, batch_stream_on_chunk, &bstate
+        );
+        uint64_t finish_ms = cli_monotonic_ms();
+
         if (!rp.spawned) {
             for (size_t i = 0; i < chunk; ++i) {
                 CliTestResult *r = &all_results[result_slots[pos + i]];
@@ -263,7 +336,6 @@ static void run_normal_batch(
         size_t out_cur = 0;
         size_t err_cur = 0;
         size_t advanced = 0;
-        uint64_t avg_ms = (chunk > 0) ? (rp.duration_ms / (uint64_t)chunk) : 0u;
 
         for (size_t i = 0; i < chunk; ++i) {
             uint32_t tidx = test_indices[pos + i];
@@ -315,18 +387,54 @@ static void run_normal_batch(
             }
 
             if (oe != NULL) {
-                const char *ee = find_bytes(
-                    rp.stderr_data, rp.stderr_len, eb_end,
-                    ended_ok ? end_ok_tok : end_fail_tok,
-                    oe_len
-                );
                 size_t o_slice_len = (size_t)(oe - (rp.stdout_data + ob_end));
-                size_t e_slice_len = (ee != NULL) ? (size_t)(ee - (rp.stderr_data + eb_end)) : (rp.stderr_len - eb_end);
+                size_t e_slice_len = 0u;
+                size_t next_err_cur = err_cur;
+
+                if (eb != NULL) {
+                    const char *ee = find_bytes(
+                        rp.stderr_data, rp.stderr_len, eb_end,
+                        ended_ok ? end_ok_tok : end_fail_tok,
+                        oe_len
+                    );
+                    if (ee != NULL) {
+                        e_slice_len = (size_t)(ee - (rp.stderr_data + eb_end));
+                        next_err_cur = (size_t)(ee - rp.stderr_data) + oe_len;
+                    } else {
+                        /* Stderr end marker missing/desynced: bound to next test's BEGIN marker
+                         * so we NEVER swallow subsequent tests' stderr in the same batch! */
+                        const char *next_eb = NULL;
+                        if (i + 1u < chunk) {
+                            char next_tok[64];
+                            int nlen = snprintf(
+                                next_tok, sizeof(next_tok),
+                                "\n__AE_TEST_MARK_BEGIN__ %u\n",
+                                (unsigned)test_indices[pos + i + 1u]
+                            );
+                            next_eb = find_bytes(rp.stderr_data, rp.stderr_len, eb_end, next_tok, (size_t)nlen);
+                        }
+                        if (next_eb != NULL) {
+                            e_slice_len = (size_t)(next_eb - (rp.stderr_data + eb_end));
+                            next_err_cur = (size_t)(next_eb - rp.stderr_data);
+                        } else if (i + 1u == chunk) {
+                            e_slice_len = rp.stderr_len - eb_end;
+                            next_err_cur = rp.stderr_len;
+                        } else {
+                            e_slice_len = 0u;
+                            next_err_cur = eb_end;
+                        }
+                    }
+                }
+
                 r->stdout_data = dup_heap_bytes(rp.stdout_data + ob_end, o_slice_len);
                 r->stdout_len = (r->stdout_data != NULL) ? o_slice_len : 0u;
                 r->stderr_data = dup_heap_bytes(rp.stderr_data + eb_end, e_slice_len);
                 r->stderr_len = (r->stderr_data != NULL) ? e_slice_len : 0u;
-                r->duration_ms = avg_ms;
+                if (bstate.has_start[i] && bstate.has_end[i] && bstate.end_ms[i] >= bstate.start_ms[i]) {
+                    r->duration_ms = bstate.end_ms[i] - bstate.start_ms[i];
+                } else {
+                    r->duration_ms = 0u;
+                }
                 if (ended_ok) {
                     r->status = CLI_TEST_PASS;
                 } else {
@@ -334,17 +442,22 @@ static void run_normal_batch(
                     snprintf(r->reason, sizeof(r->reason), "assertion failed");
                 }
                 out_cur = (size_t)(oe - rp.stdout_data) + oe_len;
-                err_cur = (ee != NULL) ? (size_t)(ee - rp.stderr_data) + oe_len : rp.stderr_len;
+                err_cur = next_err_cur;
                 advanced = i + 1u;
             } else {
                 /* Process terminated inside this test (assert abort 135, unexpected trap 134, timeout, or crash) */
                 size_t o_rem = rp.stdout_len - ob_end;
-                size_t e_rem = rp.stderr_len - eb_end;
+                size_t e_rem = (eb != NULL) ? (rp.stderr_len - eb_end) : (rp.stderr_len - err_cur);
+                const char *e_src = (eb != NULL) ? (rp.stderr_data + eb_end) : (rp.stderr_data + err_cur);
                 r->stdout_data = dup_heap_bytes(rp.stdout_data + ob_end, o_rem);
                 r->stdout_len = (r->stdout_data != NULL) ? o_rem : 0u;
-                r->stderr_data = dup_heap_bytes(rp.stderr_data + eb_end, e_rem);
+                r->stderr_data = dup_heap_bytes(e_src, e_rem);
                 r->stderr_len = (r->stderr_data != NULL) ? e_rem : 0u;
-                r->duration_ms = rp.duration_ms;
+                if (bstate.has_start[i] && finish_ms >= bstate.start_ms[i]) {
+                    r->duration_ms = finish_ms - bstate.start_ms[i];
+                } else {
+                    r->duration_ms = rp.duration_ms;
+                }
 
                 if (rp.timed_out) {
                     r->status = CLI_TEST_TIMEOUT;

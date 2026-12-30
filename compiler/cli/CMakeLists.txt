@@ -1,5 +1,6 @@
 add_library(ae_cli_core STATIC
     src/cli_args.c
+    src/cli_cache.c
     src/cli_env.c
     src/cli_diag.c
     src/cli_process.c
