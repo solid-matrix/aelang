@@ -5,7 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <ae/common/vector.h>
 #include <ae/syntax/syntax.h>
+
+AE_VECTOR_DECLARE(SyntaxCommentVector, syntax_comment_vector, SyntaxComment);
 
 typedef enum TokenKind {
     TOKEN_EOF = 0,
@@ -87,10 +90,13 @@ typedef struct Scanner {
     const uint8_t *data;
     size_t length;
     size_t pos;
+    uint32_t line;
+    uint32_t last_nonempty_line;
+    bool line_has_code;
 } Scanner;
 
 void ae_scanner_init(Scanner *scanner, const Source *source);
-Token ae_scanner_next(Scanner *scanner);
+Token ae_scanner_next(Scanner *scanner, SyntaxCommentVector *out_comments);
 Token ae_scanner_peek_at(const Scanner *scanner, size_t lookahead_index);
 
 #endif

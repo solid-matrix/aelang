@@ -152,9 +152,20 @@ typedef struct SyntaxNode {
 
 AE_SLICE_DECLARE(SyntaxNodeSlice, ae_syntax_node_slice, const SyntaxNode *);
 
+typedef struct SyntaxComment {
+    Span span;         /* Raw comment byte span [begin, end) incl. '//' or '///', excl. CR/LF */
+    uint32_t line;     /* 1-based line number */
+    bool is_doc;       /* true iff comment begins with "///" */
+    bool is_inline;    /* true iff at least one code token appeared earlier on the same line */
+    bool blank_before; /* true iff at least one blank line precedes this comment */
+} SyntaxComment;
+
+AE_SLICE_DECLARE(SyntaxCommentSlice, ae_syntax_comment_slice, SyntaxComment);
+
 typedef struct SyntaxProgram {
     SyntaxNode header;
     SyntaxNodeSlice declarations;
+    SyntaxCommentSlice comments; /* Populated iff collect_comments == true; otherwise empty */
 } SyntaxProgram;
 
 typedef struct SyntaxIdentifier {
@@ -528,6 +539,12 @@ typedef struct SyntaxParseResult {
 
 SyntaxParseResult ae_syntax_parse(
     const Source *source,
+    Arena *result_arena
+);
+
+SyntaxParseResult ae_syntax_parse_ex(
+    const Source *source,
+    bool collect_comments,
     Arena *result_arena
 );
 

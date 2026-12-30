@@ -23,6 +23,7 @@ target_link_libraries(ae_cli_core
         ae_project
         ae_syntax
         ae_fmt
+        ae_doc
         ae_semantic
         ae_ir
     PRIVATE

@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+AE_VECTOR_DEFINE(SyntaxCommentVector, syntax_comment_vector, SyntaxComment)
+
 static bool is_ascii_letter(uint8_t c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
@@ -154,14 +156,30 @@ static Token make_error(SyntaxDiagnosticCode code, size_t begin, size_t end) {
     return (Token){TOKEN_ERROR, {begin, end}, code};
 }
 
-static bool skip_trivia(Scanner *s, Token *out_error) {
+static bool skip_trivia(Scanner *s, SyntaxCommentVector *out_comments, Token *out_error) {
     while (s->pos < s->length) {
         uint8_t c = s->data[s->pos];
+        if (c == '\r') {
+            s->pos += 1;
+            if (s->pos < s->length && s->data[s->pos] == '\n') {
+                s->pos += 1;
+            }
+            s->line += 1u;
+            s->line_has_code = false;
+            continue;
+        }
+        if (c == '\n') {
+            s->pos += 1;
+            s->line += 1u;
+            s->line_has_code = false;
+            continue;
+        }
         if (is_whitespace(c)) {
             s->pos += 1;
             continue;
         }
         if (c == '/' && s->pos + 1 < s->length && s->data[s->pos + 1] == '/') {
+            size_t cbegin = s->pos;
             s->pos += 2;
             while (s->pos < s->length) {
                 uint8_t ch = s->data[s->pos];
@@ -176,6 +194,17 @@ static bool skip_trivia(Scanner *s, Token *out_error) {
                 }
                 s->pos += r.byte_length;
             }
+            if (out_comments != NULL) {
+                size_t cend = s->pos;
+                SyntaxComment cm;
+                cm.span = ae_span_make(cbegin, cend);
+                cm.line = s->line;
+                cm.is_doc = (cend - cbegin >= 3u && s->data[cbegin + 2u] == '/');
+                cm.is_inline = s->line_has_code;
+                cm.blank_before = (s->last_nonempty_line > 0u && s->line > s->last_nonempty_line + 1u);
+                syntax_comment_vector_push(out_comments, cm);
+            }
+            s->last_nonempty_line = s->line;
             continue;
         }
         break;
@@ -779,16 +808,22 @@ void ae_scanner_init(Scanner *scanner, const Source *source) {
     scanner->data = source->content.data;
     scanner->length = source->content.length;
     scanner->pos = 0;
+    scanner->line = 1u;
+    scanner->last_nonempty_line = 0u;
+    scanner->line_has_code = false;
 }
 
-Token ae_scanner_next(Scanner *s) {
+Token ae_scanner_next(Scanner *s, SyntaxCommentVector *out_comments) {
     Token trivia_err = {0};
-    if (!skip_trivia(s, &trivia_err)) {
+    if (!skip_trivia(s, out_comments, &trivia_err)) {
         return trivia_err;
     }
     if (s->pos >= s->length) {
         return make_token(TOKEN_EOF, s->length, s->length);
     }
+
+    s->line_has_code = true;
+    s->last_nonempty_line = s->line;
 
     size_t start = s->pos;
     uint8_t c = s->data[start];
@@ -905,7 +940,7 @@ Token ae_scanner_peek_at(const Scanner *scanner, size_t lookahead_index) {
     Scanner copy = *scanner;
     Token tok = make_token(TOKEN_EOF, copy.length, copy.length);
     for (size_t i = 0; i <= lookahead_index; ++i) {
-        tok = ae_scanner_next(&copy);
+        tok = ae_scanner_next(&copy, NULL);
         if (tok.kind == TOKEN_EOF || tok.kind == TOKEN_ERROR) {
             break;
         }

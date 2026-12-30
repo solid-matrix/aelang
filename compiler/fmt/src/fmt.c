@@ -57,145 +57,31 @@ static void buf_indent(FmtBuf *b, uint32_t level) {
 }
 
 /* ========================================================================= */
-/* Comment stream & line index                                               */
+/* Comment stream & line index (sourced from ae_syntax)                      */
 /* ========================================================================= */
-typedef struct FmtComment {
-    size_t begin;
-    size_t end; /* Trimmed of trailing horizontal whitespace and CR */
-    uint32_t line;
-    bool is_inline;
-    bool blank_before;
-} FmtComment;
-
 typedef struct FmtCtx {
     const uint8_t *src;
     size_t src_len;
     Arena *scratch;
 
-    size_t *line_starts; /* 0-indexed: line_starts[line - 1] = byte offset of line */
+    const size_t *line_starts; /* 0-indexed: line_starts[line - 1] = byte offset of line */
     size_t line_count;
 
-    FmtComment *comments;
+    const SyntaxComment *comments;
     size_t comment_count;
     size_t comment_idx;
 
     FmtBuf out;
 } FmtCtx;
 
-static void scan_lines_and_comments(FmtCtx *f) {
-    size_t ls_cap = 256u;
-    size_t *ls = (size_t *)ae_malloc(ls_cap * sizeof(size_t));
-    size_t ls_cnt = 0u;
-
-    size_t cm_cap = 64u;
-    FmtComment *cm = (FmtComment *)ae_malloc(cm_cap * sizeof(FmtComment));
-    size_t cm_cnt = 0u;
-
-    size_t i = 0u;
-    /* Skip UTF-8 BOM if present */
-    if (f->src_len >= 3u && f->src[0] == 0xEFu && f->src[1] == 0xBBu && f->src[2] == 0xBFu) {
-        i = 3u;
+static size_t comment_trimmed_end(const FmtCtx *f, const SyntaxComment *c) {
+    size_t cbegin = c->span.begin;
+    size_t cend = c->span.end;
+    while (cend > cbegin + 2u &&
+           (f->src[cend - 1u] == ' ' || f->src[cend - 1u] == '\t' || f->src[cend - 1u] == '\r')) {
+        --cend;
     }
-
-    ls[ls_cnt++] = 0u;
-    uint32_t line = 1u;
-    bool line_has_code = false;
-    uint32_t last_nonempty_line = 0u;
-
-    while (i < f->src_len) {
-        uint8_t c = f->src[i];
-
-        if (c == '\n') {
-            ++i;
-            ++line;
-            line_has_code = false;
-            if (ls_cnt == ls_cap) {
-                ls_cap *= 2u;
-                size_t *nls = (size_t *)ae_malloc(ls_cap * sizeof(size_t));
-                memcpy(nls, ls, ls_cnt * sizeof(size_t));
-                ae_free(ls);
-                ls = nls;
-            }
-            ls[ls_cnt++] = i;
-            continue;
-        }
-
-        if (c == ' ' || c == '\t' || c == '\v' || c == '\f' || c == '\r') {
-            ++i;
-            continue;
-        }
-
-        /* String literal */
-        if (c == '"') {
-            line_has_code = true;
-            last_nonempty_line = line;
-            ++i;
-            while (i < f->src_len) {
-                uint8_t sc = f->src[i++];
-                if (sc == '\\' && i < f->src_len) {
-                    ++i;
-                } else if (sc == '"') {
-                    break;
-                }
-            }
-            continue;
-        }
-
-        /* Rune literal */
-        if (c == '\'') {
-            line_has_code = true;
-            last_nonempty_line = line;
-            ++i;
-            while (i < f->src_len) {
-                uint8_t rc = f->src[i++];
-                if (rc == '\\' && i < f->src_len) {
-                    ++i;
-                } else if (rc == '\'') {
-                    break;
-                }
-            }
-            continue;
-        }
-
-        /* Line or doc comment */
-        if (c == '/' && i + 1u < f->src_len && f->src[i + 1u] == '/') {
-            size_t cbegin = i;
-            i += 2u;
-            while (i < f->src_len && f->src[i] != '\n' && f->src[i] != '\r') {
-                ++i;
-            }
-            size_t cend = i;
-            while (cend > cbegin + 2u &&
-                   (f->src[cend - 1u] == ' ' || f->src[cend - 1u] == '\t' || f->src[cend - 1u] == '\r')) {
-                --cend;
-            }
-            if (cm_cnt == cm_cap) {
-                cm_cap *= 2u;
-                FmtComment *ncm = (FmtComment *)ae_malloc(cm_cap * sizeof(FmtComment));
-                memcpy(ncm, cm, cm_cnt * sizeof(FmtComment));
-                ae_free(cm);
-                cm = ncm;
-            }
-            cm[cm_cnt].begin = cbegin;
-            cm[cm_cnt].end = cend;
-            cm[cm_cnt].line = line;
-            cm[cm_cnt].is_inline = line_has_code;
-            cm[cm_cnt].blank_before = (last_nonempty_line > 0u && line > last_nonempty_line + 1u);
-            cm_cnt += 1u;
-            last_nonempty_line = line;
-            continue;
-        }
-
-        line_has_code = true;
-        last_nonempty_line = line;
-        ++i;
-    }
-
-    f->line_starts = ls;
-    f->line_count = ls_cnt;
-    f->comments = cm;
-    f->comment_count = cm_cnt;
-    f->comment_idx = 0u;
+    return cend;
 }
 
 static uint32_t line_of_offset(const FmtCtx *f, size_t off) {
@@ -220,13 +106,13 @@ static bool has_comment_in_range(const FmtCtx *f, size_t begin, size_t end) {
     size_t hi = f->comment_count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2u;
-        if (f->comments[mid].begin < begin) {
+        if (f->comments[mid].span.begin < begin) {
             lo = mid + 1u;
         } else {
             hi = mid;
         }
     }
-    return lo < f->comment_count && f->comments[lo].begin < end;
+    return lo < f->comment_count && f->comments[lo].span.begin < end;
 }
 
 static bool has_newline_in_range(const FmtCtx *f, size_t begin, size_t end) {
@@ -312,11 +198,12 @@ static bool list_should_multiline(
 /* ========================================================================= */
 static void emit_trailing_inline_comment(FmtCtx *f, size_t anchor_end_off) {
     if (f->comment_idx >= f->comment_count) return;
-    const FmtComment *c = &f->comments[f->comment_idx];
+    const SyntaxComment *c = &f->comments[f->comment_idx];
     uint32_t anchor_line = line_of_offset(f, anchor_end_off > 0u ? anchor_end_off - 1u : 0u);
     if (c->is_inline && c->line == anchor_line) {
+        size_t cend = comment_trimmed_end(f, c);
         buf_putc(&f->out, ' ');
-        buf_put_bytes(&f->out, (const char *)(f->src + c->begin), c->end - c->begin);
+        buf_put_bytes(&f->out, (const char *)(f->src + c->span.begin), cend - c->span.begin);
         f->comment_idx += 1u;
     }
 }
@@ -333,15 +220,16 @@ static uint32_t emit_leading_comments(
 ) {
     uint32_t last_line = 0u;
     bool first = true;
-    while (f->comment_idx < f->comment_count && f->comments[f->comment_idx].begin < up_to_off) {
-        const FmtComment *c = &f->comments[f->comment_idx++];
+    while (f->comment_idx < f->comment_count && f->comments[f->comment_idx].span.begin < up_to_off) {
+        const SyntaxComment *c = &f->comments[f->comment_idx++];
+        size_t cend = comment_trimmed_end(f, c);
         if (f->out.len > 0u) {
             if (first ? (allow_leading_blank && c->blank_before) : c->blank_before) {
                 buf_putc(&f->out, '\n');
             }
         }
         buf_indent(&f->out, indent);
-        buf_put_bytes(&f->out, (const char *)(f->src + c->begin), c->end - c->begin);
+        buf_put_bytes(&f->out, (const char *)(f->src + c->span.begin), cend - c->span.begin);
         buf_putc(&f->out, '\n');
         last_line = c->line;
         first = false;
@@ -1364,7 +1252,7 @@ FmtResult ae_fmt_source(const Source *source, Arena *result_arena) {
     memset(&res, 0, sizeof(res));
 
     Arena *scratch = ae_arena_create();
-    SyntaxParseResult pr = ae_syntax_parse(source, scratch);
+    SyntaxParseResult pr = ae_syntax_parse_ex(source, true, scratch);
     if (pr.program == NULL || has_parse_error(pr.diagnostics)) {
         if (pr.diagnostics.count > 0u) {
             Diagnostic *dcopy = (Diagnostic *)ae_arena_calloc(result_arena, pr.diagnostics.count, sizeof(Diagnostic));
@@ -1381,14 +1269,19 @@ FmtResult ae_fmt_source(const Source *source, Arena *result_arena) {
         return res;
     }
 
+    const SyntaxProgram *prog = pr.program;
+
     FmtCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.src = source->content.data;
     ctx.src_len = source->content.length;
     ctx.scratch = scratch;
-    scan_lines_and_comments(&ctx);
+    ctx.line_starts = source->line_starts;
+    ctx.line_count = source->line_count;
+    ctx.comments = prog->comments.data;
+    ctx.comment_count = prog->comments.count;
+    ctx.comment_idx = 0u;
 
-    const SyntaxProgram *prog = pr.program;
     uint32_t prev_end_line = 0u;
     bool prev_had_body = false;
 
@@ -1401,7 +1294,7 @@ FmtResult ae_fmt_source(const Source *source, Arena *result_arena) {
 
         /* Check if there are leading comments before `decl` */
         bool has_lead_cm = (ctx.comment_idx < ctx.comment_count &&
-                            ctx.comments[ctx.comment_idx].begin < decl->span.begin);
+                            ctx.comments[ctx.comment_idx].span.begin < decl->span.begin);
 
         if (has_lead_cm) {
             if (need_blank && !ctx.comments[ctx.comment_idx].blank_before && ctx.out.len > 0u) {
@@ -1445,8 +1338,6 @@ FmtResult ae_fmt_source(const Source *source, Arena *result_arena) {
     res.changed = !ae_string_view_equal(source->content, res.formatted);
 
     ae_free(ctx.out.data);
-    ae_free(ctx.line_starts);
-    ae_free(ctx.comments);
     ae_arena_destroy(scratch);
     return res;
 }
@@ -1595,6 +1486,8 @@ StringView ae_fmt_decl_signature(
     ctx.src = source->content.data;
     ctx.src_len = source->content.length;
     ctx.scratch = scratch;
+    ctx.line_starts = source->line_starts;
+    ctx.line_count = source->line_count;
     /* Intentionally leave comments empty so no source comments leak into doc signatures */
 
     switch (decl->kind) {

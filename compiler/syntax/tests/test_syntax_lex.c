@@ -234,9 +234,115 @@ static void test_literals(void) {
     test_assert_err_str("let x:T=\"\\v\";", SYNTAX_ERROR_INVALID_ESCAPE, 9, 11);
 }
 
+static void test_comment_collection(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+
+    /* 1. Default ae_syntax_parse (collect_comments = false) leaves comments empty */
+    const char *code =
+        "// header line 1\n"
+        "// header line 2\n"
+        "\n"
+        "/// Doc for Foo\n"
+        "//// Extra slash is also doc\n"
+        "@public struct Foo$[T] {\n"
+        "    x: T, // inline field comment\n"
+        "}\n"
+        "\n"
+        "/// Associated function (exercises is_associated_prefix lookahead)\n"
+        "@public func Foo$[T]::get(self: &readonly Foo$[T]): T {\n"
+        "    let s = \"// not a comment\";\n"
+        "    let r = '/';\n"
+        "    return *(self.x); // inline return\n"
+        "}\n"
+        "// trailing EOF comment\n";
+
+    const Source *src = ae_source_manager_add_buffer(sm, "comments.ae", ae_string_view_from_cstr(code));
+
+    SyntaxParseResult r_off = ae_syntax_parse(src, arena);
+    TEST_ASSERT_NOT_NULL(r_off.program);
+    TEST_ASSERT_EQUAL_UINT64(0u, r_off.program->comments.count);
+    TEST_ASSERT_NULL(r_off.program->comments.data);
+
+    SyntaxParseResult r_ex_off = ae_syntax_parse_ex(src, false, arena);
+    TEST_ASSERT_NOT_NULL(r_ex_off.program);
+    TEST_ASSERT_EQUAL_UINT64(0u, r_ex_off.program->comments.count);
+
+    /* 2. ae_syntax_parse_ex(src, true, arena) collects all 8 comments with exact metadata & zero lookahead duplicates */
+    SyntaxParseResult r_on = ae_syntax_parse_ex(src, true, arena);
+    TEST_ASSERT_NOT_NULL(r_on.program);
+    TEST_ASSERT_EQUAL_UINT64(8u, r_on.program->comments.count);
+
+    const SyntaxComment *cs = r_on.program->comments.data;
+    /* [0]: "// header line 1" on line 1 */
+    TEST_ASSERT_EQUAL_UINT32(1u, cs[0].line);
+    TEST_ASSERT_FALSE(cs[0].is_doc);
+    TEST_ASSERT_FALSE(cs[0].is_inline);
+    TEST_ASSERT_FALSE(cs[0].blank_before);
+
+    /* [1]: "// header line 2" on line 2 */
+    TEST_ASSERT_EQUAL_UINT32(2u, cs[1].line);
+    TEST_ASSERT_FALSE(cs[1].is_doc);
+    TEST_ASSERT_FALSE(cs[1].is_inline);
+    TEST_ASSERT_FALSE(cs[1].blank_before);
+
+    /* [2]: "/// Doc for Foo" on line 4 (after blank line 3) */
+    TEST_ASSERT_EQUAL_UINT32(4u, cs[2].line);
+    TEST_ASSERT_TRUE(cs[2].is_doc);
+    TEST_ASSERT_FALSE(cs[2].is_inline);
+    TEST_ASSERT_TRUE(cs[2].blank_before);
+
+    /* [3]: "//// Extra slash is also doc" on line 5 */
+    TEST_ASSERT_EQUAL_UINT32(5u, cs[3].line);
+    TEST_ASSERT_TRUE(cs[3].is_doc);
+    TEST_ASSERT_FALSE(cs[3].is_inline);
+    TEST_ASSERT_FALSE(cs[3].blank_before);
+
+    /* [4]: "// inline field comment" on line 7 */
+    TEST_ASSERT_EQUAL_UINT32(7u, cs[4].line);
+    TEST_ASSERT_FALSE(cs[4].is_doc);
+    TEST_ASSERT_TRUE(cs[4].is_inline);
+    TEST_ASSERT_FALSE(cs[4].blank_before);
+
+    /* [5]: "/// Associated function..." on line 10 (after blank line 9) */
+    TEST_ASSERT_EQUAL_UINT32(10u, cs[5].line);
+    TEST_ASSERT_TRUE(cs[5].is_doc);
+    TEST_ASSERT_FALSE(cs[5].is_inline);
+    TEST_ASSERT_TRUE(cs[5].blank_before);
+
+    /* [6]: "// inline return" on line 14 */
+    TEST_ASSERT_EQUAL_UINT32(14u, cs[6].line);
+    TEST_ASSERT_FALSE(cs[6].is_doc);
+    TEST_ASSERT_TRUE(cs[6].is_inline);
+    TEST_ASSERT_FALSE(cs[6].blank_before);
+
+    /* [7]: "// trailing EOF comment" on line 16 (no blank line after '}') */
+    TEST_ASSERT_EQUAL_UINT32(16u, cs[7].line);
+    TEST_ASSERT_FALSE(cs[7].is_doc);
+    TEST_ASSERT_FALSE(cs[7].is_inline);
+    TEST_ASSERT_FALSE(cs[7].blank_before);
+
+    /* 3. Comment-only file with CRLF */
+    const char *only_cm = "\r\n// c1\r\n\r\n/// c2";
+    const Source *src2 = ae_source_manager_add_buffer(sm, "only_cm.ae", ae_string_view_from_cstr(only_cm));
+    SyntaxParseResult r2 = ae_syntax_parse_ex(src2, true, arena);
+    TEST_ASSERT_NOT_NULL(r2.program);
+    TEST_ASSERT_EQUAL_UINT64(0u, r2.program->declarations.count);
+    TEST_ASSERT_EQUAL_UINT64(2u, r2.program->comments.count);
+    TEST_ASSERT_EQUAL_UINT32(2u, r2.program->comments.data[0].line);
+    TEST_ASSERT_FALSE(r2.program->comments.data[0].blank_before);
+    TEST_ASSERT_EQUAL_UINT32(4u, r2.program->comments.data[1].line);
+    TEST_ASSERT_TRUE(r2.program->comments.data[1].is_doc);
+    TEST_ASSERT_TRUE(r2.program->comments.data[1].blank_before);
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 void run_syntax_lex_tests(void) {
     RUN_TEST(test_source_bytes);
     RUN_TEST(test_lex);
     RUN_TEST(test_numbers);
     RUN_TEST(test_literals);
+    RUN_TEST(test_comment_collection);
 }

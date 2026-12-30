@@ -10,6 +10,7 @@
 #include <ae/common/memory.h>
 #include <ae/common/source.h>
 #include <ae/common/string_view.h>
+#include <ae/doc/doc.h>
 #include <ae/fmt/fmt.h>
 #include <ae/ir/ir.h>
 #include <ae/project/project.h>
