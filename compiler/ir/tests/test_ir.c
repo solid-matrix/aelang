@@ -544,7 +544,11 @@ static void test_ir_abi_01_four_c_abis_signatures(void) {
         StringView ir = ci.ir.output.llvm_ir;
 
         TEST_ASSERT_TRUE(sv_extract_line(ir, "@abi_bool(", line, sizeof(line)));
-        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "zeroext i8 @abi_bool(i8 zeroext"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "zeroext"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "i8 @abi_bool(i8 zeroext"), line);
+#if defined(AE_LLVM_VERSION_MAJOR) && AE_LLVM_VERSION_MAJOR >= 19
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "range(i8 0, 2)"), line);
+#endif
 
         TEST_ASSERT_TRUE(sv_extract_line(ir, "@abi_i8(", line, sizeof(line)));
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "signext i8 @abi_i8(i8 signext"), line);
@@ -2694,6 +2698,286 @@ static void test_ir_variant_layout_and_nrvo(void) {
     }
 }
 
+/* ========================================================================= */
+/* 16. COMP-18 / COMP-20a / COMP-21 / COMP-22: IR attrs, lifetime, SIMD, CC  */
+/* ========================================================================= */
+static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
+    char line[512];
+
+    /* 1. COMP-20a: nounwind, sret/indirect attrs, bool range(0, 2), noreturn guardrails */
+    {
+        const char *attr_src =
+            "struct Big32 { a: u64, b: u64, c: u64, d: u64 }\n"
+            "@import(\"ext_never\") func ext_never() cdecl: never;\n"
+            "func internal_never(): never { core::trap(\"boom\"); }\n"
+            "func take_scalar(x: u64, b: bool): bool { return b && (x != 0u64); }\n"
+            "func take_big(x: Big32): Big32 { return Big32{ a = x.d, b = x.c, c = x.b, d = x.a }; }\n"
+            "func call_indirect_never(fp: &func() cdecl: never): never { fp(); }\n"
+            "@export(\"attr_entry\") func attr_entry(x: u64, b: bool, fp: &func() cdecl: never) cdecl: u64 {\n"
+            "    if (x == 99u64) { ext_never(); }\n"
+            "    if (x == 98u64) { internal_never(); }\n"
+            "    if (x == 97u64) { call_indirect_never(fp); }\n"
+            "    let big = Big32{ a = x, b = 1u64, c = 2u64, d = 3u64 };\n"
+            "    let out = take_big(big);\n"
+            "    if (take_scalar(out.a, b)) { return out.d; }\n"
+            "    return 0u64;\n"
+            "}\n";
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            attr_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            ir_opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        StringView ir = ci.ir.output.llvm_ir;
+
+        /* All functions carry nounwind */
+        TEST_ASSERT_TRUE(sv_contains(ir, "nounwind"));
+
+        /* sret + internal IR_ABI_ARG_INDIRECT carry full aliasing/nonnull/dereferenceable attrs */
+        TEST_ASSERT_TRUE(sv_extract_line(ir, "take_big(", line, sizeof(line)));
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "fastcc"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "noalias"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "nonnull"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "noundef"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "dereferenceable(32)"), line);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "readonly"), line);
+
+        /* Ordinary scalar param MUST NOT receive noundef (protects @var_uninit reads);
+         * bool param & return receive range(i8 0, 2) on LLVM >= 19. */
+        TEST_ASSERT_TRUE(sv_extract_line(ir, "take_scalar(", line, sizeof(line)));
+        TEST_ASSERT_NULL_MESSAGE(strstr(line, "noundef"), line);
+#if defined(AE_LLVM_VERSION_MAJOR) && AE_LLVM_VERSION_MAJOR >= 19
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "range(i8 0, 2)"), line);
+#endif
+
+        /* Internal : never definition gets noreturn cold, while @import : never and
+         * indirect : never call MUST NOT get noreturn (preserve unexpected-return trap). */
+        StringView entry_fn = sv_extract_func_ir(ir, "@attr_entry(");
+        TEST_ASSERT_TRUE(entry_fn.length > 0u);
+        TEST_ASSERT_TRUE(sv_contains(entry_fn, "call void @__ae_trap("));
+        TEST_ASSERT_TRUE(sv_extract_line(ir, "declare void @ext_never()", line, sizeof(line)));
+        TEST_ASSERT_NULL_MESSAGE(strstr(line, "noreturn"), line);
+        StringView ind_fn = sv_extract_func_ir(ir, "call_indirect_never(");
+        TEST_ASSERT_TRUE(ind_fn.length > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ind_fn, "call void @__ae_trap("));
+
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 2. COMP-21: llvm.lifetime.start/end, defer-before-lifetime.end, and 3x stack slot reuse */
+    {
+        const char *lt_src =
+            "@import(\"ext_sink\") func ext_sink(p: &u8) cdecl;\n"
+            "@import(\"ext_cleanup\") func ext_cleanup(p: &u8) cdecl;\n"
+            "@export(\"seq_4k_frames\") func seq_4k_frames(seed: u8) cdecl: u64 {\n"
+            "    let total = @var(0u64);\n"
+            "    {\n"
+            "        let b1 = @var_uninit([4096u]u8);\n"
+            "        set b1[0u] = seed;\n"
+            "        ext_sink(b1[0u]);\n"
+            "        set total = *total + @itoi(u64, *(b1[4095u]));\n"
+            "    }\n"
+            "    {\n"
+            "        let b2 = @var_uninit([4096u]u8);\n"
+            "        set b2[0u] = seed + 1u8;\n"
+            "        ext_sink(b2[0u]);\n"
+            "        set total = *total + @itoi(u64, *(b2[4095u]));\n"
+            "    }\n"
+            "    {\n"
+            "        let b3 = @var_uninit([4096u]u8);\n"
+            "        set b3[0u] = seed + 2u8;\n"
+            "        ext_sink(b3[0u]);\n"
+            "        set total = *total + @itoi(u64, *(b3[4095u]));\n"
+            "    }\n"
+            "    return *total;\n"
+            "}\n"
+            "@export(\"defer_before_lt\") func defer_before_lt(flag: bool) cdecl: u64 {\n"
+            "    let buf = @var_uninit([128u]u8);\n"
+            "    set buf[0u] = 7u8;\n"
+            "    defer { ext_cleanup(buf[0u]); }\n"
+            "    if (flag) { return @itoi(u64, *(buf[0u])); }\n"
+            "    return 1u64;\n"
+            "}\n";
+
+        /* O0 IR: verify lifetime intrinsics exist and defer runs strictly BEFORE lifetime.end */
+        IrEmitOptions o0 = default_ir_opts();
+        o0.emit_flags = IR_EMIT_LLVM_IR;
+        o0.opt_level = IR_OPT_O0;
+        o0.verify_module = true;
+        o0.emit_entry_wrapper = false;
+
+        CompiledIr ci0 = compile_single_app(
+            lt_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            o0
+        );
+        TEST_ASSERT_TRUE(ci0.ir.ok);
+        StringView ir0 = ci0.ir.output.llvm_ir;
+        TEST_ASSERT_TRUE(sv_contains(ir0, "llvm.lifetime.start"));
+        TEST_ASSERT_TRUE(sv_contains(ir0, "llvm.lifetime.end"));
+
+        StringView dfn = sv_extract_func_ir(ir0, "@defer_before_lt(");
+        const char *cleanup_call = sv_find(dfn, "@ext_cleanup(");
+        const char *lt_end = sv_find(dfn, "llvm.lifetime.end");
+        TEST_ASSERT_NOT_NULL(cleanup_call);
+        TEST_ASSERT_NOT_NULL(lt_end);
+        TEST_ASSERT_TRUE_MESSAGE(cleanup_call < lt_end, "defer must execute strictly before llvm.lifetime.end");
+        destroy_compiled_ir(&ci0);
+
+        /* O2 with BOTH IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY: StackColoring merges 3x4096B -> 4096B */
+        IrEmitOptions o2 = default_ir_opts();
+        o2.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+        o2.opt_level = IR_OPT_O2;
+        o2.verify_module = true;
+        o2.emit_entry_wrapper = false;
+
+        CompiledIr cil = compile_single_app(
+            lt_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+            o2
+        );
+        TEST_ASSERT_TRUE(cil.ir.ok);
+        StringView lasm = cil.ir.output.assembly;
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(lasm, "$4096, %rsp"), "Linux x64 must merge 3x4096B frames into 4096B");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(lasm, "$12288, %rsp"), "StackColoring regression (12288B frame)");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(lasm, "$12296, %rsp"), "Dual-emit module mutation regression (12296B)");
+        destroy_compiled_ir(&cil);
+
+        CompiledIr ciw = compile_single_app(
+            lt_src,
+            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+            o2
+        );
+        TEST_ASSERT_TRUE(ciw.ir.ok);
+        StringView wasm = ciw.ir.output.assembly;
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(wasm, "$12328, %eax"), "Win64 must merge 3x4096B frames");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(wasm, "$12320, %eax"), "Win64 must merge 3x4096B frames");
+        destroy_compiled_ir(&ciw);
+    }
+
+    /* 3. COMP-22(a): Debug guaranteed-non-null alloca & constant in-bounds index check elision */
+    {
+        const char *dbg_src =
+            "@export(\"local_var_sum\") func local_var_sum(x: u64) cdecl: u64 {\n"
+            "    let acc = @var(x);\n"
+            "    let buf = @var([4u]u64{ 1u64, 2u64, 3u64, 4u64 });\n"
+            "    set acc = *acc + *(buf[0u]) + *(buf[3u]);\n"
+            "    set buf[1u] = *acc;\n"
+            "    return *acc + *(buf[1u]);\n"
+            "}\n"
+            "@export(\"param_dyn_checked\") func param_dyn_checked(p: &readonly [4u]u64, idx: usize) cdecl: u64 {\n"
+            "    return *(p[idx]);\n"
+            "}\n";
+
+        IrEmitOptions dbg_opts = default_ir_opts();
+        dbg_opts.emit_flags = IR_EMIT_LLVM_IR;
+        dbg_opts.opt_level = IR_OPT_O0;
+        dbg_opts.verify_module = true;
+        dbg_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            dbg_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            dbg_opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        StringView ir = ci.ir.output.llvm_ir;
+
+        /* Guaranteed non-null @var + constant in-bounds [0u]/[1u]/[3u]: ZERO null.chk & ZERO idx.trap */
+        StringView sum_fn = sv_extract_func_ir(ir, "@local_var_sum(");
+        TEST_ASSERT_TRUE(sum_fn.length > 0u);
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(sum_fn, "null.chk"), "local @var must skip redundant null check");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(sum_fn, "idx.trap"), "constant in-bounds index must skip dead idx.trap");
+
+        /* Dynamic parameter pointer & dynamic index MUST retain both null.chk and idx.trap */
+        StringView dyn_fn = sv_extract_func_ir(ir, "@param_dyn_checked(");
+        TEST_ASSERT_TRUE(dyn_fn.length > 0u);
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(dyn_fn, "null.chk"), "param pointer must keep debug null check");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(dyn_fn, "idx.trap"), "dynamic index must keep bounds check");
+
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 4. COMP-18 & COMP-22(b): x86 SSE2/AVX2 Simd::cast vectorization & Win64 vectorcall zero spill */
+    {
+        const char *simd_src =
+            "func v256_add(a: core::Simd$[f32, 8u], b: core::Simd$[f32, 8u]): core::Simd$[f32, 8u] {\n"
+            "    return core::Simd$[f32, 8u]::add(a, b);\n"
+            "}\n"
+            "let FP_V256: & &func(core::Simd$[f32, 8u], core::Simd$[f32, 8u]): core::Simd$[f32, 8u] = @static(v256_add);\n"
+            "@export(\"call_v256\") func call_v256(x: f32) cdecl: f32 {\n"
+            "    let f = core::Memory::volatile_load$[&func(core::Simd$[f32, 8u], core::Simd$[f32, 8u]): core::Simd$[f32, 8u]](FP_V256);\n"
+            "    let r = f(core::Simd$[f32, 8u]::splat(x), core::Simd$[f32, 8u]::splat(2.0f32));\n"
+            "    return core::Simd$[f32, 8u]::extract(r, 0u);\n"
+            "}\n"
+            "@export(\"cast_f64_i32\") func cast_f64_i32(src: &readonly f64, dst: &writeonly i32) cdecl {\n"
+            "    let v = core::Simd$[f64, 4u]::unaligned_load(src);\n"
+            "    core::Simd$[i32, 4u]::unaligned_store(dst, core::Simd$[f64, 4u]::cast$[i32](v));\n"
+            "}\n"
+            "@export(\"cast_f32_i32\") func cast_f32_i32(src: &readonly f32, dst: &writeonly i32) cdecl {\n"
+            "    let v = core::Simd$[f32, 8u]::unaligned_load(src);\n"
+            "    core::Simd$[i32, 8u]::unaligned_store(dst, core::Simd$[f32, 8u]::cast$[i32](v));\n"
+            "}\n"
+            "@export(\"cast_f64_u32\") func cast_f64_u32(src: &readonly f64, dst: &writeonly u32) cdecl {\n"
+            "    let v = core::Simd$[f64, 4u]::unaligned_load(src);\n"
+            "    core::Simd$[u32, 4u]::unaligned_store(dst, core::Simd$[f64, 4u]::cast$[u32](v));\n"
+            "}\n"
+            "@export(\"cast_f32_u32\") func cast_f32_u32(src: &readonly f32, dst: &writeonly u32) cdecl {\n"
+            "    let v = core::Simd$[f32, 8u]::unaligned_load(src);\n"
+            "    core::Simd$[u32, 8u]::unaligned_store(dst, core::Simd$[f32, 8u]::cast$[u32](v));\n"
+            "}\n";
+
+        IrEmitOptions rel = default_ir_opts();
+        rel.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        rel.opt_level = IR_OPT_O2;
+        rel.verify_module = true;
+        rel.emit_entry_wrapper = false;
+
+        /* Win64 x86-64-v3 (if cpu supported) or baseline: x86_vectorcallcc + vectorized cvttpd2dq/cvttps2dq */
+        SemanticOptions win_sem = make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE);
+        char cpu_err[128] = {0};
+        bool has_v3 = ae_ir_validate_cpu(win_sem.target, ae_string_view_from_cstr("x86-64-v3"), cpu_err, sizeof(cpu_err));
+        if (has_v3) {
+            rel.cpu = ae_string_view_from_cstr("x86-64-v3");
+        }
+
+        CompiledIr ciw = compile_single_app(simd_src, win_sem, rel);
+        TEST_ASSERT_TRUE(ciw.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(ciw.ir.output.llvm_ir, "x86_vectorcallcc"));
+        StringView wasm = ciw.ir.output.assembly;
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(wasm, "andq\t$-32, %rsp"), "Win64 vectorcall must eliminate 32B stack spill");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(wasm, "cvttpd2dq"), "x86 f64->i32/u32 Simd::cast must vectorize");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(wasm, "cvttps2dq"), "x86 f32->i32/u32 Simd::cast must vectorize");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(wasm, "cvttsd2si"), "x86 f64->i32/u32 Simd::cast must not scalarize");
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(wasm, "cvttss2si"), "x86 f32->i32/u32 Simd::cast must not scalarize");
+        destroy_compiled_ir(&ciw);
+
+        /* AArch64: keeps native llvm.fptosi.sat / fcvtzs + fastcc */
+        IrEmitOptions arm_opts = default_ir_opts();
+        arm_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY | IR_EMIT_OBJECT;
+        arm_opts.opt_level = IR_OPT_O2;
+        arm_opts.verify_module = true;
+        arm_opts.emit_entry_wrapper = false;
+        CompiledIr cia = compile_single_app(
+            simd_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+            arm_opts
+        );
+        TEST_ASSERT_TRUE(cia.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(cia.ir.output.llvm_ir, "fastcc"));
+        TEST_ASSERT_TRUE(sv_contains(cia.ir.output.assembly, "fcvtzs"));
+        TEST_ASSERT_TRUE(sv_contains(cia.ir.output.assembly, "fcvtzu"));
+        destroy_compiled_ir(&cia);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -2716,6 +3000,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_prune_unreachable_01);
     RUN_TEST(test_ir_simd_and_cpu_profiles);
     RUN_TEST(test_ir_variant_layout_and_nrvo);
+    RUN_TEST(test_ir_attrs_lifetime_simd_cast_and_fastcc);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

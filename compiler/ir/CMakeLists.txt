@@ -224,6 +224,7 @@ if(BUILD_TESTING)
     target_compile_definitions(test_ae_ir
         PRIVATE
             AE_CORE_LIB_DIR="${_ae_core_dir}"
+            AE_LLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR}
     )
     if(AE_LLVM_RUNTIME_DLL)
         add_custom_command(TARGET test_ae_ir POST_BUILD
