@@ -211,7 +211,31 @@ static bool eval_unary_expr(
     }
     if (dep) {
         if (out_is_dependent != NULL) *out_is_dependent = true;
-        out_val->type_id = opv.type_id;
+        if (sema_tid_is_valid(opv.type_id)) {
+            const SemanticType *ot = sema_get_type(ctx, opv.type_id);
+            if (ue->op == SYNTAX_OPERATOR_NEGATIVE) {
+                if (!sema_type_is_signed_int(ctx, opv.type_id) && !sema_type_is_float(ctx, opv.type_id)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+                out_val->type_id = opv.type_id;
+            } else if (ue->op == SYNTAX_OPERATOR_LOGICAL_NOT) {
+                if (ot == NULL || ot->kind != SEMANTIC_TYPE_BOOL) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+                out_val->type_id = ctx->core_types.type_bool;
+            } else if (ue->op == SYNTAX_OPERATOR_BITWISE_NOT) {
+                if (!sema_type_is_integer(ctx, opv.type_id) && (ot == NULL || ot->kind != SEMANTIC_TYPE_ENUM)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+                out_val->type_id = opv.type_id;
+            } else {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, expr->span);
+                return false;
+            }
+        }
         return true;
     }
     const SemanticType *ot = sema_get_type(ctx, opv.type_id);
@@ -276,7 +300,7 @@ static bool eval_binary_expr(
             )) {
             return false;
         }
-        if (!ldep && lv.type_id != ctx->core_types.type_bool) {
+        if (sema_tid_is_valid(lv.type_id) && lv.type_id != ctx->core_types.type_bool) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
             return false;
         }
@@ -291,7 +315,7 @@ static bool eval_binary_expr(
             )) {
             return false;
         }
-        if (!rdep && rv.type_id != ctx->core_types.type_bool) {
+        if (sema_tid_is_valid(rv.type_id) && rv.type_id != ctx->core_types.type_bool) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
             return false;
         }
@@ -326,7 +350,76 @@ static bool eval_binary_expr(
     }
     if (ldep || rdep) {
         if (out_is_dependent != NULL) *out_is_dependent = true;
-        if (be->op >= SYNTAX_OPERATOR_EQUAL && be->op <= SYNTAX_OPERATOR_GREATER_EQUAL) {
+        if (sema_tid_is_valid(lv.type_id) && sema_tid_is_valid(rv.type_id)) {
+            if (be->op == SYNTAX_OPERATOR_SHIFT_LEFT || be->op == SYNTAX_OPERATOR_SHIFT_RIGHT) {
+                if (!sema_type_is_integer(ctx, lv.type_id) || rv.type_id != ctx->core_types.type_usize) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = lv.type_id;
+            } else if (be->op == SYNTAX_OPERATOR_EQUAL || be->op == SYNTAX_OPERATOR_NOT_EQUAL) {
+                SyntaxReferenceModifier lm, rm;
+                SemanticTypeId lp, rp;
+                const SemanticTypeId *fp;
+                size_t fpc;
+                SemanticCallConv fcc;
+                SemanticReturnKind frk;
+                SemanticTypeId frt;
+                bool ok = false;
+                if (sema_unpack_ref_type(ctx, lv.type_id, &lm, &lp) &&
+                    sema_unpack_ref_type(ctx, rv.type_id, &rm, &rp)) {
+                    ok = sema_types_equal(ctx, lp, rp, true);
+                } else if (sema_unpack_func_type(ctx, lv.type_id, &fp, &fpc, &fcc, &frk, &frt) &&
+                           sema_types_equal(ctx, lv.type_id, rv.type_id, true)) {
+                    ok = true;
+                } else if (sema_types_equal(ctx, lv.type_id, rv.type_id, true)) {
+                    const SemanticType *lt0 = sema_get_type(ctx, lv.type_id);
+                    if (lt0 != NULL && (lt0->kind == SEMANTIC_TYPE_BOOL || lt0->kind == SEMANTIC_TYPE_ENUM ||
+                                        sema_type_is_integer(ctx, lv.type_id) || sema_type_is_float(ctx, lv.type_id))) {
+                        ok = true;
+                    }
+                }
+                if (!ok) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = ctx->core_types.type_bool;
+            } else if (be->op == SYNTAX_OPERATOR_LESS || be->op == SYNTAX_OPERATOR_LESS_EQUAL ||
+                       be->op == SYNTAX_OPERATOR_GREATER || be->op == SYNTAX_OPERATOR_GREATER_EQUAL) {
+                if (!sema_types_equal(ctx, lv.type_id, rv.type_id, true) ||
+                    (!sema_type_is_integer(ctx, lv.type_id) && !sema_type_is_float(ctx, lv.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = ctx->core_types.type_bool;
+            } else if (be->op == SYNTAX_OPERATOR_ADD || be->op == SYNTAX_OPERATOR_SUBTRACT ||
+                       be->op == SYNTAX_OPERATOR_MULTIPLY || be->op == SYNTAX_OPERATOR_DIVIDE) {
+                if (!sema_types_equal(ctx, lv.type_id, rv.type_id, true) ||
+                    (!sema_type_is_integer(ctx, lv.type_id) && !sema_type_is_float(ctx, lv.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = lv.type_id;
+            } else if (be->op == SYNTAX_OPERATOR_REMAINDER) {
+                if (!sema_types_equal(ctx, lv.type_id, rv.type_id, true) || !sema_type_is_integer(ctx, lv.type_id)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = lv.type_id;
+            } else if (be->op == SYNTAX_OPERATOR_BITWISE_AND || be->op == SYNTAX_OPERATOR_BITWISE_OR ||
+                       be->op == SYNTAX_OPERATOR_BITWISE_XOR) {
+                const SemanticType *lt0 = sema_get_type(ctx, lv.type_id);
+                if (!sema_types_equal(ctx, lv.type_id, rv.type_id, true) ||
+                    (!sema_type_is_integer(ctx, lv.type_id) && (lt0 == NULL || lt0->kind != SEMANTIC_TYPE_ENUM))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                    return false;
+                }
+                out_val->type_id = lv.type_id;
+            } else {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, project_id, unit_index, source, be->op_span);
+                return false;
+            }
+        } else if (be->op >= SYNTAX_OPERATOR_EQUAL && be->op <= SYNTAX_OPERATOR_GREATER_EQUAL) {
             out_val->type_id = ctx->core_types.type_bool;
         } else {
             out_val->type_id = sema_tid_is_valid(lv.type_id) ? lv.type_id : rv.type_id;
@@ -587,14 +680,21 @@ static bool eval_dot_expr(
 
     /* Reference projection p.field */
     if (bt->kind == SEMANTIC_TYPE_REFERENCE) {
+        SemanticTypeId ptid = bt->data.ref_info.pointee_type_id;
+        if (sema_type_is_complete(ctx, ptid)) {
+            if (!sema_ensure_type_layout_ready(ctx, ptid, project_id, unit_index, source, expr->span)) {
+                return false;
+            }
+        }
+        bt = sema_get_type(ctx, base.type_id);
         uint32_t fidx = 0;
         SemanticTypeId ftid = SEMANTIC_INVALID_ID;
         uint32_t owner_proj = 0;
-        if (!sema_lookup_record_field(ctx, bt->data.ref_info.pointee_type_id, de->member->value, &fidx, &ftid, NULL, &owner_proj)) {
+        if (!sema_lookup_record_field(ctx, ptid, de->member->value, &fidx, &ftid, NULL, &owner_proj)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, project_id, unit_index, source, de->member->header.span);
             return false;
         }
-        if (!sema_field_visible_from(ctx, bt->data.ref_info.pointee_type_id, fidx, project_id)) {
+        if (!sema_field_visible_from(ctx, ptid, fidx, project_id)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, project_id, unit_index, source, de->member->header.span);
             return false;
         }
@@ -604,7 +704,7 @@ static bool eval_dot_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_CONST_EVAL_FAILURE, project_id, unit_index, source, expr->span);
             return false;
         }
-        const SemanticType *pt = sema_get_type(ctx, bt->data.ref_info.pointee_type_id);
+        const SemanticType *pt = sema_get_type(ctx, ptid);
         uint64_t foff = pt->data.record.fields.data[fidx].offset;
         *out_val = base;
         out_val->type_id = sema_intern_ref(ctx, bt->data.ref_info.modifier, ftid);
@@ -622,6 +722,10 @@ static bool eval_dot_expr(
     }
 
     /* Value extraction s.field / u.field */
+    if (!sema_ensure_type_layout_ready(ctx, base.type_id, project_id, unit_index, source, expr->span)) {
+        return false;
+    }
+    bt = sema_get_type(ctx, base.type_id);
     uint32_t fidx = 0;
     SemanticTypeId ftid = SEMANTIC_INVALID_ID;
     if (!sema_lookup_record_field(ctx, base.type_id, de->member->value, &fidx, &ftid, NULL, NULL)) {
@@ -649,6 +753,10 @@ static bool eval_dot_expr(
         if (base.kind == SEMA_EVAL_UNION && base.data.union_val.has_reloc) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
             return false;
+        }
+        if (skip_runtime_checks) {
+            *out_val = sema_eval_make_zero(ctx, ftid);
+            return true;
         }
         uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
         uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
@@ -787,6 +895,9 @@ static bool eval_is_as_expr(
         if (is_is) out_val->type_id = ctx->core_types.type_bool;
         return true;
     }
+    if (!sema_ensure_type_layout_ready(ctx, lv.type_id, project_id, unit_index, source, expr->span)) {
+        return false;
+    }
     const SemanticType *vt = sema_get_type(ctx, lv.type_id);
     if (vt == NULL || vt->kind != SEMANTIC_TYPE_VARIANT || target->segments.count < 2) {
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, project_id, unit_index, source, op_span);
@@ -873,6 +984,9 @@ static bool eval_composite_expr(
             );
             const SemanticType *vt = sema_get_type(ctx, vtid);
             if (vt != NULL && vt->kind == SEMANTIC_TYPE_VARIANT) {
+                if (!sema_ensure_type_layout_ready(ctx, vtid, project_id, unit_index, source, expr->span)) {
+                    return false;
+                }
                 const SyntaxNameSegment *cseg = (const SyntaxNameSegment *)tn->segments.data[tn->segments.count - 1];
                 uint32_t cidx = 0;
                 SemanticTypeId ptid = SEMANTIC_INVALID_ID;
@@ -923,6 +1037,9 @@ static bool eval_composite_expr(
         if (out_is_dependent != NULL) *out_is_dependent = true;
         out_val->type_id = tid;
         return true;
+    }
+    if (!sema_ensure_type_layout_ready(ctx, tid, project_id, unit_index, source, expr->span)) {
+        return false;
     }
     const SemanticType *t = sema_get_type(ctx, tid);
     if (t->kind == SEMANTIC_TYPE_STRUCT) {
@@ -1134,6 +1251,40 @@ static bool eval_builtin_expr(
             return false;
         }
         if (sema_tid_is_symbolic(dst_tid) || sdep) {
+            bool dst_conc = !sema_tid_is_symbolic(dst_tid);
+            bool src_conc = sema_tid_is_valid(src.type_id) && !sema_tid_is_symbolic(src.type_id);
+            if (sv_eq_lit(bname, "itoi")) {
+                if ((dst_conc && !sema_type_is_integer(ctx, dst_tid)) ||
+                    (src_conc && !sema_type_is_integer(ctx, src.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+            } else if (sv_eq_lit(bname, "itof")) {
+                if ((dst_conc && !sema_type_is_float(ctx, dst_tid)) ||
+                    (src_conc && !sema_type_is_integer(ctx, src.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+            } else if (sv_eq_lit(bname, "ftoi")) {
+                if ((dst_conc && !sema_type_is_integer(ctx, dst_tid)) ||
+                    (src_conc && !sema_type_is_float(ctx, src.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+            } else if (sv_eq_lit(bname, "ftof")) {
+                if ((dst_conc && !sema_type_is_float(ctx, dst_tid)) ||
+                    (src_conc && !sema_type_is_float(ctx, src.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+            } else if (sv_eq_lit(bname, "itoe")) {
+                const SemanticType *dt = dst_conc ? sema_get_type(ctx, dst_tid) : NULL;
+                if ((dst_conc && (dt == NULL || dt->kind != SEMANTIC_TYPE_ENUM)) ||
+                    (dst_conc && src_conc && src.type_id != dt->data.enum_info.underlying_type_id)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+            }
             if (out_is_dependent != NULL) *out_is_dependent = true;
             out_val->type_id = dst_tid;
             return true;
@@ -1242,6 +1393,10 @@ static bool eval_builtin_expr(
             return true;
         }
         /* @bitcast */
+        if (!sema_ensure_type_layout_ready(ctx, dst_tid, project_id, unit_index, source, expr->span) ||
+            !sema_ensure_type_layout_ready(ctx, src.type_id, project_id, unit_index, source, expr->span)) {
+            return false;
+        }
         const SemanticType *dt = sema_get_type(ctx, dst_tid);
         const SemanticType *st = sema_get_type(ctx, src.type_id);
         if (dt == NULL || st == NULL || !dt->is_complete || !st->is_complete) {
@@ -1255,6 +1410,10 @@ static bool eval_builtin_expr(
         if (sema_eval_has_reloc(&src)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
             return false;
+        }
+        if (skip_runtime_checks) {
+            *out_val = sema_eval_make_zero(ctx, dst_tid);
+            return true;
         }
         uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
         uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
@@ -1280,6 +1439,14 @@ static bool eval_builtin_expr(
             return false;
         }
         if (sdep) {
+            if (sema_tid_is_valid(src.type_id) && !sema_tid_is_symbolic(src.type_id)) {
+                const SemanticType *st0 = sema_get_type(ctx, src.type_id);
+                if (st0 == NULL || st0->kind != SEMANTIC_TYPE_ENUM) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+                    return false;
+                }
+                out_val->type_id = st0->data.enum_info.underlying_type_id;
+            }
             if (out_is_dependent != NULL) *out_is_dependent = true;
             return true;
         }
@@ -1501,6 +1668,10 @@ static bool eval_named_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
             return false;
         }
+        if (sym->anns.is_import && !sym->is_storage_obj) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+            return false;
+        }
         if (sym->is_storage_obj) {
             const SemanticGlobal *g = &ctx->globals.data[sym->global_id];
             if (g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL) {
@@ -1519,6 +1690,10 @@ static bool eval_named_expr(
             return true;
         }
         if (!sema_eval_symbol_let(ctx, sym)) return false;
+        if (sym->const_val == NULL) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+            return false;
+        }
         *out_val = *sym->const_val;
         if (!allow_reloc && sema_eval_has_reloc(out_val)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
@@ -1536,6 +1711,19 @@ static bool eval_named_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
             return false;
         }
+        if (sym->anns.is_import && sym->anns.has_import_lib_key &&
+            sym->anns.resolved_linkage == SEMANTIC_LINKAGE_INTERNAL) {
+            const SemanticLibraryInputSlice libs = ctx->projects[sym->project_id].input->libraries;
+            for (size_t li = 0; li < libs.count; ++li) {
+                if (ae_string_view_equal(libs.data[li].key, sym->anns.import_lib_key)) {
+                    if (libs.data[li].kind != SEMANTIC_LIBRARY_STATIC) {
+                        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
+                        return false;
+                    }
+                    break;
+                }
+            }
+        }
         if (!allow_reloc) {
             sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
             return false;
@@ -1544,6 +1732,9 @@ static bool eval_named_expr(
         if (!sym->is_generic) {
             if (sym_seg->generic_arguments.count > 0) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, project_id, unit_index, source, sym_seg->header.span);
+                return false;
+            }
+            if (!sym->sig_resolved && !sema_resolve_non_generic_func_sig(ctx, sym)) {
                 return false;
             }
             fid = sym->func_id;
@@ -1742,6 +1933,9 @@ static bool eval_named_expr(
                 sema_emit_error(ctx, SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, project_id, unit_index, source, mseg->header.span);
                 return false;
             }
+            if (!ad->sig_resolved && !sema_resolve_non_generic_assoc_func_sig(ctx, sym, ad)) {
+                return false;
+            }
             fid = ad->func_id;
         } else {
             SemaGenericArg *fargs = NULL;
@@ -1926,6 +2120,10 @@ bool sema_eval_usize_const(
         return false;
     }
     if (dep) {
+        if (sema_tid_is_valid(v.type_id) && v.type_id != ctx->core_types.type_usize) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, expr->span);
+            return false;
+        }
         if (out_is_dependent != NULL) *out_is_dependent = true;
         *out_val = 0;
         return true;

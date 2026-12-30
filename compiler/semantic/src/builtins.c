@@ -12,24 +12,6 @@ bool sema_is_storage_primitive_builtin(StringView bname) {
            sv_eq_lit(bname, "thread_local");
 }
 
-static bool ensure_type_layout_ready(
-    SemaContext *ctx,
-    SemanticTypeId tid,
-    uint32_t project_id,
-    uint32_t unit_index,
-    const Source *source,
-    Span span
-) {
-    uint32_t gidx = UINT32_MAX;
-    SemaSymbol *osym = sema_type_origin_sym(ctx, tid, &gidx);
-    if (osym == NULL) {
-        return true;
-    }
-    return (gidx == UINT32_MAX)
-               ? sema_compute_non_generic_type_layout(ctx, osym)
-               : sema_compute_generic_inst_layout(ctx, gidx, project_id, unit_index, source, span);
-}
-
 static SemaQueryBuiltinStatus eval_target_or_mode_query(
     SemaContext *ctx,
     uint32_t project_id,
@@ -130,8 +112,12 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
             return SEMA_QUERY_BUILTIN_OK;
         }
         if (materialize_value) {
-            out_val->kind = SEMA_EVAL_ZERO;
-            out_val->is_direct_zeroed = true;
+            if (sema_type_is_scalar(ctx, tid)) {
+                *out_val = sema_eval_make_zero(ctx, tid);
+            } else {
+                out_val->kind = SEMA_EVAL_ZERO;
+                out_val->is_direct_zeroed = true;
+            }
         }
         return SEMA_QUERY_BUILTIN_OK;
     }
@@ -182,7 +168,7 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
         if (!materialize_value) {
             return SEMA_QUERY_BUILTIN_OK;
         }
-        if (!ensure_type_layout_ready(ctx, tid, project_id, unit_index, source, span)) {
+        if (!sema_ensure_type_layout_ready(ctx, tid, project_id, unit_index, source, span)) {
             return SEMA_QUERY_BUILTIN_ERROR;
         }
         const SemanticType *t = sema_get_type(ctx, tid);
@@ -205,7 +191,7 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
         SemanticTypeId tid = sema_resolve_type(ctx, project_id, unit_index, ns, source, be->arguments.data[0], false, subst, fn_ctx);
         if (!sema_tid_is_valid(tid)) return SEMA_QUERY_BUILTIN_ERROR;
         if (!sema_tid_is_symbolic(tid)) {
-            if (!ensure_type_layout_ready(ctx, tid, project_id, unit_index, source, span)) {
+            if (!sema_ensure_type_layout_ready(ctx, tid, project_id, unit_index, source, span)) {
                 return SEMA_QUERY_BUILTIN_ERROR;
             }
         }

@@ -343,7 +343,7 @@ static bool eval_explicit_align(
     return true;
 }
 
-static bool ensure_concrete_layout(
+bool sema_ensure_type_layout_ready(
     SemaContext *ctx,
     SemanticTypeId tid,
     uint32_t use_project_id,
@@ -351,6 +351,7 @@ static bool ensure_concrete_layout(
     const Source *use_source,
     Span use_span
 ) {
+    if (!sema_tid_is_valid(tid) || sema_tid_is_symbolic(tid)) return true;
     const SemanticType *t = sema_get_type(ctx, tid);
     if (t == NULL) return false;
     if (t->size > 0u) return true;
@@ -362,6 +363,17 @@ static bool ensure_concrete_layout(
         return sema_compute_non_generic_type_layout(ctx, sym);
     }
     return sema_compute_generic_inst_layout(ctx, gidx, use_project_id, use_unit_index, use_source, use_span);
+}
+
+static bool ensure_concrete_layout(
+    SemaContext *ctx,
+    SemanticTypeId tid,
+    uint32_t use_project_id,
+    uint32_t use_unit_index,
+    const Source *use_source,
+    Span use_span
+) {
+    return sema_ensure_type_layout_ready(ctx, tid, use_project_id, use_unit_index, use_source, use_span);
 }
 
 static bool compute_record_or_variant_layout(
@@ -1187,6 +1199,274 @@ static void compute_layouts_in_ns(SemaContext *ctx, SemaNamespace *ns) {
     }
 }
 
+void sema_check_bodyless_func_params(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const SemaNamespace *ns,
+    const Source *source,
+    const SyntaxFuncDecl *fd,
+    const SemaTypeSubst *subst
+) {
+    const SemaProject *proj = &ctx->projects[project_id];
+    for (size_t i = 0; i < fd->parameters.count; ++i) {
+        const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[i];
+        StringView pname = cp->name->value;
+        Span pspan = cp->name->header.span;
+        bool shadow = false;
+        for (size_t j = 0; j < i; ++j) {
+            const SyntaxCallParameter *prev = (const SyntaxCallParameter *)fd->parameters.data[j];
+            if (ae_string_view_equal(pname, prev->name->value)) {
+                shadow = true;
+                break;
+            }
+        }
+        if (!shadow && subst != NULL) {
+            for (size_t s = 0; s < subst->count; ++s) {
+                if (ae_string_view_equal(subst->param_names[s], pname)) {
+                    shadow = true;
+                    break;
+                }
+            }
+        }
+        if (!shadow && ((ns != NULL && sema_lookup_in_ns(ns, pname) != NULL) ||
+                        sema_lookup_root(proj, pname) != NULL)) {
+            shadow = true;
+        }
+        if (shadow) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, pspan);
+        }
+    }
+}
+
+bool sema_resolve_non_generic_func_sig(SemaContext *ctx, SemaSymbol *sym) {
+    if (sym == NULL || sym->kind != SEMA_SYM_FUNC || sym->is_generic || sym->poisoned) {
+        return false;
+    }
+    if (sym->sig_resolved) return true;
+    if (sym->sig_resolving) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, sym->project_id, sym->unit_index, sym->source, sym->span);
+        sym->poisoned = true;
+        return false;
+    }
+    sym->sig_resolving = true;
+    const SemaNamespace *ns = sym->owner_ns;
+    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
+    SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
+    if (!sema_parse_call_conv(ctx, sym->project_id, sym->unit_index, sym->source, fd->calling_convention, &cc)) {
+        sym->sig_resolving = false;
+        sym->poisoned = true;
+        return false;
+    }
+    size_t pcount = fd->parameters.count;
+    SemanticTypeId *ptids = NULL;
+    bool sig_ok = true;
+    if (pcount > 0) {
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        for (size_t k = 0; k < pcount; ++k) {
+            const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
+            ptids[k] = sema_resolve_type(
+                ctx, sym->project_id, sym->unit_index, ns, sym->source, cp->type, false, NULL, NULL
+            );
+            if (!sema_tid_is_valid(ptids[k])) sig_ok = false;
+        }
+    }
+    SemanticReturnKind rk = SEMANTIC_RETURN_NONE;
+    SemanticTypeId rtid = SEMANTIC_INVALID_ID;
+    if (fd->return_kind == SYNTAX_RETURN_NEVER) {
+        rk = SEMANTIC_RETURN_NEVER;
+    } else if (fd->return_kind == SYNTAX_RETURN_TYPE) {
+        rk = SEMANTIC_RETURN_VALUE;
+        rtid = sema_resolve_type(
+            ctx, sym->project_id, sym->unit_index, ns, sym->source, fd->return_type, false, NULL, NULL
+        );
+        if (!sema_tid_is_valid(rtid)) sig_ok = false;
+    }
+    if (!sig_ok) {
+        sym->sig_resolving = false;
+        sym->poisoned = true;
+        return false;
+    }
+    SemanticTypeId ftid = sema_intern_func(ctx, ptids, pcount, cc, rk, rtid);
+    if (!sema_tid_is_valid(ftid)) {
+        sym->sig_resolving = false;
+        sym->poisoned = true;
+        return false;
+    }
+    if (cc != SEMANTIC_CALL_CONV_DEFAULT) {
+        if (!ctx->stage2_layouts_done) {
+            SemaPendingCAbiCheck item = {ftid, sym->project_id, sym->unit_index, sym->source, sym->span};
+            sema_pending_cabi_vec_push(&ctx->pending_cabi, item);
+        } else if (!sema_check_c_abi_func_type(ctx, sym->project_id, sym->unit_index, sym->source, sym->span, ftid)) {
+            sym->sig_resolving = false;
+            sym->poisoned = true;
+            return false;
+        }
+    }
+    if (sym->visibility == SEMA_VIS_PUBLIC) {
+        (void)sema_check_public_type_exposure(ctx, sym->project_id, sym->unit_index, sym->source, sym->span, ftid);
+    }
+    if (fd->body == NULL) {
+        sema_check_bodyless_func_params(ctx, sym->project_id, sym->unit_index, ns, sym->source, fd, NULL);
+    }
+    if (sym->anns.is_intrinsic) {
+        if (fd->body != NULL || cc != SEMANTIC_CALL_CONV_DEFAULT) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
+            sym->sig_resolving = false;
+            sym->poisoned = true;
+            return false;
+        }
+        if (!sema_classify_core_intrinsic_func(ctx, ns, NULL, sym->name, fd, &sym->intrinsic)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
+            sym->sig_resolving = false;
+            sym->poisoned = true;
+            return false;
+        }
+    } else if (!sym->anns.is_import && fd->body == NULL) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_BODYLESS_DECLARATION_FORBIDDEN, sym->project_id, sym->unit_index, sym->source, sym->span);
+        sym->sig_resolving = false;
+        sym->poisoned = true;
+        return false;
+    }
+
+    SemanticFunction fn;
+    memset(&fn, 0, sizeof(fn));
+    fn.id = (SemanticFunctionId)ctx->functions.count;
+    fn.project_id = sym->project_id;
+    fn.is_entry_project = (sym->project_id == ctx->entry_project_id);
+    fn.qualified_name = sema_make_qualified_name(ctx->result_arena, ns, NULL, sym->name);
+    fn.debug_name = fn.qualified_name;
+    fn.signature_type_id = ftid;
+    fn.call_conv = cc;
+    fn.return_kind = rk;
+    fn.linkage = sym->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
+    fn.intrinsic = sym->intrinsic;
+    fn.is_cold = sym->anns.is_cold;
+    fn.is_noinline = sym->anns.is_noinline;
+    fn.parameter_count = (uint32_t)pcount;
+    fn.source = sym->source;
+    fn.span = sym->span;
+    sema_func_vec_push(&ctx->functions, fn);
+    sym->func_id = fn.id;
+    sym->sig_resolving = false;
+    sym->sig_resolved = true;
+    return true;
+}
+
+bool sema_resolve_non_generic_assoc_func_sig(SemaContext *ctx, SemaSymbol *owner_sym, SemaAssocDecl *ad) {
+    if (ad == NULL || !ad->is_func || ad->is_generic || ad->poisoned) {
+        return false;
+    }
+    if (ad->sig_resolved) return true;
+    if (ad->sig_resolving) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE, ad->project_id, ad->unit_index, ad->source, ad->span);
+        ad->poisoned = true;
+        return false;
+    }
+    ad->sig_resolving = true;
+    const SemaNamespace *ns = ad->owner_ns;
+    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)ad->ast_decl;
+    SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
+    if (!sema_parse_call_conv(ctx, ad->project_id, ad->unit_index, ad->source, fd->calling_convention, &cc)) {
+        ad->sig_resolving = false;
+        ad->poisoned = true;
+        return false;
+    }
+    size_t pcount = fd->parameters.count;
+    SemanticTypeId *ptids = NULL;
+    bool sig_ok = true;
+    if (pcount > 0) {
+        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
+        for (size_t k = 0; k < pcount; ++k) {
+            const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
+            ptids[k] = sema_resolve_type(
+                ctx, ad->project_id, ad->unit_index, ns, ad->source, cp->type, false, NULL, NULL
+            );
+            if (!sema_tid_is_valid(ptids[k])) sig_ok = false;
+        }
+    }
+    SemanticReturnKind rk = SEMANTIC_RETURN_NONE;
+    SemanticTypeId rtid = SEMANTIC_INVALID_ID;
+    if (fd->return_kind == SYNTAX_RETURN_NEVER) {
+        rk = SEMANTIC_RETURN_NEVER;
+    } else if (fd->return_kind == SYNTAX_RETURN_TYPE) {
+        rk = SEMANTIC_RETURN_VALUE;
+        rtid = sema_resolve_type(
+            ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, NULL, NULL
+        );
+        if (!sema_tid_is_valid(rtid)) sig_ok = false;
+    }
+    if (!sig_ok) {
+        ad->sig_resolving = false;
+        ad->poisoned = true;
+        return false;
+    }
+    SemanticTypeId ftid = sema_intern_func(ctx, ptids, pcount, cc, rk, rtid);
+    if (!sema_tid_is_valid(ftid)) {
+        ad->sig_resolving = false;
+        ad->poisoned = true;
+        return false;
+    }
+    if (cc != SEMANTIC_CALL_CONV_DEFAULT) {
+        if (!ctx->stage2_layouts_done) {
+            SemaPendingCAbiCheck item = {ftid, ad->project_id, ad->unit_index, ad->source, ad->span};
+            sema_pending_cabi_vec_push(&ctx->pending_cabi, item);
+        } else if (!sema_check_c_abi_func_type(ctx, ad->project_id, ad->unit_index, ad->source, ad->span, ftid)) {
+            ad->sig_resolving = false;
+            ad->poisoned = true;
+            return false;
+        }
+    }
+    if (ad->visibility == SEMA_VIS_PUBLIC) {
+        (void)sema_check_public_type_exposure(ctx, ad->project_id, ad->unit_index, ad->source, ad->span, ftid);
+    }
+    if (fd->body == NULL) {
+        sema_check_bodyless_func_params(ctx, ad->project_id, ad->unit_index, ns, ad->source, fd, NULL);
+    }
+    if (ad->anns.is_intrinsic) {
+        if (fd->body != NULL || cc != SEMANTIC_CALL_CONV_DEFAULT) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
+            ad->sig_resolving = false;
+            ad->poisoned = true;
+            return false;
+        }
+        if (!sema_classify_core_intrinsic_func(ctx, ns, owner_sym, ad->name, fd, &ad->intrinsic)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
+            ad->sig_resolving = false;
+            ad->poisoned = true;
+            return false;
+        }
+    } else if (fd->body == NULL) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_BODYLESS_DECLARATION_FORBIDDEN, ad->project_id, ad->unit_index, ad->source, ad->span);
+        ad->sig_resolving = false;
+        ad->poisoned = true;
+        return false;
+    }
+
+    SemanticFunction fn;
+    memset(&fn, 0, sizeof(fn));
+    fn.id = (SemanticFunctionId)ctx->functions.count;
+    fn.project_id = ad->project_id;
+    fn.is_entry_project = (ad->project_id == ctx->entry_project_id);
+    fn.qualified_name = sema_make_qualified_name(ctx->result_arena, ns, owner_sym, ad->name);
+    fn.debug_name = fn.qualified_name;
+    fn.signature_type_id = ftid;
+    fn.call_conv = cc;
+    fn.return_kind = rk;
+    fn.linkage = ad->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
+    fn.intrinsic = ad->intrinsic;
+    fn.is_cold = ad->anns.is_cold;
+    fn.is_noinline = ad->anns.is_noinline;
+    fn.parameter_count = (uint32_t)pcount;
+    fn.source = ad->source;
+    fn.span = ad->span;
+    sema_func_vec_push(&ctx->functions, fn);
+    ad->func_id = fn.id;
+    ad->sig_resolving = false;
+    ad->sig_resolved = true;
+    return true;
+}
+
 static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns) {
     for (size_t i = 0; i < ns->symbols.count; ++i) {
         SemaSymbol *sym = ns->symbols.data[i];
@@ -1204,91 +1484,7 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
                 (void)sema_check_public_type_exposure(ctx, sym->project_id, sym->unit_index, sym->source, sym->span, btid);
             }
         } else if (sym->kind == SEMA_SYM_FUNC && !sym->is_generic) {
-            const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
-            SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
-            if (!sema_parse_call_conv(ctx, sym->project_id, sym->unit_index, sym->source, fd->calling_convention, &cc)) {
-                sym->poisoned = true;
-                continue;
-            }
-            size_t pcount = fd->parameters.count;
-            SemanticTypeId *ptids = NULL;
-            bool sig_ok = true;
-            if (pcount > 0) {
-                ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
-                for (size_t k = 0; k < pcount; ++k) {
-                    const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
-                    ptids[k] = sema_resolve_type(
-                        ctx, sym->project_id, sym->unit_index, ns, sym->source, cp->type, false, NULL, NULL
-                    );
-                    if (!sema_tid_is_valid(ptids[k])) sig_ok = false;
-                }
-            }
-            SemanticReturnKind rk = SEMANTIC_RETURN_NONE;
-            SemanticTypeId rtid = SEMANTIC_INVALID_ID;
-            if (fd->return_kind == SYNTAX_RETURN_NEVER) {
-                rk = SEMANTIC_RETURN_NEVER;
-            } else if (fd->return_kind == SYNTAX_RETURN_TYPE) {
-                rk = SEMANTIC_RETURN_VALUE;
-                rtid = sema_resolve_type(
-                    ctx, sym->project_id, sym->unit_index, ns, sym->source, fd->return_type, false, NULL, NULL
-                );
-                if (!sema_tid_is_valid(rtid)) sig_ok = false;
-            }
-            if (!sig_ok) {
-                sym->poisoned = true;
-                continue;
-            }
-            SemanticTypeId ftid = sema_intern_func(ctx, ptids, pcount, cc, rk, rtid);
-            if (!sema_tid_is_valid(ftid)) {
-                sym->poisoned = true;
-                continue;
-            }
-            if (cc != SEMANTIC_CALL_CONV_DEFAULT) {
-                if (!sema_check_c_abi_func_type(ctx, sym->project_id, sym->unit_index, sym->source, sym->span, ftid)) {
-                    sym->poisoned = true;
-                    continue;
-                }
-            }
-            if (sym->visibility == SEMA_VIS_PUBLIC) {
-                (void)sema_check_public_type_exposure(ctx, sym->project_id, sym->unit_index, sym->source, sym->span, ftid);
-            }
-            if (sym->anns.is_intrinsic) {
-                if (fd->body != NULL || cc != SEMANTIC_CALL_CONV_DEFAULT) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
-                    sym->poisoned = true;
-                    continue;
-                }
-                if (!sema_classify_core_intrinsic_func(ctx, ns, NULL, sym->name, fd, &sym->intrinsic)) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
-                    sym->poisoned = true;
-                    continue;
-                }
-            } else if (!sym->anns.is_import && fd->body == NULL) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_BODYLESS_DECLARATION_FORBIDDEN, sym->project_id, sym->unit_index, sym->source, sym->span);
-                sym->poisoned = true;
-                continue;
-            }
-
-            SemanticFunction fn;
-            memset(&fn, 0, sizeof(fn));
-            fn.id = (SemanticFunctionId)ctx->functions.count;
-            fn.project_id = sym->project_id;
-            fn.is_entry_project = (sym->project_id == ctx->entry_project_id);
-            fn.qualified_name = sema_make_qualified_name(ctx->result_arena, ns, NULL, sym->name);
-            fn.debug_name = fn.qualified_name;
-            fn.signature_type_id = ftid;
-            fn.call_conv = cc;
-            fn.return_kind = rk;
-            fn.linkage = sym->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
-            fn.intrinsic = sym->intrinsic;
-            fn.is_cold = sym->anns.is_cold;
-            fn.is_noinline = sym->anns.is_noinline;
-            fn.parameter_count = (uint32_t)pcount;
-            fn.source = sym->source;
-            fn.span = sym->span;
-            sema_func_vec_push(&ctx->functions, fn);
-            sym->func_id = fn.id;
-            sym->sig_resolved = true;
+            (void)sema_resolve_non_generic_func_sig(ctx, sym);
         } else if (sym->kind == SEMA_SYM_TYPE && !sym->is_generic) {
             /* Resolve non-generic associated let & func signatures */
             for (size_t a = 0; a < sym->assoc_decls.count; ++a) {
@@ -1303,91 +1499,7 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
                         (void)sema_check_public_type_exposure(ctx, ad->project_id, ad->unit_index, ad->source, ad->span, ad->binding_type_id);
                     }
                 } else {
-                    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)ad->ast_decl;
-                    SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
-                    if (!sema_parse_call_conv(ctx, ad->project_id, ad->unit_index, ad->source, fd->calling_convention, &cc)) {
-                        ad->poisoned = true;
-                        continue;
-                    }
-                    size_t pcount = fd->parameters.count;
-                    SemanticTypeId *ptids = NULL;
-                    bool sig_ok = true;
-                    if (pcount > 0) {
-                        ptids = (SemanticTypeId *)ae_arena_alloc(ctx->scratch, pcount * sizeof(SemanticTypeId), _Alignof(SemanticTypeId));
-                        for (size_t k = 0; k < pcount; ++k) {
-                            const SyntaxCallParameter *cp = (const SyntaxCallParameter *)fd->parameters.data[k];
-                            ptids[k] = sema_resolve_type(
-                                ctx, ad->project_id, ad->unit_index, ns, ad->source, cp->type, false, NULL, NULL
-                            );
-                            if (!sema_tid_is_valid(ptids[k])) sig_ok = false;
-                        }
-                    }
-                    SemanticReturnKind rk = SEMANTIC_RETURN_NONE;
-                    SemanticTypeId rtid = SEMANTIC_INVALID_ID;
-                    if (fd->return_kind == SYNTAX_RETURN_NEVER) {
-                        rk = SEMANTIC_RETURN_NEVER;
-                    } else if (fd->return_kind == SYNTAX_RETURN_TYPE) {
-                        rk = SEMANTIC_RETURN_VALUE;
-                        rtid = sema_resolve_type(
-                            ctx, ad->project_id, ad->unit_index, ns, ad->source, fd->return_type, false, NULL, NULL
-                        );
-                        if (!sema_tid_is_valid(rtid)) sig_ok = false;
-                    }
-                    if (!sig_ok) {
-                        ad->poisoned = true;
-                        continue;
-                    }
-                    SemanticTypeId ftid = sema_intern_func(ctx, ptids, pcount, cc, rk, rtid);
-                    if (!sema_tid_is_valid(ftid)) {
-                        ad->poisoned = true;
-                        continue;
-                    }
-                    if (cc != SEMANTIC_CALL_CONV_DEFAULT) {
-                        if (!sema_check_c_abi_func_type(ctx, ad->project_id, ad->unit_index, ad->source, ad->span, ftid)) {
-                            ad->poisoned = true;
-                            continue;
-                        }
-                    }
-                    if (ad->visibility == SEMA_VIS_PUBLIC) {
-                        (void)sema_check_public_type_exposure(ctx, ad->project_id, ad->unit_index, ad->source, ad->span, ftid);
-                    }
-                    if (ad->anns.is_intrinsic) {
-                        if (fd->body != NULL || cc != SEMANTIC_CALL_CONV_DEFAULT) {
-                            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
-                            ad->poisoned = true;
-                            continue;
-                        }
-                        if (!sema_classify_core_intrinsic_func(ctx, ns, sym, ad->name, fd, &ad->intrinsic)) {
-                            sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
-                            ad->poisoned = true;
-                            continue;
-                        }
-                    } else if (fd->body == NULL) {
-                        sema_emit_error(ctx, SEMANTIC_ERROR_BODYLESS_DECLARATION_FORBIDDEN, ad->project_id, ad->unit_index, ad->source, ad->span);
-                        ad->poisoned = true;
-                        continue;
-                    }
-
-                    SemanticFunction fn;
-                    memset(&fn, 0, sizeof(fn));
-                    fn.id = (SemanticFunctionId)ctx->functions.count;
-                    fn.project_id = ad->project_id;
-                    fn.is_entry_project = (ad->project_id == ctx->entry_project_id);
-                    fn.qualified_name = sema_make_qualified_name(ctx->result_arena, ns, sym, ad->name);
-                    fn.debug_name = fn.qualified_name;
-                    fn.signature_type_id = ftid;
-                    fn.call_conv = cc;
-                    fn.return_kind = rk;
-                    fn.linkage = ad->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
-                    fn.intrinsic = ad->intrinsic;
-                    fn.is_cold = ad->anns.is_cold;
-                    fn.is_noinline = ad->anns.is_noinline;
-                    fn.parameter_count = (uint32_t)pcount;
-                    fn.source = ad->source;
-                    fn.span = ad->span;
-                    sema_func_vec_push(&ctx->functions, fn);
-                    ad->func_id = fn.id;
-                    ad->sig_resolved = true;
+                    (void)sema_resolve_non_generic_assoc_func_sig(ctx, sym, ad);
                 }
             }
         }

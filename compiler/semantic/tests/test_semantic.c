@@ -47,7 +47,7 @@ static void destroy_real_core(void) {
 }
 
 void setUp(void) {}
-void tearDown(void) {}
+void tearDown(void) { fflush(stdout); }
 
 /* Sentinel source pointer: instructs run_projects to splice in the 23 real core/src units */
 static const char *const kMinimalCoreSource = "__USE_REAL_CORE__";
@@ -2466,7 +2466,532 @@ static void test_semantic_cold_noinline_and_target_feature(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_edge_comprehensive_pass(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Integer & float edge const-eval */
+    {
+        const char *code =
+            "let SH_MOD: &readonly u32 = @const(1u32 << 32u);\n"
+            "let ASR_NEG: &readonly i8 = @const(-8i8 >> 1u);\n"
+            "let MIN_I8: &readonly i8 = @const(-128i8);\n"
+            "let DBL_NEG_MIN: &readonly i8 = @const(--128i8);\n"
+            "let SUBN: &readonly f32 = @const(1e-45f32);\n"
+            "let ZERO_EQ: &readonly bool = @const(-0.0f32 == 0.0f32);\n"
+            "let NAN_V: f32 = 0.0f32 / 0.0f32;\n"
+            "let NAN_NE: &readonly bool = @const(NAN_V != NAN_V);\n"
+            "let NAN_EQ: &readonly bool = @const(NAN_V == NAN_V);\n"
+            "let NAN_LT: &readonly bool = @const(NAN_V < 0.0f32);\n"
+            "let FTOI_NAN: &readonly i32 = @const(@ftoi(i32, NAN_V));\n"
+            "let FTOI_PINF: &readonly i8 = @const(@ftoi(i8, 1.0f32 / 0.0f32));\n"
+            "let FTOI_NINF: &readonly i8 = @const(@ftoi(i8, -1.0f32 / 0.0f32));\n"
+            "let FTOI_U8_NEG: &readonly u8 = @const(@ftoi(u8, -1.0f32));\n"
+            "let FTOI_I64_HI: &readonly i64 = @const(@ftoi(i64, 1e30));\n"
+            "let FTOI_I64_LO: &readonly i64 = @const(@ftoi(i64, -1e30));\n"
+            "let FTOI_U64_HI: &readonly u64 = @const(@ftoi(u64, 1e30));\n"
+            "let EXACT_NAN: f32 = @bitcast(f32, 0x7FC0_1234u32);\n"
+            "let NEG_EXACT_NAN_BITS: &readonly u32 = @const(@bitcast(u32, -@ftof(f32, EXACT_NAN)));\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
+        assert_ok_res(r, "int/float const edges");
+        TEST_ASSERT_EQUAL_UINT64(1u, find_global_by_dname(r.program, "SH_MOD")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0xFCu, find_global_by_dname(r.program, "ASR_NEG")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x80u, find_global_by_dname(r.program, "MIN_I8")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x80u, find_global_by_dname(r.program, "DBL_NEG_MIN")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(1u, find_global_by_dname(r.program, "SUBN")->initializer.data.float_bits);
+        TEST_ASSERT_TRUE(find_global_by_dname(r.program, "ZERO_EQ")->initializer.data.bool_val);
+        TEST_ASSERT_TRUE(find_global_by_dname(r.program, "NAN_NE")->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(find_global_by_dname(r.program, "NAN_EQ")->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(find_global_by_dname(r.program, "NAN_LT")->initializer.data.bool_val);
+        TEST_ASSERT_EQUAL_UINT64(0u, find_global_by_dname(r.program, "FTOI_NAN")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(127u, find_global_by_dname(r.program, "FTOI_PINF")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x80u, find_global_by_dname(r.program, "FTOI_NINF")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0u, find_global_by_dname(r.program, "FTOI_U8_NEG")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x7FFFFFFFFFFFFFFFull, find_global_by_dname(r.program, "FTOI_I64_HI")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x8000000000000000ull, find_global_by_dname(r.program, "FTOI_I64_LO")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0xFFFFFFFFFFFFFFFFull, find_global_by_dname(r.program, "FTOI_U64_HI")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0xFFC01234u, find_global_by_dname(r.program, "NEG_EXACT_NAN_BITS")->initializer.data.int_bits);
+
+        /* Negative literal & div/rem overflow checks */
+        assert_err_res(run_single_app(sm, ast, out, "let X: i8 = -(128i8);\n", opts), SEMANTIC_ERROR_LITERAL_OUT_OF_RANGE, "-(128i8)");
+        assert_err_res(run_single_app(sm, ast, out, "let X: u8 = -0u8;\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "-0u8");
+        assert_err_res(run_single_app(sm, ast, out, "let X: i8 = -128i8 / -1i8;\n", opts), SEMANTIC_ERROR_CONST_EVAL_FAILURE, "i8 min / -1");
+        assert_err_res(run_single_app(sm, ast, out, "let X: i8 = -128i8 % -1i8;\n", opts), SEMANTIC_ERROR_CONST_EVAL_FAILURE, "i8 min % -1");
+        assert_err_res(run_single_app(sm, ast, out, "let X: f32 = 1e-50f32;\n", opts), SEMANTIC_ERROR_LITERAL_OUT_OF_RANGE, "underflow f32");
+        assert_err_res(run_single_app(sm, ast, out, "let X: f32 = 1e39f32;\n", opts), SEMANTIC_ERROR_LITERAL_OUT_OF_RANGE, "overflow f32");
+        assert_err_res(run_single_app(sm, ast, out, "let X: u32 = @bitcast(u32, 0.0f32 / 0.0f32);\n", opts), SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "arith nan bitcast");
+    }
+
+    /* 2. Reference permission narrowing & invariance matrix */
+    {
+        const char *ok_code =
+            "func ok(rw: &i32) {\n"
+            "    let ro: &readonly i32 = rw;\n"
+            "    let wo: &writeonly i32 = rw;\n"
+            "    let n1: &noaccess i32 = ro;\n"
+            "    let n2: &noaccess i32 = wo;\n"
+            "    let n3: &noaccess i32 = rw;\n"
+            "    let cmp: bool = ro == wo && ro == n1 && n2 == n3;\n"
+            "}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_code, opts), "ref narrowing ok");
+        assert_err_res(run_single_app(sm, ast, out, "func f(ro: &readonly i32) { let wo: &writeonly i32 = ro; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "ro->wo");
+        assert_err_res(run_single_app(sm, ast, out, "func f(wo: &writeonly i32) { let ro: &readonly i32 = wo; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "wo->ro");
+        assert_err_res(run_single_app(sm, ast, out, "func f(na: &noaccess i32) { let ro: &readonly i32 = na; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "na->ro");
+        assert_err_res(run_single_app(sm, ast, out, "func f(pp: & &i32) { let q: & &readonly i32 = pp; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "nested ref invariant");
+        assert_err_res(run_single_app(sm, ast, out, "func f(a: [2u]&i32) { let b: [2u]&readonly i32 = a; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array ref invariant");
+    }
+
+    /* 3. Defer control-flow edges */
+    {
+        const char *ok_defer =
+            "func die(): never { trap(@location()); }\n"
+            "func ok(): i32 {\n"
+            "    defer {\n"
+            "        let i = @var(0);\n"
+            "        while (*i < 3) {\n"
+            "            set i = *i + 1;\n"
+            "            if (*i == 2) { break; }\n"
+            "            continue;\n"
+            "        }\n"
+            "    }\n"
+            "    defer die();\n"
+            "    return 42;\n"
+            "}\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_defer, opts);
+        assert_ok_res(r, "defer internal loop & never");
+        TEST_ASSERT_FALSE_MESSAGE(has_diag(r, SEMANTIC_INFO_UNREACHABLE_CODE, DIAGNOSTIC_SEVERITY_INFO), "defer never must not mark following stmt unreachable");
+
+        assert_err_res(run_single_app(sm, ast, out, "func f() { while (true) { defer break; } }\n", opts), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "defer break escape");
+        assert_err_res(run_single_app(sm, ast, out, "func f() { while (true) { defer continue; } }\n", opts), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "defer continue escape");
+        assert_err_res(run_single_app(sm, ast, out, "func f() { defer return; }\n", opts), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "defer return");
+        assert_err_res(run_single_app(sm, ast, out, "func f() { defer { defer {} } }\n", opts), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "nested defer");
+    }
+
+    /* 4. Cross-project non-transitive type access (app -> service -> model) */
+    {
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec model_u[1] = {{
+            "model.ae",
+            "@public struct Item { @public id: u32, @internal secret: u32 }\n"
+            "@public func make(): Item { return Item{ id = 7u32, secret = 9u32 }; }\n",
+            false
+        }};
+        TestUnitSpec svc_u[1] = {{
+            "service.ae",
+            "@public func create(): model::Item { return model::make(); }\n"
+            "@public func consume(x: model::Item): u32 { return x.id; }\n",
+            false
+        }};
+        TestUnitSpec app_ok_u[1] = {{
+            "main.ae",
+            "func run(): u32 {\n"
+            "    let id: u32 = service::create().id;\n"
+            "    return service::consume(service::create()) + id;\n"
+            "}\n",
+            false
+        }};
+        SemanticProjectDepInput svc_deps[1] = {{AE_STRING_VIEW_LIT("model"), 1}};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("service"), 2}};
+        TestProjectSpec projs[4];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
+        projs[1].project_key = "model"; projs[1].units = model_u; projs[1].unit_count = 1;
+        projs[2].project_key = "service"; projs[2].deps = svc_deps; projs[2].dep_count = 1; projs[2].units = svc_u; projs[2].unit_count = 1;
+        projs[3].project_key = "app"; projs[3].is_entry = true; projs[3].deps = app_deps; projs[3].dep_count = 1; projs[3].units = app_ok_u; projs[3].unit_count = 1;
+        assert_ok_res(run_projects(sm, ast, out, projs, 4, opts), "non-transitive pub field ok");
+
+        TestUnitSpec app_bad_priv[1] = {{"main.ae", "func run(): u32 { return service::create().secret; }\n", false}};
+        projs[3].units = app_bad_priv;
+        assert_err_res(run_projects(sm, ast, out, projs, 4, opts), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "non-transitive priv field");
+
+        TestUnitSpec app_bad_path[1] = {{"main.ae", "func run() { let x: model::Item = service::create(); }\n", false}};
+        projs[3].units = app_bad_path;
+        assert_err_res(run_projects(sm, ast, out, projs, 4, opts), SEMANTIC_ERROR_UNRESOLVED_NAME, "non-transitive direct path");
+    }
+
+    /* 5. Indirect generic recursive instantiation cycle (A$[T] -> &B$[T] -> &A$[&T]) */
+    {
+        const char *ok_mutual =
+            "struct A$[T] { b: &B$[T] }\n"
+            "struct B$[T] { a: &A$[T] }\n"
+            "func f(p: &A$[i32]) {}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_mutual, opts), "mutual same-arg generic recursion ok");
+
+        const char *bad_mutual =
+            "struct A$[T] { b: &B$[T] }\n"
+            "struct B$[T] { a: &A$[&T] }\n"
+            "func f(p: &A$[i32]) {}\n";
+        assert_err_res(run_single_app(sm, ast, out, bad_mutual, opts), SEMANTIC_ERROR_GENERIC_RECURSIVE_INSTANTIATION, "mutual growing generic recursion");
+    }
+
+    /* 6. @entry ignored in dependency projects & test builds (even multiple / non-zero params) */
+    {
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec dep_u[1] = {{
+            "lib.ae",
+            "@entry @public func dep_entry1(x: i32): i32 { return x; }\n"
+            "@entry @public func dep_entry2() {}\n",
+            false
+        }};
+        TestUnitSpec app_u[1] = {{
+            "main.ae",
+            "@entry func main() { dep::dep_entry2(); }\n",
+            false
+        }};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("dep"), 1}};
+        TestProjectSpec projs[3];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
+        projs[1].project_key = "dep"; projs[1].units = dep_u; projs[1].unit_count = 1;
+        projs[2].project_key = "app"; projs[2].is_entry = true; projs[2].deps = app_deps; projs[2].dep_count = 1; projs[2].units = app_u; projs[2].unit_count = 1;
+        SemanticAnalyzeResult r = run_projects(sm, ast, out, projs, 3, opts);
+        assert_ok_res(r, "@entry ignored in dep");
+        TEST_ASSERT_TRUE(r.program->has_entry);
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_zeroed_scalar_and_neg_float(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. -@zeroed(f32) and -@zeroed(f64) must be -0.0 with known bits, NOT indeterminate/NaN! */
+    {
+        const char *neg_code =
+            "let NEG_Z_F32: &readonly f32 = @const(-@zeroed(f32));\n"
+            "let NEG_Z_BITS: &readonly u32 = @const(@bitcast(u32, -@zeroed(f32)));\n"
+            "let NEG_Z_F64: &readonly f64 = @const(-@zeroed(f64));\n"
+            "let NEG_Z_F64_BITS: &readonly u64 = @const(@bitcast(u64, -@zeroed(f64)));\n";
+        SemanticAnalyzeResult rn = run_single_app(sm, ast, out, neg_code, opts);
+        assert_ok_res(rn, "-@zeroed(f32/f64) bitcast");
+        TEST_ASSERT_EQUAL_UINT64(0x80000000ull, find_global_by_dname(rn.program, "NEG_Z_F32")->initializer.data.float_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x80000000ull, find_global_by_dname(rn.program, "NEG_Z_BITS")->initializer.data.int_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x8000000000000000ull, find_global_by_dname(rn.program, "NEG_Z_F64")->initializer.data.float_bits);
+        TEST_ASSERT_EQUAL_UINT64(0x8000000000000000ull, find_global_by_dname(rn.program, "NEG_Z_F64_BITS")->initializer.data.int_bits);
+    }
+
+    /* 2. @zeroed(usize) in generic const arg & array length, and @zeroed(bool) in require */
+    {
+        const char *code =
+            "let Z_USIZE: usize = @zeroed(usize);\n"
+            "struct Tag$[N: usize] { x: u8 }\n"
+            "let T0: Tag$[Z_USIZE] = Tag$[0u]{ x = 1u8 };\n"
+            "let T1: Tag$[@zeroed(usize)] = T0;\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
+        assert_ok_res(r, "@zeroed(usize) generic const arg");
+    }
+
+    /* require (@zeroed(bool)) must fail STATIC_REQUIRE_FAILED, not TYPE_MISMATCH */
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct Bad$[T] require (@zeroed(bool)) { x: u8 }\n", opts),
+        SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
+        "require @zeroed(bool)"
+    );
+    /* [@zeroed(usize)]u8 must fail INVALID_ARRAY_LENGTH, not TYPE_MISMATCH */
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct BadArr { a: [@zeroed(usize)]u8 }\n", opts),
+        SEMANTIC_ERROR_INVALID_ARRAY_LENGTH,
+        "[@zeroed(usize)]u8"
+    );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_stage2_forward_const_types(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* Order-independent forward reference to structs/unions/variants inside Stage 2 layout const exprs */
+    const char *code =
+        "@align(@bitcast(Wrap, 16u).v)\n"
+        "struct AlignedFwd { x: u8 }\n"
+        "struct Holder {\n"
+        "    a: [Pair{ x = 2u, y = 3u }.x]u8,\n"
+        "    b: [@bitcast(Wrap, 4u).v]u8,\n"
+        "    c: [U{ n = 5u }.n]u8,\n"
+        "    d: [(V::Val{ 6u } as V::Val)]u8,\n"
+        "}\n"
+        "struct Pair { x: usize, y: usize }\n"
+        "struct Wrap { v: usize }\n"
+        "union U { n: usize }\n"
+        "variant V: u8 { Empty, Val: usize }\n";
+    SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
+    assert_ok_res(r, "stage2 forward const composite/bitcast/union/variant/align");
+    const SemanticType *ht = find_type_by_name(r.program, "Holder");
+    TEST_ASSERT_NOT_NULL(ht);
+    TEST_ASSERT_EQUAL_UINT64(17u, ht->size);
+    const SemanticType *at = find_type_by_name(r.program, "AlignedFwd");
+    TEST_ASSERT_NOT_NULL(at);
+    TEST_ASSERT_EQUAL_UINT64(16u, at->align);
+    TEST_ASSERT_EQUAL_UINT64(16u, at->size);
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_generic_def_check_dependent_types(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* Uninstantiated generics MUST reject type-invalid dependent const exprs at definition time */
+    assert_err_res(run_single_app(sm, ast, out, "struct B1$[N: usize] require (N + true == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "N + true");
+    assert_err_res(run_single_app(sm, ast, out, "struct B2$[N: usize] require (-N == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "-N");
+    assert_err_res(run_single_app(sm, ast, out, "struct B3$[N: usize] require (!N) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "!N");
+    assert_err_res(run_single_app(sm, ast, out, "struct B4$[N: usize] require (N << 1 == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "N << 1i32");
+    assert_err_res(run_single_app(sm, ast, out, "struct B5$[N: usize] require (N + 1u) { x: u8 }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "require non-bool usize");
+    assert_err_res(run_single_app(sm, ast, out, "struct B6$[N: usize] { a: [N == 1u]u8 }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array len bool");
+    assert_err_res(run_single_app(sm, ast, out, "struct B7$[N: usize] require (@itoi(bool, N) == false) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@itoi(bool, N)");
+    assert_err_res(run_single_app(sm, ast, out, "struct B8$[N: usize] require (@ftoi(usize, N) == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@ftoi(usize, N)");
+    assert_err_res(run_single_app(sm, ast, out, "struct B9$[N: usize] require ((N + 1u) && true) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "(N+1) && true");
+    assert_err_res(run_single_app(sm, ast, out, "struct B10$[N: usize] require (@etoi(N) == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@etoi(N)");
+
+    /* Valid dependent array length equivalence & mismatch at instantiation */
+    const char *ok_dep_arr =
+        "func copy$[N: usize](a: [N + 1u]u8): [1u + N]u8 { return a; }\n"
+        "func use(): [4u]u8 { return copy$[3u]([4u]u8{ 1u8, 2u8, 3u8, 4u8 }); }\n";
+    assert_ok_res(run_single_app(sm, ast, out, ok_dep_arr, opts), "dependent [N+1] == [1+N]");
+
+    const char *bad_dep_arr =
+        "func bad$[N: usize](a: [N + 1u]u8): [N + 2u]u8 { return a; }\n"
+        "func use(): [5u]u8 { return bad$[3u]([4u]u8{ 1u8, 2u8, 3u8, 4u8 }); }\n";
+    assert_err_res(run_single_app(sm, ast, out, bad_dep_arr, opts), SEMANTIC_ERROR_TYPE_MISMATCH, "dependent [N+1] != [N+2] on inst");
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_short_circuit_bitcast_and_union(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    const char *code =
+        "union U { raw: u8, flag: bool }\n"
+        "let OK1: &readonly bool = @const(false && @bitcast(bool, 2u8));\n"
+        "let OK2: &readonly bool = @const(false && U{ raw = 2u8 }.flag);\n"
+        "let OK3: &readonly bool = @const(true || @bitcast(bool, 2u8));\n";
+    SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
+    assert_ok_res(r, "short-circuit skips bitcast & union repr checks");
+    TEST_ASSERT_FALSE(find_global_by_dname(r.program, "OK1")->initializer.data.bool_val);
+    TEST_ASSERT_FALSE(find_global_by_dname(r.program, "OK2")->initializer.data.bool_val);
+    TEST_ASSERT_TRUE(find_global_by_dname(r.program, "OK3")->initializer.data.bool_val);
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_bodyless_duplicate_or_shadowing_params(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    assert_err_res(
+        run_single_app(sm, ast, out, "@import(\"c_dup\") func c_dup(x: i32, x: i32) cdecl;\n", opts),
+        SEMANTIC_ERROR_SHADOWING_FORBIDDEN,
+        "import duplicate param"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "let G: i32 = 1;\n@import(\"c_sh\") func c_sh(G: i32) cdecl;\n", opts),
+        SEMANTIC_ERROR_SHADOWING_FORBIDDEN,
+        "import shadowing param"
+    );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_stage2_func_and_import_edges(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Valid Stage 2 func ref inside composite literal */
+    const char *fn_code =
+        "func foo() {}\n"
+        "struct Pair { f: &func(), n: usize }\n"
+        "struct S { a: [Pair{ f = foo, n = 4u }.n]u8 }\n";
+    SemanticAnalyzeResult rf = run_single_app(sm, ast, out, fn_code, opts);
+    assert_ok_res(rf, "Stage 2 Pair{f=foo, n=4u}.n");
+    const SemanticType *st = find_type_by_name(rf.program, "S");
+    TEST_ASSERT_NOT_NULL(st);
+    TEST_ASSERT_EQUAL_UINT64(4u, st->size);
+
+    /* 2. Cyclic Stage 2 func sig dependency must report STATIC_DEPENDENCY_CYCLE */
+    const char *cyc_code =
+        "struct Pair { f: &func([4u]u8), n: usize }\n"
+        "func foo(x: [Pair{ f = foo, n = 4u }.n]u8) {}\n";
+    assert_err_res(
+        run_single_app(sm, ast, out, cyc_code, opts),
+        SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE,
+        "Stage 2 cyclic func sig"
+    );
+
+    /* 3. Dynamic-imported func in Stage 2 layout expr must report INVALID_STATIC_INITIALIZER */
+    {
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec app_u[1] = {{
+            "main.ae",
+            "@import(dynlib, \"dyn_fn\") func dyn_fn() cdecl;\n"
+            "struct Pair { f: &func() cdecl, n: usize }\n"
+            "struct S { a: [Pair{ f = dyn_fn, n = 4u }.n]u8 }\n",
+            false
+        }};
+        SemanticLibraryInput libs[1] = {{AE_STRING_VIEW_LIT("dynlib"), SEMANTIC_LIBRARY_DYNAMIC}};
+        TestProjectSpec projs[2];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
+        projs[1].project_key = "app"; projs[1].is_entry = true; projs[1].libs = libs; projs[1].lib_count = 1; projs[1].units = app_u; projs[1].unit_count = 1;
+        assert_err_res(
+            run_projects(sm, ast, out, projs, 2, opts),
+            SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER,
+            "Stage 2 dynamic import func"
+        );
+    }
+
+    /* 4. Referencing an @import let in Stage 2 must report NOT_CONSTANT_EXPRESSION, NOT segfault! */
+    const char *imp_code =
+        "@import(\"ext_x\") let EXT: &i32;\n"
+        "struct S { a: [@bitcast(usize, EXT)]u8 }\n";
+    assert_err_res(
+        run_single_app(sm, ast, out, imp_code, opts),
+        SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION,
+        "Stage 2 @import let ref"
+    );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_targets_locals_and_capability_forwarding(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+
+    /* 1. Target layout matrix: linux-x86 (align_i64=4) vs windows-x86 (align_i64=8) vs align limits */
+    {
+        const char *lay_code = "struct P { a: u8, b: i64 }\n";
+        SemanticOptions lin32 = make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL);
+        SemanticOptions win32 = make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL);
+        SemanticAnalyzeResult rl = run_single_app(sm, ast, out, lay_code, lin32);
+        SemanticAnalyzeResult rw = run_single_app(sm, ast, out, lay_code, win32);
+        assert_ok_res(rl, "linux-x86 layout");
+        assert_ok_res(rw, "windows-x86 layout");
+        const SemanticType *pl = find_type_by_name(rl.program, "P");
+        const SemanticType *pw = find_type_by_name(rw.program, "P");
+        TEST_ASSERT_EQUAL_UINT64(4u, pl->align);
+        TEST_ASSERT_EQUAL_UINT64(12u, pl->size);
+        TEST_ASSERT_EQUAL_UINT64(4u, pl->data.record.fields.data[1].offset);
+        TEST_ASSERT_EQUAL_UINT64(8u, pw->align);
+        TEST_ASSERT_EQUAL_UINT64(16u, pw->size);
+        TEST_ASSERT_EQUAL_UINT64(8u, pw->data.record.fields.data[1].offset);
+
+        SemanticOptions win64 = make_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL);
+        SemanticOptions mac64 = make_opts(SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL);
+        assert_err_res(run_single_app(sm, ast, out, "@align(8192u) struct A { x: u8 }\n", win64), SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "win64 align > 4096");
+        assert_ok_res(run_single_app(sm, ast, out, "@align(32768u) struct A { x: u8 }\n", mac64), "macos align == 32768");
+        assert_err_res(run_single_app(sm, ast, out, "@align(65536u) struct A { x: u8 }\n", mac64), SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "macos align > 32768");
+    }
+
+    /* 2. Local let inference & lazy const chain in generics */
+    {
+        SemanticOptions opts = default_opts();
+        const char *ok_local =
+            "func f$[N: usize]() require (N >= 1u) {\n"
+            "    let m = N * 2u;\n"
+            "    let p = @var_uninit([m]u8);\n"
+            "    let q = @var(1u16);\n"
+            "    set q = 2u16;\n"
+            "}\n"
+            "func use() { f$[4u](); }\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_local, opts), "local let inference + generic lazy const");
+
+        assert_err_res(
+            run_single_app(sm, ast, out, "func g() {}\nfunc f() { let x = g(); }\n", opts),
+            SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE,
+            "let x = void_call()"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func die(): never { trap(@location()); }\nfunc f() { let x = die(); }\n", opts),
+            SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE,
+            "let x = never_call()"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f$[T](n: usize) { let k = n + 1u; let a: [k]u8 = @zeroed([k]u8); }\n", opts),
+            SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION,
+            "generic def-check local let depending on runtime param"
+        );
+    }
+
+    /* 3. Cross-project capability forwarding preserves caller visibility */
+    {
+        SemanticOptions opts = default_opts();
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec lib_u[1] = {{
+            "lib.ae",
+            "@public func call_f$[T](x: T): i32 require T::f(T): i32 { return T::f(x); }\n"
+            "@public func forward_f$[T](x: T): i32 require T::f(T): i32 { return call_f$[T](x); }\n",
+            false
+        }};
+        TestUnitSpec app_u[1] = {{
+            "main.ae",
+            "struct Secret { v: i32 }\n"
+            "func Secret::f(x: Secret): i32 { return x.v + 1; }\n"
+            "func run(): i32 { return lib::forward_f$[Secret](Secret{ v = 41 }); }\n",
+            false
+        }};
+        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("lib"), 1}};
+        TestProjectSpec projs[3];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
+        projs[1].project_key = "lib"; projs[1].units = lib_u; projs[1].unit_count = 1;
+        projs[2].project_key = "app"; projs[2].is_entry = true; projs[2].deps = app_deps; projs[2].dep_count = 1; projs[2].units = app_u; projs[2].unit_count = 1;
+        assert_ok_res(run_projects(sm, ast, out, projs, 3, opts), "cross-project capability forwarding ok");
+    }
+
+    /* 4. Generic associated let: @static mutual self-ref & @thread_local rejected in static init */
+    {
+        SemanticOptions opts = default_opts();
+        const char *ok_glet =
+            "struct Node$[T] { next: &Node$[T], val: T }\n"
+            "let Node$[T]::SELF: &Node$[T] = @static(Node$[T]{ next = Node$[T]::SELF, val = @zeroed(T) });\n"
+            "func use(): &Node$[i32] { return Node$[i32]::SELF; }\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_glet, opts), "generic assoc @static self-ref");
+
+        const char *bad_gtls =
+            "struct Holder$[T] { v: T }\n"
+            "let Holder$[T]::TLS: &T = @thread_local(@zeroed(T));\n"
+            "let BAD: &i32 = Holder$[i32]::TLS;\n";
+        assert_err_res(run_single_app(sm, ast, out, bad_gtls, opts), SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, "generic assoc @thread_local in static init");
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
         return run_death_case(argv[2]);
@@ -2496,6 +3021,14 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_simd_and_mask);
     RUN_TEST(test_semantic_generic_error_dedup_and_scale);
     RUN_TEST(test_semantic_cold_noinline_and_target_feature);
+    RUN_TEST(test_semantic_edge_comprehensive_pass);
+    RUN_TEST(test_semantic_zeroed_scalar_and_neg_float);
+    RUN_TEST(test_semantic_stage2_forward_const_types);
+    RUN_TEST(test_semantic_generic_def_check_dependent_types);
+    RUN_TEST(test_semantic_short_circuit_bitcast_and_union);
+    RUN_TEST(test_semantic_bodyless_duplicate_or_shadowing_params);
+    RUN_TEST(test_semantic_stage2_func_and_import_edges);
+    RUN_TEST(test_semantic_targets_locals_and_capability_forwarding);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;
