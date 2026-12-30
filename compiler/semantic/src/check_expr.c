@@ -723,7 +723,7 @@ static const SemanticExpr *check_builtin_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);
             return NULL;
         }
-        if (ntid != ctx->core_types.type_isize) {
+        if (ntid != ctx->core_types.type_isize && ntid != ctx->core_types.type_usize) {
             sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[1]->span);
             return NULL;
         }

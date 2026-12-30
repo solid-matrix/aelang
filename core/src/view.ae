@@ -35,7 +35,7 @@ func View$[T]::at(v: View$[T], index: usize): &readonly T {
     if (index >= v.len) {
         trap("View::at: out of range: index out of bounds");
     }
-    return @offset(v.data, @itoi(isize, index));
+    return @offset(v.data, index);
 }
 
 @public
@@ -43,7 +43,7 @@ func View$[T]::get(v: View$[T], index: usize): Result$[T, Error] {
     if (index >= v.len) {
         return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Ok{ *@offset(v.data, @itoi(isize, index)) };
+    return Result$[T, Error]::Ok{ *@offset(v.data, index) };
 }
 
 @public
@@ -55,7 +55,7 @@ func View$[T]::sub(v: View$[T], start: usize, count: usize): View$[T] {
         return View$[T]::empty();
     }
     return View$[T]{
-        data = @offset(v.data, @itoi(isize, start)),
+        data = @offset(v.data, start),
         len = count,
     };
 }
@@ -66,7 +66,7 @@ func view_simd_find_u16(ptr: &readonly u16, len: usize, needle: u16): Option$[us
     if (len >= 8u) {
         let target = Simd$[u16, 8u]::splat(needle);
         while (*idx + 8u <= len) {
-            let chunk = Simd$[u16, 8u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let chunk = Simd$[u16, 8u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u16, 8u]::first_true(Simd$[u16, 8u]::lanes_equal(chunk, target));
             if (hit is Option$[usize]::Some) {
                 return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
@@ -75,7 +75,7 @@ func view_simd_find_u16(ptr: &readonly u16, len: usize, needle: u16): Option$[us
         }
     }
     while (*idx < len) {
-        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+        if (*@offset(ptr, *idx) == needle) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -89,7 +89,7 @@ func view_simd_find_u32(ptr: &readonly u32, len: usize, needle: u32): Option$[us
     if (len >= 4u) {
         let target = Simd$[u32, 4u]::splat(needle);
         while (*idx + 4u <= len) {
-            let chunk = Simd$[u32, 4u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let chunk = Simd$[u32, 4u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u32, 4u]::first_true(Simd$[u32, 4u]::lanes_equal(chunk, target));
             if (hit is Option$[usize]::Some) {
                 return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
@@ -98,7 +98,7 @@ func view_simd_find_u32(ptr: &readonly u32, len: usize, needle: u32): Option$[us
         }
     }
     while (*idx < len) {
-        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+        if (*@offset(ptr, *idx) == needle) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -112,7 +112,7 @@ func view_simd_find_u64(ptr: &readonly u64, len: usize, needle: u64): Option$[us
     if (len >= 2u) {
         let target = Simd$[u64, 2u]::splat(needle);
         while (*idx + 2u <= len) {
-            let chunk = Simd$[u64, 2u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let chunk = Simd$[u64, 2u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u64, 2u]::first_true(Simd$[u64, 2u]::lanes_equal(chunk, target));
             if (hit is Option$[usize]::Some) {
                 return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
@@ -121,7 +121,7 @@ func view_simd_find_u64(ptr: &readonly u64, len: usize, needle: u64): Option$[us
         }
     }
     while (*idx < len) {
-        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+        if (*@offset(ptr, *idx) == needle) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -135,7 +135,7 @@ func view_simd_find_f32(ptr: &readonly f32, len: usize, needle: f32): Option$[us
     if (len >= 4u) {
         let target = Simd$[f32, 4u]::splat(needle);
         while (*idx + 4u <= len) {
-            let chunk = Simd$[f32, 4u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let chunk = Simd$[f32, 4u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[f32, 4u]::first_true(Simd$[f32, 4u]::lanes_equal(chunk, target));
             if (hit is Option$[usize]::Some) {
                 return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
@@ -144,7 +144,7 @@ func view_simd_find_f32(ptr: &readonly f32, len: usize, needle: f32): Option$[us
         }
     }
     while (*idx < len) {
-        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+        if (*@offset(ptr, *idx) == needle) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -158,7 +158,7 @@ func view_simd_find_f64(ptr: &readonly f64, len: usize, needle: f64): Option$[us
     if (len >= 2u) {
         let target = Simd$[f64, 2u]::splat(needle);
         while (*idx + 2u <= len) {
-            let chunk = Simd$[f64, 2u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
+            let chunk = Simd$[f64, 2u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[f64, 2u]::first_true(Simd$[f64, 2u]::lanes_equal(chunk, target));
             if (hit is Option$[usize]::Some) {
                 return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
@@ -167,7 +167,7 @@ func view_simd_find_f64(ptr: &readonly f64, len: usize, needle: f64): Option$[us
         }
     }
     while (*idx < len) {
-        if (*@offset(ptr, @itoi(isize, *idx)) == needle) {
+        if (*@offset(ptr, *idx) == needle) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -179,7 +179,7 @@ func view_simd_find_f64(ptr: &readonly f64, len: usize, needle: f64): Option$[us
 func view_simd_equal_f32(left: &readonly f32, right: &readonly f32, len: usize): bool {
     let idx = @var(0u);
     while (*idx + 4u <= len) {
-        let off = @itoi(isize, *idx);
+        let off = *idx;
         let va = Simd$[f32, 4u]::unaligned_load(@offset(left, off));
         let vb = Simd$[f32, 4u]::unaligned_load(@offset(right, off));
         if (!Simd$[f32, 4u]::equal(va, vb)) {
@@ -188,7 +188,7 @@ func view_simd_equal_f32(left: &readonly f32, right: &readonly f32, len: usize):
         set idx = *idx + 4u;
     }
     while (*idx < len) {
-        let off = @itoi(isize, *idx);
+        let off = *idx;
         if (*@offset(left, off) != *@offset(right, off)) {
             return false;
         }
@@ -201,7 +201,7 @@ func view_simd_equal_f32(left: &readonly f32, right: &readonly f32, len: usize):
 func view_simd_equal_f64(left: &readonly f64, right: &readonly f64, len: usize): bool {
     let idx = @var(0u);
     while (*idx + 2u <= len) {
-        let off = @itoi(isize, *idx);
+        let off = *idx;
         let va = Simd$[f64, 2u]::unaligned_load(@offset(left, off));
         let vb = Simd$[f64, 2u]::unaligned_load(@offset(right, off));
         if (!Simd$[f64, 2u]::equal(va, vb)) {
@@ -210,7 +210,7 @@ func view_simd_equal_f64(left: &readonly f64, right: &readonly f64, len: usize):
         set idx = *idx + 2u;
     }
     while (*idx < len) {
-        let off = @itoi(isize, *idx);
+        let off = *idx;
         if (*@offset(left, off) != *@offset(right, off)) {
             return false;
         }
@@ -252,7 +252,7 @@ func View$[T]::find(v: View$[T], needle: T): Option$[usize]
     }
     let idx = @var(0u);
     while (*idx < v.len) {
-        if (T::equal(*@offset(v.data, @itoi(isize, *idx)), needle)) {
+        if (T::equal(*@offset(v.data, *idx), needle)) {
             return Option$[usize]::Some{ *idx };
         }
         set idx = *idx + 1u;
@@ -292,7 +292,7 @@ func View$[T]::equal(left: View$[T], right: View$[T]): bool
     }
     let idx = @var(0u);
     while (*idx < left.len) {
-        let offset = @itoi(isize, *idx);
+        let offset = *idx;
         if (!T::equal(*@offset(left.data, offset), *@offset(right.data, offset))) {
             return false;
         }
@@ -322,7 +322,7 @@ func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
     }
     let idx = @var(0u);
     while (*idx < *min_len) {
-        let offset = @itoi(isize, *idx);
+        let offset = *idx;
         let ord = T::compare(*@offset(left.data, offset), *@offset(right.data, offset));
         if (!(ord is Ordering::Equal)) {
             return ord;
@@ -339,7 +339,7 @@ func View$[T]::hash(h: &Hasher, v: View$[T])
     Hasher::write_usize(h, v.len);
     let idx = @var(0u);
     while (*idx < v.len) {
-        T::hash(h, *@offset(v.data, @itoi(isize, *idx)));
+        T::hash(h, *@offset(v.data, *idx));
         set idx = *idx + 1u;
     }
 }
@@ -363,7 +363,7 @@ func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
                 return st_sep;
             }
         }
-        let st_el = T::format(w, *@offset(v.data, @itoi(isize, *idx)), "");
+        let st_el = T::format(w, *@offset(v.data, *idx), "");
         if (st_el is Status$[Error]::Err) {
             return st_el;
         }

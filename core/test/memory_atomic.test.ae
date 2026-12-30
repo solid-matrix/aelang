@@ -56,7 +56,7 @@ func test_memory_ops() {
         while (*zlen <= 72u) {
             Memory::fill_bytes(vz[0u], 0xA5_u8, 96u);
             let base = 4u + *off;
-            Memory::volatile_zero_bytes(@offset(vz[0u], @itoi(isize, base)), *zlen);
+            Memory::volatile_zero_bytes(@offset(vz[0u], base), *zlen);
             let k = @var(0u);
             while (*k < 96u) {
                 let want = @var(0xA5_u8);
@@ -248,4 +248,46 @@ func test_atomic_ops() {
     while (Atomic::cas_weak_seq_cst_acquire$[u64](m, 0x7A_u64, 0x7B_u64) is Status$[u64]::Err) {}
     while (Atomic::cas_weak_seq_cst_seq_cst$[u64](m, 0x7B_u64, 0x7C_u64) is Status$[u64]::Err) {}
     t_assert_eq$[u64](Atomic::load_seq_cst$[u64](m), 0x7C_u64, "cas_weak orderings final");
+}
+
+struct OffsetTestPair {
+    a: u64,
+    b: u32,
+}
+
+@test
+func test_offset_usize_and_isize() {
+    let arr = @var([4u]u32{ 10_u32, 20_u32, 30_u32, 40_u32 });
+    let base: &u32 = arr[0u];
+    t_assert(@offset(base, 0u) == base, "offset 0u identity");
+    t_assert(@offset(base, 0i) == base, "offset 0i identity");
+    t_assert_eq$[u32](*@offset(base, 2u), 30_u32, "offset 2u read");
+    t_assert_eq$[u32](*@offset(base, 3u), 40_u32, "offset 3u read");
+
+    let end_ro: &readonly u32 = @offset(base, 4u);
+    t_assert_eq$[u32](*@offset(end_ro, -1i), 40_u32, "offset -1i read");
+    t_assert_eq$[u32](*@offset(end_ro, -4i), 10_u32, "offset -4i read");
+    t_assert(@offset(end_ro, 0u - 1u) == @offset(end_ro, -1i), "usize wrap equals -1i");
+
+    let wo: &writeonly u32 = base;
+    set @offset(wo, 1u) = 99_u32;
+    t_assert_eq$[u32](*arr[1u], 99_u32, "offset writeonly usize write");
+
+    let na: &noaccess u32 = base;
+    t_assert(@offset(na, 2u) == arr[2u], "offset noaccess usize");
+    t_assert(@offset(@offset(na, 3u), -1i) == arr[2u], "offset noaccess usize+isize");
+
+    let pairs = @var([3u]OffsetTestPair{
+        OffsetTestPair{ a = 1_u64, b = 10_u32 },
+        OffsetTestPair{ a = 2_u64, b = 20_u32 },
+        OffsetTestPair{ a = 3_u64, b = 30_u32 },
+    });
+    let p0: &readonly OffsetTestPair = pairs[0u];
+    let p2: &readonly OffsetTestPair = @offset(p0, 2u);
+    t_assert(p2 == pairs[2u], "struct offset 2u");
+    t_assert(@offset(p2, -2i) == p0, "struct offset -2i");
+    t_assert_eq$[u64](*(p2.a), 3_u64, "struct offset 2u field a");
+    t_assert_eq$[u32](*(p2.b), 30_u32, "struct offset 2u field b");
+    let byte_diff = @bitcast(usize, p2) - @bitcast(usize, p0);
+    t_assert_eq$[usize](byte_diff, 2u * @sizeof(OffsetTestPair), "struct offset byte stride");
 }

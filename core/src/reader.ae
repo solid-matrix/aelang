@@ -50,7 +50,7 @@ func reader_rebase(r: &Reader) {
         return;
     }
     let rem = cur_end - cur_pos;
-    Memory::move_bytes(*(r.buffer_ptr), @offset(*(r.buffer_ptr), @itoi(isize, cur_pos)), rem);
+    Memory::move_bytes(*(r.buffer_ptr), @offset(*(r.buffer_ptr), cur_pos), rem);
     set r.pos = 0u;
     set r.end = rem;
 }
@@ -67,7 +67,7 @@ func reader_fill_more(r: &Reader): Result$[usize, Error] {
     }
     let cur_end = *(r.end);
     let dst = Slice$[u8]{
-        data = @offset(*(r.buffer_ptr), @itoi(isize, cur_end)),
+        data = @offset(*(r.buffer_ptr), cur_end),
         len = cap - cur_end,
     };
     let res = reader_fill_once(r, dst);
@@ -156,7 +156,7 @@ func Reader::buffered(r: &readonly Reader): View$[u8] {
         return View$[u8]::empty();
     }
     return View$[u8]{
-        data = @offset(*(r.ro_ptr), @itoi(isize, cur_pos)),
+        data = @offset(*(r.ro_ptr), cur_pos),
         len = cur_end - cur_pos,
     };
 }
@@ -228,7 +228,7 @@ func Reader::peek_exact(r: &Reader, count: usize): Result$[View$[u8], Error] {
     }
     return Result$[View$[u8], Error]::Ok{
         View$[u8]{
-            data = @offset(*(r.ro_ptr), @itoi(isize, *(r.pos))),
+            data = @offset(*(r.ro_ptr), *(r.pos)),
             len = count,
         },
     };
@@ -252,7 +252,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
         let cur_end = *(r.end);
         if (*scan_from < cur_end) {
             let found = Memory::find_byte(
-                @offset(*(r.ro_ptr), @itoi(isize, *scan_from)),
+                @offset(*(r.ro_ptr), *scan_from),
                 cur_end - *scan_from,
                 delimiter
             );
@@ -265,7 +265,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
                     return Result$[View$[u8], Error]::Ok{ View$[u8]::empty() };
                 }
                 return Result$[View$[u8], Error]::Ok{
-                    View$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = len },
+                    View$[u8]{ data = @offset(*(r.ro_ptr), start), len = len },
                 };
             }
         }
@@ -276,7 +276,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
             }
             set r.pos = cur_end;
             return Result$[View$[u8], Error]::Ok{
-                View$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = cur_end - start },
+                View$[u8]{ data = @offset(*(r.ro_ptr), start), len = cur_end - start },
             };
         }
         let cap = *(r.buffer_cap);
@@ -303,7 +303,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
             }
             set r.pos = fin_end;
             return Result$[View$[u8], Error]::Ok{
-                View$[u8]{ data = @offset(*(r.ro_ptr), @itoi(isize, start)), len = fin_end - start },
+                View$[u8]{ data = @offset(*(r.ro_ptr), start), len = fin_end - start },
             };
         }
     }
@@ -318,7 +318,7 @@ func Reader::take_line(r: &Reader): Result$[String, Error] {
     }
     let bytes = res as Result$[View$[u8], Error]::Ok;
     let out_len = @var(bytes.len);
-    if (*out_len > 0u && *@offset(bytes.data, @itoi(isize, *out_len - 1u)) == 13_u8) {
+    if (*out_len > 0u && *@offset(bytes.data, *out_len - 1u) == 13_u8) {
         set out_len = *out_len - 1u;
     }
     return Result$[String, Error]::Ok{
@@ -334,7 +334,7 @@ func Reader::take_line(r: &Reader): Result$[String, Error] {
 func Reader::read_byte(r: &Reader): Result$[u8, Error] {
     let cur_pos = *(r.pos);
     if (cur_pos < *(r.end)) {
-        let b = *@offset(*(r.ro_ptr), @itoi(isize, cur_pos));
+        let b = *@offset(*(r.ro_ptr), cur_pos);
         set r.pos = cur_pos + 1u;
         return Result$[u8, Error]::Ok{ b };
     }
@@ -374,7 +374,7 @@ func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize, Error] {
     let cur_end = *(r.end);
     if (cur_pos < cur_end) {
         let take_n = usize::min(dst.len, cur_end - cur_pos);
-        Memory::copy_bytes(dst.data, @offset(*(r.ro_ptr), @itoi(isize, cur_pos)), take_n);
+        Memory::copy_bytes(dst.data, @offset(*(r.ro_ptr), cur_pos), take_n);
         Reader::consume(r, take_n);
         return Result$[usize, Error]::Ok{ take_n };
     }

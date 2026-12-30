@@ -189,14 +189,14 @@ func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
         let rem2 = @itoi(usize, (*n - q * 100_u64) * 2_u64);
         set n = q;
         set pos = *pos - 2u;
-        set buf[*pos] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2));
-        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2 + 1u));
+        set buf[*pos] = *@offset(FMT_DIGITS_200.data, rem2);
+        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, rem2 + 1u);
     }
     if (*n >= 10_u64) {
         let rem2 = @itoi(usize, *n * 2_u64);
         set pos = *pos - 2u;
-        set buf[*pos] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2));
-        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, @itoi(isize, rem2 + 1u));
+        set buf[*pos] = *@offset(FMT_DIGITS_200.data, rem2);
+        set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, rem2 + 1u);
     } else {
         set pos = *pos - 1u;
         set buf[*pos] = @itoi(u8, 48_u64 + *n);

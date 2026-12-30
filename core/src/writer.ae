@@ -135,7 +135,7 @@ func Writer::consume(w: &Writer, count: usize) {
     }
     let rem = cur_pos - count;
     let buffer = *(w.buffer);
-    Memory::move_bytes(buffer.data, @offset(buffer.data, @itoi(isize, count)), rem);
+    Memory::move_bytes(buffer.data, @offset(buffer.data, count), rem);
     set w.pos = rem;
 }
 
@@ -161,7 +161,7 @@ func Writer::write_byte(w: &Writer, byte: u8): Status$[Error] {
     let buffer = *(w.buffer);
     let cur_pos = *(w.pos);
     if (cur_pos < buffer.len) {
-        set @offset(buffer.data, @itoi(isize, cur_pos)) = byte;
+        set @offset(buffer.data, cur_pos) = byte;
         set w.pos = cur_pos + 1u;
         return Status$[Error]::Ok;
     }

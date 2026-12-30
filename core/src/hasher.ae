@@ -95,7 +95,7 @@ func Hasher::write(h: &Hasher, bytes: View$[u8]) {
     let idx = @var(0u);
 
     while (*tail_len > 0u && *idx < bytes.len) {
-        let b = *@offset(bytes.data, @itoi(isize, *idx));
+        let b = *@offset(bytes.data, *idx);
         set tail = *tail | (@itoi(u64, b) << (*tail_len * 8u));
         set idx = *idx + 1u;
         set tail_len = *tail_len + 1u;
@@ -107,14 +107,14 @@ func Hasher::write(h: &Hasher, bytes: View$[u8]) {
     }
 
     while (bytes.len - *idx >= 8u) {
-        let p = @offset(bytes.data, @itoi(isize, *idx));
+        let p = @offset(bytes.data, *idx);
         let m = siphash_load_le_u64(p);
         siphash_compress(v0, v1, v2, v3, m);
         set idx = *idx + 8u;
     }
 
     while (*idx < bytes.len) {
-        let b = *@offset(bytes.data, @itoi(isize, *idx));
+        let b = *@offset(bytes.data, *idx);
         set tail = *tail | (@itoi(u64, b) << (*tail_len * 8u));
         set idx = *idx + 1u;
         set tail_len = *tail_len + 1u;

@@ -13,7 +13,7 @@ func parse_digits_u64(s: String, start: usize, limit: u64, overflow_kind: ErrorK
     let acc = @var(0_u64);
     let idx = @var(start);
     while (*idx < s.len) {
-        let ch = *@offset(s.data, @itoi(isize, *idx));
+        let ch = *@offset(s.data, *idx);
         if (ch < 48_u8 || ch > 57_u8) {
             return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
         }
@@ -129,8 +129,8 @@ func parse_ascii_eq_ignore_case(a: String, b: String): bool {
     }
     let i = @var(0u);
     while (*i < a.len) {
-        let ca = @var(*@offset(a.data, @itoi(isize, *i)));
-        let cb = @var(*@offset(b.data, @itoi(isize, *i)));
+        let ca = @var(*@offset(a.data, *i));
+        let cb = @var(*@offset(b.data, *i));
         if (*ca >= 65_u8 && *ca <= 90_u8) {
             set ca = *ca + 32_u8;
         }
@@ -604,7 +604,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
     let mant_truncated = @var(false);
 
     while (*idx < s.len) {
-        let ch = *@offset(s.data, @itoi(isize, *idx));
+        let ch = *@offset(s.data, *idx);
         if (ch < 48_u8 || ch > 57_u8) {
             break;
         }
@@ -631,10 +631,10 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
         set idx = *idx + 1u;
     }
 
-    if (*idx < s.len && *@offset(s.data, @itoi(isize, *idx)) == 46_u8) { // '.'
+    if (*idx < s.len && *@offset(s.data, *idx) == 46_u8) { // '.'
         set idx = *idx + 1u;
         while (*idx < s.len) {
-            let ch = *@offset(s.data, @itoi(isize, *idx));
+            let ch = *@offset(s.data, *idx);
             if (ch < 48_u8 || ch > 57_u8) {
                 break;
             }
@@ -666,12 +666,12 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
 
     let exp_part = @var(0_i32);
     if (*idx < s.len) {
-        let e_ch = *@offset(s.data, @itoi(isize, *idx));
+        let e_ch = *@offset(s.data, *idx);
         if (e_ch == 101_u8 || e_ch == 69_u8) { // 'e' or 'E'
             set idx = *idx + 1u;
             let exp_neg = @var(false);
             if (*idx < s.len) {
-                let sgn = *@offset(s.data, @itoi(isize, *idx));
+                let sgn = *@offset(s.data, *idx);
                 if (sgn == 45_u8) {
                     set exp_neg = true;
                     set idx = *idx + 1u;
@@ -682,7 +682,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
             let saw_exp = @var(false);
             let exp_mag = @var(0_i32);
             while (*idx < s.len) {
-                let ch = *@offset(s.data, @itoi(isize, *idx));
+                let ch = *@offset(s.data, *idx);
                 if (ch < 48_u8 || ch > 57_u8) {
                     break;
                 }
@@ -735,7 +735,7 @@ func parse_fill_decimal(s: String, exp_part: i32, out: &ParseDecimal) {
     }
     let seen_dot = @var(false);
     while (*idx < s.len) {
-        let ch = *@offset(s.data, @itoi(isize, *idx));
+        let ch = *@offset(s.data, *idx);
         if (ch == 46_u8) {
             set seen_dot = true;
             set idx = *idx + 1u;

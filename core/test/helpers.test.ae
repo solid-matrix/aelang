@@ -93,7 +93,7 @@ func test_rng_fill(ctx: &Opaque, dst: Slice$[u8]) {
         let word = test_rng_next_u64(rng);
         let bytes = @var(u64::to_le_bytes(word));
         let take = usize::min(8u, dst.len - *off);
-        Memory::copy_bytes(@offset(dst.data, @itoi(isize, *off)), bytes[0u], take);
+        Memory::copy_bytes(@offset(dst.data, *off), bytes[0u], take);
         set off = *off + take;
     }
 }

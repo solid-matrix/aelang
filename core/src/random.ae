@@ -138,8 +138,8 @@ func Random::shuffle$[T](r: &Random, slice: Slice$[T]) {
     while (*i > 0u) {
         let j = random_below_usize(r, *i + 1u);
         if (j != *i) {
-            let pi = @offset(slice.data, @itoi(isize, *i));
-            let pj = @offset(slice.data, @itoi(isize, j));
+            let pi = @offset(slice.data, *i);
+            let pj = @offset(slice.data, j);
             Memory::swap$[T](pi, pj);
         }
         set i = *i - 1u;
@@ -152,5 +152,5 @@ func Random::choose$[T](r: &Random, view: View$[T]): Option$[T] {
         return Option$[T]::None;
     }
     let idx = random_below_usize(r, view.len);
-    return Option$[T]::Some{ *@offset(view.data, @itoi(isize, idx)) };
+    return Option$[T]::Some{ *@offset(view.data, idx) };
 }
