@@ -753,11 +753,12 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         "    let u: u64 = @ftoi(u64, b);\n"
         "    return @itoi(i64, s) + @itoi(i64, u);\n"
         "}\n"
-        "@export(\"ptr_off_bc\") func ptr_off_bc(p: &readonly u32, f: f32, pr: Pair) cdecl: u32 {\n"
+        "@export(\"ptr_off_bc\") func ptr_off_bc(p: &readonly u32, n: usize, f: f32, pr: Pair) cdecl: u32 {\n"
         "    let q: &readonly u32 = @offset(p, 3i);\n"
+        "    let r: &readonly u32 = @offset(q, n);\n"
         "    let fb: u32 = @bitcast(u32, f);\n"
         "    let bytes: [8u]u8 = @bitcast([8u]u8, pr);\n"
-        "    return *q + fb + @itoi(u32, bytes[0u]);\n"
+        "    return *r + fb + @itoi(u32, bytes[0u]);\n"
         "}\n";
 
     for (int mode_idx = 0; mode_idx < 2; ++mode_idx) {
@@ -817,9 +818,10 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         TEST_ASSERT_TRUE(sv_contains(sat_fn, "@llvm.fptosi.sat.i32.f64"));
         TEST_ASSERT_TRUE(sv_contains(sat_fn, "@llvm.fptoui.sat.i64.f32"));
 
-        /* @offset & @bitcast */
+        /* @offset (isize & usize, non-inbounds) & @bitcast */
         StringView ob_fn = sv_extract_func_ir(ir, "@ptr_off_bc(");
         TEST_ASSERT_TRUE(sv_contains(ob_fn, "getelementptr i32"));
+        TEST_ASSERT_FALSE(sv_contains(ob_fn, "getelementptr inbounds i32"));
         TEST_ASSERT_TRUE(sv_contains(ob_fn, "bitcast float "));
 
         destroy_compiled_ir(&ci);

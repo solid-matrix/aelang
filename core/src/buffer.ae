@@ -165,7 +165,7 @@ func Buffer::at(b: &Buffer, index: usize): &u8 {
     if (index >= *(b.byte_len)) {
         trap("Buffer::at: out of range: index out of bounds");
     }
-    return @offset(*(b.data), @itoi(isize, index));
+    return @offset(*(b.data), index);
 }
 
 @public
@@ -173,7 +173,7 @@ func Buffer::get(b: &readonly Buffer, index: usize): Result$[u8, Error] {
     if (index >= *(b.byte_len)) {
         return Result$[u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[u8, Error]::Ok{ *@offset(*(b.data), @itoi(isize, index)) };
+    return Result$[u8, Error]::Ok{ *@offset(*(b.data), index) };
 }
 
 @public
@@ -181,7 +181,7 @@ func Buffer::put(b: &Buffer, index: usize, byte: u8): Status$[Error] {
     if (index >= *(b.byte_len)) {
         return Status$[Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    set @offset(*(b.data), @itoi(isize, index)) = byte;
+    set @offset(*(b.data), index) = byte;
     return Status$[Error]::Ok;
 }
 
@@ -190,7 +190,7 @@ func Buffer::replace(b: &Buffer, index: usize, byte: u8): Result$[u8, Error] {
     if (index >= *(b.byte_len)) {
         return Result$[u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[u8, Error]::Ok{ Memory::replace$[u8](@offset(*(b.data), @itoi(isize, index)), byte) };
+    return Result$[u8, Error]::Ok{ Memory::replace$[u8](@offset(*(b.data), index), byte) };
 }
 
 // =========================================================================
@@ -284,7 +284,7 @@ func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
         return st;
     }
     let tail = Slice$[u8]{
-        data = @offset(*(b.data), @itoi(isize, cur_len)),
+        data = @offset(*(b.data), cur_len),
         len = extra,
     };
     Slice$[u8]::fill(tail, fill);
@@ -303,7 +303,7 @@ func buffer_push_byte_slow(b: &Buffer, byte: u8): Status$[Error] {
     if (st is Status$[Error]::Err) {
         return st;
     }
-    set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
+    set @offset(*(b.data), cur_len) = byte;
     set b.byte_len = cur_len + 1u;
     return Status$[Error]::Ok;
 }
@@ -326,12 +326,12 @@ func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status$[Error] {
     let src = @var(view);
     if (is_self) {
         set src = View$[u8]{
-            data = @offset(*(b.data), @itoi(isize, *self_off)),
+            data = @offset(*(b.data), *self_off),
             len = view.len,
         };
     }
     let dst = Slice$[u8]{
-        data = @offset(*(b.data), @itoi(isize, cur_len)),
+        data = @offset(*(b.data), cur_len),
         len = view.len,
     };
     Slice$[u8]::copy_from_view(dst, *src);
@@ -343,7 +343,7 @@ func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status$[Error] {
 func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
     let cur_len = *(b.byte_len);
     if (cur_len < *(b.byte_cap)) {
-        set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
+        set @offset(*(b.data), cur_len) = byte;
         set b.byte_len = cur_len + 1u;
         return Status$[Error]::Ok;
     }
@@ -369,7 +369,7 @@ func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
     if (cur_cap - cur_len >= view.len) {
-        Memory::move_bytes(@offset(*(b.data), @itoi(isize, cur_len)), view.data, view.len);
+        Memory::move_bytes(@offset(*(b.data), cur_len), view.data, view.len);
         set b.byte_len = cur_len + view.len;
         return Status$[Error]::Ok;
     }
@@ -388,7 +388,7 @@ func Buffer::pop_byte(b: &Buffer): Option$[u8] {
         return Option$[u8]::None;
     }
     let next_len = cur_len - 1u;
-    let byte = *@offset(*(b.data), @itoi(isize, next_len));
+    let byte = *@offset(*(b.data), next_len);
     set b.byte_len = next_len;
     return Option$[u8]::Some{ byte };
 }
@@ -426,6 +426,6 @@ func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8, Error] {
         return Result$[&readonly u8, Error]::Err{ st as Status$[Error]::Err };
     }
     let buffer = *(b.data);
-    set @offset(buffer, @itoi(isize, cur_len)) = 0_u8;
+    set @offset(buffer, cur_len) = 0_u8;
     return Result$[&readonly u8, Error]::Ok{ buffer };
 }

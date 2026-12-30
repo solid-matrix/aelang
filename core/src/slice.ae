@@ -35,7 +35,7 @@ func Slice$[T]::at(s: Slice$[T], index: usize): &T {
     if (index >= s.len) {
         trap("Slice::at: out of range: index out of bounds");
     }
-    return @offset(s.data, @itoi(isize, index));
+    return @offset(s.data, index);
 }
 
 @public
@@ -43,7 +43,7 @@ func Slice$[T]::get(s: Slice$[T], index: usize): Result$[T, Error] {
     if (index >= s.len) {
         return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Ok{ *@offset(s.data, @itoi(isize, index)) };
+    return Result$[T, Error]::Ok{ *@offset(s.data, index) };
 }
 
 @public
@@ -51,7 +51,7 @@ func Slice$[T]::put(s: Slice$[T], index: usize, value: T): Status$[Error] {
     if (index >= s.len) {
         return Status$[Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    set @offset(s.data, @itoi(isize, index)) = value;
+    set @offset(s.data, index) = value;
     return Status$[Error]::Ok;
 }
 
@@ -60,7 +60,7 @@ func Slice$[T]::replace(s: Slice$[T], index: usize, value: T): Result$[T, Error]
     if (index >= s.len) {
         return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Ok{ Memory::replace$[T](@offset(s.data, @itoi(isize, index)), value) };
+    return Result$[T, Error]::Ok{ Memory::replace$[T](@offset(s.data, index), value) };
 }
 
 @public
@@ -72,7 +72,7 @@ func Slice$[T]::sub(s: Slice$[T], start: usize, count: usize): Slice$[T] {
         return Slice$[T]::empty();
     }
     return Slice$[T]{
-        data = @offset(s.data, @itoi(isize, start)),
+        data = @offset(s.data, start),
         len = count,
     };
 }
@@ -120,7 +120,7 @@ func Slice$[T]::swap(s: Slice$[T], i: usize, j: usize) {
         trap("Slice::swap: out of range: index out of bounds");
     }
     if (i != j) {
-        Memory::swap$[T](@offset(s.data, @itoi(isize, i)), @offset(s.data, @itoi(isize, j)));
+        Memory::swap$[T](@offset(s.data, i), @offset(s.data, j));
     }
 }
 
@@ -129,8 +129,8 @@ func slice_simd_reverse_u8(data: &u8, len: usize): usize {
     let lo = @var(0u);
     let hi = @var(len);
     while (*lo + 32u <= *hi) {
-        let lptr = @offset(data, @itoi(isize, *lo));
-        let rptr = @offset(data, @itoi(isize, *hi - 16u));
+        let lptr = @offset(data, *lo);
+        let rptr = @offset(data, *hi - 16u);
         let lv = Simd$[u8, 16u]::reverse(Simd$[u8, 16u]::unaligned_load(lptr));
         let rv = Simd$[u8, 16u]::reverse(Simd$[u8, 16u]::unaligned_load(rptr));
         Simd$[u8, 16u]::unaligned_store(lptr, rv);
@@ -146,8 +146,8 @@ func slice_simd_reverse_u16(data: &u16, len: usize): usize {
     let lo = @var(0u);
     let hi = @var(len);
     while (*lo + 16u <= *hi) {
-        let lptr = @offset(data, @itoi(isize, *lo));
-        let rptr = @offset(data, @itoi(isize, *hi - 8u));
+        let lptr = @offset(data, *lo);
+        let rptr = @offset(data, *hi - 8u);
         let lv = Simd$[u16, 8u]::reverse(Simd$[u16, 8u]::unaligned_load(lptr));
         let rv = Simd$[u16, 8u]::reverse(Simd$[u16, 8u]::unaligned_load(rptr));
         Simd$[u16, 8u]::unaligned_store(lptr, rv);
@@ -163,8 +163,8 @@ func slice_simd_reverse_u32(data: &u32, len: usize): usize {
     let lo = @var(0u);
     let hi = @var(len);
     while (*lo + 8u <= *hi) {
-        let lptr = @offset(data, @itoi(isize, *lo));
-        let rptr = @offset(data, @itoi(isize, *hi - 4u));
+        let lptr = @offset(data, *lo);
+        let rptr = @offset(data, *hi - 4u);
         let lv = Simd$[u32, 4u]::reverse(Simd$[u32, 4u]::unaligned_load(lptr));
         let rv = Simd$[u32, 4u]::reverse(Simd$[u32, 4u]::unaligned_load(rptr));
         Simd$[u32, 4u]::unaligned_store(lptr, rv);
@@ -180,8 +180,8 @@ func slice_simd_reverse_u64(data: &u64, len: usize): usize {
     let lo = @var(0u);
     let hi = @var(len);
     while (*lo + 4u <= *hi) {
-        let lptr = @offset(data, @itoi(isize, *lo));
-        let rptr = @offset(data, @itoi(isize, *hi - 2u));
+        let lptr = @offset(data, *lo);
+        let rptr = @offset(data, *hi - 2u);
         let lv = Simd$[u64, 2u]::reverse(Simd$[u64, 2u]::unaligned_load(lptr));
         let rv = Simd$[u64, 2u]::reverse(Simd$[u64, 2u]::unaligned_load(rptr));
         Simd$[u64, 2u]::unaligned_store(lptr, rv);
@@ -210,7 +210,7 @@ func Slice$[T]::reverse(s: Slice$[T]) {
     let lo = @var(*done);
     let hi = @var(s.len - 1u - *done);
     while (*lo < *hi) {
-        Memory::swap$[T](@offset(s.data, @itoi(isize, *lo)), @offset(s.data, @itoi(isize, *hi)));
+        Memory::swap$[T](@offset(s.data, *lo), @offset(s.data, *hi));
         set lo = *lo + 1u;
         set hi = *hi - 1u;
     }

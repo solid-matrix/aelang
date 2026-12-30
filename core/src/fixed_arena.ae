@@ -29,7 +29,7 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
         set a.first_start = rel_start;
     }
     set a.pos = rel_start + len;
-    let ptr = @offset(buffer.data, @itoi(isize, rel_start));
+    let ptr = @offset(buffer.data, rel_start);
     if (zeroed) {
         Memory::zero_bytes(ptr, len);
     }

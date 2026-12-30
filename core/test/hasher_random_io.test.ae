@@ -181,12 +181,12 @@ func counting_sink_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status$[Err
         return Status$[Error]::Err{ Error::from_kind(ErrorKind::BufferTooSmall) };
     }
     if (buffered.len > 0u) {
-        Memory::copy_bytes(@offset(s.out[0u], @itoi(isize, *(s.len))), buffered.data, buffered.len);
+        Memory::copy_bytes(@offset(s.out[0u], *(s.len)), buffered.data, buffered.len);
         set s.len = *(s.len) + buffered.len;
         Writer::clear(w);
     }
     if (data.len > 0u) {
-        Memory::copy_bytes(@offset(s.out[0u], @itoi(isize, *(s.len))), data.data, data.len);
+        Memory::copy_bytes(@offset(s.out[0u], *(s.len)), data.data, data.len);
         set s.len = *(s.len) + data.len;
     }
     return Status$[Error]::Ok;
@@ -271,7 +271,7 @@ func chunked_fill(ctx: &Opaque, dst: Slice$[u8]): Result$[usize, Error] {
         return Result$[usize, Error]::Ok{ 0u };
     }
     let take = usize::min(usize::min(dst.len, *(s.max_chunk)), data.len - pos);
-    Memory::copy_bytes(dst.data, @offset(data.data, @itoi(isize, pos)), take);
+    Memory::copy_bytes(dst.data, @offset(data.data, pos), take);
     set s.pos = pos + take;
     return Result$[usize, Error]::Ok{ take };
 }

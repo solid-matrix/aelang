@@ -1312,13 +1312,17 @@ func clear() {
 
 `@null(T)` 返回引用类型 `T` 的零地址值，等同于 `@zeroed(T)`。`T` 须为数据引用或函数引用类型。数据引用的目标可以是不完整类型。
 
-`@offset(p, n)` 接受指向完整类型 `T` 的任意权限数据引用 `p` 和 `isize` 类型的元素偏移量 `n`，结果与 `p` 同型。设目标地址位宽为 $W$，结果地址为基址加上 `n` 与 `@sizeof(T)` 的乘积，再按 $2^W$ 取模。
+`@offset(p, n)` 接受指向完整类型 `T` 的任意权限数据引用 `p` 和 `isize` 或 `usize` 类型的元素偏移量 `n`，结果与 `p` 同型。设目标地址位宽为 $W$，结果地址为基址加上 `n` 与 `@sizeof(T)` 的乘积，再按 $2^W$ 取模（相同位宽补码位模式下 `isize` 与 `usize` 偏移量的取模结果一致）。
 
 地址偏移仅计算地址，不访问存储，不检查空地址、对象边界或对齐，也不保证结果可用于访问。`@offset` 不得用于编译期常量或可重定位静态初值。
 
 ```aelang
 func previous(p: &readonly u32): &readonly u32 {
     return @offset(p, -1i); // 地址减去 4 字节，保留只读权限
+}
+
+func advance(p: &readonly u32, count: usize): &readonly u32 {
+    return @offset(p, count); // 地址加上 count * 4 字节，保留只读权限
 }
 ```
 

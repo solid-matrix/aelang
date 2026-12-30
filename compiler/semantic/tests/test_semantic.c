@@ -2990,6 +2990,100 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_offset_usize_and_isize(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+
+    /* 1. Positive: isize & usize across all 4 ref permissions, generics, and structs on 64-bit & 32-bit */
+    {
+        const char *ok_src =
+            "struct Pair { a: u64, b: u32 }\n"
+            "func advance$[T](p: &readonly T, n: usize, d: isize): &readonly T {\n"
+            "    return @offset(@offset(p, n), d);\n"
+            "}\n"
+            "func test_all(rw: &u32, ro: &readonly u32, wo: &writeonly u32, na: &noaccess u32, pr: &Pair, n: usize, d: isize) {\n"
+            "    let a: &u32 = @offset(rw, n);\n"
+            "    let b: &u32 = @offset(a, d);\n"
+            "    let c: &readonly u32 = @offset(ro, 0u);\n"
+            "    let e: &readonly u32 = @offset(c, -1i);\n"
+            "    let f: &writeonly u32 = @offset(wo, 2u);\n"
+            "    let g: &writeonly u32 = @offset(f, -2i);\n"
+            "    let h: &noaccess u32 = @offset(na, 3u);\n"
+            "    let k: &noaccess u32 = @offset(h, -3i);\n"
+            "    let p2: &readonly Pair = advance$[Pair](pr, n, d);\n"
+            "    set b = *e;\n"
+            "    set g = *p2.b;\n"
+            "}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, default_opts()), "@offset usize+isize 64-bit ok");
+
+        SemanticOptions opts32 = default_opts();
+        opts32.target.arch = SEMANTIC_ARCH_X86;
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, opts32), "@offset usize+isize 32-bit ok");
+    }
+
+    /* 2. Negative: fixed-width ints (i32/u32/i64/u64), bool, symbolic T, incomplete pointee, perm escalation, const_eval */
+    {
+        SemanticOptions opts64 = default_opts();
+        SemanticOptions opts32 = default_opts();
+        opts32.target.arch = SEMANTIC_ARCH_X86;
+
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, 1); }\n", opts64),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects i32 on 64-bit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, 1); }\n", opts32),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects i32 on 32-bit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, 1u32); }\n", opts32),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects u32 on 32-bit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, 1u64); }\n", opts64),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects u64 on 64-bit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, 1i64); }\n", opts64),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects i64 on 64-bit"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &u8): &u8 { return @offset(p, true); }\n", opts64),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects bool"
+        );
+        assert_err_res(
+            run_single_app(
+                sm, ast, out,
+                "func f$[N](p: &u8, n: N): &u8 require (@is_type(N, usize, isize)) { return @offset(p, n); }\n",
+                opts64
+            ),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset rejects generic type param even with require"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "struct Inc;\nfunc f(p: &Inc): &Inc { return @offset(p, 1u); }\n", opts64),
+            SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, "@offset rejects incomplete pointee with usize"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(p: &readonly u8): &u8 { return @offset(p, 1u); }\n", opts64),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "@offset preserves readonly with usize"
+        );
+        assert_err_res(
+            run_single_app(
+                sm, ast, out,
+                "let ARR: &[4u]u8 = @static(@zeroed([4u]u8));\n"
+                "let BAD: &u8 = @offset(ARR[0u], 1u);\n",
+                opts64
+            ),
+            SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@offset with usize forbidden in const/static init"
+        );
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
@@ -3029,6 +3123,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_bodyless_duplicate_or_shadowing_params);
     RUN_TEST(test_semantic_stage2_func_and_import_edges);
     RUN_TEST(test_semantic_targets_locals_and_capability_forwarding);
+    RUN_TEST(test_semantic_offset_usize_and_isize);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;
