@@ -63,5 +63,5 @@ func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Erro
     if (st2 is Status$[Error]::Err) {
         return st2;
     }
-    return Writer::write_byte(w, 41_u8); // ')'
+    return Writer::write_byte(w, b')');
 }

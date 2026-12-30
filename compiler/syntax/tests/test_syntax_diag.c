@@ -55,6 +55,10 @@ static void test_all_diag_codes(void) {
     test_assert_err_str("let x: T = \"\\x80\";", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 12, 16);
     test_assert_err_str("let x: T = \"\\u{}\";", SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, 12, 16);
     test_assert_err_str("let x: T = \"\\u{D800}\";", SYNTAX_ERROR_INVALID_UNICODE_SCALAR, 12, 20);
+    test_assert_err_str("let x: T = b'a", SYNTAX_ERROR_UNTERMINATED_BYTE, 11, 14);
+    test_assert_err_str("let x: T = b''", SYNTAX_ERROR_EMPTY_BYTE, 11, 14);
+    test_assert_err_str("let x: T = b'ab'", SYNTAX_ERROR_MULTIPLE_BYTE_VALUES, 11, 16);
+    test_assert_err_str("let x: T = b'\xE4\xB8\xAD'", SYNTAX_ERROR_NON_ASCII_BYTE, 13, 16);
     test_assert_err_str("struct S =", SYNTAX_ERROR_UNEXPECTED_TOKEN, 9, 10);
     test_assert_err_str("struct S", SYNTAX_ERROR_UNEXPECTED_EOF, 8, 8);
     test_assert_err_str("let : T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);

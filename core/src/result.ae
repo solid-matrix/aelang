@@ -52,7 +52,7 @@ func Result$[T, E]::format(w: &Writer, res: Result$[T, E], spec: String): Status
         if (st2 is Status$[Error]::Err) {
             return st2;
         }
-        return Writer::write_byte(w, 41_u8); // ')'
+        return Writer::write_byte(w, b')');
     }
     let st1 = Writer::write_string(w, "Err(");
     if (st1 is Status$[Error]::Err) {
@@ -62,5 +62,5 @@ func Result$[T, E]::format(w: &Writer, res: Result$[T, E], spec: String): Status
     if (st2 is Status$[Error]::Err) {
         return st2;
     }
-    return Writer::write_byte(w, 41_u8); // ')'
+    return Writer::write_byte(w, b')');
 }

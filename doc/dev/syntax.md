@@ -107,6 +107,7 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 35–40 | AUX | Identifier、NameSegment、Annotation、GenericParameter、Associated、CallParameter |
 | 41–46 | AUX | StaticRequire、CapabilityRequire、Field、VariantCase、EnumMember、NamedElement |
 | 47 | EXPR、TYPE | Named |
+| 48 | EXPR | ByteLiteralExpr |
 
 `ae_syntax_kind_is_decl`、`ae_syntax_kind_is_expr`、`ae_syntax_kind_is_stmt`、`ae_syntax_kind_is_type` 和 `ae_syntax_kind_is_aux` 接受 `SyntaxKind`，返回对应类别位是否置位的 `bool` 值。向下转型前须核对完整种类。`Named` 是唯一同时属于两个类别的节点。`Annotation` 仅属 `AUX`，`BuiltinExpr` 仅属 `EXPR`。
 
@@ -471,6 +472,11 @@ typedef struct SyntaxFloatLiteralExpr {
     StringView raw_value;
 } SyntaxFloatLiteralExpr;
 
+typedef struct SyntaxByteLiteralExpr {
+    SyntaxNode header;
+    StringView raw_value;
+} SyntaxByteLiteralExpr;
+
 typedef struct SyntaxRuneLiteralExpr {
     SyntaxNode header;
     StringView raw_value;
@@ -609,6 +615,10 @@ typedef struct SyntaxCompositeLiteralExpr {
 | 205 | `INVALID_HEX_ESCAPE` | `\x` 转义缺位、含非法数字或超出 `7F` |
 | 206 | `INVALID_UNICODE_ESCAPE` | `\u` 转义缺花括号、非十六进制或位数不在 1～6 |
 | 207 | `INVALID_UNICODE_SCALAR` | Unicode 值落入代理区或大于 `10FFFF` |
+| 208 | `UNTERMINATED_BYTE` | 字节字面量 `b'` 至行末或 EOF 未闭合 |
+| 209 | `EMPTY_BYTE` | 闭合字节字面量内容为空（`b''`） |
+| 210 | `MULTIPLE_BYTE_VALUES` | 闭合字节字面量含两个及以上值 |
+| 211 | `NON_ASCII_BYTE` | 字节字面量中出现非 ASCII 字符 |
 | 300 | `UNEXPECTED_TOKEN` | 存在多个合法分支但当前记号均不匹配，且无更具体规则 |
 | 301 | `UNEXPECTED_EOF` | 同上，输入已到达 EOF |
 | 302 | `EXPECTED_IDENTIFIER` | 必需名称位置缺少标识符 |

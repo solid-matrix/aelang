@@ -351,7 +351,7 @@ func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
     if (spec.len != 0u) {
         return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    let st_open = Writer::write_byte(w, 91_u8); // '['
+    let st_open = Writer::write_byte(w, b'[');
     if (st_open is Status$[Error]::Err) {
         return st_open;
     }
@@ -369,5 +369,5 @@ func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
         }
         set idx = *idx + 1u;
     }
-    return Writer::write_byte(w, 93_u8); // ']'
+    return Writer::write_byte(w, b']');
 }

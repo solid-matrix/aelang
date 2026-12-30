@@ -199,7 +199,7 @@ func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
         set buf[*pos + 1u] = *@offset(FMT_DIGITS_200.data, rem2 + 1u);
     } else {
         set pos = *pos - 1u;
-        set buf[*pos] = @itoi(u8, 48_u64 + *n);
+        set buf[*pos] = b'0' + @itoi(u8, *n);
     }
     return *pos;
 }
@@ -213,7 +213,7 @@ func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status$[E
     let start = @var(fmt_u64_to_buf(buf, mag));
     if (negative) {
         set start = *start - 1u;
-        set buf[*start] = 45_u8; // '-'
+        set buf[*start] = b'-';
     }
     return Writer::write(w, View$[u8]{ data = buf[*start], len = 21u - *start });
 }
@@ -647,7 +647,7 @@ func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
 @internal
 func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32): Status$[Error] {
     if (neg) {
-        let st_neg = Writer::write_byte(w, 45_u8); // '-'
+        let st_neg = Writer::write_byte(w, b'-');
         if (st_neg is Status$[Error]::Err) {
             return st_neg;
         }
@@ -663,7 +663,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
             return st_d0;
         }
         if (dlen > 1u) {
-            let st_dot = Writer::write_byte(w, 46_u8); // '.'
+            let st_dot = Writer::write_byte(w, b'.');
             if (st_dot is Status$[Error]::Err) {
                 return st_dot;
             }
@@ -672,7 +672,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
                 return st_f;
             }
         }
-        let st_e = Writer::write_byte(w, 101_u8); // 'e'
+        let st_e = Writer::write_byte(w, b'e');
         if (st_e is Status$[Error]::Err) {
             return st_e;
         }
@@ -687,7 +687,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
                 return st_i1;
             }
             if (int_digits > dlen) {
-                return Writer::write_repeat(w, 48_u8, int_digits - dlen);
+                return Writer::write_repeat(w, b'0', int_digits - dlen);
             }
             return Status$[Error]::Ok;
         }
@@ -695,7 +695,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
         if (st_i is Status$[Error]::Err) {
             return st_i;
         }
-        let st_dot = Writer::write_byte(w, 46_u8); // '.'
+        let st_dot = Writer::write_byte(w, b'.');
         if (st_dot is Status$[Error]::Err) {
             return st_dot;
         }
@@ -709,7 +709,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
         return st_0d;
     }
     if (lead_zeros > 0u) {
-        let st_lz = Writer::write_repeat(w, 48_u8, lead_zeros);
+        let st_lz = Writer::write_repeat(w, b'0', lead_zeros);
         if (st_lz is Status$[Error]::Err) {
             return st_lz;
         }
@@ -740,7 +740,7 @@ func fmt_f64_core(w: &Writer, value: f64, spec: String): Status$[Error] {
         if (neg) {
             return Writer::write_string(w, "-0");
         }
-        return Writer::write_byte(w, 48_u8);
+        return Writer::write_byte(w, b'0');
     }
     let dec = ryu_d2d(ieee_mant, ieee_exp);
     return fmt_ryu_decimal(w, neg, dec, 15_i32);
@@ -769,7 +769,7 @@ func fmt_f32_core(w: &Writer, value: f32, spec: String): Status$[Error] {
         if (neg) {
             return Writer::write_string(w, "-0");
         }
-        return Writer::write_byte(w, 48_u8);
+        return Writer::write_byte(w, b'0');
     }
     let dec = ryu_f2d(ieee_mant, ieee_exp);
     return fmt_ryu_decimal(w, neg, dec, 7_i32);

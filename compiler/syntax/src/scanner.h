@@ -17,6 +17,7 @@ typedef enum TokenKind {
     TOKEN_IDENTIFIER,
     TOKEN_INT_LIT,
     TOKEN_FLOAT_LIT,
+    TOKEN_BYTE_LIT,
     TOKEN_RUNE_LIT,
     TOKEN_STRING_LIT,
 

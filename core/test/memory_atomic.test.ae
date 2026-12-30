@@ -19,7 +19,7 @@ func test_memory_ops() {
     t_assert_eq$[u8](*(raw[1u]), 0x5A_u8, "zero_bytes left intact");
     t_assert_eq$[u8](*(raw[2u]), 0_u8, "zero_bytes mid");
     t_assert_eq$[u8](*(raw[6u]), 0x5A_u8, "zero_bytes right intact");
-    let mb = @var([6u]u8{ 65_u8, 66_u8, 67_u8, 68_u8, 69_u8, 70_u8 });
+    let mb = @var([6u]u8{ b'A', b'B', b'C', b'D', b'E', b'F' });
     Memory::move_bytes(mb[2u], mb[0u], 4u);
     t_assert_eq$[String](String::from_view(View$[u8]::from_array$[6u](mb)), "ABABCD", "move_bytes overlap");
     Memory::volatile_zero_bytes(raw[0u], 8u);
@@ -45,7 +45,7 @@ func test_memory_ops() {
     t_assert(Memory::equal_bytes(s1.data, s2.data, 5u), "equal_bytes 5");
     t_assert(!Memory::equal_bytes(s1.data, s2.data, 6u), "equal_bytes 6");
     t_assert(Memory::compare_bytes(s1.data, s2.data, 6u) is Ordering::Less, "compare_bytes");
-    let fb = Memory::find_byte(s1.data, s1.len, 100_u8);
+    let fb = Memory::find_byte(s1.data, s1.len, b'd');
     t_assert(fb is Option$[usize]::Some && (fb as Option$[usize]::Some) == 3u, "find_byte d");
 
     // STD-18: exhaustive volatile_zero_bytes across offsets 0..=7 and lengths 0..=72 with sentinel guards

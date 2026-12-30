@@ -613,6 +613,9 @@ static void fmt_expr(FmtCtx *f, const SyntaxNode *node, uint32_t indent, uint32_
     case SYNTAX_KIND_FLOAT_LITERAL_EXPR:
         buf_put_sv(&f->out, ((const SyntaxFloatLiteralExpr *)node)->raw_value);
         break;
+    case SYNTAX_KIND_BYTE_LITERAL_EXPR:
+        buf_put_sv(&f->out, ((const SyntaxByteLiteralExpr *)node)->raw_value);
+        break;
     case SYNTAX_KIND_RUNE_LITERAL_EXPR:
         buf_put_sv(&f->out, ((const SyntaxRuneLiteralExpr *)node)->raw_value);
         break;
@@ -1361,6 +1364,7 @@ static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
     switch (expr->kind) {
     case SYNTAX_KIND_INTEGER_LITERAL_EXPR:
     case SYNTAX_KIND_FLOAT_LITERAL_EXPR:
+    case SYNTAX_KIND_BYTE_LITERAL_EXPR:
     case SYNTAX_KIND_RUNE_LITERAL_EXPR:
     case SYNTAX_KIND_STRING_LITERAL_EXPR:
     case SYNTAX_KIND_NAMED:

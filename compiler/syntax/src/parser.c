@@ -153,6 +153,7 @@ static bool is_expr_start(TokenKind k) {
     case TOKEN_IDENTIFIER:
     case TOKEN_INT_LIT:
     case TOKEN_FLOAT_LIT:
+    case TOKEN_BYTE_LIT:
     case TOKEN_RUNE_LIT:
     case TOKEN_STRING_LIT:
     case TOKEN_AT:
@@ -712,6 +713,15 @@ static const SyntaxNode *parse_literal_expr(Parser *p) {
         lit->raw_value = slice_source(p, sp);
         return &lit->header;
     }
+    case TOKEN_BYTE_LIT: {
+        SyntaxByteLiteralExpr *lit = (SyntaxByteLiteralExpr *)ae_arena_calloc(
+            p->arena, 1, sizeof(SyntaxByteLiteralExpr)
+        );
+        lit->header.kind = SYNTAX_KIND_BYTE_LITERAL_EXPR;
+        lit->header.span = sp;
+        lit->raw_value = slice_source(p, sp);
+        return &lit->header;
+    }
     case TOKEN_RUNE_LIT: {
         SyntaxRuneLiteralExpr *lit = (SyntaxRuneLiteralExpr *)ae_arena_calloc(
             p->arena, 1, sizeof(SyntaxRuneLiteralExpr)
@@ -737,6 +747,7 @@ static const SyntaxNode *parse_primary_expr(Parser *p) {
     switch (p->current.kind) {
     case TOKEN_INT_LIT:
     case TOKEN_FLOAT_LIT:
+    case TOKEN_BYTE_LIT:
     case TOKEN_RUNE_LIT:
     case TOKEN_STRING_LIT:
         return parse_literal_expr(p);

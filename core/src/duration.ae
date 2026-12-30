@@ -184,7 +184,7 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
         return st_w;
     }
     if (frac > 0_u32) {
-        let st_dot = Writer::write_byte(w, 46_u8); // '.'
+        let st_dot = Writer::write_byte(w, b'.');
         if (st_dot is Status$[Error]::Err) {
             return st_dot;
         }
@@ -193,11 +193,11 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
         let k = @var(width);
         while (*k > 0u) {
             set k = *k - 1u;
-            set digits[*k] = @itoi(u8, 48_u32 + (*tmp % 10_u32));
+            set digits[*k] = b'0' + @itoi(u8, *tmp % 10_u32);
             set tmp = *tmp / 10_u32;
         }
         let dlen = @var(width);
-        while (*dlen > 0u && *(digits[*dlen - 1u]) == 48_u8) {
+        while (*dlen > 0u && *(digits[*dlen - 1u]) == b'0') {
             set dlen = *dlen - 1u;
         }
         let st_f = Writer::write(w, View$[u8]{ data = digits[0u], len = *dlen });

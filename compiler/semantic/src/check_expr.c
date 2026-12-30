@@ -1454,6 +1454,21 @@ const SemanticExpr *sema_check_expr(
         e->data.const_val.data.float_bits = bits;
         return e;
     }
+    case SYNTAX_KIND_BYTE_LITERAL_EXPR: {
+        const SyntaxByteLiteralExpr *bl = (const SyntaxByteLiteralExpr *)node;
+        uint8_t byte_val = 0;
+        if (!sema_decode_byte_literal(bl->raw_value, &byte_val)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_LITERAL_OUT_OF_RANGE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, node->span);
+            return NULL;
+        }
+        *out_tid = ctx->core_types.type_u8;
+        if (fn_ctx->is_def_check) return NULL;
+        SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_CONST, ctx->core_types.type_u8, node->span);
+        e->data.const_val.kind = SEMANTIC_CONST_INT;
+        e->data.const_val.type_id = ctx->core_types.type_u8;
+        e->data.const_val.data.int_bits = (uint64_t)byte_val;
+        return e;
+    }
     case SYNTAX_KIND_RUNE_LITERAL_EXPR: {
         const SyntaxRuneLiteralExpr *rl = (const SyntaxRuneLiteralExpr *)node;
         uint32_t scalar = 0;

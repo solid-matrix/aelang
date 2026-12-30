@@ -601,6 +601,7 @@ bool sema_decode_string_literal(
     StringView raw_lit,
     StringView *out_bytes
 );
+bool sema_decode_byte_literal(StringView raw_lit, uint8_t *out_byte);
 bool sema_decode_rune_literal(StringView raw_lit, uint32_t *out_scalar);
 StringView sema_make_qualified_name(
     Arena *arena,
