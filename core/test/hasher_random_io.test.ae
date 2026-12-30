@@ -49,6 +49,44 @@ func test_hasher_streaming_and_keys() {
     Hasher::write(hb, View$[u8]::from_array$[4u](b32));
     Hasher::write(hb, View$[u8]::from_array$[@sizeof(usize)](bus));
     t_assert_eq$[u64](Hasher::finish(ha), Hasher::finish(hb), "Hasher write_u* matches LE bytes");
+
+    // STD-19e: exhaustive write_u8/u16/u32/u64/usize across every initial tail alignment 0..=7
+    let pad = @var([7u]u8{ 0xA1_u8, 0xB2_u8, 0xC3_u8, 0xD4_u8, 0xE5_u8, 0xF6_u8, 0x07_u8 });
+    let align = @var(0u);
+    while (*align < 8u) {
+        let prefix = View$[u8]{ data = pad[0u], len = *align };
+        let v64a = 0x0123_4567_89AB_CDEF_u64;
+        let v64b = 0xFEDC_BA98_7654_3210_u64;
+        let v32 = 0xDEAD_BEEF_u32;
+        let v16 = 0xCAFE_u16;
+        let v8 = 0x5A_u8;
+
+        let h_fast = @var(Hasher::make(0x11_u64, 0x22_u64));
+        Hasher::write(h_fast, prefix);
+        Hasher::write_u64(h_fast, v64a);
+        Hasher::write_u64(h_fast, v64b);
+        Hasher::write_u32(h_fast, v32);
+        Hasher::write_u16(h_fast, v16);
+        Hasher::write_u8(h_fast, v8);
+        Hasher::write_usize(h_fast, 0x1357_2468u);
+
+        let h_ref = @var(Hasher::make(0x11_u64, 0x22_u64));
+        Hasher::write(h_ref, prefix);
+        let r64a = @var(u64::to_le_bytes(v64a));
+        let r64b = @var(u64::to_le_bytes(v64b));
+        let r32 = @var(u32::to_le_bytes(v32));
+        let r16 = @var(u16::to_le_bytes(v16));
+        let r8 = @var([1u]u8{ v8 });
+        let rus = @var(@bitcast([@sizeof(usize)]u8, 0x1357_2468u));
+        Hasher::write(h_ref, View$[u8]::from_array$[8u](r64a));
+        Hasher::write(h_ref, View$[u8]::from_array$[8u](r64b));
+        Hasher::write(h_ref, View$[u8]::from_array$[4u](r32));
+        Hasher::write(h_ref, View$[u8]::from_array$[2u](r16));
+        Hasher::write(h_ref, View$[u8]::from_array$[1u](r8));
+        Hasher::write(h_ref, View$[u8]::from_array$[@sizeof(usize)](rus));
+        t_assert_eq$[u64](Hasher::finish(h_fast), Hasher::finish(h_ref), "Hasher write_u* all alignments");
+        set align = *align + 1u;
+    }
 }
 
 @test

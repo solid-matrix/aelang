@@ -181,6 +181,20 @@ func test_buffer_lifecycle_and_zero_leak() {
     let b_cap = @var(b_cap_res as Result$[Buffer, Error]::Ok);
     t_assert(Buffer::is_empty(b_cap) && Buffer::cap(b_cap) == 64u, "new_with_cap state");
 
+    // STD-19d: push_byte & self-aliasing push_view fast paths within existing capacity (zero realloc)
+    let allocs_before = *(tracker.live_allocs);
+    let fi = @var(0u);
+    while (*fi < 8u) {
+        t_assert(Buffer::push_byte(b_cap, @itoi(u8, 65u + *fi)) is Status$[Error]::Ok, "fast push_byte");
+        set fi = *fi + 1u;
+    }
+    t_assert_eq$[String](Buffer::as_string(b_cap), "ABCDEFGH", "fast push_byte content");
+    t_assert(Buffer::push_view(b_cap, Buffer::as_view(b_cap)) is Status$[Error]::Ok, "fast self push_view 1");
+    t_assert(Buffer::push_view(b_cap, Buffer::as_view(b_cap)) is Status$[Error]::Ok, "fast self push_view 2");
+    t_assert_eq$[String](Buffer::as_string(b_cap), "ABCDEFGHABCDEFGHABCDEFGHABCDEFGH", "fast self push_view content");
+    t_assert_eq$[usize](Buffer::cap(b_cap), 64u, "fast path preserved cap");
+    t_assert_eq$[usize](*(tracker.live_allocs), allocs_before, "fast path zero realloc");
+
     let b_v_res = Buffer::new_from_view(alloc, String::as_view("view_src"));
     t_assert(b_v_res is Result$[Buffer, Error]::Ok, "new_from_view ok");
     let b_v = @var(b_v_res as Result$[Buffer, Error]::Ok);

@@ -47,14 +47,7 @@ func siphash_compress(v0: &u64, v1: &u64, v2: &u64, v3: &u64, m: u64) {
 
 @internal
 func siphash_load_le_u64(p: &readonly u8): u64 {
-    return @itoi(u64, *@offset(p, 0i))
-        | (@itoi(u64, *@offset(p, 1i)) << 8u)
-        | (@itoi(u64, *@offset(p, 2i)) << 16u)
-        | (@itoi(u64, *@offset(p, 3i)) << 24u)
-        | (@itoi(u64, *@offset(p, 4i)) << 32u)
-        | (@itoi(u64, *@offset(p, 5i)) << 40u)
-        | (@itoi(u64, *@offset(p, 6i)) << 48u)
-        | (@itoi(u64, *@offset(p, 7i)) << 56u);
+    return Memory::unaligned_load$[u64](p);
 }
 
 // =========================================================================
@@ -137,32 +130,112 @@ func Hasher::write(h: &Hasher, bytes: View$[u8]) {
 
 @public
 func Hasher::write_u8(h: &Hasher, value: u8) {
-    let bytes = @var([1u]u8{ value });
-    Hasher::write(h, View$[u8]::from_array$[1u](bytes));
+    let total_len = *(h.total_len);
+    let tail_len = @itoi(usize, total_len & 7_u64);
+    let merged = *(h.tail) | (@itoi(u64, value) << (tail_len * 8u));
+    if (tail_len < 7u) {
+        set h.tail = merged;
+        set h.total_len = total_len + 1_u64;
+        return;
+    }
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    siphash_compress(v0, v1, v2, v3, merged);
+    set h.v0 = *v0;
+    set h.v1 = *v1;
+    set h.v2 = *v2;
+    set h.v3 = *v3;
+    set h.tail = 0_u64;
+    set h.total_len = total_len + 1_u64;
 }
 
 @public
 func Hasher::write_u16(h: &Hasher, value: u16) {
-    let bytes = @var(@bitcast([2u]u8, value));
-    Hasher::write(h, View$[u8]::from_array$[2u](bytes));
+    let total_len = *(h.total_len);
+    let tail_len = @itoi(usize, total_len & 7_u64);
+    let shift = tail_len * 8u;
+    let val64 = @itoi(u64, value);
+    let merged = *(h.tail) | (val64 << shift);
+    if (tail_len < 6u) {
+        set h.tail = merged;
+        set h.total_len = total_len + 2_u64;
+        return;
+    }
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    siphash_compress(v0, v1, v2, v3, merged);
+    set h.v0 = *v0;
+    set h.v1 = *v1;
+    set h.v2 = *v2;
+    set h.v3 = *v3;
+    set h.tail = val64 >> (64u - shift);
+    set h.total_len = total_len + 2_u64;
 }
 
 @public
 func Hasher::write_u32(h: &Hasher, value: u32) {
-    let bytes = @var(@bitcast([4u]u8, value));
-    Hasher::write(h, View$[u8]::from_array$[4u](bytes));
+    let total_len = *(h.total_len);
+    let tail_len = @itoi(usize, total_len & 7_u64);
+    let shift = tail_len * 8u;
+    let val64 = @itoi(u64, value);
+    let merged = *(h.tail) | (val64 << shift);
+    if (tail_len < 4u) {
+        set h.tail = merged;
+        set h.total_len = total_len + 4_u64;
+        return;
+    }
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    siphash_compress(v0, v1, v2, v3, merged);
+    set h.v0 = *v0;
+    set h.v1 = *v1;
+    set h.v2 = *v2;
+    set h.v3 = *v3;
+    set h.tail = val64 >> (64u - shift);
+    set h.total_len = total_len + 4_u64;
 }
 
 @public
 func Hasher::write_u64(h: &Hasher, value: u64) {
-    let bytes = @var(@bitcast([8u]u8, value));
-    Hasher::write(h, View$[u8]::from_array$[8u](bytes));
+    let total_len = *(h.total_len);
+    let tail_len = @itoi(usize, total_len & 7_u64);
+    let v0 = @var(*(h.v0));
+    let v1 = @var(*(h.v1));
+    let v2 = @var(*(h.v2));
+    let v3 = @var(*(h.v3));
+    if (tail_len == 0u) {
+        siphash_compress(v0, v1, v2, v3, value);
+        set h.v0 = *v0;
+        set h.v1 = *v1;
+        set h.v2 = *v2;
+        set h.v3 = *v3;
+        set h.total_len = total_len + 8_u64;
+        return;
+    }
+    let shift = tail_len * 8u;
+    let merged = *(h.tail) | (value << shift);
+    siphash_compress(v0, v1, v2, v3, merged);
+    set h.v0 = *v0;
+    set h.v1 = *v1;
+    set h.v2 = *v2;
+    set h.v3 = *v3;
+    set h.tail = value >> (64u - shift);
+    set h.total_len = total_len + 8_u64;
 }
 
 @public
 func Hasher::write_usize(h: &Hasher, value: usize) {
-    let bytes = @var(@bitcast([@sizeof(usize)]u8, value));
-    Hasher::write(h, View$[u8]::from_array$[@sizeof(usize)](bytes));
+    if (@sizeof(usize) == 8u) {
+        Hasher::write_u64(h, @itoi(u64, value));
+        return;
+    }
+    Hasher::write_u32(h, @itoi(u32, value));
 }
 
 @public

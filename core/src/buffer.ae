@@ -298,11 +298,16 @@ func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
 
 @public
 func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
+    let cur_len = *(b.byte_len);
+    if (cur_len < *(b.byte_cap)) {
+        set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
+        set b.byte_len = cur_len + 1u;
+        return Status$[Error]::Ok;
+    }
     let st = Buffer::reserve(b, 1u);
     if (st is Status$[Error]::Err) {
         return st;
     }
-    let cur_len = *(b.byte_len);
     set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
     set b.byte_len = cur_len + 1u;
     return Status$[Error]::Ok;
@@ -326,6 +331,11 @@ func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
     }
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
+    if (cur_cap - cur_len >= view.len) {
+        Memory::move_bytes(@offset(*(b.data), @itoi(isize, cur_len)), view.data, view.len);
+        set b.byte_len = cur_len + view.len;
+        return Status$[Error]::Ok;
+    }
     let old_base = @bitcast(usize, *(b.data));
     let src_addr = @bitcast(usize, view.data);
     let is_self = cur_cap > 0u && src_addr >= old_base && (src_addr - old_base) < cur_cap;

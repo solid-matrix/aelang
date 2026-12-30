@@ -392,23 +392,65 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
 
 @public
 func String::validate_utf8(bytes: View$[u8]): Status$[usize] {
-    let s = String::from_view(bytes);
+    let data = bytes.data;
+    let len = bytes.len;
     let pos = @var(0u);
     let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
-    while (*pos < s.len) {
-        while (*pos + 16u <= s.len) {
-            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(s.data, @itoi(isize, *pos)));
-            if (SimdMask$[u8, 16u]::any(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max))) {
+    while (*pos < len) {
+        while (*pos + 16u <= len) {
+            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(data, @itoi(isize, *pos)));
+            let non_ascii = SimdMask$[u8, 16u]::to_bitmask(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max));
+            if (non_ascii != 0_u64) {
+                set pos = *pos + @itoi(usize, u64::trailing_zeros(non_ascii));
                 break;
             }
             set pos = *pos + 16u;
         }
-        if (*pos >= s.len) {
-            break;
-        }
-        let res = String::next_rune(s, pos);
-        if (res is Result$[u32, Error]::Err) {
-            return Status$[usize]::Err{ *pos };
+        while (*pos < len) {
+            let b0 = *@offset(data, @itoi(isize, *pos));
+            if (b0 < 0x80_u8) {
+                if (*pos + 16u <= len) {
+                    break;
+                }
+                set pos = *pos + 1u;
+                continue;
+            }
+            let rem = len - *pos;
+            if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
+                if (rem < 2u || (*@offset(data, @itoi(isize, *pos + 1u)) ^ 0x80_u8) >= 0x40_u8) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                set pos = *pos + 2u;
+            } else if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
+                if (rem < 3u) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                let b1 = *@offset(data, @itoi(isize, *pos + 1u));
+                let b2 = *@offset(data, @itoi(isize, *pos + 2u));
+                if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8)) >= 0x40_u8) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                if ((b0 == 0xE0_u8 && b1 < 0xA0_u8) || (b0 == 0xED_u8 && b1 >= 0xA0_u8)) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                set pos = *pos + 3u;
+            } else if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
+                if (rem < 4u) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                let b1 = *@offset(data, @itoi(isize, *pos + 1u));
+                let b2 = *@offset(data, @itoi(isize, *pos + 2u));
+                let b3 = *@offset(data, @itoi(isize, *pos + 3u));
+                if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8) | (b3 ^ 0x80_u8)) >= 0x40_u8) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                if ((b0 == 0xF0_u8 && b1 < 0x90_u8) || (b0 == 0xF4_u8 && b1 >= 0x90_u8)) {
+                    return Status$[usize]::Err{ *pos };
+                }
+                set pos = *pos + 4u;
+            } else {
+                return Status$[usize]::Err{ *pos };
+            }
         }
     }
     return Status$[usize]::Ok;
@@ -421,26 +463,74 @@ func String::is_valid_utf8(s: String): bool {
 
 @public
 func String::rune_count(s: String): Result$[usize, Error] {
+    let data = s.data;
+    let len = s.len;
     let pos = @var(0u);
     let count = @var(0u);
     let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
-    while (*pos < s.len) {
-        while (*pos + 16u <= s.len) {
-            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(s.data, @itoi(isize, *pos)));
-            if (SimdMask$[u8, 16u]::any(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max))) {
+    while (*pos < len) {
+        while (*pos + 16u <= len) {
+            let chunk = Simd$[u8, 16u]::unaligned_load(@offset(data, @itoi(isize, *pos)));
+            let non_ascii = SimdMask$[u8, 16u]::to_bitmask(Simd$[u8, 16u]::lanes_greater_than(chunk, ascii_max));
+            if (non_ascii != 0_u64) {
+                let lead_ascii = @itoi(usize, u64::trailing_zeros(non_ascii));
+                set pos = *pos + lead_ascii;
+                set count = *count + lead_ascii;
                 break;
             }
             set pos = *pos + 16u;
             set count = *count + 16u;
         }
-        if (*pos >= s.len) {
-            break;
+        while (*pos < len) {
+            let b0 = *@offset(data, @itoi(isize, *pos));
+            if (b0 < 0x80_u8) {
+                if (*pos + 16u <= len) {
+                    break;
+                }
+                set pos = *pos + 1u;
+                set count = *count + 1u;
+                continue;
+            }
+            let rem = len - *pos;
+            if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
+                if (rem < 2u || (*@offset(data, @itoi(isize, *pos + 1u)) ^ 0x80_u8) >= 0x40_u8) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                set pos = *pos + 2u;
+                set count = *count + 1u;
+            } else if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
+                if (rem < 3u) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                let b1 = *@offset(data, @itoi(isize, *pos + 1u));
+                let b2 = *@offset(data, @itoi(isize, *pos + 2u));
+                if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8)) >= 0x40_u8) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                if ((b0 == 0xE0_u8 && b1 < 0xA0_u8) || (b0 == 0xED_u8 && b1 >= 0xA0_u8)) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                set pos = *pos + 3u;
+                set count = *count + 1u;
+            } else if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
+                if (rem < 4u) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                let b1 = *@offset(data, @itoi(isize, *pos + 1u));
+                let b2 = *@offset(data, @itoi(isize, *pos + 2u));
+                let b3 = *@offset(data, @itoi(isize, *pos + 3u));
+                if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8) | (b3 ^ 0x80_u8)) >= 0x40_u8) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                if ((b0 == 0xF0_u8 && b1 < 0x90_u8) || (b0 == 0xF4_u8 && b1 >= 0x90_u8)) {
+                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                }
+                set pos = *pos + 4u;
+                set count = *count + 1u;
+            } else {
+                return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            }
         }
-        let res = String::next_rune(s, pos);
-        if (res is Result$[u32, Error]::Err) {
-            return Result$[usize, Error]::Err{ res as Result$[u32, Error]::Err };
-        }
-        set count = *count + 1u;
     }
     return Result$[usize, Error]::Ok{ *count };
 }
