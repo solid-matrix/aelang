@@ -174,18 +174,20 @@ static void hash_build_env_header(
     CliSha256 *h,
     CliTargetSpec target,
     const CliOptions *opts,
+    uint64_t target_feature_mask,
     CliArtifactType art_type,
     bool is_test,
     bool whole_program_module,
     bool verify_module
 ) {
-    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V2");
+    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V3");
     cli_sha256_update_cstr(h, AE_VERSION_STRING);
     cli_sha256_update_cstr(h, AE_HOST_TARGET_STR);
     cli_sha256_update_u32(h, (uint32_t)sizeof(void *));
     cli_sha256_update_u32(h, verify_module ? 1u : 0u);
     cli_sha256_update_cstr(h, target.triple);
     cli_sha256_update_cstr(h, opts->cpu_str != NULL ? opts->cpu_str : "");
+    cli_sha256_update_u64(h, target_feature_mask);
     cli_sha256_update_u32(h, (uint32_t)opts->mode);
     cli_sha256_update_u32(h, (uint32_t)art_type);
     cli_sha256_update_u32(h, is_test ? 1u : 0u);
@@ -410,9 +412,13 @@ static int run_compile_pipeline(
         return 1;
     }
 
-    if (opts->cpu_str != NULL) {
+    uint64_t target_feature_mask = 0ull;
+    {
         char cpu_err[256];
-        if (!ae_ir_validate_cpu(target.sem_target, ae_string_view_from_cstr(opts->cpu_str), cpu_err, sizeof(cpu_err))) {
+        StringView cpu_sv = opts->cpu_str != NULL
+                                ? ae_string_view_from_cstr(opts->cpu_str)
+                                : (StringView){NULL, 0};
+        if (!ae_ir_query_target_feature_mask(target.sem_target, cpu_sv, &target_feature_mask, cpu_err, sizeof(cpu_err))) {
             cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_INVALID_ARGS, cpu_err);
             return 1;
         }
@@ -662,11 +668,13 @@ static int run_compile_pipeline(
     sem_in.projects = ae_semantic_proj_input_slice_make(sem_projs, total_projs);
 
     SemanticOptions sem_opts;
+    memset(&sem_opts, 0, sizeof(sem_opts));
     sem_opts.target = target.sem_target;
     sem_opts.mode = (opts->mode == PROJECT_BUILD_MODE_RELEASE)
                         ? SEMANTIC_BUILD_MODE_RELEASE
                         : SEMANTIC_BUILD_MODE_DEBUG;
     sem_opts.kind = is_test ? SEMANTIC_BUILD_KIND_TEST : SEMANTIC_BUILD_KIND_NORMAL;
+    sem_opts.target_feature_mask = target_feature_mask;
 
     SemanticAnalyzeResult sem_res = ae_semantic_analyze(&sem_in, &sem_opts, arena);
     if (sem_res.diagnostics.count > 0) {
@@ -811,7 +819,7 @@ static int run_compile_pipeline(
     {
         CliSha256 wh;
         cli_sha256_init(&wh);
-        hash_build_env_header(&wh, target, opts, art_type, is_test, whole_program_module, verify_ir);
+        hash_build_env_header(&wh, target, opts, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
         cli_sha256_update_u64(&wh, (uint64_t)total_projs);
         cli_sha256_update_u32(&wh, entry_sem_id);
         for (size_t pid = 0u; pid < total_projs; ++pid) {
@@ -978,7 +986,7 @@ static int run_compile_pipeline(
             {
                 CliSha256 dh;
                 cli_sha256_init(&dh);
-                hash_build_env_header(&dh, target, opts, art_type, is_test, whole_program_module, verify_ir);
+                hash_build_env_header(&dh, target, opts, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
                 cli_sha256_update_cstr(&dh, "DEP-FINE");
                 cli_sha256_update_u64(&dh, (uint64_t)pid);
                 cli_sha256_update_cstr(&dh, dep_lib_paths[pid]);

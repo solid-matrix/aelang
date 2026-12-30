@@ -80,6 +80,7 @@ static SemanticOptions make_opts(
     SemanticBuildKind kind
 ) {
     SemanticOptions o;
+    memset(&o, 0, sizeof(o));
     o.target.os = os;
     o.target.arch = arch;
     o.target.abi = abi;
@@ -2301,6 +2302,170 @@ static void test_semantic_generic_error_dedup_and_scale(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_cold_noinline_and_target_feature(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+
+    /* 1. Valid @cold / @noinline on free, associated, generic, @export, @entry functions */
+    {
+        const char *src =
+            "@public struct S { x: i32 }\n"
+            "@cold func f_cold(a: i32): i32 { return a + 1; }\n"
+            "@noinline func f_noinline(a: i32): i32 { return a + 2; }\n"
+            "@public @cold @noinline func S::slow(self: &readonly S): i32 { return *(self.x); }\n"
+            "@cold @noinline func gen_slow$[T](v: T): T { return v; }\n"
+            "@export(\"exp_cold\") @cold func exp_cold(x: i32) cdecl: i32 { return x; }\n"
+            "@entry @noinline func main() {\n"
+            "    let s = @var(S{ x = 5 });\n"
+            "    let _a = f_cold(1) + f_noinline(2) + S::slow(s) + gen_slow$[i32](3) + exp_cold(4);\n"
+            "}\n";
+        SemanticOptions opts = default_opts();
+        SemanticAnalyzeResult res = run_single_app(sm, ast, out, src, opts);
+        assert_ok_res(res, "valid @cold / @noinline");
+
+        bool saw_f_cold = false, saw_f_noinline = false, saw_s_slow = false;
+        bool saw_gen_slow = false, saw_exp_cold = false, saw_main = false;
+        for (size_t i = 0; i < res.program->functions.count; ++i) {
+            const SemanticFunction *fn = &res.program->functions.data[i];
+            if (fn->project_id == 0u) continue;
+            if (ae_string_view_equal(fn->qualified_name, ae_string_view_from_cstr("f_cold"))) {
+                TEST_ASSERT_TRUE(fn->is_cold);
+                TEST_ASSERT_FALSE(fn->is_noinline);
+                saw_f_cold = true;
+            } else if (ae_string_view_equal(fn->qualified_name, ae_string_view_from_cstr("f_noinline"))) {
+                TEST_ASSERT_FALSE(fn->is_cold);
+                TEST_ASSERT_TRUE(fn->is_noinline);
+                saw_f_noinline = true;
+            } else if (ae_string_view_equal(fn->qualified_name, ae_string_view_from_cstr("S::slow"))) {
+                TEST_ASSERT_TRUE(fn->is_cold);
+                TEST_ASSERT_TRUE(fn->is_noinline);
+                saw_s_slow = true;
+            } else if (fn->qualified_name.length >= 8u &&
+                       memcmp(fn->qualified_name.data, "gen_slow", 8u) == 0) {
+                TEST_ASSERT_TRUE(fn->is_cold);
+                TEST_ASSERT_TRUE(fn->is_noinline);
+                saw_gen_slow = true;
+            } else if (ae_string_view_equal(fn->qualified_name, ae_string_view_from_cstr("exp_cold"))) {
+                TEST_ASSERT_TRUE(fn->is_cold);
+                TEST_ASSERT_FALSE(fn->is_noinline);
+                saw_exp_cold = true;
+            } else if (ae_string_view_equal(fn->qualified_name, ae_string_view_from_cstr("main"))) {
+                TEST_ASSERT_FALSE(fn->is_cold);
+                TEST_ASSERT_TRUE(fn->is_noinline);
+                saw_main = true;
+            }
+        }
+        TEST_ASSERT_TRUE(saw_f_cold && saw_f_noinline && saw_s_slow && saw_gen_slow && saw_exp_cold && saw_main);
+    }
+
+    /* 2. Negative tests for @cold / @noinline */
+    {
+        SemanticOptions opts = default_opts();
+        const struct {
+            const char *src;
+            SemanticDiagnosticCode code;
+        } cases[] = {
+            {"@cold struct Bad { x: i32 }\n", SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET},
+            {"@noinline let X: i32 = 1;\n", SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET},
+            {"@cold() func f() {}\n", SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS},
+            {"@noinline(\"x\") func f() {}\n", SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS},
+            {"@cold @cold func f() {}\n", SEMANTIC_ERROR_DUPLICATE_ANNOTATION},
+            {"@noinline @noinline func f() {}\n", SEMANTIC_ERROR_DUPLICATE_ANNOTATION},
+            {"@cold @import(\"puts\") func c_puts(s: &readonly u8) cdecl: i32;\n", SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS},
+            {"@noinline @import(\"puts\") func c_puts(s: &readonly u8) cdecl: i32;\n", SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS},
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            SemanticAnalyzeResult res = run_single_app(sm, ast, out, cases[i].src, opts);
+            TEST_ASSERT_NULL(res.program);
+            TEST_ASSERT_TRUE(res.diagnostics.count > 0u);
+            TEST_ASSERT_EQUAL_INT((int)cases[i].code, (int)res.diagnostics.data[0].code);
+        }
+    }
+
+    /* 3. @target_feature("name") const-eval & custom feature mask */
+    {
+        const char *src =
+            "let C_SSE2: bool = @target_feature(\"sse2\");\n"
+            "let HAS_SSE2: &readonly bool = @const(C_SSE2);\n"
+            "let HAS_AVX2: &readonly bool = @const(@target_feature(\"avx2\"));\n"
+            "let HAS_FMA: &readonly bool = @const(@target_feature(\"fma\"));\n"
+            "let HAS_NEON: &readonly bool = @const(@target_feature(\"neon\"));\n"
+            "func pick(): i32 {\n"
+            "    if (@target_feature(\"avx2\")) { return 256; }\n"
+            "    if (@target_feature(\"neon\")) { return 128; }\n"
+            "    return 16;\n"
+            "}\n";
+
+        /* Baseline x86_64: sse2=true, avx2=false, fma=false, neon=false */
+        SemanticOptions base_x64 = default_opts();
+        SemanticAnalyzeResult r_base = run_single_app(sm, ast, out, src, base_x64);
+        assert_ok_res(r_base, "baseline x86_64 @target_feature");
+        const SemanticGlobal *g_sse2 = find_global_by_dname(r_base.program, "HAS_SSE2");
+        const SemanticGlobal *g_avx2 = find_global_by_dname(r_base.program, "HAS_AVX2");
+        const SemanticGlobal *g_fma = find_global_by_dname(r_base.program, "HAS_FMA");
+        const SemanticGlobal *g_neon = find_global_by_dname(r_base.program, "HAS_NEON");
+        TEST_ASSERT_NOT_NULL(g_sse2);
+        TEST_ASSERT_NOT_NULL(g_avx2);
+        TEST_ASSERT_NOT_NULL(g_fma);
+        TEST_ASSERT_NOT_NULL(g_neon);
+        TEST_ASSERT_TRUE(g_sse2->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(g_avx2->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(g_fma->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(g_neon->initializer.data.bool_val);
+
+        /* Custom mask simulating x86-64-v3 */
+        SemanticOptions v3_x64 = default_opts();
+        v3_x64.target_feature_mask =
+            (uint64_t)SEMANTIC_FEATURE_SSE2 | (uint64_t)SEMANTIC_FEATURE_AVX2 | (uint64_t)SEMANTIC_FEATURE_FMA;
+        SemanticAnalyzeResult r_v3 = run_single_app(sm, ast, out, src, v3_x64);
+        assert_ok_res(r_v3, "v3 x86_64 @target_feature");
+        TEST_ASSERT_TRUE(find_global_by_dname(r_v3.program, "HAS_SSE2")->initializer.data.bool_val);
+        TEST_ASSERT_TRUE(find_global_by_dname(r_v3.program, "HAS_AVX2")->initializer.data.bool_val);
+        TEST_ASSERT_TRUE(find_global_by_dname(r_v3.program, "HAS_FMA")->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(find_global_by_dname(r_v3.program, "HAS_NEON")->initializer.data.bool_val);
+
+        /* Baseline aarch64: sse2=false, avx2=false, fma=true, neon=true */
+        SemanticOptions arm = make_opts(
+            SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU,
+            SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL
+        );
+        SemanticAnalyzeResult r_arm = run_single_app(sm, ast, out, src, arm);
+        assert_ok_res(r_arm, "baseline aarch64 @target_feature");
+        TEST_ASSERT_FALSE(find_global_by_dname(r_arm.program, "HAS_SSE2")->initializer.data.bool_val);
+        TEST_ASSERT_FALSE(find_global_by_dname(r_arm.program, "HAS_AVX2")->initializer.data.bool_val);
+        TEST_ASSERT_TRUE(find_global_by_dname(r_arm.program, "HAS_FMA")->initializer.data.bool_val);
+        TEST_ASSERT_TRUE(find_global_by_dname(r_arm.program, "HAS_NEON")->initializer.data.bool_val);
+    }
+
+    /* 4. @target_feature negative tests + dead branch MUST still be type-checked */
+    {
+        SemanticOptions opts = default_opts();
+        const struct {
+            const char *src;
+            SemanticDiagnosticCode code;
+        } cases[] = {
+            {"let X: bool = @target_feature(\"unknown_feat\");\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"let X: bool = @target_feature(\"AVX2\");\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"let X: bool = @target_feature(\"bmi\");\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"let X: bool = @target_feature(123);\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"let X: bool = @target_feature();\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"let X: bool = @target_feature(\"avx2\", \"fma\");\n", SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS},
+            {"func f(): i32 { if (@target_feature(\"avx2\")) { let bad: i32 = \"nope\"; return bad; } return 0; }\n", SEMANTIC_ERROR_TYPE_MISMATCH},
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            SemanticAnalyzeResult res = run_single_app(sm, ast, out, cases[i].src, opts);
+            TEST_ASSERT_NULL(res.program);
+            TEST_ASSERT_TRUE(res.diagnostics.count > 0u);
+            TEST_ASSERT_EQUAL_INT((int)cases[i].code, (int)res.diagnostics.data[0].code);
+        }
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
     if (argc >= 3 && strcmp(argv[1], "--death") == 0) {
@@ -2330,6 +2495,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_test_annotations);
     RUN_TEST(test_semantic_simd_and_mask);
     RUN_TEST(test_semantic_generic_error_dedup_and_scale);
+    RUN_TEST(test_semantic_cold_noinline_and_target_feature);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

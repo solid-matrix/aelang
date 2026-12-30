@@ -2014,7 +2014,8 @@ static bool eval_expr_impl(
         }
 
         if (sv_eq_lit(bname, "target_os") || sv_eq_lit(bname, "target_arch") ||
-            sv_eq_lit(bname, "target_abi") || sv_eq_lit(bname, "build_mode")) {
+            sv_eq_lit(bname, "target_abi") || sv_eq_lit(bname, "build_mode") ||
+            sv_eq_lit(bname, "target_feature")) {
             if (be->arguments.count != 1 || be->arguments.data[0]->kind != SYNTAX_KIND_STRING_LITERAL_EXPR) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
                 return false;
@@ -2050,13 +2051,20 @@ static bool eval_expr_impl(
                     sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
                     return false;
                 }
-            } else {
+            } else if (sv_eq_lit(bname, "build_mode")) {
                 if (sv_eq_lit(s, "debug")) res = (ctx->options->mode == SEMANTIC_BUILD_MODE_DEBUG);
                 else if (sv_eq_lit(s, "release")) res = (ctx->options->mode == SEMANTIC_BUILD_MODE_RELEASE);
                 else {
                     sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
                     return false;
                 }
+            } else {
+                uint64_t fbit = 0ull;
+                if (!ae_semantic_target_feature_bit(s, &fbit)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
+                    return false;
+                }
+                res = (ctx->target_feature_mask & fbit) != 0ull;
             }
             out_val->kind = SEMA_EVAL_BOOL;
             out_val->type_id = ctx->core_types.type_bool;

@@ -1274,9 +1274,11 @@ func example() {
 | `@expect_trap`、`@expect_trap("substr")` | 声明测试预期触发合法 `trap`（可选消息子串） | 仅限同时标注 `@test` 的函数 |
 | `@import("symbol")`、`@import(lib_key, "symbol")`、`@export("symbol")` | 导入或导出外部符号 | 命名空间级非泛型函数及命名空间级 `let` |
 | `@align(N)` | 指定最小整体对齐 | 完整 `struct` 与 `union` 声明 |
+| `@cold` | 标注冷路径优化提示 | 有函数体的函数声明（含关联函数与泛型函数） |
+| `@noinline` | 禁止内联展开提示 | 有函数体的函数声明（含关联函数与泛型函数） |
 | `@intrinsic` | 声明受信任的内建能力 | 仅限 `core` 中受信任的 `struct`、`let` 与函数声明 |
 
-同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。
+同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。`@cold` 与 `@noinline` 均无实参且各至多使用一次，可相互组合并与 `@public`/`@internal`/`@entry`/`@test`/`@export` 组合，但不得与 `@import` 或 `@intrinsic` 组合；两者仅为后端代码生成优化提示，不改变函数类型、调用约定、ABI 或公开 API 签名。
 
 `@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量；`@expect_trap` 无参时不得带括号，有参时须为单个非空字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口、测试声明及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」、[测试框架规范](./test.md)和「核心库受信任契约」。
 
@@ -1384,16 +1386,24 @@ let VALUE: f32 = @bitcast(f32, BITS);  // 1.0f32
 
 #### 构建条件查询
 
-`@target_os`、`@target_arch`、`@target_abi` 和 `@build_mode` 分别查询目标操作系统、目标架构、目标 ABI 和构建模式。交叉编译时以目标平台为准。
+`@target_os`、`@target_arch`、`@target_abi`、`@build_mode` 和 `@target_feature` 分别查询目标操作系统、目标架构、目标 ABI、构建模式和目标 CPU 指令集特性。交叉编译时以目标平台及生效的 `--cpu` 配置为准。
 
-每个算子仅接受一个字符串字面量，合法取值分别对应[项目规范](./project.md)中 `when` 的 `os`、`arch`、`abi` 和 `mode` 字段允许的单个字符串值，区分大小写。非法取值报编译错误。结果为编译期 `bool` 常量，实参与当前构建条件相同时为 `true`，否则为 `false`。
+每个算子仅接受一个字符串字面量，区分大小写；非法取值报编译错误。结果为编译期 `bool` 常量，实参匹配当前构建条件时为 `true`，否则为 `false`。
+
+- `@target_os`、`@target_arch`、`@target_abi` 和 `@build_mode` 的合法取值分别对应[项目规范](./project.md)中 `when` 的 `os`、`arch`、`abi` 和 `mode` 字段允许的单个字符串值。
+- `@target_feature` 仅接受语言冻结的封闭特性白名单：
+  - x86 / x86_64 特性：`"sse2"`、`"ssse3"`、`"sse4.1"`、`"sse4.2"`、`"popcnt"`、`"lzcnt"`、`"bmi1"`、`"bmi2"`、`"avx"`、`"avx2"`、`"fma"`、`"aes"`、`"pclmulqdq"`、`"avx512f"`。
+  - AArch64 特性：`"neon"`、`"crc"`、`"aes"`、`"pmull"`、`"sha2"`、`"dotprod"`（`"fma"` 在 AArch64 上恒为 `true`，对应 ARMv8-A 标配硬件融合乘加；`"aes"` 与 `"pmull"` 按目标 CPU 特性判定）。
+  - 查询与当前目标架构无关但属于封闭白名单内的合法特性名时（如在 `aarch64` 上查询 `@target_feature("avx2")`），结果为 `false` 而不报错；查询白名单以外的未知名称一律报编译错误。
 
 ```aelang
 let WINDOWS: bool = @target_os("windows");
 let DEBUG: bool = @build_mode("debug");
+let HAS_AVX2: bool = @target_feature("avx2");
+let HAS_FMA: bool = @target_feature("fma");
 ```
 
-查询结果不改变分支的静态检查规则，不能替代项目的源码筛选。
+查询结果不改变分支的静态检查规则（`if (@target_feature(...))` 的全部控制流分支仍须通过完整静态语义检查），不能替代项目的源码筛选。
 
 #### 源码位置查询
 

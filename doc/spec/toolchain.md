@@ -95,7 +95,7 @@ ae <subcommand> [options] [-- <passthrough-args>...]
 | `-p, --project <path>` | `doc` / `check` / `build` / `run` / `test` / `clean` | `.`（当前目录） | 指定 `project.ae.toml` 文件路径，或包含该文件的入口项目根目录 |
 | `--mode <debug\|release>` | `doc` / `check` / `build` / `run` / `test` | `debug` | 构建模式，与 `when.mode` 和 `@build_mode` 严格一致 |
 | `--target <os>-<arch>-<abi>` | `doc` / `check` / `build` / `run` / `test` | 宿主机目标 | 显式指定目标平台三元组（取值受第 4.1 节约束） |
-| `--cpu <profile>` | `check` / `build` / `run` / `test` | `baseline` | 指定目标 CPU 微架构配置：`baseline`（平台基线）、`native`（仅当目标架构与宿主机一致时启用本机全部指令集）或目标后端支持的合法 LLVM CPU 名称（如 `x86-64-v3`、`neoverse-n1`、`apple-m1`） |
+| `--cpu <profile>` | `check` / `build` / `run` / `test` | `baseline` | 指定目标 CPU 微架构配置：`baseline`（平台基线）、`native`（仅当目标架构与宿主机一致时启用本机全部指令集）或目标后端支持的合法 LLVM CPU 名称（如 `x86-64-v3`、`neoverse-n1`、`apple-m1`），同时决定 `@target_feature(...)` 的编译期求值结果 |
 | `--static` | `check` / `build` | 关闭 | 仅对无 `@entry` 入口项目生效：指定产出静态库而非默认动态链接库；用于有 `@entry` 项目时报 `DRIVER` 错误 |
 | `--emit <kind>[,<kind>...]` | `build` | 无 | 额外保留调试产物，取值集合 `{ir, bc, obj, asm}`（逗号分隔，禁止空项与未知项），落盘至 `obj/` |
 | `--filter <substr>` | `test` | 无 | 仅选择完全限定名包含 `<substr>` 的测试用例 |

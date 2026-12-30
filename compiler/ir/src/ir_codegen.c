@@ -3138,6 +3138,27 @@ static bool lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn,
 /* ========================================================================= */
 /* Function declarations, definitions & @entry wrapper                       */
 /* ========================================================================= */
+static void apply_func_opt_attrs(IrContext *ctx, LLVMValueRef lfn, const SemanticFunction *fn) {
+    if (fn->is_cold) {
+        unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
+        if (k_cold != 0u) {
+            LLVMAddAttributeAtIndex(
+                lfn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_cold, 0)
+            );
+        }
+    }
+    if (fn->is_noinline) {
+        unsigned k_noinline = LLVMGetEnumAttributeKindForName("noinline", 8);
+        if (k_noinline != 0u) {
+            LLVMAddAttributeAtIndex(
+                lfn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_noinline, 0)
+            );
+        }
+    }
+}
+
 bool ir_declare_functions(IrContext *ctx) {
     if (ctx->skip_all_decls) return true;
     size_t fcnt = ctx->program->functions.count;
@@ -3159,6 +3180,7 @@ bool ir_declare_functions(IrContext *ctx) {
         LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, lname);
         if (existing != NULL) {
             if (!is_def) {
+                apply_func_opt_attrs(ctx, existing, fn);
                 ctx->functions[i] = existing;
                 continue;
             }
@@ -3175,6 +3197,7 @@ bool ir_declare_functions(IrContext *ctx) {
                 ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
             }
             apply_func_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, true);
+            apply_func_opt_attrs(ctx, lfn, fn);
             ctx->functions[i] = lfn;
             continue;
         }
@@ -3182,6 +3205,7 @@ bool ir_declare_functions(IrContext *ctx) {
         LLVMValueRef lfn = LLVMAddFunction(ctx->module, lname, sig->llvm_fn_type);
         ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
         apply_func_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, is_def);
+        apply_func_opt_attrs(ctx, lfn, fn);
         ctx->functions[i] = lfn;
     }
     return true;

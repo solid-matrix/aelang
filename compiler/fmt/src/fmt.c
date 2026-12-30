@@ -1563,6 +1563,22 @@ static void fmt_sig_member_body(
     buf_putc(&f->out, '}');
 }
 
+static void fmt_doc_func_annotations(FmtCtx *f, SyntaxNodeSlice anns) {
+    bool emitted = false;
+    for (size_t i = 0u; i < anns.count; ++i) {
+        const SyntaxAnnotation *ann = (const SyntaxAnnotation *)anns.data[i];
+        StringView nm = ann->name->value;
+        if (ae_string_view_equal(nm, AE_STRING_VIEW_LIT("cold")) ||
+            ae_string_view_equal(nm, AE_STRING_VIEW_LIT("noinline"))) {
+            continue;
+        }
+        if (emitted) buf_putc(&f->out, ' ');
+        fmt_annotation(f, ann, 0u);
+        emitted = true;
+    }
+    if (emitted) buf_putc(&f->out, '\n');
+}
+
 StringView ae_fmt_decl_signature(
     const Source *source,
     const SyntaxNode *decl,
@@ -1690,11 +1706,7 @@ StringView ae_fmt_decl_signature(
 
     case SYNTAX_KIND_FUNC_DECL: {
         const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
-        size_t first_target = (fd->associated != NULL) ? fd->associated->header.span.begin : fd->name->header.span.begin;
-        size_t kw_off = (fd->annotations.count > 0u)
-                            ? find_char_forward(&ctx, fd->annotations.data[fd->annotations.count - 1u]->span.end, first_target, 'f')
-                            : decl->span.begin;
-        fmt_decl_annotations(&ctx, fd->annotations, kw_off);
+        fmt_doc_func_annotations(&ctx, fd->annotations);
         buf_puts(&ctx.out, "func ");
         if (fd->associated != NULL) {
             fmt_associated(&ctx, fd->associated);

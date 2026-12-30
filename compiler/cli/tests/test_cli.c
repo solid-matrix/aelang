@@ -3186,6 +3186,108 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
     ae_arena_destroy(a);
 }
 
+static void test_cli_cold_noinline_and_target_feature(void) {
+    Arena *a = ae_arena_create();
+
+    char ws[512], pdir[512], cfg[512], src[512];
+    make_path(ws, sizeof(ws), g_test_root, "feat_hint_suite");
+    make_path(pdir, sizeof(pdir), ws, "app");
+    make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
+    make_path(src, sizeof(src), pdir, "src/main.ae");
+
+    write_text_file(cfg, "[build]\noutput = \"featapp\"\n[source]\ndir = \"src\"\n");
+    write_text_file(
+        src,
+        "/// Slow helper with optimization hints.\n"
+        "@public @export(\"slow_add\") @cold @noinline\n"
+        "func slow_add(x: i32) cdecl: i32 {\n"
+        "    return x + 10;\n"
+        "}\n"
+        "\n"
+        "@public @export(\"query_avx2\")\n"
+        "func query_avx2() cdecl: i32 {\n"
+        "    if (@target_feature(\"avx2\")) {\n"
+        "        return 1;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "@entry\n"
+        "func main() {\n"
+        "    if (slow_add(query_avx2()) < 10) {\n"
+        "        trap(\"bad\");\n"
+        "    }\n"
+        "}\n"
+    );
+
+    /* 1. ae doc omits @cold and @noinline from rendered signature */
+    {
+        const char *dargv[] = {"ae", "doc", "-p", pdir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture cd = run_cli(a, 6, dargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cd.rc, cd.err_text);
+        char doc_path[512];
+        make_path(doc_path, sizeof(doc_path), pdir, "doc/doc.md");
+        char *doc_text = read_stream_file(a, doc_path);
+        TEST_ASSERT_NOT_NULL(doc_text);
+        assert_contains(doc_text, "func slow_add(x: i32) cdecl: i32", "ae doc includes slow_add");
+        TEST_ASSERT_NULL_MESSAGE(strstr(doc_text, "@cold"), "ae doc must omit @cold");
+        TEST_ASSERT_NULL_MESSAGE(strstr(doc_text, "@noinline"), "ae doc must omit @noinline");
+    }
+
+    /* 2. Cross-compile linux-x86_64-musl with --cpu baseline vs --cpu x86-64-v3 --emit ir */
+    {
+        const char *b_base[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "release",
+            "--cpu", "baseline",
+            "--emit", "ir",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c1 = run_cli(a, 14, b_base, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c1.rc, c1.err_text);
+
+        char ll_path[512];
+        snprintf(ll_path, sizeof(ll_path), "%s/build/linux-x86_64-musl/release/obj/featapp.ll", pdir);
+        char *ll1 = read_stream_file(a, ll_path);
+        TEST_ASSERT_NOT_NULL(ll1);
+        assert_contains(ll1, "cold", "baseline IR includes cold attribute");
+        assert_contains(ll1, "noinline", "baseline IR includes noinline attribute");
+        assert_contains(ll1, "ret i32 0", "baseline query_avx2 returns 0");
+
+        /* Switching to --cpu x86-64-v3 must invalidate cache and flip @target_feature("avx2") */
+        const char *b_v3[] = {
+            "ae", "build", "-p", pdir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "release",
+            "--cpu", "x86-64-v3",
+            "--emit", "ir",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture c2 = run_cli(a, 14, b_v3, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c2.rc, c2.err_text);
+
+        char *ll2 = read_stream_file(a, ll_path);
+        TEST_ASSERT_NOT_NULL(ll2);
+        assert_contains(ll2, "ret i32 1", "x86-64-v3 query_avx2 returns 1");
+        TEST_ASSERT_TRUE_MESSAGE(strcmp(ll1, ll2) != 0, "switching --cpu must regenerate IR with different feature mask");
+    }
+
+    /* 3. Host run with --cpu baseline succeeds cleanly */
+    {
+        const char *rargv[] = {
+            "ae", "run", "-p", pdir,
+            "--mode", "release",
+            "--cpu", "baseline",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture cr = run_cli(a, 10, rargv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cr.rc, cr.err_text);
+    }
+
+    ae_arena_destroy(a);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -3216,6 +3318,7 @@ int main(void) {
     RUN_TEST(test_cli_test_streaming_timing_and_timeout_reset);
     RUN_TEST(test_cli_incremental_cache_and_invalidation);
     RUN_TEST(test_cli_debug_info_and_msvc_pdb);
+    RUN_TEST(test_cli_cold_noinline_and_target_feature);
     RUN_TEST(test_cli_clean);
     int res = UNITY_END();
 

@@ -337,6 +337,30 @@ bool sema_parse_annotations(
             out->external_symbol = decoded;
             out->external_symbol_span = sl->header.span;
             has_role = true;
+        } else if (sv_eq_lit(name, "cold") || sv_eq_lit(name, "noinline")) {
+            bool is_cold = sv_eq_lit(name, "cold");
+            if (target_kind != 2) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (ann->has_argument_list) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if ((is_cold && out->is_cold) || (!is_cold && out->is_noinline)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_ANNOTATION, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (is_cold) {
+                out->is_cold = true;
+                out->cold_span = span;
+            } else {
+                out->is_noinline = true;
+                out->noinline_span = span;
+            }
         } else {
             sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_ANNOTATION, project_id, unit_index, source, span);
             ok = false;
@@ -352,6 +376,13 @@ bool sema_parse_annotations(
     if (out->is_test && out->visibility == SEMA_VIS_PUBLIC) {
         sema_emit_error(
             ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, out->test_span
+        );
+        ok = false;
+    }
+    if ((out->is_cold || out->is_noinline) && (out->is_import || out->is_intrinsic)) {
+        Span conflict_span = out->is_cold ? out->cold_span : out->noinline_span;
+        sema_emit_error(
+            ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, conflict_span
         );
         ok = false;
     }

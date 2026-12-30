@@ -120,6 +120,7 @@ static SemanticOptions make_sem_opts(
     SemanticBuildMode mode
 ) {
     SemanticOptions o;
+    memset(&o, 0, sizeof(o));
     o.target.os = os;
     o.target.arch = arch;
     o.target.abi = abi;
@@ -3250,6 +3251,121 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
     }
 }
 
+static void test_ir_cold_noinline_and_target_feature(void) {
+    /* 1. ae_ir_query_target_feature_mask across baseline, x86-64-v3, and aarch64 */
+    {
+        SemanticTarget t_x64 = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU};
+        SemanticTarget t_arm = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU};
+        uint64_t mask = 0ull;
+        char err[256];
+
+        TEST_ASSERT_TRUE(ae_ir_query_target_feature_mask(t_x64, (StringView){NULL, 0}, &mask, err, sizeof(err)));
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_SSE2) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_AVX2) == 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_FMA) == 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_NEON) == 0ull);
+
+        TEST_ASSERT_TRUE(ae_ir_query_target_feature_mask(
+            t_x64, ae_string_view_from_cstr("x86-64-v3"), &mask, err, sizeof(err)
+        ));
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_SSE2) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_SSSE3) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_SSE4_1) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_BMI1) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_BMI2) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_AVX2) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_FMA) != 0ull);
+
+        TEST_ASSERT_TRUE(ae_ir_query_target_feature_mask(t_arm, (StringView){NULL, 0}, &mask, err, sizeof(err)));
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_NEON) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_FMA) != 0ull);
+        TEST_ASSERT_TRUE((mask & (uint64_t)SEMANTIC_FEATURE_AVX2) == 0ull);
+    }
+
+    /* 2. @cold / @noinline lower to LLVM cold & noinline attributes (including generics),
+     *    and @target_feature("avx2") constant-folds dead branch away at O2 */
+    {
+        const char *src =
+            "@cold @noinline func slow_path(x: i32): i32 { return x + 77; }\n"
+            "@cold func slow_gen$[T](x: T): T { return x; }\n"
+            "@export(\"dispatch\") func dispatch(x: i32) cdecl: i32 {\n"
+            "    if (@target_feature(\"avx2\")) {\n"
+            "        return slow_gen$[i32](x + 32);\n"
+            "    }\n"
+            "    return slow_path(x);\n"
+            "}\n";
+
+        SemanticTarget t_x64 = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU};
+        uint64_t base_mask = 0ull, v3_mask = 0ull;
+        char err[256];
+        TEST_ASSERT_TRUE(ae_ir_query_target_feature_mask(t_x64, (StringView){NULL, 0}, &base_mask, err, sizeof(err)));
+        TEST_ASSERT_TRUE(ae_ir_query_target_feature_mask(
+            t_x64, ae_string_view_from_cstr("x86-64-v3"), &v3_mask, err, sizeof(err)
+        ));
+
+        /* Baseline O2: dispatch calls slow_path (which has cold + noinline, NOT inlined!) */
+        {
+            SemanticOptions sem_opts = make_sem_opts(
+                SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE
+            );
+            sem_opts.target_feature_mask = base_mask;
+            IrEmitOptions ir_opts = default_ir_opts();
+            ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+            ir_opts.opt_level = IR_OPT_O2;
+            ir_opts.verify_module = true;
+
+            CompiledIr ci = compile_single_app(src, sem_opts, ir_opts);
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "cold"), "expected LLVM cold attribute in IR");
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "noinline"), "expected LLVM noinline attribute in IR");
+            /* Because slow_path is @noinline, dispatch MUST still call it even at O2 */
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "slow_path"), "noinline slow_path must not be inlined away");
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86-64-v3 O0: verify monomorphized generic slow_gen$[i32] carries LLVM cold attribute */
+        {
+            SemanticOptions sem_opts = make_sem_opts(
+                SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
+            );
+            sem_opts.target_feature_mask = v3_mask;
+            IrEmitOptions ir_opts = default_ir_opts();
+            ir_opts.cpu = ae_string_view_from_cstr("x86-64-v3");
+            ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+            ir_opts.opt_level = IR_OPT_O0;
+            ir_opts.verify_module = true;
+
+            CompiledIr ci = compile_single_app(src, sem_opts, ir_opts);
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "slow_gen"), "expected slow_gen in O0 IR");
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "cold"), "expected LLVM cold attribute on generic slow_gen");
+            destroy_compiled_ir(&ci);
+        }
+
+        /* x86-64-v3 O2: @target_feature("avx2") is true, so slow_path is dead and eliminated! */
+        {
+            SemanticOptions sem_opts = make_sem_opts(
+                SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE
+            );
+            sem_opts.target_feature_mask = v3_mask;
+            IrEmitOptions ir_opts = default_ir_opts();
+            ir_opts.cpu = ae_string_view_from_cstr("x86-64-v3");
+            ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+            ir_opts.opt_level = IR_OPT_O2;
+            ir_opts.verify_module = true;
+
+            CompiledIr ci = compile_single_app(src, sem_opts, ir_opts);
+            TEST_ASSERT_TRUE(ci.ir.ok);
+            StringView ir = ci.ir.output.llvm_ir;
+            TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "add i32 %0, 32"), "expected AVX2 branch folded to x + 32");
+            TEST_ASSERT_FALSE_MESSAGE(sv_contains(ir, "slow_path"), "dead baseline branch slow_path should be eliminated");
+            destroy_compiled_ir(&ci);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -3275,6 +3391,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_attrs_lifetime_simd_cast_and_fastcc);
     RUN_TEST(test_ir_session_split_module_bit_identical);
     RUN_TEST(test_ir_debug_info_dwarf_and_codeview);
+    RUN_TEST(test_ir_cold_noinline_and_target_feature);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

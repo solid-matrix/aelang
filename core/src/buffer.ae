@@ -22,7 +22,7 @@ struct Buffer {
     @internal alloc: Allocator,
 }
 
-@internal
+@internal @cold @noinline
 func buffer_grow_to(b: &Buffer, target_cap: usize): Status$[Error] {
     let cur_cap = *(b.byte_cap);
     if (target_cap <= cur_cap) {
@@ -296,14 +296,9 @@ func Buffer::resize(b: &Buffer, new_len: usize, fill: u8): Status$[Error] {
 // Mutation (push / pop)
 // =========================================================================
 
-@public
-func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
+@internal @cold @noinline
+func buffer_push_byte_slow(b: &Buffer, byte: u8): Status$[Error] {
     let cur_len = *(b.byte_len);
-    if (cur_len < *(b.byte_cap)) {
-        set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
-        set b.byte_len = cur_len + 1u;
-        return Status$[Error]::Ok;
-    }
     let st = Buffer::reserve(b, 1u);
     if (st is Status$[Error]::Err) {
         return st;
@@ -313,29 +308,10 @@ func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
     return Status$[Error]::Ok;
 }
 
-@public
-func Buffer::push_rune(b: &Buffer, codepoint: u32): Status$[Error] {
-    let buffer = @var_uninit([4u]u8);
-    let res = String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer));
-    if (res is Result$[usize, Error]::Err) {
-        return Status$[Error]::Err{ res as Result$[usize, Error]::Err };
-    }
-    let n = res as Result$[usize, Error]::Ok;
-    return Buffer::push_view(b, View$[u8]{ data = buffer[0u], len = n });
-}
-
-@public
-func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
-    if (view.len == 0u) {
-        return Status$[Error]::Ok;
-    }
+@internal @cold @noinline
+func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status$[Error] {
     let cur_len = *(b.byte_len);
     let cur_cap = *(b.byte_cap);
-    if (cur_cap - cur_len >= view.len) {
-        Memory::move_bytes(@offset(*(b.data), @itoi(isize, cur_len)), view.data, view.len);
-        set b.byte_len = cur_len + view.len;
-        return Status$[Error]::Ok;
-    }
     let old_base = @bitcast(usize, *(b.data));
     let src_addr = @bitcast(usize, view.data);
     let is_self = cur_cap > 0u && src_addr >= old_base && (src_addr - old_base) < cur_cap;
@@ -361,6 +337,43 @@ func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
     Slice$[u8]::copy_from_view(dst, *src);
     set b.byte_len = cur_len + view.len;
     return Status$[Error]::Ok;
+}
+
+@public
+func Buffer::push_byte(b: &Buffer, byte: u8): Status$[Error] {
+    let cur_len = *(b.byte_len);
+    if (cur_len < *(b.byte_cap)) {
+        set @offset(*(b.data), @itoi(isize, cur_len)) = byte;
+        set b.byte_len = cur_len + 1u;
+        return Status$[Error]::Ok;
+    }
+    return buffer_push_byte_slow(b, byte);
+}
+
+@public
+func Buffer::push_rune(b: &Buffer, codepoint: u32): Status$[Error] {
+    let buffer = @var_uninit([4u]u8);
+    let res = String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer));
+    if (res is Result$[usize, Error]::Err) {
+        return Status$[Error]::Err{ res as Result$[usize, Error]::Err };
+    }
+    let n = res as Result$[usize, Error]::Ok;
+    return Buffer::push_view(b, View$[u8]{ data = buffer[0u], len = n });
+}
+
+@public
+func Buffer::push_view(b: &Buffer, view: View$[u8]): Status$[Error] {
+    if (view.len == 0u) {
+        return Status$[Error]::Ok;
+    }
+    let cur_len = *(b.byte_len);
+    let cur_cap = *(b.byte_cap);
+    if (cur_cap - cur_len >= view.len) {
+        Memory::move_bytes(@offset(*(b.data), @itoi(isize, cur_len)), view.data, view.len);
+        set b.byte_len = cur_len + view.len;
+        return Status$[Error]::Ok;
+    }
+    return buffer_push_view_slow(b, view);
 }
 
 @public

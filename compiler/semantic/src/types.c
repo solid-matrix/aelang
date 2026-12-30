@@ -2118,6 +2118,8 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
             fn.return_kind = rk;
             fn.linkage = sym->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
             fn.intrinsic = sym->intrinsic;
+            fn.is_cold = sym->anns.is_cold;
+            fn.is_noinline = sym->anns.is_noinline;
             fn.parameter_count = (uint32_t)pcount;
             fn.source = sym->source;
             fn.span = sym->span;
@@ -2215,6 +2217,8 @@ static void resolve_func_and_let_sigs_in_ns(SemaContext *ctx, SemaNamespace *ns)
                     fn.return_kind = rk;
                     fn.linkage = ad->anns.is_intrinsic ? SEMANTIC_LINKAGE_INTRINSIC : SEMANTIC_LINKAGE_INTERNAL;
                     fn.intrinsic = ad->intrinsic;
+                    fn.is_cold = ad->anns.is_cold;
+                    fn.is_noinline = ad->anns.is_noinline;
                     fn.parameter_count = (uint32_t)pcount;
                     fn.source = ad->source;
                     fn.span = ad->span;
