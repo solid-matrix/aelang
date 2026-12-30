@@ -441,6 +441,47 @@ func test_simd_reductions_shuffles_swizzle_halves() {
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 14u), 24_u8, "swizzle[14]");
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 15u), 0_u8, "swizzle idx=200 -> 0");
 
+    // STD-19g: exhaustive swizzle across all 256 index byte values 0..=255
+    let sw_tbl = Simd$[u8, 16u]::from_array([16u]u8{
+        101_u8,
+        102_u8,
+        103_u8,
+        104_u8,
+        105_u8,
+        106_u8,
+        107_u8,
+        108_u8,
+        109_u8,
+        110_u8,
+        111_u8,
+        112_u8,
+        113_u8,
+        114_u8,
+        115_u8,
+        116_u8,
+    });
+    let batch = @var(0u);
+    while (*batch < 16u) {
+        let idxs = @var_uninit([16u]u8);
+        let lane = @var(0u);
+        while (*lane < 16u) {
+            set idxs[*lane] = @itoi(u8, *batch * 16u + *lane);
+            set lane = *lane + 1u;
+        }
+        let res = Simd$[u8, 16u]::swizzle(sw_tbl, Simd$[u8, 16u]::from_array(*idxs));
+        set lane = 0u;
+        while (*lane < 16u) {
+            let iv = *batch * 16u + *lane;
+            let want = @var(0_u8);
+            if (iv < 16u) {
+                set want = @itoi(u8, 101u + iv);
+            }
+            t_assert_eq$[u8](Simd$[u8, 16u]::extract(res, *lane), *want, "swizzle 0..255 exhaustive");
+            set lane = *lane + 1u;
+        }
+        set batch = *batch + 1u;
+    }
+
     // 256-bit <-> 128-bit and 512-bit <-> 256-bit halves
     let v8 = Simd$[u32, 8u]::from_halves(x, y);
     t_assert(Simd$[u32, 4u]::equal(Simd$[u32, 8u]::low_half(v8), x), "256b low_half");

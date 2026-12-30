@@ -309,6 +309,17 @@ func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
     if (right.len < *min_len) {
         set min_len = right.len;
     }
+    if (@is_type(T, u8)) {
+        let ord = Memory::compare_bytes(
+            @bitcast(&readonly u8, left.data),
+            @bitcast(&readonly u8, right.data),
+            *min_len
+        );
+        if (!(ord is Ordering::Equal)) {
+            return ord;
+        }
+        return usize::compare(left.len, right.len);
+    }
     let idx = @var(0u);
     while (*idx < *min_len) {
         let offset = @itoi(isize, *idx);

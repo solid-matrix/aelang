@@ -2425,10 +2425,11 @@ static bool lower_simd_intrinsic(
         if ((arch == SEMANTIC_ARCH_X86 || arch == SEMANTIC_ARCH_X86_64) && ctx->has_ssse3) {
             unsigned iid = LLVMLookupIntrinsicID("llvm.x86.ssse3.pshuf.b.128", 26);
             if (iid != 0u) {
-                LLVMValueRef c16 = simd_const_int_vec(ctx, ctx->i8_ty, 16u, 16u);
-                LLVMValueRef c80 = simd_const_int_vec(ctx, ctx->i8_ty, 0x80u, 16u);
-                LLVMValueRef oob = LLVMBuildICmp(ctx->builder, LLVMIntUGE, idx, c16, "swz.oob");
-                LLVMValueRef adj = LLVMBuildSelect(ctx->builder, oob, c80, idx, "swz.adj");
+                /* Unsigned saturating add by 0x70 maps [0..15] -> [0x70..0x7F] (bit 7 = 0,
+                 * low 4 bits preserved for pshufb) and [16..255] -> [0x80..0xFF] (bit 7 = 1,
+                 * zeroing out-of-range lanes in a single paddusb/vpaddusb instruction). */
+                LLVMValueRef c70 = simd_const_int_vec(ctx, ctx->i8_ty, 0x70u, 16u);
+                LLVMValueRef adj = simd_call_binary_intrinsic(ctx, "llvm.uadd.sat", vec_ty, idx, c70, "swz.adj");
                 LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, NULL, 0);
                 LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, NULL, 0);
                 LLVMValueRef args[2] = {tbl, adj};

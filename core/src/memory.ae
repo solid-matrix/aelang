@@ -43,6 +43,29 @@ func Memory::volatile_zero_bytes(dst: &writeonly u8, len: usize) {
         return;
     }
     let idx = @var(0u);
+    if (len >= 8u) {
+        let misalign = @bitcast(usize, dst) & 7u;
+        if (misalign != 0u) {
+            let lead = 8u - misalign;
+            while (*idx < lead) {
+                Memory::volatile_store$[u8](@offset(dst, @itoi(isize, *idx)), 0_u8);
+                set idx = *idx + 1u;
+            }
+        }
+        while (*idx + 32u <= len) {
+            let p = @bitcast(&writeonly u64, @offset(dst, @itoi(isize, *idx)));
+            Memory::volatile_store$[u64](p, 0_u64);
+            Memory::volatile_store$[u64](@offset(p, 1i), 0_u64);
+            Memory::volatile_store$[u64](@offset(p, 2i), 0_u64);
+            Memory::volatile_store$[u64](@offset(p, 3i), 0_u64);
+            set idx = *idx + 32u;
+        }
+        while (*idx + 8u <= len) {
+            let p = @bitcast(&writeonly u64, @offset(dst, @itoi(isize, *idx)));
+            Memory::volatile_store$[u64](p, 0_u64);
+            set idx = *idx + 8u;
+        }
+    }
     while (*idx < len) {
         Memory::volatile_store$[u8](@offset(dst, @itoi(isize, *idx)), 0_u8);
         set idx = *idx + 1u;
@@ -224,10 +247,14 @@ func Memory::compare_bytes(left: &readonly u8, right: &readonly u8, len: usize):
         let off = @itoi(isize, *idx);
         let va = Simd$[u8, 16u]::unaligned_load(@offset(left, off));
         let vb = Simd$[u8, 16u]::unaligned_load(@offset(right, off));
-        let diff = SimdMask$[u8, 16u]::first_true(Simd$[u8, 16u]::lanes_not_equal(va, vb));
-        if (diff is Option$[usize]::Some) {
-            let pos = @itoi(isize, *idx + (diff as Option$[usize]::Some));
-            return u8::compare(*@offset(left, pos), *@offset(right, pos));
+        let eq_bits = SimdMask$[u8, 16u]::to_bitmask(Simd$[u8, 16u]::lanes_equal(va, vb));
+        if (eq_bits != 0xFFFF_u64) {
+            let diff_bits = eq_bits ^ 0xFFFF_u64;
+            let pos = @itoi(isize, *idx + @itoi(usize, u64::trailing_zeros(diff_bits)));
+            if (*@offset(left, pos) < *@offset(right, pos)) {
+                return Ordering::Less;
+            }
+            return Ordering::Greater;
         }
         set idx = *idx + 16u;
     }
@@ -253,9 +280,9 @@ func Memory::find_byte(ptr: &readonly u8, len: usize, needle: u8): Option$[usize
         let target = Simd$[u8, 16u]::splat(needle);
         while (*idx + 16u <= len) {
             let chunk = Simd$[u8, 16u]::unaligned_load(@offset(ptr, @itoi(isize, *idx)));
-            let hit = SimdMask$[u8, 16u]::first_true(Simd$[u8, 16u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            let bits = SimdMask$[u8, 16u]::to_bitmask(Simd$[u8, 16u]::lanes_equal(chunk, target));
+            if (bits != 0_u64) {
+                return Option$[usize]::Some{ *idx + @itoi(usize, u64::trailing_zeros(bits)) };
             }
             set idx = *idx + 16u;
         }
