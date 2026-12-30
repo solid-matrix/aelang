@@ -200,8 +200,8 @@ func test_writer_modes() {
     t_assert_eq$[usize](Writer::cap(w), 8u, "writer cap");
     t_assert(Writer::write(w, String::as_view("ab")) is Status$[Error]::Ok, "writer write");
     t_assert(Writer::write_string(w, "c") is Status$[Error]::Ok, "writer str");
-    t_assert(Writer::write_byte(w, 45_u8) is Status$[Error]::Ok, "writer byte");
-    t_assert(Writer::write_repeat(w, 120_u8, 3u) is Status$[Error]::Ok, "writer repeat");
+    t_assert(Writer::write_byte(w, b'-') is Status$[Error]::Ok, "writer byte");
+    t_assert(Writer::write_repeat(w, b'x', 3u) is Status$[Error]::Ok, "writer repeat");
     t_assert_eq$[String](Writer::buffered_string(w), "abc-xxx", "writer buffered");
     t_assert_eq$[usize](Writer::remaining(w), 1u, "writer remaining");
     let ov = Writer::write_string(w, "TOOLONG");
@@ -244,7 +244,7 @@ func test_writer_modes() {
 
     // Writer::discard: accepts anything
     let dw = @var(Writer::discard());
-    t_assert(Writer::write_repeat(dw, 65_u8, 1000u) is Status$[Error]::Ok, "discard repeat");
+    t_assert(Writer::write_repeat(dw, b'A', 1000u) is Status$[Error]::Ok, "discard repeat");
     t_assert(Writer::flush(dw) is Status$[Error]::Ok, "discard flush");
 }
 
@@ -284,14 +284,14 @@ func test_reader_memory_buffered_and_unbuffered() {
     t_assert(re_b is Result$[u8, Error]::Err && (re_b as Result$[u8, Error]::Err).kind == ErrorKind::EndOfStream, "empty reader EOF");
 
     // from_array + buffered + peek + consume + take_until + read
-    let raw_in = @var([9u]u8{ 107_u8, 61_u8, 118_u8, 59_u8, 97_u8, 98_u8, 99_u8, 100_u8, 101_u8 }); // "k=v;abcde"
+    let raw_in = @var([9u]u8{ b'k', b'=', b'v', b';', b'a', b'b', b'c', b'd', b'e' });
     let ra = @var(Reader::from_array$[9u](raw_in));
     t_assert_eq$[usize](Reader::buffered(ra).len, 9u, "from_array buffered len");
     let pk = Reader::peek(ra);
     t_assert(pk is Result$[View$[u8], Error]::Ok && (pk as Result$[View$[u8], Error]::Ok).len == 9u, "peek full");
-    let key = Reader::take_until(ra, 61_u8); // '='
+    let key = Reader::take_until(ra, b'=');
     t_assert(key is Result$[View$[u8], Error]::Ok && String::equal(String::from_view(key as Result$[View$[u8], Error]::Ok), "k"), "take_until =");
-    let val = Reader::take_until(ra, 59_u8); // ';'
+    let val = Reader::take_until(ra, b';');
     t_assert(val is Result$[View$[u8], Error]::Ok && String::equal(String::from_view(val as Result$[View$[u8], Error]::Ok), "v"), "take_until ;");
     Reader::consume(ra, 2u); // skip "ab"
     let rd_dst = @var_uninit([8u]u8);
@@ -336,7 +336,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     let hdr_t = Reader::take(r, 4u);
     t_assert(hdr_t is Result$[View$[u8], Error]::Ok && String::equal(String::from_view(hdr_t as Result$[View$[u8], Error]::Ok), "HDR1"), "take HDR1");
     let sep = Reader::read_byte(r);
-    t_assert(sep is Result$[u8, Error]::Ok && (sep as Result$[u8, Error]::Ok) == 124_u8, "read_byte |");
+    t_assert(sep is Result$[u8, Error]::Ok && (sep as Result$[u8, Error]::Ok) == b'|', "read_byte |");
 
     // take_line across multiple chunked refills & buffer rebases
     let bl1 = Reader::take_line(r);
@@ -362,7 +362,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     });
     let ur = @var(Reader::make(@bitcast(&Opaque, src2), chunked_fill, Slice$[u8]::empty()));
     let fb = Reader::read_byte(ur);
-    t_assert(fb is Result$[u8, Error]::Ok && (fb as Result$[u8, Error]::Ok) == 115_u8, "unbuffered read_byte s");
+    t_assert(fb is Result$[u8, Error]::Ok && (fb as Result$[u8, Error]::Ok) == b's', "unbuffered read_byte s");
     t_assert(Reader::skip(ur, 9u) is Status$[Error]::Ok, "unbuffered skip");
 
     let amem = @var_uninit([1024u]u8);

@@ -312,13 +312,13 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8], Error] {
 
 @public
 func Reader::take_line(r: &Reader): Result$[String, Error] {
-    let res = Reader::take_until(r, 10_u8);
+    let res = Reader::take_until(r, b'\n');
     if (res is Result$[View$[u8], Error]::Err) {
         return Result$[String, Error]::Err{ res as Result$[View$[u8], Error]::Err };
     }
     let bytes = res as Result$[View$[u8], Error]::Ok;
     let out_len = @var(bytes.len);
-    if (*out_len > 0u && *@offset(bytes.data, *out_len - 1u) == 13_u8) {
+    if (*out_len > 0u && *@offset(bytes.data, *out_len - 1u) == b'\r') {
         set out_len = *out_len - 1u;
     }
     return Result$[String, Error]::Ok{

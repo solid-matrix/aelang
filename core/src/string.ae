@@ -52,7 +52,7 @@ func String::from_cstring(ptr: &readonly u8): String {
         return String::empty();
     }
     let len = @var(0u);
-    while (*@offset(ptr, *len) != 0_u8) {
+    while (*@offset(ptr, *len) != b'\0') {
         set len = *len + 1u;
     }
     if (*len == 0u) {

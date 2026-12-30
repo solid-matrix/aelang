@@ -108,22 +108,22 @@ func test_string_basics_and_search() {
     t_assert(String::is_empty(String::from_view(View$[u8]::empty())), "str from empty view");
     t_assert(String::is_empty(String::from_cstring(@null(&readonly u8))), "str from null cstr");
 
-    let cstr = @var([6u]u8{ 104_u8, 101_u8, 108_u8, 108_u8, 111_u8, 0_u8 });
+    let cstr = @var([6u]u8{ b'h', b'e', b'l', b'l', b'o', b'\0' });
     t_assert_eq$[String](String::from_cstring(cstr[0u]), "hello", "str from_cstring");
     t_assert(String::is_empty(String::make(@null(&readonly u8), 0u)), "str make empty");
     t_assert_eq$[String](String::make(cstr[0u], 5u), "hello", "str make non-empty");
 
     let s = "hello world";
-    t_assert_eq$[u8](*String::at(s, 0u), 104_u8, "str at");
+    t_assert_eq$[u8](*String::at(s, 0u), b'h', "str at");
     let g_ok = String::get(s, 6u);
-    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == 119_u8, "str get ok");
+    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == b'w', "str get ok");
     t_assert(String::get(s, 99u) is Result$[u8, Error]::Err, "str get oob");
     t_assert_eq$[String](String::sub(s, 6u, 5u), "world", "str sub");
     t_assert(String::start_with(s, "hello") && !String::start_with(s, "world"), "str start_with");
     t_assert(String::end_with(s, "world") && !String::end_with(s, "hello"), "str end_with");
-    let fb = String::find_byte(s, 111_u8);
+    let fb = String::find_byte(s, b'o');
     t_assert(fb is Option$[usize]::Some && (fb as Option$[usize]::Some) == 4u, "str find_byte");
-    t_assert(String::contain_byte(s, 32_u8) && !String::contain_byte(s, 122_u8), "str contain_byte");
+    t_assert(String::contain_byte(s, b' ') && !String::contain_byte(s, b'z'), "str contain_byte");
     let fs = String::find(s, "wor");
     t_assert(fs is Option$[usize]::Some && (fs as Option$[usize]::Some) == 6u, "str find");
     t_assert(String::contain(s, "lo w") && !String::contain(s, "xyz"), "str contain");
@@ -225,7 +225,7 @@ func test_string_utf8_and_runes() {
     let ubuf = @var_uninit([40u]u8);
     let ci = @var(0u);
     while (*ci < 8u) {
-        Memory::fill_bytes(ubuf[0u], 65_u8, 40u); // 'A'
+        Memory::fill_bytes(ubuf[0u], b'A', 40u);
         set ubuf[20u] = 0xE4_u8;
         set ubuf[21u] = 0xB8_u8;
         set ubuf[22u] = 0xAD_u8; // '中'
@@ -238,7 +238,7 @@ func test_string_utf8_and_runes() {
     }
 
     // Truncated 2B / 3B / 4B at end of buffer after ASCII prefix
-    Memory::fill_bytes(ubuf[0u], 65_u8, 25u);
+    Memory::fill_bytes(ubuf[0u], b'A', 25u);
     set ubuf[24u] = 0xC2_u8;
     let vt2 = String::validate_utf8(View$[u8]{ data = ubuf[0u], len = 25u });
     t_assert(vt2 is Status$[usize]::Err && (vt2 as Status$[usize]::Err) == 24u, "validate_utf8 trunc 2B");

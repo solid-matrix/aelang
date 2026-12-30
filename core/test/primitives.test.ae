@@ -486,3 +486,42 @@ func test_all_numeric_contracts() {
 func test_f64_clamp_nan_bounds() {
     f64::clamp(1.0_f64, f64::NAN, 2.0_f64);
 }
+
+let ASCII_MAGIC_BYTES: &readonly [4u]u8 = @const([4u]u8{ b'A', b'E', b'K', b'V' });
+
+enum AsciiByteEnum: u8 {
+    Nul = b'\0',
+    Space = b' ',
+    Lf = b'\n',
+    MaxAscii = b'\x7F',
+}
+
+@test
+func test_ascii_byte_literals() {
+    let b: u8 = b'b';
+    t_assert_eq$[u8](b, 98_u8, "b ident and b'b'");
+    t_assert_eq$[u8](b'A', 65_u8, "b'A'");
+    t_assert_eq$[u8](b'0', 48_u8, "b'0'");
+    t_assert_eq$[u8](b' ', 32_u8, "b' '");
+    t_assert_eq$[u8](b'"', 34_u8, "b'\"' raw");
+    t_assert_eq$[u8](b'\"', 34_u8, "b'\\\"' escaped");
+    t_assert_eq$[u8](b'\'', 39_u8, "b'\\''");
+    t_assert_eq$[u8](b'\\', 92_u8, "b'\\\\'");
+    t_assert_eq$[u8](b'\0', 0_u8, "b'\\0'");
+    t_assert_eq$[u8](b'\n', 10_u8, "b'\\n'");
+    t_assert_eq$[u8](b'\r', 13_u8, "b'\\r'");
+    t_assert_eq$[u8](b'\t', 9_u8, "b'\\t'");
+    t_assert_eq$[u8](b'\x00', 0_u8, "b'\\x00'");
+    t_assert_eq$[u8](b'\x1B', 27_u8, "b'\\x1B'");
+    t_assert_eq$[u8](b'\x7F', 127_u8, "b'\\x7F'");
+
+    t_assert_eq$[u8](*ASCII_MAGIC_BYTES[0u], 65_u8, "const array b'A'");
+    t_assert_eq$[u8](*ASCII_MAGIC_BYTES[1u], 69_u8, "const array b'E'");
+    t_assert_eq$[u8](*ASCII_MAGIC_BYTES[2u], 75_u8, "const array b'K'");
+    t_assert_eq$[u8](*ASCII_MAGIC_BYTES[3u], 86_u8, "const array b'V'");
+
+    t_assert_eq$[u8](@etoi(AsciiByteEnum::Nul), 0_u8, "enum b'\\0'");
+    t_assert_eq$[u8](@etoi(AsciiByteEnum::Space), 32_u8, "enum b' '");
+    t_assert_eq$[u8](@etoi(AsciiByteEnum::Lf), 10_u8, "enum b'\\n'");
+    t_assert_eq$[u8](@etoi(AsciiByteEnum::MaxAscii), 127_u8, "enum b'\\x7F'");
+}

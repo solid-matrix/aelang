@@ -116,13 +116,13 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     // Empty as_cstring does zero allocation
     let cs0 = Buffer::as_cstring(b);
-    t_assert(cs0 is Result$[&readonly u8, Error]::Ok && *(cs0 as Result$[&readonly u8, Error]::Ok) == 0_u8, "empty as_cstring");
+    t_assert(cs0 is Result$[&readonly u8, Error]::Ok && *(cs0 as Result$[&readonly u8, Error]::Ok) == b'\0', "empty as_cstring");
     t_assert_eq$[usize](*(tracker.live_allocs), 0u, "empty as_cstring zero alloc");
 
     // push_byte, push_rune, push_string, self-aliasing push_view across growth!
     t_assert(Buffer::push_string(b, "hi ") is Status$[Error]::Ok, "push_string");
     t_assert(Buffer::push_rune(b, 0x4E2D_u32) is Status$[Error]::Ok, "push_rune 中");
-    t_assert(Buffer::push_byte(b, 33_u8) is Status$[Error]::Ok, "push_byte !");
+    t_assert(Buffer::push_byte(b, b'!') is Status$[Error]::Ok, "push_byte !");
     t_assert_eq$[String](Buffer::as_string(b), "hi 中!", "buffer content");
 
     // Self-aliasing push_view (repeats buffer onto itself multiple times forcing reallocation)
@@ -134,20 +134,20 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert_eq$[usize](Buffer::len(b), 112u, "self push_view len 7*16");
 
     // Slice-aligned element ops: at, get, put, replace, pop_byte
-    t_assert_eq$[u8](*Buffer::at(b, 0u), 104_u8, "buf at 0");
-    t_assert(Buffer::put(b, 0u, 72_u8) is Status$[Error]::Ok, "buf put 0");
-    let rep = Buffer::replace(b, 0u, 104_u8);
-    t_assert(rep is Result$[u8, Error]::Ok && (rep as Result$[u8, Error]::Ok) == 72_u8, "buf replace");
+    t_assert_eq$[u8](*Buffer::at(b, 0u), b'h', "buf at 0");
+    t_assert(Buffer::put(b, 0u, b'H') is Status$[Error]::Ok, "buf put 0");
+    let rep = Buffer::replace(b, 0u, b'h');
+    t_assert(rep is Result$[u8, Error]::Ok && (rep as Result$[u8, Error]::Ok) == b'H', "buf replace");
     let g_ok = Buffer::get(b, 0u);
-    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == 104_u8, "buf get");
+    t_assert(g_ok is Result$[u8, Error]::Ok && (g_ok as Result$[u8, Error]::Ok) == b'h', "buf get");
     t_assert(Buffer::get(b, 999u) is Result$[u8, Error]::Err, "buf get oob");
     let popped = Buffer::pop_byte(b);
-    t_assert(popped is Option$[u8]::Some && (popped as Option$[u8]::Some) == 33_u8, "buf pop_byte");
+    t_assert(popped is Option$[u8]::Some && (popped as Option$[u8]::Some) == b'!', "buf pop_byte");
 
     // truncate, resize, shrink_to_fit, as_cstring, embedded NUL check
     Buffer::truncate(b, 3u);
     t_assert_eq$[String](Buffer::as_string(b), "hi ", "buf truncate");
-    t_assert(Buffer::resize(b, 5u, 42_u8) is Status$[Error]::Ok, "buf resize grow");
+    t_assert(Buffer::resize(b, 5u, b'*') is Status$[Error]::Ok, "buf resize grow");
     t_assert_eq$[String](Buffer::as_string(b), "hi **", "buf resize val");
     t_assert(Buffer::shrink_to_fit(b) is Status$[Error]::Ok, "buf shrink_to_fit");
     t_assert_eq$[usize](Buffer::cap(b), 5u, "buf shrunk cap");
@@ -155,7 +155,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     let cs1 = Buffer::as_cstring(b);
     t_assert(cs1 is Result$[&readonly u8, Error]::Ok, "buf as_cstring ok");
     t_assert_eq$[String](String::from_cstring(cs1 as Result$[&readonly u8, Error]::Ok), "hi **", "buf as_cstring val");
-    t_assert(Buffer::push_byte(b, 0_u8) is Status$[Error]::Ok, "push embedded NUL");
+    t_assert(Buffer::push_byte(b, b'\0') is Status$[Error]::Ok, "push embedded NUL");
     let cs_bad = Buffer::as_cstring(b);
     t_assert(cs_bad is Result$[&readonly u8, Error]::Err && (cs_bad as Result$[&readonly u8, Error]::Err).kind == ErrorKind::InvalidData, "as_cstring interior NUL");
 
@@ -169,7 +169,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert(bw is Result$[usize, Error]::Ok && (bw as Result$[usize, Error]::Ok) == 1u, "Buffer::write");
     let bsl = Buffer::as_slice(b);
     t_assert_eq$[usize](bsl.len, 9u, "Buffer::as_slice len");
-    set Slice$[u8]::at(bsl, 0u) = 86_u8; // 'V'
+    set Slice$[u8]::at(bsl, 0u) = b'V';
     t_assert_eq$[String](Buffer::as_string(b), "Val=3.25!", "Buffer::as_slice mutation");
     t_assert(Buffer::reserve(b, 32u) is Status$[Error]::Ok && Buffer::cap(b) >= 41u, "Buffer::reserve");
     t_assert(Buffer::reserve_exact(b, 100u) is Status$[Error]::Ok && Buffer::cap(b) >= 109u, "Buffer::reserve_exact");
@@ -185,7 +185,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     let allocs_before = *(tracker.live_allocs);
     let fi = @var(0u);
     while (*fi < 8u) {
-        t_assert(Buffer::push_byte(b_cap, @itoi(u8, 65u + *fi)) is Status$[Error]::Ok, "fast push_byte");
+        t_assert(Buffer::push_byte(b_cap, b'A' + @itoi(u8, *fi)) is Status$[Error]::Ok, "fast push_byte");
         set fi = *fi + 1u;
     }
     t_assert_eq$[String](Buffer::as_string(b_cap), "ABCDEFGH", "fast push_byte content");

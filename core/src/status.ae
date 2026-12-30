@@ -47,5 +47,5 @@ func Status$[E]::format(w: &Writer, st: Status$[E], spec: String): Status$[Error
     if (st2 is Status$[Error]::Err) {
         return st2;
     }
-    return Writer::write_byte(w, 41_u8); // ')'
+    return Writer::write_byte(w, b')');
 }

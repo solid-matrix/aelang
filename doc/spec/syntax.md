@@ -120,18 +120,22 @@ float_lit_suffix = "f32" | "f64" .
 
 数字字面量后不得紧邻 `letter` 或 `decimal_digit`。进制前缀、数字分隔符、指数或后缀不合法时，按一个非法数字记号报错，不回退到较短的合法前缀。
 
-### 字符、字符串与转义
+### 字节、字符、字符串与转义
 
 ```ebnf
+byte_lit       = "b'" ( byte_char | byte_escape ) "'" .
 rune_lit       = "'" ( rune_char | escape ) "'" .
 string_lit     = "\"" { string_char | escape } "\"" .
 
-escape         = simple_escape | hex_escape | unicode_escape .
+byte_escape    = simple_escape | hex_escape .
+escape         = byte_escape | unicode_escape .
 simple_escape  = "\\'" | "\\\"" | "\\\\"
                  | "\\0" | "\\n" | "\\r" | "\\t" .
 hex_escape     = "\\x" ( "0" … "7" ) hex_digit .
 unicode_escape = "\\u{" hex_digit { hex_digit } "}" .
 ```
+
+`byte_lit` 的前缀 `b` 与开单引号 `'` 必须源码相邻。`byte_char` 为单个 ASCII 字符（`0x01` 至 `0x7F`），排除 NUL、单引号、反斜杠、CR 和 LF。字节字面量仅支持 `simple_escape` 与 `hex_escape`（`\x00` 至 `\x7F`），不支持 `unicode_escape`（`\u{...}`）和非 ASCII 字符；语言不支持字节字符串字面量 `b"..."`。
 
 `rune_char` 和 `string_char` 均为单个 Unicode 标量值，排除 NUL、反斜杠、CR 和 LF。前者另排除单引号，后者另排除双引号。字符和字符串共用转义规则，`\xNN` 的范围为 `\x00` 至 `\x7F`。相邻字符串字面量不隐式拼接。
 
@@ -331,7 +335,7 @@ PostfixCall        = "(" [ Expr { "," Expr } ] ")" .
 
 ```ebnf
 PrimaryExpr        = LitExpr | Named | BuiltinExpr | "(" Expr ")" .
-LitExpr            = int_lit | float_lit | rune_lit | string_lit | CompositeLit .
+LitExpr            = int_lit | float_lit | byte_lit | rune_lit | string_lit | CompositeLit .
 
 CompositeLit       = ( Named | ArrayType ) "{" [ NamedElements | PositionalElements ] "}" .
 NamedElements      = NamedElement { "," NamedElement } [ "," ] .

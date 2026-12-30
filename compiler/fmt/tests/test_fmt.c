@@ -425,6 +425,30 @@ static void test_fmt_decl_signature(void) {
         );
     }
 
+    /* ASCII byte literals are preserved verbatim by fmt & public doc signatures */
+    {
+        const char *byte_code =
+            "@public\n"
+            "let MAGIC_A: u8 = b'A';\n"
+            "\n"
+            "@public\n"
+            "let NEWLINE: u8 = b'\\n';\n"
+            "\n"
+            "@public\n"
+            "let MAX_ASCII: u8 = b'\\x7F';\n";
+        const Source *bsrc = ae_source_manager_add_buffer(sm, "bytes.ae", ae_string_view_from_cstr(byte_code));
+        FmtResult bfr = ae_fmt_source(bsrc, arena);
+        TEST_ASSERT_TRUE(bfr.ok);
+        TEST_ASSERT_EQUAL_STRING(byte_code, (const char *)bfr.formatted.data);
+
+        SyntaxParseResult bpr = ae_syntax_parse(bsrc, arena);
+        TEST_ASSERT_NOT_NULL(bpr.program);
+        StringView sig0 = ae_fmt_decl_signature(bsrc, bpr.program->declarations.data[0], false, arena);
+        TEST_ASSERT_EQUAL_STRING("@public\nlet MAGIC_A: u8 = b'A';", (const char *)sig0.data);
+        StringView sig1 = ae_fmt_decl_signature(bsrc, bpr.program->declarations.data[1], false, arena);
+        TEST_ASSERT_EQUAL_STRING("@public\nlet NEWLINE: u8 = b'\\n';", (const char *)sig1.data);
+    }
+
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }

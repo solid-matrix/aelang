@@ -3084,6 +3084,73 @@ static void test_semantic_offset_usize_and_isize(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_ascii_byte_literal(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* Positive: u8 typing, const_eval, enum, @const arrays, require, and 'b' identifier coexistence */
+    {
+        const char *ok_src =
+            "let MAGIC: &readonly [4u]u8 = @const([4u]u8{ b'A', b'E', b'K', b'V' });\n"
+            "enum AsciiTok: u8 {\n"
+            "    Nul = b'\\0',\n"
+            "    Tab = b'\\t',\n"
+            "    Lf = b'\\n',\n"
+            "    Cr = b'\\r',\n"
+            "    Quote = b'\\'',\n"
+            "    DQuote = b'\"',\n"
+            "    EscDQuote = b'\\\"',\n"
+            "    Slash = b'\\\\',\n"
+            "    Del = b'\\x7F',\n"
+            "}\n"
+            "func check_const$[N: usize](): usize\n"
+            "    require (b'A' == 65u8 && b'0' == 48u8 && b'\\0' == 0u8 && b'\\n' == 10u8 && b'\\x7F' == 127u8 && N == 1u)\n"
+            "{\n"
+            "    return N;\n"
+            "}\n"
+            "func is_b(b: u8): bool {\n"
+            "    let a = b'a';\n"
+            "    let _n = check_const$[1u]();\n"
+            "    return b == b'b' || b == a || b == (*MAGIC)[0u];\n"
+            "}\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, opts), "ascii byte literal positive");
+    }
+
+    /* Negative: type mismatches (not u32, not i8, not i32) and unary minus forbidden on u8 */
+    {
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: u32 = b'A';\n", opts),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "b'A' is u8 not u32"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: i8 = b'A';\n", opts),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "b'A' is u8 not i8"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: i32 = b'A';\n", opts),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "b'A' is u8 not i32"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: u8 = 'A';\n", opts),
+            SEMANTIC_ERROR_TYPE_MISMATCH, "'A' remains u32 not u8"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(): u8 { return -b'A'; }\n", opts),
+            SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "unary minus forbidden on b'A'"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: u8 = -b'A';\n", opts),
+            SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "const unary minus forbidden on b'A'"
+        );
+    }
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
@@ -3124,6 +3191,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_stage2_func_and_import_edges);
     RUN_TEST(test_semantic_targets_locals_and_capability_forwarding);
     RUN_TEST(test_semantic_offset_usize_and_isize);
+    RUN_TEST(test_semantic_ascii_byte_literal);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

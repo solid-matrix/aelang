@@ -259,6 +259,33 @@ bool sema_decode_string_literal(
     return true;
 }
 
+bool sema_decode_byte_literal(StringView raw_lit, uint8_t *out_byte) {
+    *out_byte = 0;
+    if (raw_lit.length < 4 || raw_lit.data[0] != 'b' || raw_lit.data[1] != '\'' ||
+        raw_lit.data[raw_lit.length - 1] != '\'') {
+        return false;
+    }
+    const uint8_t *s = raw_lit.data + 2;
+    size_t slen = raw_lit.length - 3;
+    if (s[0] == '\\') {
+        if (slen < 2 || s[1] == 'u') return false;
+        size_t pos = 1;
+        bool is_raw = false;
+        uint32_t val = 0;
+        if (!decode_escape(s, slen, &pos, &is_raw, &val) || pos != slen || val > 0x7Fu) {
+            return false;
+        }
+        *out_byte = (uint8_t)val;
+        return true;
+    }
+    if (slen != 1 || s[0] == 0u || s[0] > 0x7Fu || s[0] == '\'' || s[0] == '\\' ||
+        s[0] == '\r' || s[0] == '\n') {
+        return false;
+    }
+    *out_byte = s[0];
+    return true;
+}
+
 bool sema_decode_rune_literal(StringView raw_lit, uint32_t *out_scalar) {
     *out_scalar = 0;
     if (raw_lit.length < 3 || raw_lit.data[0] != '\'' || raw_lit.data[raw_lit.length - 1] != '\'') {

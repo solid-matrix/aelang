@@ -183,6 +183,18 @@ static void test_literals(void) {
         const char *lit;
         SyntaxKind kind;
     } ok_lits[] = {
+        {"b'a'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'A'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\"'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\0'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\n'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\r'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\t'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\\\'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\''", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\\"'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\x00'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
+        {"b'\\x7F'", SYNTAX_KIND_BYTE_LITERAL_EXPR},
         {"'a'", SYNTAX_KIND_RUNE_LITERAL_EXPR},
         {"'\xE4\xB8\xAD'", SYNTAX_KIND_RUNE_LITERAL_EXPR},
         {"'\xF0\x9F\x98\x80'", SYNTAX_KIND_RUNE_LITERAL_EXPR},
@@ -210,9 +222,11 @@ static void test_literals(void) {
         TEST_ASSERT_NOT_NULL_MESSAGE(r.program, code);
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)r.program->declarations.data[0];
         TEST_ASSERT_EQUAL_INT_MESSAGE(ok_lits[i].kind, d->initializer->kind, code);
-        StringView raw = (ok_lits[i].kind == SYNTAX_KIND_RUNE_LITERAL_EXPR)
-                             ? ((const SyntaxRuneLiteralExpr *)d->initializer)->raw_value
-                             : ((const SyntaxStringLiteralExpr *)d->initializer)->raw_value;
+        StringView raw = (ok_lits[i].kind == SYNTAX_KIND_BYTE_LITERAL_EXPR)
+                             ? ((const SyntaxByteLiteralExpr *)d->initializer)->raw_value
+                             : ((ok_lits[i].kind == SYNTAX_KIND_RUNE_LITERAL_EXPR)
+                                    ? ((const SyntaxRuneLiteralExpr *)d->initializer)->raw_value
+                                    : ((const SyntaxStringLiteralExpr *)d->initializer)->raw_value);
         TEST_ASSERT_TRUE_MESSAGE(
             ae_string_view_equal(raw, ae_string_view_from_cstr(ok_lits[i].lit)),
             code
@@ -232,6 +246,33 @@ static void test_literals(void) {
     test_assert_err_str("let x:T=\"\\b\";", SYNTAX_ERROR_INVALID_ESCAPE, 9, 11);
     test_assert_err_str("let x:T=\"\\f\";", SYNTAX_ERROR_INVALID_ESCAPE, 9, 11);
     test_assert_err_str("let x:T=\"\\v\";", SYNTAX_ERROR_INVALID_ESCAPE, 9, 11);
+
+    /* Byte literal errors & boundary disambiguation */
+    test_assert_err_str("let x:T=b'';", SYNTAX_ERROR_EMPTY_BYTE, 8, 11);
+    test_assert_err_str("let x:T=b'ab';", SYNTAX_ERROR_MULTIPLE_BYTE_VALUES, 8, 13);
+    test_assert_err_str("let x:T=b'a", SYNTAX_ERROR_UNTERMINATED_BYTE, 8, 11);
+    test_assert_err_str("let x:T=b'a\n';", SYNTAX_ERROR_UNTERMINATED_BYTE, 8, 11);
+    test_assert_err_str("let x:T=b'\\", SYNTAX_ERROR_UNTERMINATED_BYTE, 8, 11);
+    test_assert_err_str("let x:T=b'\xE4\xB8\xAD';", SYNTAX_ERROR_NON_ASCII_BYTE, 10, 13);
+    test_assert_err_str("let x:T=b'a\xE4\xB8\xAD';", SYNTAX_ERROR_NON_ASCII_BYTE, 11, 14);
+    test_assert_err_str("let x:T=b'\\u{41}';", SYNTAX_ERROR_INVALID_ESCAPE, 10, 12);
+    test_assert_err_str("let x:T=b'\\u';", SYNTAX_ERROR_INVALID_ESCAPE, 10, 12);
+    test_assert_err_str("let x:T=b'\\x80';", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 10, 14);
+    test_assert_err_str("let x:T=b'\\xFF';", SYNTAX_ERROR_INVALID_HEX_ESCAPE, 10, 14);
+    test_assert_err_str("let x:T=b'\\a';", SYNTAX_ERROR_INVALID_ESCAPE, 10, 12);
+    test_assert_err_str("let x:T=b 'a';", SYNTAX_ERROR_EXPECTED_SEMICOLON, 10, 10);
+    test_assert_err_str("let x:T=B'a';", SYNTAX_ERROR_EXPECTED_SEMICOLON, 9, 9);
+    test_assert_err_str("let x:T=b\"abc\";", SYNTAX_ERROR_EXPECTED_SEMICOLON, 9, 9);
+
+    /* Identifier 'b' remains ordinary and coexists with b'x' */
+    {
+        SourceManager *sm2 = ae_source_manager_create();
+        Arena *a2 = ae_arena_create();
+        SyntaxParseResult br = test_parse_str(sm2, a2, "b_ident.ae", "func f(b: u8): bool { return b == b'b'; }", NULL);
+        TEST_ASSERT_NOT_NULL(br.program);
+        ae_arena_destroy(a2);
+        ae_source_manager_destroy(sm2);
+    }
 }
 
 static void test_comment_collection(void) {

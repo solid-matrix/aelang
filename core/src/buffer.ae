@@ -12,7 +12,7 @@
 let BUFFER_MIN_CAP: usize = 16u;
 
 @internal
-let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ 0_u8 });
+let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ b'\0' });
 
 @public
 struct Buffer {
@@ -418,7 +418,7 @@ func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8, Error] {
         return Result$[&readonly u8, Error]::Ok{ BUFFER_EMPTY_NUL[0u] };
     }
     let data = *(b.data);
-    if (Memory::find_byte(data, cur_len, 0_u8) is Option$[usize]::Some) {
+    if (Memory::find_byte(data, cur_len, b'\0') is Option$[usize]::Some) {
         return Result$[&readonly u8, Error]::Err{ Error::from_kind(ErrorKind::InvalidData) };
     }
     let st = Buffer::reserve(b, 1u);
@@ -426,6 +426,6 @@ func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8, Error] {
         return Result$[&readonly u8, Error]::Err{ st as Status$[Error]::Err };
     }
     let buffer = *(b.data);
-    set @offset(buffer, cur_len) = 0_u8;
+    set @offset(buffer, cur_len) = b'\0';
     return Result$[&readonly u8, Error]::Ok{ buffer };
 }

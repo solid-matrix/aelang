@@ -2034,6 +2034,18 @@ static bool eval_expr_impl(
         out_val->data.float_val.bits_known = true;
         return true;
     }
+    case SYNTAX_KIND_BYTE_LITERAL_EXPR: {
+        const SyntaxByteLiteralExpr *bl = (const SyntaxByteLiteralExpr *)expr;
+        uint8_t byte_val = 0;
+        if (!sema_decode_byte_literal(bl->raw_value, &byte_val)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_LITERAL_OUT_OF_RANGE, project_id, unit_index, source, expr->span);
+            return false;
+        }
+        out_val->kind = SEMA_EVAL_INT;
+        out_val->type_id = ctx->core_types.type_u8;
+        out_val->data.int_bits = (uint64_t)byte_val;
+        return true;
+    }
     case SYNTAX_KIND_RUNE_LITERAL_EXPR: {
         const SyntaxRuneLiteralExpr *rl = (const SyntaxRuneLiteralExpr *)expr;
         uint32_t scalar = 0;

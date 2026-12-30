@@ -592,7 +592,7 @@ static Token scan_number(Scanner *s) {
     return make_error(SYNTAX_ERROR_INVALID_NUMERIC_ADJACENCY, start, end);
 }
 
-static bool scan_escape(Scanner *s, uint8_t quote, Token *out_error) {
+static bool scan_escape(Scanner *s, uint8_t quote, bool allow_unicode, Token *out_error) {
     size_t esc_start = s->pos;
     s->pos += 1; /* consume '\' */
     if (s->pos >= s->length) {
@@ -645,6 +645,11 @@ static bool scan_escape(Scanner *s, uint8_t quote, Token *out_error) {
         return true;
     }
     case 'u': {
+        if (!allow_unicode) {
+            s->pos += 1;
+            *out_error = make_error(SYNTAX_ERROR_INVALID_ESCAPE, esc_start, s->pos);
+            return false;
+        }
         s->pos += 1;
         if (s->pos >= s->length) {
             *out_error = make_error(SYNTAX_ERROR_INVALID_UNICODE_ESCAPE, esc_start, s->pos);
@@ -719,6 +724,55 @@ static bool scan_escape(Scanner *s, uint8_t quote, Token *out_error) {
     }
 }
 
+static Token scan_byte(Scanner *s) {
+    size_t start = s->pos;
+    s->pos += 2; /* consume "b'" */
+    size_t value_count = 0;
+
+    while (s->pos < s->length) {
+        uint8_t c = s->data[s->pos];
+        if (c == '\'') {
+            s->pos += 1;
+            if (value_count == 0) {
+                return make_error(SYNTAX_ERROR_EMPTY_BYTE, start, s->pos);
+            }
+            if (value_count > 1) {
+                return make_error(SYNTAX_ERROR_MULTIPLE_BYTE_VALUES, start, s->pos);
+            }
+            return make_token(TOKEN_BYTE_LIT, start, s->pos);
+        }
+        if (c == '\r' || c == '\n') {
+            return make_error(SYNTAX_ERROR_UNTERMINATED_BYTE, start, s->pos);
+        }
+        if (c == '\\') {
+            Token err = {0};
+            if (!scan_escape(s, '\'', false, &err)) {
+                return err;
+            }
+            if (s->pos >= s->length || s->data[s->pos] == '\r' || s->data[s->pos] == '\n') {
+                return make_error(SYNTAX_ERROR_UNTERMINATED_BYTE, start, s->pos);
+            }
+            value_count += 1;
+            continue;
+        }
+        Utf8DecodeResult r = decode_utf8(s->data, s->length, s->pos);
+        if (!r.ok) {
+            size_t err_pos = s->pos;
+            s->pos += r.byte_length;
+            return make_error(r.error_code, err_pos, err_pos + r.byte_length);
+        }
+        if (r.codepoint > 0x7Fu) {
+            size_t err_pos = s->pos;
+            s->pos += r.byte_length;
+            return make_error(SYNTAX_ERROR_NON_ASCII_BYTE, err_pos, err_pos + r.byte_length);
+        }
+        s->pos += r.byte_length;
+        value_count += 1;
+    }
+
+    return make_error(SYNTAX_ERROR_UNTERMINATED_BYTE, start, s->pos);
+}
+
 static Token scan_rune(Scanner *s) {
     size_t start = s->pos;
     s->pos += 1; /* consume opening '\'' */
@@ -741,7 +795,7 @@ static Token scan_rune(Scanner *s) {
         }
         if (c == '\\') {
             Token err = {0};
-            if (!scan_escape(s, '\'', &err)) {
+            if (!scan_escape(s, '\'', true, &err)) {
                 return err;
             }
             if (s->pos >= s->length || s->data[s->pos] == '\r' || s->data[s->pos] == '\n') {
@@ -778,7 +832,7 @@ static Token scan_string(Scanner *s) {
         }
         if (c == '\\') {
             Token err = {0};
-            if (!scan_escape(s, '"', &err)) {
+            if (!scan_escape(s, '"', true, &err)) {
                 return err;
             }
             if (s->pos >= s->length || s->data[s->pos] == '\r' || s->data[s->pos] == '\n') {
@@ -821,6 +875,10 @@ Token ae_scanner_next(Scanner *s, SyntaxCommentVector *out_comments) {
 
     size_t start = s->pos;
     uint8_t c = s->data[start];
+
+    if (c == 'b' && start + 1 < s->length && s->data[start + 1] == '\'') {
+        return scan_byte(s);
+    }
 
     if (is_ascii_letter(c)) {
         s->pos += 1;

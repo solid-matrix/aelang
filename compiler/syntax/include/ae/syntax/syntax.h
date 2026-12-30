@@ -82,6 +82,9 @@ typedef enum SyntaxKind {
 
     // EXPR and TYPE
     SYNTAX_KIND_NAMED                  = SYNTAX_CATEGORY_EXPR | SYNTAX_CATEGORY_TYPE | 47u,
+
+    // Additional EXPR
+    SYNTAX_KIND_BYTE_LITERAL_EXPR      = SYNTAX_CATEGORY_EXPR | 48u,
 } SyntaxKind;
 
 static inline bool ae_syntax_kind_is_decl(SyntaxKind kind) {
@@ -473,6 +476,11 @@ typedef struct SyntaxFloatLiteralExpr {
     StringView raw_value;
 } SyntaxFloatLiteralExpr;
 
+typedef struct SyntaxByteLiteralExpr {
+    SyntaxNode header;
+    StringView raw_value;
+} SyntaxByteLiteralExpr;
+
 typedef struct SyntaxRuneLiteralExpr {
     SyntaxNode header;
     StringView raw_value;
@@ -505,6 +513,10 @@ typedef enum SyntaxDiagnosticCode {
     SYNTAX_ERROR_INVALID_HEX_ESCAPE = 205,
     SYNTAX_ERROR_INVALID_UNICODE_ESCAPE = 206,
     SYNTAX_ERROR_INVALID_UNICODE_SCALAR = 207,
+    SYNTAX_ERROR_UNTERMINATED_BYTE = 208,
+    SYNTAX_ERROR_EMPTY_BYTE = 209,
+    SYNTAX_ERROR_MULTIPLE_BYTE_VALUES = 210,
+    SYNTAX_ERROR_NON_ASCII_BYTE = 211,
     SYNTAX_ERROR_UNEXPECTED_TOKEN = 300,
     SYNTAX_ERROR_UNEXPECTED_EOF = 301,
     SYNTAX_ERROR_EXPECTED_IDENTIFIER = 302,

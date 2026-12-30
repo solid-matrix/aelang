@@ -180,7 +180,7 @@ func Writer::write_line(w: &Writer, s: String): Status$[Error] {
     if (st is Status$[Error]::Err) {
         return st;
     }
-    return Writer::write_byte(w, 10_u8);
+    return Writer::write_byte(w, b'\n');
 }
 
 @public

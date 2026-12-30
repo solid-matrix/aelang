@@ -14,10 +14,10 @@ func parse_digits_u64(s: String, start: usize, limit: u64, overflow_kind: ErrorK
     let idx = @var(start);
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
-        if (ch < 48_u8 || ch > 57_u8) {
+        if (ch < b'0' || ch > b'9') {
             return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
         }
-        let digit = @itoi(u64, ch - 48_u8);
+        let digit = @itoi(u64, ch - b'0');
         if (*acc > (limit - digit) / 10_u64) {
             return Result$[u64, Error]::Err{ Error::from_kind(overflow_kind) };
         }
@@ -36,7 +36,7 @@ func parse_u64_bounded(s: String, spec: String, max_val: u64): Result$[u64, Erro
         return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
     let start = @var(0u);
-    if (*(s.data) == 43_u8) { // '+'
+    if (*(s.data) == b'+') {
         set start = 1u;
     }
     return parse_digits_u64(s, *start, max_val, ErrorKind::Overflow);
@@ -53,10 +53,10 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
     let start = @var(0u);
     let neg = @var(false);
     let first = *(s.data);
-    if (first == 45_u8) { // '-'
+    if (first == b'-') {
         set neg = true;
         set start = 1u;
-    } else if (first == 43_u8) { // '+'
+    } else if (first == b'+') {
         set start = 1u;
     }
     let limit = @var(max_pos);
@@ -131,10 +131,10 @@ func parse_ascii_eq_ignore_case(a: String, b: String): bool {
     while (*i < a.len) {
         let ca = @var(*@offset(a.data, *i));
         let cb = @var(*@offset(b.data, *i));
-        if (*ca >= 65_u8 && *ca <= 90_u8) {
+        if (*ca >= b'A' && *ca <= b'Z') {
             set ca = *ca + 32_u8;
         }
-        if (*cb >= 65_u8 && *cb <= 90_u8) {
+        if (*cb >= b'A' && *cb <= b'Z') {
             set cb = *cb + 32_u8;
         }
         if (*ca != *cb) {
@@ -260,7 +260,7 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
         if (*i < cur_n) {
             set di = *(d.digits[*i]);
         }
-        let pi = *(p5_buf[p5_start + *i]) - 48_u8;
+        let pi = *(p5_buf[p5_start + *i]) - b'0';
         if (*di < pi) {
             set ge = false;
             break;
@@ -541,10 +541,10 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
     let idx = @var(0u);
     let neg = @var(false);
     let first = *(s.data);
-    if (first == 45_u8) { // '-'
+    if (first == b'-') {
         set neg = true;
         set idx = 1u;
-    } else if (first == 43_u8) { // '+'
+    } else if (first == b'+') {
         set idx = 1u;
     }
     if (*idx >= s.len) {
@@ -605,11 +605,11 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
 
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
-        if (ch < 48_u8 || ch > 57_u8) {
+        if (ch < b'0' || ch > b'9') {
             break;
         }
         set saw_digit = true;
-        let d = @itoi(u64, ch - 48_u8);
+        let d = @itoi(u64, ch - b'0');
         if (*sig_count == 0u && d == 0_u64) {
             // skip leading zero
         } else {
@@ -631,15 +631,15 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
         set idx = *idx + 1u;
     }
 
-    if (*idx < s.len && *@offset(s.data, *idx) == 46_u8) { // '.'
+    if (*idx < s.len && *@offset(s.data, *idx) == b'.') {
         set idx = *idx + 1u;
         while (*idx < s.len) {
             let ch = *@offset(s.data, *idx);
-            if (ch < 48_u8 || ch > 57_u8) {
+            if (ch < b'0' || ch > b'9') {
                 break;
             }
             set saw_digit = true;
-            let d = @itoi(u64, ch - 48_u8);
+            let d = @itoi(u64, ch - b'0');
             if (*sig_count == 0u && d == 0_u64) {
                 if (*dp > -1_000_000_i32) {
                     set dp = *dp - 1_i32;
@@ -667,15 +667,15 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
     let exp_part = @var(0_i32);
     if (*idx < s.len) {
         let e_ch = *@offset(s.data, *idx);
-        if (e_ch == 101_u8 || e_ch == 69_u8) { // 'e' or 'E'
+        if (e_ch == b'e' || e_ch == b'E') {
             set idx = *idx + 1u;
             let exp_neg = @var(false);
             if (*idx < s.len) {
                 let sgn = *@offset(s.data, *idx);
-                if (sgn == 45_u8) {
+                if (sgn == b'-') {
                     set exp_neg = true;
                     set idx = *idx + 1u;
-                } else if (sgn == 43_u8) {
+                } else if (sgn == b'+') {
                     set idx = *idx + 1u;
                 }
             }
@@ -683,12 +683,12 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
             let exp_mag = @var(0_i32);
             while (*idx < s.len) {
                 let ch = *@offset(s.data, *idx);
-                if (ch < 48_u8 || ch > 57_u8) {
+                if (ch < b'0' || ch > b'9') {
                     break;
                 }
                 set saw_exp = true;
                 if (*exp_mag < 1_000_000_i32) {
-                    set exp_mag = *exp_mag * 10_i32 + @itoi(i32, ch - 48_u8);
+                    set exp_mag = *exp_mag * 10_i32 + @itoi(i32, ch - b'0');
                 }
                 set idx = *idx + 1u;
             }
@@ -730,21 +730,21 @@ func parse_fill_decimal(s: String, exp_part: i32, out: &ParseDecimal) {
     set out.truncated = false;
     let idx = @var(0u);
     let first = *(s.data);
-    if (first == 45_u8 || first == 43_u8) {
+    if (first == b'-' || first == b'+') {
         set idx = 1u;
     }
     let seen_dot = @var(false);
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
-        if (ch == 46_u8) {
+        if (ch == b'.') {
             set seen_dot = true;
             set idx = *idx + 1u;
             continue;
         }
-        if (ch < 48_u8 || ch > 57_u8) {
+        if (ch < b'0' || ch > b'9') {
             break;
         }
-        let d = ch - 48_u8;
+        let d = ch - b'0';
         let nd = *(out.num_digits);
         if (nd == 0u && d == 0_u8) {
             if (*seen_dot && *(out.dp) > -1_000_000_i32) {
