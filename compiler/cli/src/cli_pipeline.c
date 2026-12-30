@@ -639,7 +639,8 @@ static int run_compile_pipeline(
                 }
                 dmap_push(&dmap, src, disp);
 
-                SyntaxParseResult pr = ae_syntax_parse(src, arena);
+                bool need_comments = (opts->command == CLI_CMD_DOC) && is_entry_proj && !is_test_u;
+                SyntaxParseResult pr = ae_syntax_parse_ex(src, need_comments, arena);
                 dctx->display_map = dmap.data;
                 dctx->display_map_count = dmap.count;
                 if (pr.diagnostics.count > 0) {

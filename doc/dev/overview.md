@@ -74,22 +74,27 @@
 
 ### 3.4 `fmt`
 
-- **职责与边界**：单文件确定性源码格式化库，依赖 `ae_common` 与 `ae_syntax`。消费只读 `Source`，经 `ae_syntax_parse` 校验语法后提取全部注释流并按官方格式规则（见 [代码格式规范](../guide/format.md)）输出标准 UTF-8 LF 文本，保证严格幂等且零注释丢失、零语义改动。不得依赖 `project`、`semantic` 或 `ir`。
+- **职责与边界**：单文件确定性源码格式化库，依赖 `ae_common` 与 `ae_syntax`。消费只读 `Source`，经 `ae_syntax_parse_ex(source, true, ...)` 校验语法并直接复用词法注释流，按官方格式规则（见 [代码格式规范](../guide/format.md)）输出标准 UTF-8 LF 文本，并提供 `ae_fmt_decl_signature` 供 `doc` 复用规范化声明签名排版，保证严格幂等且零注释丢失、零语义改动。不得依赖 `project`、`semantic` 或 `ir`。
 - **Target**：`ae_fmt`（`STATIC` library）
 
-### 3.5 `semantic`
+### 3.5 `doc`
+
+- **职责与边界**：纯内存 Markdown API 文档生成库，依赖 `ae_common`、`ae_syntax` 与 `ae_fmt`。直接消费带注释流的只读 `SyntaxProgram` 与调用方传入的命名空间 `doc.md` 概述字节，完成顶层 `///` 贴附、错位/悬空注释告警聚合、命名空间与关联项确定性分组排序，以及借助 `ae_fmt_decl_signature` 渲染规范签名与 CommonMark 文档。严禁访问文件系统或依赖 `project`、`semantic`、`ir`。
+- **Target**：`ae_doc`（`STATIC` library）
+
+### 3.6 `semantic`
 
 - **职责与边界**：消费调用方组装的 `core` 及项目编译单元、AST 与 `[embed]` 原始字节，执行名称解析、可见性校验、类型与目标布局计算、编译期常量求值、泛型约束检查与按需单态化、`@intrinsic` 与 FFI 边界校验以及 `@entry` 判定。不直接依赖 `project`，不原地修改 Parser AST，产出完全单态化的独立只读语义表示。
 - **设计文档**：[COMPILER semantic](./semantic.md)
 - **Target**：`ae_semantic`（`STATIC` library）
 
-### 3.6 `ir`
+### 3.7 `ir`
 
 - **职责与边界**：消费 `semantic` 产出的单态化语义表示与目标布局信息，通过 LLVM C API 降低为 LLVM IR、执行模块校验与按构建模式选择的优化管线，并在内存中发射 LLVM IR 文本、Bitcode、目标文件（`.o`/`.obj`）或汇编；在 `AE_STATIC_LLVM=ON` 静态构建下，同时封装进程内静态库归档（`LLVM ArchiveWriter`）、COFF `.def` 导入库生成与嵌入式多格式链接器（`LLD`：COFF / ELF / MinGW / Mach-O）供 `cli` 零外部工具依赖调用。LLVM/LLD 作为外部依赖私有封装。
 - **设计文档**：[COMPILER ir](./ir.md)
 - **Target**：`ae_ir`（`STATIC` library）
 
-### 3.7 `cli`
+### 3.8 `cli`
 
 - **职责与边界**：统一命令行入口与编译流水线总控，负责命令行参数解析、核心库 `core` 与仓库根定位、源码与 `[embed]` 文件读取、各库模块编排、入口产物定型与部署冲突最终检查、`dep/` 依赖静态库确定性命名消解、结构化诊断渲染、`[copy_to_output]` 文件部署，以及结合 `[library]` 与 `windows_subsystem` 调度系统归档器与链接器。
 - **内部分层约束**：不拆分独立顶层 `driver` 模块；在 `cli` 内部严格分离薄命令行外壳（`main.c` 仅负责参数解析、退出码与终端输出渲染）与独立可测的管线编排层，以支持端到端单元测试与子命令复用。
@@ -120,9 +125,10 @@ cli ──▶ common, project, syntax, semantic, ir
 | `project` | `common` | `ae_tomlc17` | 编译器库 |
 | `syntax` | `common` | 无 | 编译器库 |
 | `fmt` | `common`、`syntax` | 无 | 源码格式化库 |
+| `doc` | `common`、`syntax`、`fmt` | 无 | Markdown 文档生成库 |
 | `semantic` | `common`、`syntax` | 无 | 编译器库 |
 | `ir` | `common`、`semantic` | LLVM + LLD（外部依赖，静态构建全量内嵌） | 编译器后端与内嵌链接支撑 |
-| `cli` | `common`、`project`、`syntax`、`fmt`、`semantic`、`ir` | 无 | 编译器驱动与命令行入口 |
+| `cli` | `common`、`project`、`syntax`、`fmt`、`doc`、`semantic`、`ir` | 无 | 编译器驱动与命令行入口 |
 
 跨模块约束：
 

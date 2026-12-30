@@ -18,6 +18,11 @@ typedef struct SyntaxParseResult {
 } SyntaxParseResult;
 
 SyntaxParseResult ae_syntax_parse(const Source *source, Arena *result_arena);
+SyntaxParseResult ae_syntax_parse_ex(
+    const Source *source,
+    bool collect_comments,
+    Arena *result_arena
+);
 ```
 
 调用方借出不可变的 `Source` 和可分配的 `Arena`。模块不访问文件系统，不向 `stdout` 或 `stderr` 输出，不维护可变全局业务状态。
@@ -125,9 +130,20 @@ typedef struct SyntaxNode {
 
 AE_SLICE_DECLARE(SyntaxNodeSlice, ae_syntax_node_slice, const SyntaxNode *);
 
+typedef struct SyntaxComment {
+    Span span;         /* 原始注释字节区间 [begin, end)（含 // 或 ///，不含 CR/LF） */
+    uint32_t line;     /* 1-based 行号 */
+    bool is_doc;       /* true 当且仅当以 "///" 开头 */
+    bool is_inline;    /* true 当且仅当同行之前已有代码记号 */
+    bool blank_before; /* true 当且仅当与上一非空行之间存在至少一个空行 */
+} SyntaxComment;
+
+AE_SLICE_DECLARE(SyntaxCommentSlice, ae_syntax_comment_slice, SyntaxComment);
+
 typedef struct SyntaxProgram {
     SyntaxNode header;
     SyntaxNodeSlice declarations; // DECL
+    SyntaxCommentSlice comments;  // collect_comments == true 时填充，否则为空
 } SyntaxProgram;
 ```
 

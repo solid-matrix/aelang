@@ -7,6 +7,7 @@
 #include "scanner.h"
 
 AE_SLICE_DEFINE(SyntaxNodeSlice, ae_syntax_node_slice, const SyntaxNode *)
+AE_SLICE_DEFINE(SyntaxCommentSlice, ae_syntax_comment_slice, SyntaxComment)
 
 AE_VECTOR_DEFINE_STATIC(SyntaxNodeVector, syntax_node_vector, const SyntaxNode *)
 
@@ -17,6 +18,7 @@ typedef struct Parser {
     Arena *arena;
     Arena *scratch;
     Scanner scanner;
+    SyntaxCommentVector *comments; /* Non-NULL iff collect_comments == true */
     Token current;
     bool has_error;
     Diagnostic error;
@@ -27,7 +29,7 @@ static void advance(Parser *p) {
     if (p->current.kind == TOKEN_ERROR) {
         return;
     }
-    p->current = ae_scanner_next(&p->scanner);
+    p->current = ae_scanner_next(&p->scanner, p->comments);
 }
 
 static Token peek_next(const Parser *p) {
@@ -1636,7 +1638,7 @@ static bool is_associated_prefix(const Parser *p, bool allow_generic_after_name)
         return false;
     }
     Scanner copy = p->scanner;
-    Token t1 = ae_scanner_next(&copy);
+    Token t1 = ae_scanner_next(&copy, NULL);
     if (t1.kind == TOKEN_COLON_COLON) {
         return true;
     }
@@ -1645,14 +1647,14 @@ static bool is_associated_prefix(const Parser *p, bool allow_generic_after_name)
     }
     /* Only an associated binding can have '$' after its first name. */
     if (!allow_generic_after_name) return true;
-    if (ae_scanner_next(&copy).kind != TOKEN_LBRACKET) return false;
+    if (ae_scanner_next(&copy, NULL).kind != TOKEN_LBRACKET) return false;
 
     /* Only a plain identifier list can be shared with a generic function. */
     for (;;) {
-        if (ae_scanner_next(&copy).kind != TOKEN_IDENTIFIER) return false;
-        Token sep = ae_scanner_next(&copy);
+        if (ae_scanner_next(&copy, NULL).kind != TOKEN_IDENTIFIER) return false;
+        Token sep = ae_scanner_next(&copy, NULL);
         if (sep.kind == TOKEN_RBRACKET) {
-            return ae_scanner_next(&copy).kind == TOKEN_COLON_COLON;
+            return ae_scanner_next(&copy, NULL).kind == TOKEN_COLON_COLON;
         }
         if (sep.kind != TOKEN_COMMA) return false;
     }
@@ -2184,22 +2186,28 @@ static const SyntaxNode *parse_decl(Parser *p) {
     }
 }
 
-SyntaxParseResult ae_syntax_parse(const Source *source, Arena *result_arena) {
+SyntaxParseResult ae_syntax_parse_ex(
+    const Source *source,
+    bool collect_comments,
+    Arena *result_arena
+) {
     if (source == NULL || result_arena == NULL || source->content.data == NULL ||
         source->line_starts == NULL || source->line_count == 0) {
         abort();
     }
 
     Arena *scratch = ae_arena_create();
+    SyntaxCommentVector comments = syntax_comment_vector_make(scratch);
     Parser p = {
         .source = source,
         .arena = result_arena,
         .scratch = scratch,
+        .comments = collect_comments ? &comments : NULL,
         .has_error = false,
         .depth = 0,
     };
     ae_scanner_init(&p.scanner, source);
-    p.current = ae_scanner_next(&p.scanner);
+    p.current = ae_scanner_next(&p.scanner, p.comments);
 
     SyntaxNodeVector decls = syntax_node_vector_make(scratch);
     while (!p.has_error && p.current.kind != TOKEN_EOF) {
@@ -2229,10 +2237,20 @@ SyntaxParseResult ae_syntax_parse(const Source *source, Arena *result_arena) {
         prog->header.kind = SYNTAX_KIND_PROGRAM;
         prog->header.span = ae_span_make(0, source->content.length);
         prog->declarations = finalize_nodes(&p, &decls);
+        if (collect_comments && comments.count > 0) {
+            SyntaxCommentSlice tmp = ae_syntax_comment_slice_make(comments.data, comments.count);
+            prog->comments = ae_syntax_comment_slice_clone(result_arena, tmp);
+        } else {
+            prog->comments = ae_syntax_comment_slice_make(NULL, 0);
+        }
         result.program = prog;
         result.diagnostics = ae_diagnostic_slice_make(NULL, 0);
     }
 
     ae_arena_destroy(scratch);
     return result;
+}
+
+SyntaxParseResult ae_syntax_parse(const Source *source, Arena *result_arena) {
+    return ae_syntax_parse_ex(source, false, result_arena);
 }
