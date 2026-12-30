@@ -530,10 +530,10 @@ static LLVMValueRef lower_builtin_expr(IrFnGen *fg, const SemanticExpr *expr) {
             LLVMSetAlignment(ld, al);
             return ld;
         }
-        if (src_ty == dst_ty) return src;
         if (is_direct_zeroed_expr(expr->data.builtin.operand)) {
             return LLVMConstNull(dst_ty);
         }
+        if (src_ty == dst_ty) return src;
         LLVMTypeKind sk = LLVMGetTypeKind(src_ty);
         LLVMTypeKind dk = LLVMGetTypeKind(dst_ty);
         if (sk == LLVMPointerTypeKind && dk == LLVMIntegerTypeKind) {
@@ -1704,9 +1704,12 @@ bool ir_declare_functions(IrContext *ctx) {
                 ctx->functions[i] = existing;
                 continue;
             }
-            /* Local definition takes precedence over an earlier @import declaration of the same C symbol */
+            /* Local definition takes precedence over an earlier @import declaration of the same C symbol.
+             * Always replace an empty prior declaration so stale ABI/calling-conv attributes from the
+             * @import (e.g. zeroext vs signext, missing byval/sret/noreturn, cdecl vs stdcall) never
+             * leak onto the real definition under opaque pointers. */
             LLVMValueRef lfn = existing;
-            if (LLVMGlobalGetValueType(existing) != sig->llvm_fn_type) {
+            if (LLVMCountBasicBlocks(existing) == 0u) {
                 lfn = LLVMAddFunction(ctx->module, "", sig->llvm_fn_type);
                 LLVMReplaceAllUsesWith(existing, lfn);
                 LLVMDeleteFunction(existing);

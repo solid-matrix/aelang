@@ -38,9 +38,16 @@ typedef struct Mixed8 { int32_t a; float b; } Mixed8;
 typedef struct Mixed16 { int64_t a; double b; } Mixed16;
 #if defined(_MSC_VER) && !defined(__clang__)
 typedef struct __declspec(align(16)) Aligned16 { uint64_t a; uint32_t b; } Aligned16;
+typedef struct __declspec(align(8)) Pad8F32 { float x; } Pad8F32;
+typedef struct __declspec(align(16)) Over1 { uint8_t a; } Over1;
+typedef struct __declspec(align(16)) OverF32 { float a; } OverF32;
 #else
 typedef struct __attribute__((aligned(16))) Aligned16 { uint64_t a; uint32_t b; } Aligned16;
+typedef struct __attribute__((aligned(8))) Pad8F32 { float x; } Pad8F32;
+typedef struct __attribute__((aligned(16))) Over1 { uint8_t a; } Over1;
+typedef struct __attribute__((aligned(16))) OverF32 { float a; } OverF32;
 #endif
+typedef struct TwoF32Gap { float a; Pad8F32 b; } TwoF32Gap;
 typedef union Union8 { uint64_t i; double f; uint8_t b[8]; } Union8;
 typedef union Union16 { S16 pair; uint8_t bytes[16]; } Union16;
 
@@ -107,6 +114,18 @@ extern S24 sl_call_c_many_args(
 /* Direction C: indirect callback */
 typedef S24 (*CbFn)(S16, PairF32);
 extern S24 sl_invoke_cb(CbFn cb, S16 a, PairF32 b);
+
+/* Direction D: runtime execution & overaligned/gapped ABI checks */
+extern TwoF32Gap sl_two_f32_gap(TwoF32Gap v);
+extern Over1 sl_over1(Over1 v);
+extern OverF32 sl_over_f32(OverF32 v);
+extern uint64_t sl_rt_bitcast_zeroed(void);
+extern S24 sl_rt_defer_and_alias(int64_t *side);
+extern uint64_t sl_rt_reloc_fwd(void);
+extern void sl_rt_simd_sat_f32_i32(const float *inp, int32_t *out);
+extern void sl_rt_simd_sat_f32_u32(const float *inp, uint32_t *out);
+extern void sl_rt_simd_sat_f64_u32(const double *inp, uint32_t *out);
+extern uint64_t sl_rt_simd_mask64_and_swz(uint64_t bits, const uint8_t *tbl, const uint8_t *idx, uint8_t *out);
 
 /* C callees imported by aelang (Direction B) */
 S3 c_cb_s3(S3 v);
@@ -361,11 +380,83 @@ static void test_ae_to_c_and_indirect_callback(void) {
     TEST_ASSERT_EQUAL_INT64(60LL, cb_res.c);
 }
 
+static void test_runtime_execution_simd_defer_zeroed_and_gap_abi(void) {
+    /* 1. Over-aligned 1-field structs & gapped TwoF32Gap across host C ABI */
+    TwoF32Gap g = sl_two_f32_gap((TwoF32Gap){2.0f, {3.5f}});
+    TEST_ASSERT_TRUE(fabsf(g.a - 3.5f) <= 1e-6f);
+    TEST_ASSERT_TRUE(fabsf(g.b.x - 7.0f) <= 1e-6f);
+
+    Over1 o1 = sl_over1((Over1){40u});
+    TEST_ASSERT_EQUAL_UINT8(45u, o1.a);
+
+    OverF32 of = sl_over_f32((OverF32){10.0f});
+    TEST_ASSERT_TRUE(fabsf(of.a - 6.75f) <= 1e-6f);
+
+    /* 2. @bitcast(@zeroed(...)) & Union{ p = @zeroed(Pad8) } all-zero bytes at runtime */
+    TEST_ASSERT_EQUAL_UINT64(0ULL, sl_rt_bitcast_zeroed());
+
+    /* 3. Defer evaluation order on continue/break/large-S24-return + self-aliasing swap */
+    int64_t side = 0;
+    S24 r = sl_rt_defer_and_alias(&side);
+    /* Return value captured BEFORE outer defer mutated s.a = 999! */
+    TEST_ASSERT_EQUAL_INT64(30LL, r.a);
+    TEST_ASSERT_EQUAL_INT64(20LL, r.b);
+    TEST_ASSERT_EQUAL_INT64(10LL, r.c);
+    /* Loop iterations i=1 (normal), i=2 (continue), i=3 (normal), i=4 (break) -> defer sees *i = 1,2,3,4 */
+    TEST_ASSERT_EQUAL_INT64(1234LL, side);
+
+    /* 4. Forward-referenced relocatable global (swapped LLVM global type) */
+    TEST_ASSERT_EQUAL_UINT64(0xCAFEBABEULL + 777ULL, sl_rt_reloc_fwd());
+
+    /* 5. Vectorized Simd::cast float-to-int saturation bit-exact checks */
+    const float f32_s_in[4] = {NAN, -INFINITY, 2147483648.0f, -123.75f};
+    int32_t i32_out[4] = {0, 0, 0, 0};
+    sl_rt_simd_sat_f32_i32(f32_s_in, i32_out);
+    TEST_ASSERT_EQUAL_INT32(0, i32_out[0]);
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, i32_out[1]);
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, i32_out[2]);
+    TEST_ASSERT_EQUAL_INT32(-123, i32_out[3]);
+
+    const float f32_u_in[4] = {NAN, -5.0f, 2147483648.0f, 4294967296.0f};
+    uint32_t u32_out[4] = {0, 0, 0, 0};
+    sl_rt_simd_sat_f32_u32(f32_u_in, u32_out);
+    TEST_ASSERT_EQUAL_UINT32(0u, u32_out[0]);
+    TEST_ASSERT_EQUAL_UINT32(0u, u32_out[1]);
+    TEST_ASSERT_EQUAL_UINT32(0x80000000u, u32_out[2]);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, u32_out[3]);
+
+    const double f64_u_in[4] = {NAN, -0.0, 4294967295.0, 4294967295.9};
+    uint32_t u32_d_out[4] = {0, 0, 0, 0};
+    sl_rt_simd_sat_f64_u32(f64_u_in, u32_d_out);
+    TEST_ASSERT_EQUAL_UINT32(0u, u32_d_out[0]);
+    TEST_ASSERT_EQUAL_UINT32(0u, u32_d_out[1]);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, u32_d_out[2]);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, u32_d_out[3]);
+
+    /* 6. 64-lane SimdMask bitmask roundtrip + 16-lane swizzle (including >= 16 out-of-range zeroing) */
+    uint8_t tbl[16], idx[16], swz_out[16];
+    for (uint8_t i = 0; i < 16u; ++i) tbl[i] = (uint8_t)(100u + i);
+    for (uint8_t i = 0; i < 16u; ++i) idx[i] = (uint8_t)(15u - i);
+    idx[0] = 16u;
+    idx[1] = 128u;
+    idx[2] = 255u;
+    uint64_t bm_in = 0x8000000000000001ULL;
+    uint64_t bm_out = sl_rt_simd_mask64_and_swz(bm_in, tbl, idx, swz_out);
+    TEST_ASSERT_EQUAL_UINT64(0x0000000000000001ULL, bm_out);
+    TEST_ASSERT_EQUAL_UINT8(0u, swz_out[0]);
+    TEST_ASSERT_EQUAL_UINT8(0u, swz_out[1]);
+    TEST_ASSERT_EQUAL_UINT8(0u, swz_out[2]);
+    for (uint8_t i = 3; i < 16u; ++i) {
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(100u + (15u - i)), swz_out[i]);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_c_to_ae_small_and_odd_structs);
     RUN_TEST(test_c_to_ae_medium_large_hfa_union_align);
     RUN_TEST(test_many_args_stack_spill_bidirectional);
     RUN_TEST(test_ae_to_c_and_indirect_callback);
+    RUN_TEST(test_runtime_execution_simd_defer_zeroed_and_gap_abi);
     return UNITY_END();
 }

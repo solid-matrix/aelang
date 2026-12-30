@@ -166,6 +166,85 @@ static const char *const kAeAbiPart2 =
     "    return cb(a, b);\n"
     "}\n";
 
+static const char *const kAeAbiPart3 =
+    "\n"
+    "// Direction D: SysV/Win64 over-aligned & gapped-float ABI + runtime codegen execution\n"
+    "@align(8u) struct Pad8F32 { x: f32 }\n"
+    "struct TwoF32Gap { a: f32, b: Pad8F32 }\n"
+    "@align(16u) struct Over1 { a: u8 }\n"
+    "@align(16u) struct OverF32 { a: f32 }\n"
+    "struct Pad8 { a: u8, b: u32 }\n"
+    "union BigZeroU { p: Pad8, raw: [32u]u8 }\n"
+    "union RelocU { p: &readonly u32, raw: [2u]u64 }\n"
+    "struct RelocBox { u: RelocU, tag: u32 }\n"
+    "let RT_VAL: &readonly u32 = @const(0xCAFE_BABEu32);\n"
+    "let RT_FWD_PTR: &readonly &readonly RelocBox = @const(RT_BOX);\n"
+    "let RT_FWD_TAG: &readonly &readonly u32 = @const(RT_BOX.tag);\n"
+    "let RT_BOX: &readonly RelocBox = @const(RelocBox{ u = RelocU{ p = RT_VAL }, tag = 777u32 });\n"
+    "\n"
+    "@export(\"sl_two_f32_gap\") func sl_two_f32_gap(v: TwoF32Gap) cdecl: TwoF32Gap {\n"
+    "    return TwoF32Gap{ a = v.a + 1.5f32, b = Pad8F32{ x = v.b.x * 2.0f32 } };\n"
+    "}\n"
+    "@export(\"sl_over1\") func sl_over1(v: Over1) cdecl: Over1 {\n"
+    "    return Over1{ a = v.a + 5u8 };\n"
+    "}\n"
+    "@export(\"sl_over_f32\") func sl_over_f32(v: OverF32) cdecl: OverF32 {\n"
+    "    return OverF32{ a = v.a - 3.25f32 };\n"
+    "}\n"
+    "@export(\"sl_rt_bitcast_zeroed\") func sl_rt_bitcast_zeroed() cdecl: u64 {\n"
+    "    let p = @bitcast(Pad8, @zeroed(Pad8));\n"
+    "    let raw = @bitcast(u64, @zeroed(Pad8));\n"
+    "    let v4 = @bitcast(Simd$[i32, 4u], @zeroed(Simd$[u32, 4u]));\n"
+    "    let a4 = @bitcast([4u]i32, @zeroed([4u]u32));\n"
+    "    let bu = BigZeroU{ p = @zeroed(Pad8) };\n"
+    "    let pad_sum = @itoi(u64, bu.raw[0u]) + @itoi(u64, bu.raw[1u]) + @itoi(u64, bu.raw[2u]) + @itoi(u64, bu.raw[3u])\n"
+    "                + @itoi(u64, bu.raw[4u]) + @itoi(u64, bu.raw[5u]) + @itoi(u64, bu.raw[6u]) + @itoi(u64, bu.raw[7u]);\n"
+    "    return raw + pad_sum + @itoi(u64, p.a) + @itoi(u64, p.b)\n"
+    "         + @itoi(u64, Simd$[i32, 4u]::extract(v4, 2u)) + @itoi(u64, a4[3u]);\n"
+    "}\n"
+    "@export(\"sl_rt_defer_and_alias\") func sl_rt_defer_and_alias(side: &i64) cdecl: S24 {\n"
+    "    let s = @var(S24{ a = 10i64, b = 20i64, c = 30i64 });\n"
+    "    set s = S24{ a = (*s).c, b = (*s).b, c = (*s).a };\n"
+    "    set s = *s;\n"
+    "    let i = @var(0i64);\n"
+    "    while (*i < 5i64) {\n"
+    "        defer set side = *side * 10i64 + *i;\n"
+    "        set i = *i + 1i64;\n"
+    "        if (*i == 2i64) { continue; }\n"
+    "        if (*i == 4i64) { break; }\n"
+    "    }\n"
+    "    defer set s.a = 999i64;\n"
+    "    return *s;\n"
+    "}\n"
+    "@export(\"sl_rt_reloc_fwd\") func sl_rt_reloc_fwd() cdecl: u64 {\n"
+    "    let box_p = *RT_FWD_PTR;\n"
+    "    let v = *((*(box_p.u)).p);\n"
+    "    let t = **RT_FWD_TAG;\n"
+    "    return @itoi(u64, v) + @itoi(u64, t);\n"
+    "}\n"
+    "@export(\"sl_rt_simd_sat_f32_i32\") func sl_rt_simd_sat_f32_i32(inp: &readonly f32, out: &writeonly i32) cdecl {\n"
+    "    let v = Simd$[f32, 4u]::unaligned_load(inp);\n"
+    "    Simd$[i32, 4u]::unaligned_store(out, Simd$[f32, 4u]::cast$[i32](v));\n"
+    "}\n"
+    "@export(\"sl_rt_simd_sat_f32_u32\") func sl_rt_simd_sat_f32_u32(inp: &readonly f32, out: &writeonly u32) cdecl {\n"
+    "    let v = Simd$[f32, 4u]::unaligned_load(inp);\n"
+    "    Simd$[u32, 4u]::unaligned_store(out, Simd$[f32, 4u]::cast$[u32](v));\n"
+    "}\n"
+    "@export(\"sl_rt_simd_sat_f64_u32\") func sl_rt_simd_sat_f64_u32(inp: &readonly f64, out: &writeonly u32) cdecl {\n"
+    "    let v = Simd$[f64, 4u]::unaligned_load(inp);\n"
+    "    Simd$[u32, 4u]::unaligned_store(out, Simd$[f64, 4u]::cast$[u32](v));\n"
+    "}\n"
+    "@export(\"sl_rt_simd_mask64_and_swz\") func sl_rt_simd_mask64_and_swz(\n"
+    "    bits: u64, tbl: &readonly u8, idx: &readonly u8, out: &writeonly u8\n"
+    ") cdecl: u64 {\n"
+    "    let m = SimdMask$[u8, 64u]::from_bitmask(bits);\n"
+    "    let m2 = SimdMask$[u8, 64u]::replace(m, 63u, !SimdMask$[u8, 64u]::extract(m, 63u));\n"
+    "    let t = Simd$[u8, 16u]::unaligned_load(tbl);\n"
+    "    let iv = Simd$[u8, 16u]::unaligned_load(idx);\n"
+    "    Simd$[u8, 16u]::unaligned_store(out, Simd$[u8, 16u]::swizzle(t, iv));\n"
+    "    return SimdMask$[u8, 64u]::to_bitmask(m2);\n"
+    "}\n";
+
 static SemanticOptions host_semantic_options(void) {
     SemanticOptions o;
     memset(&o, 0, sizeof(o));
@@ -217,13 +296,15 @@ int main(int argc, char **argv) {
 
     size_t len1 = strlen(kAeAbiPart1);
     size_t len2 = strlen(kAeAbiPart2);
-    char *combined = (char *)ae_arena_calloc(ast_arena, len1 + len2 + 1u, 1u);
+    size_t len3 = strlen(kAeAbiPart3);
+    char *combined = (char *)ae_arena_calloc(ast_arena, len1 + len2 + len3 + 1u, 1u);
     memcpy(combined, kAeAbiPart1, len1);
     memcpy(combined + len1, kAeAbiPart2, len2);
-    combined[len1 + len2] = '\0';
+    memcpy(combined + len1 + len2, kAeAbiPart3, len3);
+    combined[len1 + len2 + len3] = '\0';
 
     const Source *app_src = ae_source_manager_add_buffer(
-        sm, "abi_interop.ae", (StringView){(const uint8_t *)combined, len1 + len2}
+        sm, "abi_interop.ae", (StringView){(const uint8_t *)combined, len1 + len2 + len3}
     );
     SyntaxParseResult app_pr = ae_syntax_parse(app_src, ast_arena);
     if (app_pr.program == NULL || app_pr.diagnostics.count > 0) {

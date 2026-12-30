@@ -296,8 +296,11 @@ static IrAbiArgInfo classify_value_c_abi(
             (target.arch == SEMANTIC_ARCH_X86) ||
             (target.arch == SEMANTIC_ARCH_X86_64 && target.os != SEMANTIC_OS_WINDOWS) ||
             (target.arch == SEMANTIC_ARCH_AARCH64 && target.os == SEMANTIC_OS_MACOS);
+        bool needs_bool_zext =
+            needs_narrow_ext ||
+            (target.os == SEMANTIC_OS_WINDOWS && target.arch == SEMANTIC_ARCH_X86_64);
         if (bk == SEMANTIC_TYPE_BOOL) {
-            info.is_zeroext = true;
+            info.is_zeroext = needs_bool_zext;
         } else if (needs_narrow_ext) {
             if (bk == SEMANTIC_TYPE_I8 || bk == SEMANTIC_TYPE_I16) {
                 info.is_signext = true;

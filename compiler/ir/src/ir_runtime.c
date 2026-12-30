@@ -3,11 +3,34 @@
 #include <stdio.h>
 #include <string.h>
 
+static LLVMValueRef get_or_replace_rt_fn(IrContext *ctx, const char *name, LLVMTypeRef fn_ty) {
+    LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, name);
+    if (existing == NULL) {
+        return LLVMAddFunction(ctx->module, name, fn_ty);
+    }
+    if (LLVMCountBasicBlocks(existing) > 0u || LLVMGlobalGetValueType(existing) == fn_ty) {
+        return existing;
+    }
+    LLVMValueRef fresh = LLVMAddFunction(ctx->module, "", fn_ty);
+    LLVMReplaceAllUsesWith(existing, fresh);
+    LLVMDeleteFunction(existing);
+    LLVMSetValueName2(fresh, name, strlen(name));
+    if (ctx->functions != NULL) {
+        size_t fcnt = ctx->program->functions.count;
+        for (size_t k = 0; k < fcnt; ++k) {
+            if (ctx->functions[k] == existing) {
+                ctx->functions[k] = fresh;
+            }
+        }
+    }
+    return fresh;
+}
+
 void ir_ensure_trap_decl(IrContext *ctx) {
     if (ctx->trap_fn != NULL) return;
     LLVMTypeRef params[2] = {ctx->ptr_ty, ctx->usize_ty};
     ctx->trap_fn_ty = LLVMFunctionType(ctx->void_ty, params, 2, 0);
-    ctx->trap_fn = LLVMAddFunction(ctx->module, "__ae_trap", ctx->trap_fn_ty);
+    ctx->trap_fn = get_or_replace_rt_fn(ctx, "__ae_trap", ctx->trap_fn_ty);
     LLVMSetLinkage(ctx->trap_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(ctx->trap_fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, ctx->trap_fn);
@@ -77,6 +100,14 @@ static LLVMValueRef get_or_define_rt_global(
         LLVMReplaceAllUsesWith(g, fresh);
         LLVMDeleteGlobal(g);
         LLVMSetValueName2(fresh, name, strlen(name));
+        if (ctx->globals != NULL) {
+            size_t gcnt = ctx->program->globals.count;
+            for (size_t k = 0; k < gcnt; ++k) {
+                if (ctx->globals[k] == g) {
+                    ctx->globals[k] = fresh;
+                }
+            }
+        }
         g = fresh;
     }
     if (g == NULL) {
@@ -672,8 +703,7 @@ static LLVMValueRef emit_test_write_mark_helper(
 }
 
 static LLVMValueRef get_or_add_test_hook_fn(IrContext *ctx, const char *name, LLVMTypeRef fn_ty, bool is_noreturn) {
-    LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, name);
-    LLVMValueRef fn = existing != NULL ? existing : LLVMAddFunction(ctx->module, name, fn_ty);
+    LLVMValueRef fn = get_or_replace_rt_fn(ctx, name, fn_ty);
     set_rt_hook_visibility(ctx, fn);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
@@ -873,31 +903,36 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMValueRef a1_ok = LLVMBuildICmp(ctx->builder, LLVMIntNE, a1, LLVMConstPointerNull(ctx->ptr_ty), "a1.ok");
     LLVMBuildCondBr(ctx->builder, a1_ok, check_mode_bb, bad_arg_bb);
 
+    LLVMBasicBlockRef check_b1_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "check_b1");
+    LLVMBasicBlockRef check_b2_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "check_b2");
+    LLVMBasicBlockRef check_batch_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "check_batch");
+
     LLVMPositionBuilderAtEnd(ctx->builder, check_mode_bb);
     LLVMValueRef b0 = LLVMBuildLoad2(ctx->builder, ctx->i8_ty, a1, "b0");
     LLVMSetAlignment(b0, 1);
+    LLVMValueRef is_dash = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b0, LLVMConstInt(ctx->i8_ty, '-', 0), "is_dash");
+    LLVMBuildCondBr(ctx->builder, is_dash, check_b1_bb, bad_arg_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, check_b1_bb);
     LLVMValueRef off1 = LLVMConstInt(ctx->usize_ty, 1, 0);
-    LLVMValueRef off2 = LLVMConstInt(ctx->usize_ty, 2, 0);
     LLVMValueRef p1 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, a1, &off1, 1, "p1");
-    LLVMValueRef p2 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, a1, &off2, 1, "p2");
     LLVMValueRef b1 = LLVMBuildLoad2(ctx->builder, ctx->i8_ty, p1, "b1");
     LLVMSetAlignment(b1, 1);
+    LLVMValueRef is_one_ch = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b1, LLVMConstInt(ctx->i8_ty, '1', 0), "is_1");
+    LLVMValueRef is_batch_ch = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b1, LLVMConstInt(ctx->i8_ty, 'b', 0), "is_b");
+    LLVMValueRef is_known_ch = LLVMBuildOr(ctx->builder, is_one_ch, is_batch_ch, "is_known");
+    LLVMBuildCondBr(ctx->builder, is_known_ch, check_b2_bb, bad_arg_bb);
+
+    LLVMPositionBuilderAtEnd(ctx->builder, check_b2_bb);
+    LLVMValueRef off2 = LLVMConstInt(ctx->usize_ty, 2, 0);
+    LLVMValueRef p2 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, a1, &off2, 1, "p2");
     LLVMValueRef b2 = LLVMBuildLoad2(ctx->builder, ctx->i8_ty, p2, "b2");
     LLVMSetAlignment(b2, 1);
-
-    LLVMValueRef is_dash = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b0, LLVMConstInt(ctx->i8_ty, '-', 0), "is_dash");
     LLVMValueRef is_nul2 = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b2, LLVMConstInt(ctx->i8_ty, 0, 0), "is_nul2");
-    LLVMValueRef is_flag = LLVMBuildAnd(ctx->builder, is_dash, is_nul2, "is_flag");
-    LLVMValueRef is_one_ch = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b1, LLVMConstInt(ctx->i8_ty, '1', 0), "is_1");
-    LLVMValueRef is_one = LLVMBuildAnd(ctx->builder, is_flag, is_one_ch, "mode.one");
-    LLVMValueRef is_batch_ch = LLVMBuildICmp(ctx->builder, LLVMIntEQ, b1, LLVMConstInt(ctx->i8_ty, 'b', 0), "is_b");
-    LLVMValueRef is_batch = LLVMBuildAnd(ctx->builder, is_flag, is_batch_ch, "mode.batch");
-
-    LLVMBasicBlockRef check_batch_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "check_batch");
-    LLVMBuildCondBr(ctx->builder, is_one, one_bb, check_batch_bb);
+    LLVMBuildCondBr(ctx->builder, is_nul2, check_batch_bb, bad_arg_bb);
 
     LLVMPositionBuilderAtEnd(ctx->builder, check_batch_bb);
-    LLVMBuildCondBr(ctx->builder, is_batch, batch_init_bb, bad_arg_bb);
+    LLVMBuildCondBr(ctx->builder, is_one_ch, one_bb, batch_init_bb);
 
     /* mode_one: -1 <idx> (no markers, pristine stdout/stderr) */
     LLVMPositionBuilderAtEnd(ctx->builder, one_bb);
