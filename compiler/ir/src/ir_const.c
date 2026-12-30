@@ -3,62 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static void apply_global_linkage_and_vis(
-    IrContext *ctx,
-    LLVMValueRef gv,
-    SemanticLinkage linkage,
-    bool is_entry_project,
-    bool is_definition
-) {
-    bool is_windows = (ctx->program->target.target.os == SEMANTIC_OS_WINDOWS);
-
-    switch (linkage) {
-    case SEMANTIC_LINKAGE_INTERNAL:
-        if (!ir_is_split_module(ctx)) {
-            LLVMSetLinkage(gv, LLVMInternalLinkage);
-            LLVMSetVisibility(gv, LLVMDefaultVisibility);
-        } else {
-            LLVMSetLinkage(gv, LLVMExternalLinkage);
-            LLVMSetVisibility(gv, LLVMHiddenVisibility);
-        }
-        LLVMSetDLLStorageClass(gv, LLVMDefaultStorageClass);
-        break;
-
-    case SEMANTIC_LINKAGE_EXPORT:
-        LLVMSetLinkage(gv, LLVMExternalLinkage);
-        if (ctx->options->artifact == IR_ARTIFACT_DYNAMIC_LIB && is_entry_project) {
-            LLVMSetVisibility(gv, LLVMDefaultVisibility);
-            if (is_windows && is_definition) {
-                LLVMSetDLLStorageClass(gv, LLVMDLLExportStorageClass);
-            } else {
-                LLVMSetDLLStorageClass(gv, LLVMDefaultStorageClass);
-            }
-        } else {
-            LLVMSetVisibility(gv, LLVMHiddenVisibility);
-            LLVMSetDLLStorageClass(gv, LLVMDefaultStorageClass);
-        }
-        break;
-
-    case SEMANTIC_LINKAGE_IMPORT_STATIC:
-        LLVMSetLinkage(gv, LLVMExternalLinkage);
-        LLVMSetVisibility(gv, LLVMDefaultVisibility);
-        LLVMSetDLLStorageClass(gv, LLVMDefaultStorageClass);
-        break;
-
-    case SEMANTIC_LINKAGE_IMPORT_DYNAMIC:
-        LLVMSetLinkage(gv, LLVMExternalLinkage);
-        LLVMSetVisibility(gv, LLVMDefaultVisibility);
-        LLVMSetDLLStorageClass(gv, is_windows ? LLVMDLLImportStorageClass : LLVMDefaultStorageClass);
-        break;
-
-    case SEMANTIC_LINKAGE_INTRINSIC:
-        LLVMSetLinkage(gv, LLVMInternalLinkage);
-        LLVMSetVisibility(gv, LLVMDefaultVisibility);
-        LLVMSetDLLStorageClass(gv, LLVMDefaultStorageClass);
-        break;
-    }
-}
-
 static LLVMValueRef ir_const_bytes(LLVMContextRef llvm_ctx, const uint8_t *data, size_t length) {
 #if defined(AE_LLVM_VERSION_MAJOR) && AE_LLVM_VERSION_MAJOR >= 19
     return LLVMConstStringInContext2(llvm_ctx, (const char *)data, length, 1 /* DontNullTerminate */);
@@ -183,7 +127,7 @@ bool ir_declare_globals(IrContext *ctx) {
             if (g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL) {
                 LLVMSetThreadLocal(gv, 1);
             }
-            apply_global_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, true);
+            ir_apply_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, true);
             ctx->globals[i] = gv;
             continue;
         }
@@ -202,7 +146,7 @@ bool ir_declare_globals(IrContext *ctx) {
             LLVMSetThreadLocal(gv, 1);
         }
 
-        apply_global_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, !is_external_decl);
+        ir_apply_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, !is_external_decl);
         ctx->globals[i] = gv;
     }
 
@@ -475,7 +419,7 @@ bool ir_init_globals(IrContext *ctx) {
             if (g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL) {
                 LLVMSetThreadLocal(new_gv, 1);
             }
-            apply_global_linkage_and_vis(ctx, new_gv, g->linkage, g->is_entry_project, true);
+            ir_apply_linkage_and_vis(ctx, new_gv, g->linkage, g->is_entry_project, true);
             LLVMSetInitializer(new_gv, init_val);
             LLVMReplaceAllUsesWith(gv, new_gv);
             LLVMDeleteGlobal(gv);

@@ -83,6 +83,7 @@ typedef enum IrCodeModel {
 
 typedef struct IrEmitOptions {
     StringView module_name;    /* LLVM module name; defaults to "ae_module" when empty */
+    StringView cpu;            /* Target CPU profile: empty/"baseline", "native", or LLVM CPU name */
     IrEmitFlags emit_flags;    /* Bitwise OR of IrEmitFlag, must be non-zero */
     IrArtifactKind artifact;   /* Controls @export dynamic export visibility */
     uint32_t emit_project_id;  /* SEMANTIC_INVALID_ID = whole-program single module; else emit one project */
@@ -128,55 +129,99 @@ IrEmitResult ae_ir_emit(
     Arena *result_arena
 );
 
-/* ========================================================================= */
-/* In-process Archive / COFF Import Library / Embedded LLD Tooling           */
-/* ========================================================================= */
+/* Reusable split-module emission session sharing LLVMTargetMachine, LLVMContext,
+ * whole-program reachability, lowered LLVM types, and C ABI signatures across projects. */
+typedef struct IrEmitSession IrEmitSession;
 
+typedef struct IrSessionOptions {
+    StringView cpu;
+    IrOptLevel opt_level;
+    IrRelocMode reloc_mode;
+    IrCodeModel code_model;
+    bool prune_unreachable;
+    bool emit_entry_wrapper_any;
+    bool emit_test_runner_any;
+} IrSessionOptions;
+
+IrEmitSession *ae_ir_session_create(
+    const SemanticProgram *program,
+    const IrSessionOptions *options,
+    Arena *err_arena,
+    DiagnosticSlice *out_diagnostics
+);
+const bool *ae_ir_session_fn_reachable(const IrEmitSession *session);
+const bool *ae_ir_session_global_reachable(const IrEmitSession *session);
+IrEmitResult ae_ir_session_emit(
+    IrEmitSession *session,
+    const IrEmitOptions *options,
+    Arena *result_arena
+);
+void ae_ir_session_destroy(IrEmitSession *session);
+
+bool ae_ir_validate_cpu(
+    SemanticTarget target,
+    StringView cpu,
+    char *err_buf,
+    size_t err_cap
+);
+bool ae_ir_query_target_feature_mask(
+    SemanticTarget target,
+    StringView cpu,
+    uint64_t *out_mask,
+    char *err_buf,
+    size_t err_cap
+);
+
+/* ========================================================================= */
+/* In-process archive, COFF import library, and LLD linker bridge            */
+/* ========================================================================= */
 typedef enum IrArchiveKind {
-    IR_ARCHIVE_GNU    = 0, /* Linux / MinGW-GNU (.a) */
-    IR_ARCHIVE_DARWIN = 1, /* macOS Darwin (.a) */
-    IR_ARCHIVE_COFF   = 2, /* Windows MSVC (.lib) */
+    IR_ARCHIVE_GNU    = 0, /* Linux / Windows-GNU (.a) */
+    IR_ARCHIVE_COFF   = 1, /* Windows-MSVC (.lib) */
+    IR_ARCHIVE_DARWIN = 2, /* macOS (.a) */
 } IrArchiveKind;
 
 typedef enum IrLldFlavor {
-    IR_LLD_FLAVOR_ELF    = 0, /* ld.lld (Linux ELF) */
-    IR_LLD_FLAVOR_MINGW  = 1, /* ld.lld GNU/MinGW PE driver (windows-*-gnu) */
-    IR_LLD_FLAVOR_COFF   = 2, /* lld-link (windows-*-msvc) */
-    IR_LLD_FLAVOR_DARWIN = 3, /* ld64.lld (macos-*-darwin) */
+    IR_LLD_ELF    = 0, /* ld.lld (Linux ELF) */
+    IR_LLD_COFF   = 1, /* lld-link (Windows COFF/MSVC) */
+    IR_LLD_MINGW  = 2, /* ld.lld -m <i386pep|i386pe|arm64pe> (Windows GNU/MinGW) */
+    IR_LLD_MACHO  = 3, /* ld64.lld (macOS Mach-O) */
 } IrLldFlavor;
 
 typedef enum IrCoffMachine {
-    IR_COFF_MACHINE_X86     = 0,
-    IR_COFF_MACHINE_X86_64  = 1,
-    IR_COFF_MACHINE_AARCH64 = 2,
+    IR_COFF_MACHINE_AMD64 = 0,
+    IR_COFF_MACHINE_I386  = 1,
+    IR_COFF_MACHINE_ARM64 = 2,
 } IrCoffMachine;
 
 bool ae_ir_has_embedded_archive(void);
 bool ae_ir_has_embedded_lld(void);
 
 bool ae_ir_write_archive(
-    const char *output_path,
-    const char *const *member_paths,
-    size_t member_count,
     IrArchiveKind kind,
-    Arena *err_arena,
-    StringView *out_error
+    const char *out_path,
+    const char *const *obj_paths,
+    size_t obj_count,
+    char *err_buf,
+    size_t err_cap
 );
 
 bool ae_ir_create_coff_import_lib(
-    const char *def_path,
-    const char *output_lib_path,
     IrCoffMachine machine,
-    Arena *err_arena,
-    StringView *out_error
+    bool is_mingw,
+    const char *def_path,
+    const char *out_lib_path,
+    char *err_buf,
+    size_t err_cap
 );
 
-int ae_ir_lld_link(
+bool ae_ir_lld_link(
     IrLldFlavor flavor,
-    const char *const *args,
-    size_t arg_count,
-    Arena *out_arena,
-    StringView *out_stderr
+    const char *const *argv,
+    size_t argc,
+    Arena *arena,
+    char **out_output,
+    size_t *out_output_len
 );
 
 #endif
@@ -433,6 +478,8 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 
 ### 9.2 内部源码组织
 
+内部实现按严格无环分层组织（`ir_util.c` 零出度，`ir_main.c` 零入度，零内部循环）：
+
 ```text
 compiler/ir/
 ├── CMakeLists.txt
@@ -440,13 +487,19 @@ compiler/ir/
 │   └── ir.h               # 唯一公开头文件（零 llvm-c 依赖）
 ├── src/
 │   ├── ir_internal.h      # 上下文、LLVM 句柄表与 ABI 签名描述
-│   ├── ir_main.c          # ae_ir_emit 入口、Target/PassBuilder 与产物发射
+│   ├── ir_util.c          # 零出度基础叶模块（切片/向量、诊断、谓词、统一链接可见性与 memcpy/nounwind 辅助）
+│   ├── ir_reach.c         # 纯 HIR 全程序可达性 BFS 裁剪与空依赖模块快路径判定
 │   ├── ir_types.c         # 类型表降低与布局一致性校验
 │   ├── ir_abi.c           # 4 套目标 C ABI 聚合分类与打包/解包桥接
 │   ├── ir_const.c         # rodata 池、全局对象与 SemanticConstValue 降低
-│   ├── ir_codegen.c       # 函数体、语句、defer、表达式、trap 与 @intrinsic 降低
-│   ├── ir_tools_llvm.cpp  # 静态构建：进程内 ArchiveWriter / COFF implib / LLD C++ 桥接
-│   └── ir_tools_stub.c    # 动态构建：纯 C 工具桥接桩（交由 cli 回退外部 lld/ar）
+│   ├── ir_debug.c         # DWARF / CodeView 调试信息发射（LLVM DIBuilder）
+│   ├── ir_runtime.c       # @__ae_trap 声明/格式化、@entry 包装、目标原生 trap 运行期与测试运行期
+│   ├── ir_simd.c          # Simd$[T, N] 与 SimdMask$[T, N] 向量内建降低（按类别拆分）
+│   ├── ir_intrinsic.c     # core / 数学 / 内存 / 原子 @intrinsic 降低（SIMD 委派至 ir_simd.c）
+│   ├── ir_codegen.c       # 函数声明与普通函数体、作用域/defer/lifetime、表达式（按种类拆分）与语句降低
+│   ├── ir_main.c          # 零入度顶层调度入口（目标/CPU 解析、IrEmitSession、PassBuilder 与产物发射）
+│   ├── ir_tools_llvm.cpp  # 静态构建：进程内 CPU/特性查询、ArchiveWriter / COFF implib / LLD C++ 桥接
+│   └── ir_tools_stub.c    # 动态构建：纯 C CPU/特性查询与工具桥接桩（交由 cli 回退外部 lld/ar）
 └── tests/
     ├── test_ir.c          # Unity 黑盒单元测试（含跨目标 IR 与目标码校验）
     ├── gen_ir_abi_obj.c   # 构建期生成宿主机原生目标文件的 ABI 互调伴生生成器

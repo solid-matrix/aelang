@@ -71,19 +71,6 @@ extern "C" bool ir_llvm_is_cpu_valid(const char *triple, const char *cpu) {
     return sti->isCPUStringValid(cpu);
 }
 
-extern "C" bool ir_llvm_has_feature(const char *triple, const char *cpu, const char *features, const char *feature) {
-    if (triple == nullptr || feature == nullptr || feature[0] == '\0') return false;
-    llvm::Triple tt(triple);
-    std::string err;
-    const llvm::Target *target = llvm::TargetRegistry::lookupTarget(tt, err);
-    if (target == nullptr) return false;
-    std::unique_ptr<llvm::MCSubtargetInfo> sti(
-        target->createMCSubtargetInfo(tt, cpu != nullptr ? cpu : "", features != nullptr ? features : "")
-    );
-    if (!sti) return false;
-    return sti->checkFeatures(std::string("+") + feature);
-}
-
 extern "C" uint64_t ir_llvm_query_feature_mask(
     const char *triple,
     const char *cpu,
