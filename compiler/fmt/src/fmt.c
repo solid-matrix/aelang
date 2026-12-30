@@ -704,16 +704,16 @@ static void fmt_expr(FmtCtx *f, const SyntaxNode *node, uint32_t indent, uint32_
     case SYNTAX_KIND_IS_EXPR: {
         const SyntaxIsExpr *ie = (const SyntaxIsExpr *)node;
         fmt_expr(f, ie->expression, indent, bin_chain_indent, false);
-        buf_puts(&f->out, " is ");
-        fmt_named(f, ie->target, indent);
+        buf_puts(&f->out, " is ::");
+        buf_put_sv(&f->out, ie->case_name->value);
         break;
     }
 
     case SYNTAX_KIND_AS_EXPR: {
         const SyntaxAsExpr *ae = (const SyntaxAsExpr *)node;
         fmt_expr(f, ae->expression, indent, bin_chain_indent, false);
-        buf_puts(&f->out, " as ");
-        fmt_named(f, ae->target, indent);
+        buf_puts(&f->out, " as ::");
+        buf_put_sv(&f->out, ae->case_name->value);
         break;
     }
 
@@ -849,6 +849,43 @@ static void fmt_stmt(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
             } else {
                 fmt_block(f, (const SyntaxBlockStmt *)is->else_branch, indent);
             }
+        }
+        break;
+    }
+
+    case SYNTAX_KIND_MATCH_STMT: {
+        const SyntaxMatchStmt *ms = (const SyntaxMatchStmt *)node;
+        buf_puts(&f->out, "match (");
+        fmt_expr(f, ms->expression, indent, indent + 1u, false);
+        buf_putc(&f->out, ')');
+        size_t prev_end = find_char_forward(f, ms->expression->span.end, ms->arms.data[0]->span.begin, ')') + 1u;
+        for (size_t i = 0u; i < ms->arms.count; ++i) {
+            const SyntaxMatchArm *arm = (const SyntaxMatchArm *)ms->arms.data[i];
+            emit_trailing_inline_comment(f, prev_end);
+            buf_putc(&f->out, '\n');
+            (void)emit_leading_comments(f, arm->header.span.begin, indent, false);
+            buf_indent(&f->out, indent);
+            for (size_t c = 0u; c < arm->cases.count; ++c) {
+                const SyntaxMatchCase *mc = (const SyntaxMatchCase *)arm->cases.data[c];
+                if (c > 0u) buf_puts(&f->out, ", ");
+                buf_puts(&f->out, "::");
+                buf_put_sv(&f->out, mc->case_name->value);
+                if (mc->binding_name != NULL) {
+                    buf_puts(&f->out, " as ");
+                    buf_put_sv(&f->out, mc->binding_name->value);
+                }
+            }
+            buf_putc(&f->out, ' ');
+            fmt_block(f, arm->body, indent);
+            prev_end = arm->body->header.span.end;
+        }
+        if (ms->else_branch != NULL) {
+            emit_trailing_inline_comment(f, prev_end);
+            buf_putc(&f->out, '\n');
+            (void)emit_leading_comments(f, ms->else_branch->header.span.begin, indent, false);
+            buf_indent(&f->out, indent);
+            buf_puts(&f->out, "else ");
+            fmt_block(f, ms->else_branch, indent);
         }
         break;
     }

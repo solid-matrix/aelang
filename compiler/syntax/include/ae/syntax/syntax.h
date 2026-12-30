@@ -85,6 +85,11 @@ typedef enum SyntaxKind {
 
     // Additional EXPR
     SYNTAX_KIND_BYTE_LITERAL_EXPR      = SYNTAX_CATEGORY_EXPR | 48u,
+
+    // Additional STMT and AUX
+    SYNTAX_KIND_MATCH_STMT             = SYNTAX_CATEGORY_STMT | 49u,
+    SYNTAX_KIND_MATCH_ARM              = SYNTAX_CATEGORY_AUX  | 50u,
+    SYNTAX_KIND_MATCH_CASE             = SYNTAX_CATEGORY_AUX  | 51u,
 } SyntaxKind;
 
 static inline bool ae_syntax_kind_is_decl(SyntaxKind kind) {
@@ -346,6 +351,25 @@ typedef struct SyntaxIfStmt {
     const SyntaxNode *else_branch;
 } SyntaxIfStmt;
 
+typedef struct SyntaxMatchCase {
+    SyntaxNode header;
+    const SyntaxIdentifier *case_name;
+    const SyntaxIdentifier *binding_name; /* NULL when omitted */
+} SyntaxMatchCase;
+
+typedef struct SyntaxMatchArm {
+    SyntaxNode header;
+    SyntaxNodeSlice cases; /* SyntaxMatchCase, count >= 1 */
+    const SyntaxBlockStmt *body;
+} SyntaxMatchArm;
+
+typedef struct SyntaxMatchStmt {
+    SyntaxNode header;
+    const SyntaxNode *expression;
+    SyntaxNodeSlice arms; /* SyntaxMatchArm, count >= 1 */
+    const SyntaxBlockStmt *else_branch; /* NULL when omitted */
+} SyntaxMatchStmt;
+
 typedef struct SyntaxWhileStmt {
     SyntaxNode header;
     const SyntaxNode *condition;
@@ -419,14 +443,14 @@ typedef struct SyntaxIsExpr {
     SyntaxNode header;
     const SyntaxNode *expression;
     Span op_span;
-    const SyntaxNamed *target;
+    const SyntaxIdentifier *case_name;
 } SyntaxIsExpr;
 
 typedef struct SyntaxAsExpr {
     SyntaxNode header;
     const SyntaxNode *expression;
     Span op_span;
-    const SyntaxNamed *target;
+    const SyntaxIdentifier *case_name;
 } SyntaxAsExpr;
 
 typedef struct SyntaxDotExpr {

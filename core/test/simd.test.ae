@@ -321,9 +321,9 @@ func test_simd_masks_and_select() {
     t_assert_eq$[usize](SimdMask$[i32, 4u]::count_true(m_le), 3u, "count_true");
 
     let ft = SimdMask$[i32, 4u]::first_true(m_gt);
-    t_assert(ft is Option$[usize]::Some, "first_true Some");
-    t_assert_eq$[usize](ft as Option$[usize]::Some, 2u, "first_true == 2");
-    t_assert(SimdMask$[i32, 4u]::first_true(SimdMask$[i32, 4u]::splat(false)) is Option$[usize]::None, "first_true None");
+    t_assert(ft is ::Some, "first_true Some");
+    t_assert_eq$[usize](ft as ::Some, 2u, "first_true == 2");
+    t_assert(SimdMask$[i32, 4u]::first_true(SimdMask$[i32, 4u]::splat(false)) is ::None, "first_true None");
 
     // Cross-type mask cast i32 -> f32 + select
     let mf = SimdMask$[i32, 4u]::cast$[f32](m_lt);

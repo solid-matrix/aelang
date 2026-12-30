@@ -40,10 +40,10 @@ func String::from_view(view: View$[u8]): String {
 
 @public
 func String::from_utf8_view(view: View$[u8]): Result$[String, Error] {
-    if (String::validate_utf8(view) is Status$[usize]::Err) {
-        return Result$[String, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+    if (String::validate_utf8(view) is ::Error) {
+        return Result$[String, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
     }
-    return Result$[String, Error]::Ok{ String::from_view(view) };
+    return Result$[String, Error]::Value{ String::from_view(view) };
 }
 
 @public
@@ -82,9 +82,9 @@ func String::at(s: String, index: usize): &readonly u8 {
 @public
 func String::get(s: String, index: usize): Result$[u8, Error] {
     if (index >= s.len) {
-        return Result$[u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[u8, Error]::Ok{ *@offset(s.data, index) };
+    return Result$[u8, Error]::Value{ *@offset(s.data, index) };
 }
 
 @public
@@ -145,7 +145,7 @@ func String::find_byte(s: String, byte: u8): Option$[usize] {
 
 @public
 func String::contain_byte(s: String, byte: u8): bool {
-    return String::find_byte(s, byte) is Option$[usize]::Some;
+    return String::find_byte(s, byte) is ::Some;
 }
 
 @public
@@ -165,10 +165,10 @@ func String::find(s: String, needle: String): Option$[usize] {
             limit - *pos + 1u,
             first
         );
-        if (found is Option$[usize]::None) {
+        if (found is ::None) {
             return Option$[usize]::None;
         }
-        let cand = *pos + (found as Option$[usize]::Some);
+        let cand = *pos + (found as ::Some);
         if (Memory::equal_bytes(@offset(s.data, cand), needle.data, needle.len)) {
             return Option$[usize]::Some{ cand };
         }
@@ -179,7 +179,7 @@ func String::find(s: String, needle: String): Option$[usize] {
 
 @public
 func String::contain(s: String, needle: String): bool {
-    return String::find(s, needle) is Option$[usize]::Some;
+    return String::find(s, needle) is ::Some;
 }
 
 // =========================================================================
@@ -244,101 +244,101 @@ func String::is_rune_boundary(s: String, index: usize): bool {
 @public
 func String::encode_rune(codepoint: u32, dst: Slice$[u8]): Result$[usize, Error] {
     if (!String::is_valid_rune(codepoint)) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
     }
     let need = String::rune_len(codepoint);
     if (dst.len < need) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::BufferTooSmall) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::BufferTooSmall) };
     }
     if (need == 1u) {
         set dst.data = @itoi(u8, codepoint);
-        return Result$[usize, Error]::Ok{ 1u };
+        return Result$[usize, Error]::Value{ 1u };
     }
     if (need == 2u) {
         set dst.data = @itoi(u8, 0xC0_u32 | (codepoint >> 6u));
         set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
-        return Result$[usize, Error]::Ok{ 2u };
+        return Result$[usize, Error]::Value{ 2u };
     }
     if (need == 3u) {
         set dst.data = @itoi(u8, 0xE0_u32 | (codepoint >> 12u));
         set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | ((codepoint >> 6u) & 0x3F_u32));
         set @offset(dst.data, 2i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
-        return Result$[usize, Error]::Ok{ 3u };
+        return Result$[usize, Error]::Value{ 3u };
     }
     set dst.data = @itoi(u8, 0xF0_u32 | (codepoint >> 18u));
     set @offset(dst.data, 1i) = @itoi(u8, 0x80_u32 | ((codepoint >> 12u) & 0x3F_u32));
     set @offset(dst.data, 2i) = @itoi(u8, 0x80_u32 | ((codepoint >> 6u) & 0x3F_u32));
     set @offset(dst.data, 3i) = @itoi(u8, 0x80_u32 | (codepoint & 0x3F_u32));
-    return Result$[usize, Error]::Ok{ 4u };
+    return Result$[usize, Error]::Value{ 4u };
 }
 
 @public
 func String::next_rune(s: String, pos: &usize): Result$[u32, Error] {
     let start = *pos;
     if (start >= s.len) {
-        return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::EndOfStream) };
+        return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
     }
     let rem = s.len - start;
     let b0 = *@offset(s.data, start);
     if (b0 < 0x80_u8) {
         set pos = start + 1u;
-        return Result$[u32, Error]::Ok{ @itoi(u32, b0) };
+        return Result$[u32, Error]::Value{ @itoi(u32, b0) };
     }
     if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
         if (rem < 2u) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         let b1 = *@offset(s.data, start + 1u);
         if (!utf8_is_cont(b1)) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         set pos = start + 2u;
         let cp = (@itoi(u32, b0 & 0x1F_u8) << 6u) | @itoi(u32, b1 & 0x3F_u8);
-        return Result$[u32, Error]::Ok{ cp };
+        return Result$[u32, Error]::Value{ cp };
     }
     if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
         if (rem < 3u) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         let b1 = *@offset(s.data, start + 1u);
         let b2 = *@offset(s.data, start + 2u);
         if (!utf8_valid_second_byte(b0, b1) || !utf8_is_cont(b2)) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         set pos = start + 3u;
         let cp = (@itoi(u32, b0 & 0x0F_u8) << 12u)
             | (@itoi(u32, b1 & 0x3F_u8) << 6u)
             | @itoi(u32, b2 & 0x3F_u8);
-        return Result$[u32, Error]::Ok{ cp };
+        return Result$[u32, Error]::Value{ cp };
     }
     if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
         if (rem < 4u) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         let b1 = *@offset(s.data, start + 1u);
         let b2 = *@offset(s.data, start + 2u);
         let b3 = *@offset(s.data, start + 3u);
         if (!utf8_valid_second_byte(b0, b1) || !utf8_is_cont(b2) || !utf8_is_cont(b3)) {
-            return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+            return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
         }
         set pos = start + 4u;
         let cp = (@itoi(u32, b0 & 0x07_u8) << 18u)
             | (@itoi(u32, b1 & 0x3F_u8) << 12u)
             | (@itoi(u32, b2 & 0x3F_u8) << 6u)
             | @itoi(u32, b3 & 0x3F_u8);
-        return Result$[u32, Error]::Ok{ cp };
+        return Result$[u32, Error]::Value{ cp };
     }
-    return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+    return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
 }
 
 @public
 func String::prev_rune(s: String, pos: &usize): Result$[u32, Error] {
     let end = *pos;
     if (end == 0u) {
-        return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::EndOfStream) };
+        return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
     }
     if (end > s.len) {
-        return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
     let start = @var(end - 1u);
     let steps = @var(0u);
@@ -349,11 +349,11 @@ func String::prev_rune(s: String, pos: &usize): Result$[u32, Error] {
     let cursor = @var(*start);
     let prefix = String::sub(s, 0u, end);
     let res = String::next_rune(prefix, cursor);
-    if (res is Result$[u32, Error]::Err) {
+    if (res is ::Error) {
         return res;
     }
     if (*cursor != end) {
-        return Result$[u32, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+        return Result$[u32, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
     }
     set pos = *start;
     return res;
@@ -366,8 +366,8 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
         return Option$[u32]::None;
     }
     let res = String::next_rune(s, pos);
-    if (res is Result$[u32, Error]::Ok) {
-        return Option$[u32]::Some{ res as Result$[u32, Error]::Ok };
+    if (res is ::Value) {
+        return Option$[u32]::Some{ res as ::Value };
     }
     // Advance by maximal valid subpart of the ill-formed subsequence (Unicode §3.9)
     let rem = s.len - start;
@@ -418,47 +418,47 @@ func String::validate_utf8(bytes: View$[u8]): Status$[usize] {
             let rem = len - *pos;
             if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
                 if (rem < 2u || (*@offset(data, *pos + 1u) ^ 0x80_u8) >= 0x40_u8) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 set pos = *pos + 2u;
             } else if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
                 if (rem < 3u) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 let b1 = *@offset(data, *pos + 1u);
                 let b2 = *@offset(data, *pos + 2u);
                 if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8)) >= 0x40_u8) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 if ((b0 == 0xE0_u8 && b1 < 0xA0_u8) || (b0 == 0xED_u8 && b1 >= 0xA0_u8)) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 set pos = *pos + 3u;
             } else if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
                 if (rem < 4u) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 let b1 = *@offset(data, *pos + 1u);
                 let b2 = *@offset(data, *pos + 2u);
                 let b3 = *@offset(data, *pos + 3u);
                 if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8) | (b3 ^ 0x80_u8)) >= 0x40_u8) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 if ((b0 == 0xF0_u8 && b1 < 0x90_u8) || (b0 == 0xF4_u8 && b1 >= 0x90_u8)) {
-                    return Status$[usize]::Err{ *pos };
+                    return Status$[usize]::Error{ *pos };
                 }
                 set pos = *pos + 4u;
             } else {
-                return Status$[usize]::Err{ *pos };
+                return Status$[usize]::Error{ *pos };
             }
         }
     }
-    return Status$[usize]::Ok;
+    return Status$[usize]::Success;
 }
 
 @public
 func String::is_valid_utf8(s: String): bool {
-    return String::validate_utf8(String::as_view(s)) is Status$[usize]::Ok;
+    return String::validate_utf8(String::as_view(s)) is ::Success;
 }
 
 @public
@@ -494,45 +494,45 @@ func String::rune_count(s: String): Result$[usize, Error] {
             let rem = len - *pos;
             if (b0 >= 0xC2_u8 && b0 <= 0xDF_u8) {
                 if (rem < 2u || (*@offset(data, *pos + 1u) ^ 0x80_u8) >= 0x40_u8) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 set pos = *pos + 2u;
                 set count = *count + 1u;
             } else if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
                 if (rem < 3u) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 let b1 = *@offset(data, *pos + 1u);
                 let b2 = *@offset(data, *pos + 2u);
                 if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8)) >= 0x40_u8) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 if ((b0 == 0xE0_u8 && b1 < 0xA0_u8) || (b0 == 0xED_u8 && b1 >= 0xA0_u8)) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 set pos = *pos + 3u;
                 set count = *count + 1u;
             } else if (b0 >= 0xF0_u8 && b0 <= 0xF4_u8) {
                 if (rem < 4u) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 let b1 = *@offset(data, *pos + 1u);
                 let b2 = *@offset(data, *pos + 2u);
                 let b3 = *@offset(data, *pos + 3u);
                 if (((b1 ^ 0x80_u8) | (b2 ^ 0x80_u8) | (b3 ^ 0x80_u8)) >= 0x40_u8) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 if ((b0 == 0xF0_u8 && b1 < 0x90_u8) || (b0 == 0xF4_u8 && b1 >= 0x90_u8)) {
-                    return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                    return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
                 }
                 set pos = *pos + 4u;
                 set count = *count + 1u;
             } else {
-                return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::InvalidEncoding) };
+                return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::InvalidEncoding) };
             }
         }
     }
-    return Result$[usize, Error]::Ok{ *count };
+    return Result$[usize, Error]::Value{ *count };
 }
 
 // =========================================================================
@@ -548,7 +548,7 @@ func String::hash(h: &Hasher, s: String) {
 @public
 func String::format(w: &Writer, s: String, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     return Writer::write_string(w, s);
 }

@@ -108,6 +108,8 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 41–46 | AUX | StaticRequire、CapabilityRequire、Field、VariantCase、EnumMember、NamedElement |
 | 47 | EXPR、TYPE | Named |
 | 48 | EXPR | ByteLiteralExpr |
+| 49 | STMT | MatchStmt |
+| 50–51 | AUX | MatchArm、MatchCase |
 
 `ae_syntax_kind_is_decl`、`ae_syntax_kind_is_expr`、`ae_syntax_kind_is_stmt`、`ae_syntax_kind_is_type` 和 `ae_syntax_kind_is_aux` 接受 `SyntaxKind`，返回对应类别位是否置位的 `bool` 值。向下转型前须核对完整种类。`Named` 是唯一同时属于两个类别的节点。`Annotation` 仅属 `AUX`，`BuiltinExpr` 仅属 `EXPR`。
 
@@ -348,6 +350,25 @@ typedef struct SyntaxWhileStmt {
     const SyntaxBlockStmt *body;
 } SyntaxWhileStmt;
 
+typedef struct SyntaxMatchCase {
+    SyntaxNode header;
+    const SyntaxIdentifier *case_name;
+    const SyntaxIdentifier *binding_name; // 可空
+} SyntaxMatchCase;
+
+typedef struct SyntaxMatchArm {
+    SyntaxNode header;
+    SyntaxNodeSlice cases; // SyntaxMatchCase，至少一项
+    const SyntaxBlockStmt *body;
+} SyntaxMatchArm;
+
+typedef struct SyntaxMatchStmt {
+    SyntaxNode header;
+    const SyntaxNode *expression; // EXPR
+    SyntaxNodeSlice arms; // SyntaxMatchArm，至少一项
+    const SyntaxBlockStmt *else_branch; // 可空
+} SyntaxMatchStmt;
+
 typedef struct SyntaxDeferStmt {
     SyntaxNode header;
     const SyntaxNode *statement; // STMT
@@ -423,14 +444,14 @@ typedef struct SyntaxIsExpr {
     SyntaxNode header;
     const SyntaxNode *expression; // EXPR
     Span op_span;
-    const SyntaxNamed *target;
+    const SyntaxIdentifier *case_name;
 } SyntaxIsExpr;
 
 typedef struct SyntaxAsExpr {
     SyntaxNode header;
     const SyntaxNode *expression; // EXPR
     Span op_span;
-    const SyntaxNamed *target;
+    const SyntaxIdentifier *case_name;
 } SyntaxAsExpr;
 
 typedef struct SyntaxDotExpr {

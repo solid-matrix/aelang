@@ -52,7 +52,7 @@ func t_assert_fmt$[T](value: T, expected: String, msg: String)
     let buf = @var_uninit([256u]u8);
     let w = @var(Writer::from_array$[256u](buf));
     let st = T::format(w, value, "");
-    if (st is Status$[Error]::Err) {
+    if (st is ::Error) {
         t_abort(msg);
     }
     t_assert_eq$[String](Writer::buffered_string(w), expected, msg);
@@ -143,18 +143,18 @@ func tracking_alloc_proc(
             return @null(&u8);
         }
         set t.alloc_calls = *(t.alloc_calls) + 1u;
-        let res = @var(Result$[&u8, Error]::Err{ Error::from_kind(ErrorKind::OutOfMemory) });
+        let res = @var(Result$[&u8, Error]::Error{ Error::from_kind(ErrorKind::OutOfMemory) });
         if (op == Allocator::OP_ALLOC_ZEROED) {
             set res = Allocator::alloc_raw_zeroed(b, new_len, align);
         } else {
             set res = Allocator::alloc_raw(b, new_len, align);
         }
-        if (*res is Result$[&u8, Error]::Err) {
+        if (*res is ::Error) {
             return @null(&u8);
         }
         set t.live_allocs = *(t.live_allocs) + 1u;
         set t.live_bytes = *(t.live_bytes) + new_len;
-        return *res as Result$[&u8, Error]::Ok;
+        return *res as ::Value;
     }
     if (op == Allocator::OP_RESIZE) {
         if (Allocator::resize_raw(b, old_ref, old_len, new_len, align)) {

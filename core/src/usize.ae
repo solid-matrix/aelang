@@ -125,45 +125,45 @@ func usize::clamp(value: usize, min: usize, max: usize): usize {
 func usize::checked_add(left: usize, right: usize): Result$[usize, Error] {
     let sum = left + right;
     if (sum < left) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[usize, Error]::Ok{ sum };
+    return Result$[usize, Error]::Value{ sum };
 }
 
 @public
 func usize::checked_sub(left: usize, right: usize): Result$[usize, Error] {
     if (left < right) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[usize, Error]::Ok{ left - right };
+    return Result$[usize, Error]::Value{ left - right };
 }
 
 @public
 func usize::checked_mul(left: usize, right: usize): Result$[usize, Error] {
     if (left == 0u || right == 0u) {
-        return Result$[usize, Error]::Ok{ 0u };
+        return Result$[usize, Error]::Value{ 0u };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[usize, Error]::Ok{ prod };
+    return Result$[usize, Error]::Value{ prod };
 }
 
 @public
 func usize::checked_div(left: usize, right: usize): Result$[usize, Error] {
     if (right == 0u) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[usize, Error]::Ok{ left / right };
+    return Result$[usize, Error]::Value{ left / right };
 }
 
 @public
 func usize::checked_rem(left: usize, right: usize): Result$[usize, Error] {
     if (right == 0u) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[usize, Error]::Ok{ left % right };
+    return Result$[usize, Error]::Value{ left % right };
 }
 
 @public
@@ -185,11 +185,13 @@ func usize::saturating_sub(left: usize, right: usize): usize {
 
 @public
 func usize::saturating_mul(left: usize, right: usize): usize {
-    let checked = usize::checked_mul(left, right);
-    if (checked is Result$[usize, Error]::Err) {
+    match (usize::checked_mul(left, right))
+    ::Value as v {
+        return v;
+    }
+    ::Error {
         return usize::MAX;
     }
-    return checked as Result$[usize, Error]::Ok;
 }
 
 @public @intrinsic
@@ -226,13 +228,13 @@ func usize::is_power_of_two(value: usize): bool {
 @public
 func usize::next_power_of_two(value: usize): Result$[usize, Error] {
     if (value <= 1u) {
-        return Result$[usize, Error]::Ok{ 1u };
+        return Result$[usize, Error]::Value{ 1u };
     }
     let lz = usize::leading_zeros(value - 1u);
     if (lz == 0_u32) {
-        return Result$[usize, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[usize, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[usize, Error]::Ok{ 1u << @itoi(usize, usize::BITS - lz) };
+    return Result$[usize, Error]::Value{ 1u << @itoi(usize, usize::BITS - lz) };
 }
 
 @public
@@ -247,11 +249,13 @@ func usize::format(w: &Writer, value: usize, spec: String): Status$[Error] {
 
 @public
 func usize::parse(s: String, spec: String): Result$[usize, Error] {
-    let res = parse_u64_bounded(s, spec, @itoi(u64, usize::MAX));
-    if (res is Result$[u64, Error]::Err) {
-        return Result$[usize, Error]::Err{ res as Result$[u64, Error]::Err };
+    match (parse_u64_bounded(s, spec, @itoi(u64, usize::MAX)))
+    ::Value as v {
+        return Result$[usize, Error]::Value{ @itoi(usize, v) };
     }
-    return Result$[usize, Error]::Ok{ @itoi(usize, res as Result$[u64, Error]::Ok) };
+    ::Error as err {
+        return Result$[usize, Error]::Error{ err };
+    }
 }
 
 @public

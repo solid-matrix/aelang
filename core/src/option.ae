@@ -8,41 +8,55 @@ variant Option$[T]: u8 {
 func Option$[T]::equal(left: Option$[T], right: Option$[T]): bool
     require T::equal(T, T): bool
 {
-    if (left is Option$[T]::None) {
-        return right is Option$[T]::None;
+    match (left)
+    ::None {
+        return right is ::None;
     }
-    if (right is Option$[T]::None) {
-        return false;
+    ::Some as lv {
+        match (right)
+        ::None {
+            return false;
+        }
+        ::Some as rv {
+            return T::equal(lv, rv);
+        }
     }
-    return T::equal(left as Option$[T]::Some, right as Option$[T]::Some);
 }
 
 @public
 func Option$[T]::compare(left: Option$[T], right: Option$[T]): Ordering
     require T::compare(T, T): Ordering
 {
-    if (left is Option$[T]::None) {
-        if (right is Option$[T]::None) {
+    match (left)
+    ::None {
+        if (right is ::None) {
             return Ordering::Equal;
         }
         return Ordering::Less;
     }
-    if (right is Option$[T]::None) {
-        return Ordering::Greater;
+    ::Some as lv {
+        match (right)
+        ::None {
+            return Ordering::Greater;
+        }
+        ::Some as rv {
+            return T::compare(lv, rv);
+        }
     }
-    return T::compare(left as Option$[T]::Some, right as Option$[T]::Some);
 }
 
 @public
 func Option$[T]::hash(h: &Hasher, opt: Option$[T])
     require T::hash(&Hasher, T)
 {
-    if (opt is Option$[T]::None) {
+    match (opt)
+    ::None {
         Hasher::write_u8(h, 0_u8);
-        return;
     }
-    Hasher::write_u8(h, 1_u8);
-    T::hash(h, opt as Option$[T]::Some);
+    ::Some as val {
+        Hasher::write_u8(h, 1_u8);
+        T::hash(h, val);
+    }
 }
 
 @public
@@ -50,18 +64,21 @@ func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status$[Erro
     require T::format(&Writer, T, String): Status$[Error]
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    if (opt is Option$[T]::None) {
+    match (opt)
+    ::None {
         return Writer::write_string(w, "None");
     }
-    let st1 = Writer::write_string(w, "Some(");
-    if (st1 is Status$[Error]::Err) {
-        return st1;
+    ::Some as val {
+        let st1 = Writer::write_string(w, "Some(");
+        if (st1 is ::Error) {
+            return st1;
+        }
+        let st2 = T::format(w, val, "");
+        if (st2 is ::Error) {
+            return st2;
+        }
+        return Writer::write_byte(w, b')');
     }
-    let st2 = T::format(w, opt as Option$[T]::Some, "");
-    if (st2 is Status$[Error]::Err) {
-        return st2;
-    }
-    return Writer::write_byte(w, b')');
 }

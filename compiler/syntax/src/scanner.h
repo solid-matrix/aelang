@@ -30,6 +30,7 @@ typedef enum TokenKind {
     TOKEN_KW_LET,
     TOKEN_KW_IF,
     TOKEN_KW_ELSE,
+    TOKEN_KW_MATCH,
     TOKEN_KW_WHILE,
     TOKEN_KW_BREAK,
     TOKEN_KW_CONTINUE,

@@ -951,6 +951,27 @@ bool sema_lookup_record_field(
     return false;
 }
 
+bool sema_variant_case_count(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    size_t *out_count
+) {
+    if (sema_tid_is_symbolic(tid)) {
+        const SemaSymType *st = sema_get_sym_type(ctx, tid);
+        if (st == NULL || st->kind != SEMA_SYMTYPE_GENERIC_APP) return false;
+        SemaSymbol *sym = st->data.generic_app.template_sym;
+        if (sym->ast_decl->kind != SYNTAX_KIND_VARIANT_DECL) return false;
+        const SyntaxVariantDecl *vd = (const SyntaxVariantDecl *)sym->ast_decl;
+        if (!vd->has_body) return false;
+        if (out_count != NULL) *out_count = vd->cases.count;
+        return true;
+    }
+    const SemanticType *t = sema_get_type(ctx, tid);
+    if (t == NULL || t->kind != SEMANTIC_TYPE_VARIANT || !t->is_complete) return false;
+    if (out_count != NULL) *out_count = t->data.variant_info.cases.count;
+    return true;
+}
+
 bool sema_lookup_variant_case(
     SemaContext *ctx,
     SemanticTypeId tid,

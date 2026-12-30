@@ -125,45 +125,45 @@ func u16::clamp(value: u16, min: u16, max: u16): u16 {
 func u16::checked_add(left: u16, right: u16): Result$[u16, Error] {
     let sum = left + right;
     if (sum < left) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u16, Error]::Ok{ sum };
+    return Result$[u16, Error]::Value{ sum };
 }
 
 @public
 func u16::checked_sub(left: u16, right: u16): Result$[u16, Error] {
     if (left < right) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[u16, Error]::Ok{ left - right };
+    return Result$[u16, Error]::Value{ left - right };
 }
 
 @public
 func u16::checked_mul(left: u16, right: u16): Result$[u16, Error] {
     if (left == 0_u16 || right == 0_u16) {
-        return Result$[u16, Error]::Ok{ 0_u16 };
+        return Result$[u16, Error]::Value{ 0_u16 };
     }
     let prod = left * right;
     if (prod / left != right) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u16, Error]::Ok{ prod };
+    return Result$[u16, Error]::Value{ prod };
 }
 
 @public
 func u16::checked_div(left: u16, right: u16): Result$[u16, Error] {
     if (right == 0_u16) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[u16, Error]::Ok{ left / right };
+    return Result$[u16, Error]::Value{ left / right };
 }
 
 @public
 func u16::checked_rem(left: u16, right: u16): Result$[u16, Error] {
     if (right == 0_u16) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[u16, Error]::Ok{ left % right };
+    return Result$[u16, Error]::Value{ left % right };
 }
 
 @public
@@ -185,11 +185,13 @@ func u16::saturating_sub(left: u16, right: u16): u16 {
 
 @public
 func u16::saturating_mul(left: u16, right: u16): u16 {
-    let checked = u16::checked_mul(left, right);
-    if (checked is Result$[u16, Error]::Err) {
+    match (u16::checked_mul(left, right))
+    ::Value as v {
+        return v;
+    }
+    ::Error {
         return u16::MAX;
     }
-    return checked as Result$[u16, Error]::Ok;
 }
 
 @public @intrinsic
@@ -226,13 +228,13 @@ func u16::is_power_of_two(value: u16): bool {
 @public
 func u16::next_power_of_two(value: u16): Result$[u16, Error] {
     if (value <= 1_u16) {
-        return Result$[u16, Error]::Ok{ 1_u16 };
+        return Result$[u16, Error]::Value{ 1_u16 };
     }
     let lz = u16::leading_zeros(value - 1_u16);
     if (lz == 0_u32) {
-        return Result$[u16, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u16, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u16, Error]::Ok{ 1_u16 << @itoi(usize, u16::BITS - lz) };
+    return Result$[u16, Error]::Value{ 1_u16 << @itoi(usize, u16::BITS - lz) };
 }
 
 @public
@@ -273,11 +275,13 @@ func u16::format(w: &Writer, value: u16, spec: String): Status$[Error] {
 
 @public
 func u16::parse(s: String, spec: String): Result$[u16, Error] {
-    let res = parse_u64_bounded(s, spec, @itoi(u64, u16::MAX));
-    if (res is Result$[u64, Error]::Err) {
-        return Result$[u16, Error]::Err{ res as Result$[u64, Error]::Err };
+    match (parse_u64_bounded(s, spec, @itoi(u64, u16::MAX)))
+    ::Value as v {
+        return Result$[u16, Error]::Value{ @itoi(u16, v) };
     }
-    return Result$[u16, Error]::Ok{ @itoi(u16, res as Result$[u64, Error]::Ok) };
+    ::Error as err {
+        return Result$[u16, Error]::Error{ err };
+    }
 }
 
 @public

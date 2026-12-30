@@ -41,9 +41,9 @@ func View$[T]::at(v: View$[T], index: usize): &readonly T {
 @public
 func View$[T]::get(v: View$[T], index: usize): Result$[T, Error] {
     if (index >= v.len) {
-        return Result$[T, Error]::Err{ Error::from_kind(ErrorKind::OutOfRange) };
+        return Result$[T, Error]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    return Result$[T, Error]::Ok{ *@offset(v.data, index) };
+    return Result$[T, Error]::Value{ *@offset(v.data, index) };
 }
 
 @public
@@ -68,8 +68,8 @@ func view_simd_find_u16(ptr: &readonly u16, len: usize, needle: u16): Option$[us
         while (*idx + 8u <= len) {
             let chunk = Simd$[u16, 8u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u16, 8u]::first_true(Simd$[u16, 8u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            if (hit is ::Some) {
+                return Option$[usize]::Some{ *idx + (hit as ::Some) };
             }
             set idx = *idx + 8u;
         }
@@ -91,8 +91,8 @@ func view_simd_find_u32(ptr: &readonly u32, len: usize, needle: u32): Option$[us
         while (*idx + 4u <= len) {
             let chunk = Simd$[u32, 4u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u32, 4u]::first_true(Simd$[u32, 4u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            if (hit is ::Some) {
+                return Option$[usize]::Some{ *idx + (hit as ::Some) };
             }
             set idx = *idx + 4u;
         }
@@ -114,8 +114,8 @@ func view_simd_find_u64(ptr: &readonly u64, len: usize, needle: u64): Option$[us
         while (*idx + 2u <= len) {
             let chunk = Simd$[u64, 2u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[u64, 2u]::first_true(Simd$[u64, 2u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            if (hit is ::Some) {
+                return Option$[usize]::Some{ *idx + (hit as ::Some) };
             }
             set idx = *idx + 2u;
         }
@@ -137,8 +137,8 @@ func view_simd_find_f32(ptr: &readonly f32, len: usize, needle: f32): Option$[us
         while (*idx + 4u <= len) {
             let chunk = Simd$[f32, 4u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[f32, 4u]::first_true(Simd$[f32, 4u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            if (hit is ::Some) {
+                return Option$[usize]::Some{ *idx + (hit as ::Some) };
             }
             set idx = *idx + 4u;
         }
@@ -160,8 +160,8 @@ func view_simd_find_f64(ptr: &readonly f64, len: usize, needle: f64): Option$[us
         while (*idx + 2u <= len) {
             let chunk = Simd$[f64, 2u]::unaligned_load(@offset(ptr, *idx));
             let hit = SimdMask$[f64, 2u]::first_true(Simd$[f64, 2u]::lanes_equal(chunk, target));
-            if (hit is Option$[usize]::Some) {
-                return Option$[usize]::Some{ *idx + (hit as Option$[usize]::Some) };
+            if (hit is ::Some) {
+                return Option$[usize]::Some{ *idx + (hit as ::Some) };
             }
             set idx = *idx + 2u;
         }
@@ -264,7 +264,7 @@ func View$[T]::find(v: View$[T], needle: T): Option$[usize]
 func View$[T]::contain(v: View$[T], needle: T): bool
     require T::equal(T, T): bool
 {
-    return View$[T]::find(v, needle) is Option$[usize]::Some;
+    return View$[T]::find(v, needle) is ::Some;
 }
 
 @public
@@ -315,7 +315,7 @@ func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
             @bitcast(&readonly u8, right.data),
             *min_len
         );
-        if (!(ord is Ordering::Equal)) {
+        if (!(ord is ::Equal)) {
             return ord;
         }
         return usize::compare(left.len, right.len);
@@ -324,7 +324,7 @@ func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
     while (*idx < *min_len) {
         let offset = *idx;
         let ord = T::compare(*@offset(left.data, offset), *@offset(right.data, offset));
-        if (!(ord is Ordering::Equal)) {
+        if (!(ord is ::Equal)) {
             return ord;
         }
         set idx = *idx + 1u;
@@ -349,22 +349,22 @@ func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status$[Error]
     require T::format(&Writer, T, String): Status$[Error]
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let st_open = Writer::write_byte(w, b'[');
-    if (st_open is Status$[Error]::Err) {
+    if (st_open is ::Error) {
         return st_open;
     }
     let idx = @var(0u);
     while (*idx < v.len) {
         if (*idx > 0u) {
             let st_sep = Writer::write_string(w, ", ");
-            if (st_sep is Status$[Error]::Err) {
+            if (st_sep is ::Error) {
                 return st_sep;
             }
         }
         let st_el = T::format(w, *@offset(v.data, *idx), "");
-        if (st_el is Status$[Error]::Err) {
+        if (st_el is ::Error) {
             return st_el;
         }
         set idx = *idx + 1u;

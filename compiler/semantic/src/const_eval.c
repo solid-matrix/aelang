@@ -879,7 +879,7 @@ static bool eval_is_as_expr(
 ) {
     bool is_is = (expr->kind == SYNTAX_KIND_IS_EXPR);
     const SyntaxNode *lhs_node = is_is ? ((const SyntaxIsExpr *)expr)->expression : ((const SyntaxAsExpr *)expr)->expression;
-    const SyntaxNamed *target = is_is ? ((const SyntaxIsExpr *)expr)->target : ((const SyntaxAsExpr *)expr)->target;
+    const SyntaxIdentifier *case_ident = is_is ? ((const SyntaxIsExpr *)expr)->case_name : ((const SyntaxAsExpr *)expr)->case_name;
     Span op_span = is_is ? ((const SyntaxIsExpr *)expr)->op_span : ((const SyntaxAsExpr *)expr)->op_span;
 
     SemaEvalVal lv;
@@ -899,29 +899,14 @@ static bool eval_is_as_expr(
         return false;
     }
     const SemanticType *vt = sema_get_type(ctx, lv.type_id);
-    if (vt == NULL || vt->kind != SEMANTIC_TYPE_VARIANT || target->segments.count < 2) {
+    if (vt == NULL || vt->kind != SEMANTIC_TYPE_VARIANT) {
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, project_id, unit_index, source, op_span);
-        return false;
-    }
-    /* Resolve prefix type of target */
-    SyntaxNamed prefix_named = *target;
-    prefix_named.segments.count = target->segments.count - 1;
-    SemanticTypeId target_vtid = sema_resolve_type(
-        ctx, project_id, unit_index, ns, source, &prefix_named.header, false, subst, fn_ctx
-    );
-    if (target_vtid != lv.type_id) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, project_id, unit_index, source, target->header.span);
-        return false;
-    }
-    const SyntaxNameSegment *last = (const SyntaxNameSegment *)target->segments.data[target->segments.count - 1];
-    if (last->generic_arguments.count > 0) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, project_id, unit_index, source, last->header.span);
         return false;
     }
     uint32_t cidx = 0;
     SemanticTypeId ptid = SEMANTIC_INVALID_ID;
-    if (!sema_lookup_variant_case(ctx, lv.type_id, last->identifier->value, &cidx, &ptid, NULL)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, project_id, unit_index, source, last->header.span);
+    if (!sema_lookup_variant_case(ctx, lv.type_id, case_ident->value, &cidx, &ptid, NULL)) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, project_id, unit_index, source, case_ident->header.span);
         return false;
     }
     uint32_t active = (lv.kind == SEMA_EVAL_ZERO) ? 0u : lv.data.variant.case_index;

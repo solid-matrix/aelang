@@ -13,12 +13,12 @@ func test_ordering_option_result_status() {
     // Ordering
     t_assert(Ordering::equal(Ordering::Less, Ordering::Less), "ord eq");
     t_assert(!Ordering::equal(Ordering::Less, Ordering::Greater), "ord ne");
-    t_assert(Ordering::compare(Ordering::Less, Ordering::Equal) is Ordering::Less, "ord cmp");
-    t_assert(Ordering::reverse(Ordering::Less) is Ordering::Greater, "ord rev Less");
-    t_assert(Ordering::reverse(Ordering::Equal) is Ordering::Equal, "ord rev Equal");
-    t_assert(Ordering::reverse(Ordering::Greater) is Ordering::Less, "ord rev Greater");
-    t_assert(Ordering::then(Ordering::Equal, Ordering::Greater) is Ordering::Greater, "ord then eq");
-    t_assert(Ordering::then(Ordering::Less, Ordering::Greater) is Ordering::Less, "ord then non-eq");
+    t_assert(Ordering::compare(Ordering::Less, Ordering::Equal) is ::Less, "ord cmp");
+    t_assert(Ordering::reverse(Ordering::Less) is ::Greater, "ord rev Less");
+    t_assert(Ordering::reverse(Ordering::Equal) is ::Equal, "ord rev Equal");
+    t_assert(Ordering::reverse(Ordering::Greater) is ::Less, "ord rev Greater");
+    t_assert(Ordering::then(Ordering::Equal, Ordering::Greater) is ::Greater, "ord then eq");
+    t_assert(Ordering::then(Ordering::Less, Ordering::Greater) is ::Less, "ord then non-eq");
     t_assert(t_hash_of$[Ordering](Ordering::Less) != t_hash_of$[Ordering](Ordering::Greater), "ord hash");
     t_assert_fmt$[Ordering](Ordering::Less, "Less", "ord fmt Less");
     t_assert_fmt$[Ordering](Ordering::Equal, "Equal", "ord fmt Equal");
@@ -30,30 +30,30 @@ func test_ordering_option_result_status() {
     t_assert(Option$[u32]::equal(o_none, Option$[u32]::None), "opt eq none");
     t_assert(Option$[u32]::equal(o_some, Option$[u32]::Some{ 7_u32 }), "opt eq some");
     t_assert(!Option$[u32]::equal(o_none, o_some), "opt ne");
-    t_assert(Option$[u32]::compare(o_none, o_some) is Ordering::Less, "opt cmp none < some");
-    t_assert(Option$[u32]::compare(Option$[u32]::Some{ 3_u32 }, o_some) is Ordering::Less, "opt cmp 3 < 7");
-    t_assert(Option$[u32]::compare(o_none, Option$[u32]::None) is Ordering::Equal, "opt cmp none == none");
+    t_assert(Option$[u32]::compare(o_none, o_some) is ::Less, "opt cmp none < some");
+    t_assert(Option$[u32]::compare(Option$[u32]::Some{ 3_u32 }, o_some) is ::Less, "opt cmp 3 < 7");
+    t_assert(Option$[u32]::compare(o_none, Option$[u32]::None) is ::Equal, "opt cmp none == none");
     t_assert(t_hash_of$[Option$[u32]](o_none) != t_hash_of$[Option$[u32]](o_some), "opt hash");
     t_assert_fmt$[Option$[u32]](o_none, "None", "opt fmt None");
     t_assert_fmt$[Option$[u32]](o_some, "Some(7)", "opt fmt Some");
 
     // Result
-    let r_ok = Result$[u32, i32]::Ok{ 10_u32 };
-    let r_err = Result$[u32, i32]::Err{ -3_i32 };
-    t_assert(Result$[u32, i32]::equal(r_ok, Result$[u32, i32]::Ok{ 10_u32 }), "res eq ok");
+    let r_ok = Result$[u32, i32]::Value{ 10_u32 };
+    let r_err = Result$[u32, i32]::Error{ -3_i32 };
+    t_assert(Result$[u32, i32]::equal(r_ok, Result$[u32, i32]::Value{ 10_u32 }), "res eq value");
     t_assert(!Result$[u32, i32]::equal(r_ok, r_err), "res ne");
     t_assert(t_hash_of$[Result$[u32, i32]](r_ok) != t_hash_of$[Result$[u32, i32]](r_err), "res hash");
-    t_assert_fmt$[Result$[u32, i32]](r_ok, "Ok(10)", "res fmt Ok");
-    t_assert_fmt$[Result$[u32, i32]](r_err, "Err(-3)", "res fmt Err");
+    t_assert_fmt$[Result$[u32, i32]](r_ok, "Value(10)", "res fmt Value");
+    t_assert_fmt$[Result$[u32, i32]](r_err, "Error(-3)", "res fmt Error");
 
     // Status
-    let s_ok = Status$[u32]::Ok;
-    let s_err = Status$[u32]::Err{ 9_u32 };
-    t_assert(Status$[u32]::equal(s_ok, Status$[u32]::Ok), "st eq ok");
+    let s_ok = Status$[u32]::Success;
+    let s_err = Status$[u32]::Error{ 9_u32 };
+    t_assert(Status$[u32]::equal(s_ok, Status$[u32]::Success), "st eq success");
     t_assert(!Status$[u32]::equal(s_ok, s_err), "st ne");
     t_assert(t_hash_of$[Status$[u32]](s_ok) != t_hash_of$[Status$[u32]](s_err), "st hash");
-    t_assert_fmt$[Status$[u32]](s_ok, "Ok", "st fmt Ok");
-    t_assert_fmt$[Status$[u32]](s_err, "Err(9)", "st fmt Err");
+    t_assert_fmt$[Status$[u32]](s_ok, "Success", "st fmt Success");
+    t_assert_fmt$[Status$[u32]](s_err, "Error(9)", "st fmt Error");
 }
 
 @test
@@ -69,7 +69,7 @@ func test_error_kind_and_error() {
     t_assert_eq$[String](ErrorKind::name(ErrorKind::ConnectionReset), "connection reset", "ek ConnectionReset");
     t_assert_eq$[String](ErrorKind::name(ErrorKind::PermissionDenied), "permission denied", "ek PermissionDenied");
     t_assert_eq$[String](ErrorKind::name(@itoe(ErrorKind, 9999_u32)), "unknown", "ek unknown code");
-    t_assert(ErrorKind::compare(ErrorKind::Unknown, ErrorKind::NotFound) is Ordering::Less, "ek cmp");
+    t_assert(ErrorKind::compare(ErrorKind::Unknown, ErrorKind::NotFound) is ::Less, "ek cmp");
     t_assert_fmt$[ErrorKind](ErrorKind::DivisionByZero, "division by zero", "ek fmt");
 
     // Error::from_kind vs Error::make + Error::format_parts
@@ -83,14 +83,14 @@ func test_error_kind_and_error() {
     t_assert_fmt$[Error](e3, "fs: not found", "domain empty msg fmt");
     t_assert(Error::equal(e2, Error::make(sample_domain_format, ErrorKind::NotFound, 42_u32)), "error eq");
     t_assert(!Error::equal(e2, e3), "error ne code");
-    t_assert(Error::compare(e3, e2) is Ordering::Less, "error cmp code");
+    t_assert(Error::compare(e3, e2) is ::Less, "error cmp code");
     t_assert(t_hash_of$[Error](e2) != t_hash_of$[Error](e3), "error hash");
 
     // format_parts with empty domain & non-empty message
     let buf = @var_uninit([64u]u8);
     let w = @var(Writer::from_array$[64u](buf));
     let st = Error::format_parts(w, "", ErrorKind::InvalidSyntax, "bad token");
-    t_assert(st is Status$[Error]::Ok, "format_parts ok");
+    t_assert(st is ::Success, "format_parts ok");
     t_assert_eq$[String](Writer::buffered_string(w), "invalid syntax: bad token", "format_parts no domain");
 }
 
@@ -128,18 +128,18 @@ func test_duration_and_time() {
 
     // Duration arithmetic
     let sum = Duration::checked_add(Duration::from_milliseconds(700_u64), Duration::from_milliseconds(600_u64));
-    t_assert(sum is Result$[Duration, Error]::Ok, "dur add ok");
-    t_assert_eq$[Duration](sum as Result$[Duration, Error]::Ok, Duration::from_milliseconds(1300_u64), "dur add val");
+    t_assert(sum is ::Value, "dur add ok");
+    t_assert_eq$[Duration](sum as ::Value, Duration::from_milliseconds(1300_u64), "dur add val");
     let sub = Duration::checked_sub(Duration::from_milliseconds(1300_u64), Duration::from_milliseconds(600_u64));
-    t_assert(sub is Result$[Duration, Error]::Ok, "dur sub ok");
-    t_assert_eq$[Duration](sub as Result$[Duration, Error]::Ok, Duration::from_milliseconds(700_u64), "dur sub val");
+    t_assert(sub is ::Value, "dur sub ok");
+    t_assert_eq$[Duration](sub as ::Value, Duration::from_milliseconds(700_u64), "dur sub val");
     let sub_un = Duration::checked_sub(Duration::from_seconds(1_u64), Duration::from_seconds(2_u64));
-    t_assert(sub_un is Result$[Duration, Error]::Err && (sub_un as Result$[Duration, Error]::Err).kind == ErrorKind::Underflow, "dur sub un");
+    t_assert(sub_un is ::Error && (sub_un as ::Error).kind == ErrorKind::Underflow, "dur sub un");
     let add_ov = Duration::checked_add(Duration::from_seconds(u64::MAX), Duration::from_seconds(1_u64));
-    t_assert(add_ov is Result$[Duration, Error]::Err && (add_ov as Result$[Duration, Error]::Err).kind == ErrorKind::Overflow, "dur add ov");
+    t_assert(add_ov is ::Error && (add_ov as ::Error).kind == ErrorKind::Overflow, "dur add ov");
     t_assert(Duration::is_zero(Duration::saturating_sub(Duration::from_seconds(1_u64), Duration::from_seconds(5_u64))), "dur sat sub");
     t_assert_eq$[u64](Duration::seconds(Duration::saturating_add(Duration::from_seconds(u64::MAX), Duration::from_seconds(1_u64))), u64::MAX, "dur sat add");
-    t_assert(Duration::compare(Duration::from_milliseconds(100_u64), Duration::from_milliseconds(200_u64)) is Ordering::Less, "dur cmp");
+    t_assert(Duration::compare(Duration::from_milliseconds(100_u64), Duration::from_milliseconds(200_u64)) is ::Less, "dur cmp");
     t_assert(t_hash_of$[Duration](Duration::from_seconds(1_u64)) != t_hash_of$[Duration](Duration::from_seconds(2_u64)), "dur hash");
 
     // Duration format
@@ -155,40 +155,147 @@ func test_duration_and_time() {
     let t_pre = Time::from_unix(-10_i64, 250_000_000_u32);
     let t_post = Time::from_unix(5_i64, 750_000_000_u32);
     t_assert_eq$[u32](Time::subsecond_nanoseconds(t_pre), 250_000_000_u32, "time subsec nanos");
-    t_assert(Time::compare(t_pre, t_post) is Ordering::Less, "time cmp");
+    t_assert(Time::compare(t_pre, t_post) is ::Less, "time cmp");
     t_assert(t_hash_of$[Time](t_pre) != t_hash_of$[Time](t_post), "time hash");
     let span = Time::duration_since(t_post, t_pre);
-    t_assert(span is Result$[Duration, Error]::Ok, "duration_since ok");
-    t_assert_eq$[Duration](span as Result$[Duration, Error]::Ok, Duration::make(15_u64, 500_000_000_u32), "duration_since cross epoch");
+    t_assert(span is ::Value, "duration_since ok");
+    t_assert_eq$[Duration](span as ::Value, Duration::make(15_u64, 500_000_000_u32), "duration_since cross epoch");
     let span_un = Time::duration_since(t_pre, t_post);
-    t_assert(span_un is Result$[Duration, Error]::Err && (span_un as Result$[Duration, Error]::Err).kind == ErrorKind::Underflow, "duration_since un");
-    let t_add = Time::checked_add(t_pre, span as Result$[Duration, Error]::Ok);
-    t_assert(t_add is Result$[Time, Error]::Ok, "time add ok");
-    t_assert_eq_val$[Time](t_add as Result$[Time, Error]::Ok, t_post, "time add exact");
-    let t_sub = Time::checked_sub(t_post, span as Result$[Duration, Error]::Ok);
-    t_assert(t_sub is Result$[Time, Error]::Ok, "time sub ok");
-    t_assert_eq_val$[Time](t_sub as Result$[Time, Error]::Ok, t_pre, "time sub exact");
+    t_assert(span_un is ::Error && (span_un as ::Error).kind == ErrorKind::Underflow, "duration_since un");
+    let t_add = Time::checked_add(t_pre, span as ::Value);
+    t_assert(t_add is ::Value, "time add ok");
+    t_assert_eq_val$[Time](t_add as ::Value, t_post, "time add exact");
+    let t_sub = Time::checked_sub(t_post, span as ::Value);
+    t_assert(t_sub is ::Value, "time sub ok");
+    t_assert_eq_val$[Time](t_sub as ::Value, t_pre, "time sub exact");
     let t_ov = Time::checked_add(Time::from_unix(i64::MAX, 0_u32), Duration::from_seconds(1_u64));
-    t_assert(t_ov is Result$[Time, Error]::Err && (t_ov as Result$[Time, Error]::Err).kind == ErrorKind::Overflow, "time add ov");
+    t_assert(t_ov is ::Error && (t_ov as ::Error).kind == ErrorKind::Overflow, "time add ov");
     let t_un = Time::checked_sub(Time::from_unix(i64::MIN, 0_u32), Duration::from_seconds(1_u64));
-    t_assert(t_un is Result$[Time, Error]::Err && (t_un as Result$[Time, Error]::Err).kind == ErrorKind::Underflow, "time sub un");
+    t_assert(t_un is ::Error && (t_un as ::Error).kind == ErrorKind::Underflow, "time sub un");
 }
 
 @test
 func test_seek_pos() {
     let s1 = SeekPos::resolve(SeekPos::Start{ 12_u64 }, 5_u64, 100_u64);
-    t_assert(s1 is Result$[u64, Error]::Ok && (s1 as Result$[u64, Error]::Ok) == 12_u64, "seek Start");
+    t_assert(s1 is ::Value && (s1 as ::Value) == 12_u64, "seek Start");
     let s2 = SeekPos::resolve(SeekPos::Current{ -3_i64 }, 5_u64, 100_u64);
-    t_assert(s2 is Result$[u64, Error]::Ok && (s2 as Result$[u64, Error]::Ok) == 2_u64, "seek Current -");
+    t_assert(s2 is ::Value && (s2 as ::Value) == 2_u64, "seek Current -");
     let s3 = SeekPos::resolve(SeekPos::End{ -10_i64 }, 5_u64, 100_u64);
-    t_assert(s3 is Result$[u64, Error]::Ok && (s3 as Result$[u64, Error]::Ok) == 90_u64, "seek End -");
+    t_assert(s3 is ::Value && (s3 as ::Value) == 90_u64, "seek End -");
     let s_un = SeekPos::resolve(SeekPos::Current{ -10_i64 }, 5_u64, 100_u64);
-    t_assert(s_un is Result$[u64, Error]::Err && (s_un as Result$[u64, Error]::Err).kind == ErrorKind::Underflow, "seek underflow");
+    t_assert(s_un is ::Error && (s_un as ::Error).kind == ErrorKind::Underflow, "seek underflow");
     let s_ov = SeekPos::resolve(SeekPos::Current{ 1_i64 }, u64::MAX, 100_u64);
-    t_assert(s_ov is Result$[u64, Error]::Err && (s_ov as Result$[u64, Error]::Err).kind == ErrorKind::Overflow, "seek overflow");
+    t_assert(s_ov is ::Error && (s_ov as ::Error).kind == ErrorKind::Overflow, "seek overflow");
     t_assert(SeekPos::equal(SeekPos::Start{ 5_u64 }, SeekPos::Start{ 5_u64 }), "seek eq");
     t_assert(t_hash_of$[SeekPos](SeekPos::Start{ 5_u64 }) != t_hash_of$[SeekPos](SeekPos::End{ 5_i64 }), "seek hash");
     t_assert_fmt$[SeekPos](SeekPos::Start{ 4_u64 }, "Start(4)", "seek fmt Start");
     t_assert_fmt$[SeekPos](SeekPos::Current{ -2_i64 }, "Current(-2)", "seek fmt Current");
     t_assert_fmt$[SeekPos](SeekPos::End{ 0_i64 }, "End(0)", "seek fmt End");
+}
+
+@internal
+struct BigPayload {
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+}
+
+@internal
+variant MatchSample: u8 {
+    Empty,
+    Small: i32,
+    Big: BigPayload,
+    Other: u8,
+}
+
+@internal
+func make_big_sample(seed: u64): MatchSample {
+    return MatchSample::Big{
+        BigPayload{
+            a = seed + 1_u64,
+            b = seed + 2_u64,
+            c = seed + 3_u64,
+            d = seed + 4_u64,
+        },
+    };
+}
+
+@internal
+func classify_sample(s: MatchSample): u64 {
+    match (s)
+    ::Big as bp {
+        return bp.a + bp.b + bp.c + bp.d;
+    }
+    ::Small as n {
+        return @itoi(u64, n);
+    }
+    ::Empty, ::Other {
+        return 99_u64;
+    }
+}
+
+@test
+func test_variant_match_comprehensive() {
+    // 1. Exhaustive match + multi-case + big (>16B) scrutinee & payload from function return
+    t_assert_eq$[u64](classify_sample(make_big_sample(10_u64)), 50_u64, "match big payload");
+    t_assert_eq$[u64](classify_sample(MatchSample::Small{ 7 }), 7_u64, "match small payload");
+    t_assert_eq$[u64](classify_sample(MatchSample::Empty), 99_u64, "match multi empty");
+    t_assert_eq$[u64](classify_sample(MatchSample::Other{ 3_u8 }), 99_u64, "match multi other");
+
+    // 2. Partial match with else + sibling arms reusing same binding name + defer inside arm
+    let defer_sum = @var(0_u64);
+    let i = @var(0u);
+    while (*i < 4u) {
+        let cur = @var(MatchSample::Empty);
+        if (*i == 1u) {
+            set cur = MatchSample::Small{ 10 };
+        } else if (*i == 2u) {
+            set cur = make_big_sample(100_u64);
+        } else if (*i == 3u) {
+            set cur = MatchSample::Other{ 5_u8 };
+        }
+        set i = *i + 1u;
+
+        match (*cur)
+        ::Small as v {
+            defer set defer_sum = *defer_sum + @itoi(u64, v);
+            continue;
+        }
+        ::Big as v {
+            defer set defer_sum = *defer_sum + v.d;
+            set defer_sum = *defer_sum + v.a;
+        }
+        else {
+            set defer_sum = *defer_sum + 1_u64;
+        }
+    }
+    // i=0 (Empty -> else +1), i=1 (Small -> defer +10 on continue),
+    // i=2 (Big -> +101 then defer +104), i=3 (Other -> else +1) => 217
+    t_assert_eq$[u64](*defer_sum, 217_u64, "match loop defer continue else");
+
+    // 3. Match with break out of enclosing loop + chained `as ::Case`
+    let nested = Result$[Option$[i32], Error]::Value{ Option$[i32]::Some{ 42 } };
+    t_assert(nested is ::Value && (nested as ::Value) is ::Some, "chained is ::Case");
+    t_assert_eq$[i32](nested as ::Value as ::Some, 42, "chained as ::Case");
+
+    let broke_val = @var(0);
+    let k = @var(0);
+    while (*k < 5) {
+        set k = *k + 1;
+        let opt = @var(Option$[i32]::None);
+        if (*k == 3) {
+            set opt = Option$[i32]::Some{ 77 };
+        }
+        match (*opt)
+        ::Some as hit {
+            set broke_val = hit;
+            break;
+        }
+        ::None {
+            continue;
+        }
+    }
+    t_assert_eq$[i32](*broke_val, 77, "match break loop");
+    t_assert_eq$[i32](*k, 3, "match break iteration");
 }

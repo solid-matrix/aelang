@@ -449,6 +449,49 @@ static void test_fmt_decl_signature(void) {
         TEST_ASSERT_EQUAL_STRING("@public\nlet NEWLINE: u8 = b'\\n';", (const char *)sig1.data);
     }
 
+    /* match statement and ::Case shorthand for is/as */
+    {
+        const char *match_in =
+            "func f(r: Result$[i32, Error]): i32 {\n"
+            "    if(r is ::Error){return 0;}\n"
+            "    let _v = r as ::Value;\n"
+            "    match(r)\n"
+            "    // value arm\n"
+            "    ::Value as val { return val; }\n"
+            "    ::A,::B { return 1; }\n"
+            "    // fallback\n"
+            "    else{return 2;}\n"
+            "}\n";
+        const char *match_want =
+            "func f(r: Result$[i32, Error]): i32 {\n"
+            "    if (r is ::Error) {\n"
+            "        return 0;\n"
+            "    }\n"
+            "    let _v = r as ::Value;\n"
+            "    match (r)\n"
+            "    // value arm\n"
+            "    ::Value as val {\n"
+            "        return val;\n"
+            "    }\n"
+            "    ::A, ::B {\n"
+            "        return 1;\n"
+            "    }\n"
+            "    // fallback\n"
+            "    else {\n"
+            "        return 2;\n"
+            "    }\n"
+            "}\n";
+        const Source *msrc = ae_source_manager_add_buffer(sm, "match_fmt.ae", ae_string_view_from_cstr(match_in));
+        FmtResult mfr = ae_fmt_source(msrc, arena);
+        TEST_ASSERT_TRUE(mfr.ok);
+        TEST_ASSERT_EQUAL_STRING(match_want, (const char *)mfr.formatted.data);
+
+        const Source *msrc2 = ae_source_manager_add_buffer(sm, "match_fmt2.ae", mfr.formatted);
+        FmtResult mfr2 = ae_fmt_source(msrc2, arena);
+        TEST_ASSERT_TRUE(mfr2.ok);
+        TEST_ASSERT_FALSE(mfr2.changed);
+    }
+
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }

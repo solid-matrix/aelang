@@ -545,6 +545,7 @@ typedef enum SemanticStmtKind {
     SEMANTIC_STMT_LOCAL_INIT,
     SEMANTIC_STMT_SET,
     SEMANTIC_STMT_IF,
+    SEMANTIC_STMT_MATCH,
     SEMANTIC_STMT_WHILE,
     SEMANTIC_STMT_DEFER,
     SEMANTIC_STMT_BREAK,
@@ -555,6 +556,16 @@ typedef enum SemanticStmtKind {
 
 typedef struct SemanticStmt SemanticStmt;
 AE_SLICE_DECLARE(SemanticStmtPtrSlice, ae_semantic_stmt_ptr_slice, const SemanticStmt *);
+
+typedef struct SemanticMatchArm {
+    uint32_t *case_indices;
+    uint32_t case_count;
+    bool has_binding;
+    SemanticLocalId binding_local;
+    const SemanticStmt *body_block;
+} SemanticMatchArm;
+
+AE_SLICE_DECLARE(SemanticMatchArmSlice, ae_semantic_match_arm_slice, SemanticMatchArm);
 
 struct SemanticStmt {
     SemanticStmtKind kind;
@@ -577,6 +588,11 @@ struct SemanticStmt {
             const SemanticStmt *then_block;
             const SemanticStmt *else_branch; /* NULL, BLOCK, or IF */
         } if_stmt;
+        struct {
+            const SemanticExpr *scrutinee;
+            SemanticMatchArmSlice arms;
+            const SemanticStmt *else_block; /* NULL or SEMANTIC_STMT_BLOCK */
+        } match_stmt;
         struct {
             const SemanticExpr *condition;
             const SemanticStmt *body_block;
@@ -734,6 +750,10 @@ typedef enum SemanticDiagnosticCode {
     SEMANTIC_ERROR_BREAK_OR_CONTINUE_OUTSIDE_LOOP = 502,
     SEMANTIC_ERROR_INVALID_DEFER_STATEMENT = 503,
     SEMANTIC_ERROR_INVALID_EXPR_STATEMENT = 504,
+    SEMANTIC_ERROR_INVALID_MATCH = 505,
+    SEMANTIC_ERROR_NON_EXHAUSTIVE_MATCH = 506,
+    SEMANTIC_ERROR_DUPLICATE_MATCH_CASE = 507,
+    SEMANTIC_ERROR_REDUNDANT_MATCH_ELSE = 508,
     SEMANTIC_INFO_UNREACHABLE_CODE = 550, /* DIAGNOSTIC_SEVERITY_INFO */
 
     /* 600..699: Generics, require constraints & instantiation */

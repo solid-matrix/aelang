@@ -1,32 +1,40 @@
 @public
 variant Status$[E]: u8 {
-    Ok,
-    Err: E,
+    Success,
+    Error: E,
 }
 
 @public
 func Status$[E]::equal(left: Status$[E], right: Status$[E]): bool
     require E::equal(E, E): bool
 {
-    if (left is Status$[E]::Ok) {
-        return right is Status$[E]::Ok;
+    match (left)
+    ::Success {
+        return right is ::Success;
     }
-    if (right is Status$[E]::Ok) {
-        return false;
+    ::Error as le {
+        match (right)
+        ::Success {
+            return false;
+        }
+        ::Error as re {
+            return E::equal(le, re);
+        }
     }
-    return E::equal(left as Status$[E]::Err, right as Status$[E]::Err);
 }
 
 @public
 func Status$[E]::hash(h: &Hasher, st: Status$[E])
     require E::hash(&Hasher, E)
 {
-    if (st is Status$[E]::Ok) {
+    match (st)
+    ::Success {
         Hasher::write_u8(h, 0_u8);
-        return;
     }
-    Hasher::write_u8(h, 1_u8);
-    E::hash(h, st as Status$[E]::Err);
+    ::Error as err {
+        Hasher::write_u8(h, 1_u8);
+        E::hash(h, err);
+    }
 }
 
 @public
@@ -34,18 +42,21 @@ func Status$[E]::format(w: &Writer, st: Status$[E], spec: String): Status$[Error
     require E::format(&Writer, E, String): Status$[Error]
 {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    if (st is Status$[E]::Ok) {
-        return Writer::write_string(w, "Ok");
+    match (st)
+    ::Success {
+        return Writer::write_string(w, "Success");
     }
-    let st1 = Writer::write_string(w, "Err(");
-    if (st1 is Status$[Error]::Err) {
-        return st1;
+    ::Error as err {
+        let st1 = Writer::write_string(w, "Error(");
+        if (st1 is ::Error) {
+            return st1;
+        }
+        let st2 = E::format(w, err, "");
+        if (st2 is ::Error) {
+            return st2;
+        }
+        return Writer::write_byte(w, b')');
     }
-    let st2 = E::format(w, st as Status$[E]::Err, "");
-    if (st2 is Status$[Error]::Err) {
-        return st2;
-    }
-    return Writer::write_byte(w, b')');
 }

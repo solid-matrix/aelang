@@ -53,7 +53,7 @@ identifier    = letter { letter | decimal_digit } .
 ```text
 func        struct      union       variant     enum
 let         set         require
-if          else        while       defer
+if          else        match       while       defer
 break       continue    return      never
 readonly    writeonly   noaccess
 is          as
@@ -266,7 +266,7 @@ Associated           = identifier [ "$" "[" identifier { "," identifier } "]" ] 
 ## 语句
 
 ```ebnf
-Stmt         = BlockStmt | LetStmt | SetStmt | IfStmt | WhileStmt | DeferStmt
+Stmt         = BlockStmt | LetStmt | SetStmt | IfStmt | MatchStmt | WhileStmt | DeferStmt
                | BreakStmt | ContinueStmt | ReturnStmt | ExprStmt .
 
 BlockStmt    = "{" { Stmt } "}" .
@@ -276,6 +276,10 @@ ExprStmt     = Expr ";" .
 
 IfStmt       = "if" "(" Expr ")" BlockStmt
                [ "else" ( IfStmt | BlockStmt ) ] .
+MatchStmt    = "match" "(" Expr ")" MatchArm { MatchArm } [ MatchElse ] .
+MatchArm     = MatchCase { "," MatchCase } BlockStmt .
+MatchCase    = "::" identifier [ "as" identifier ] .
+MatchElse    = "else" BlockStmt .
 WhileStmt    = "while" "(" Expr ")" BlockStmt .
 BreakStmt    = "break" ";" .
 ContinueStmt = "continue" ";" .
@@ -306,7 +310,7 @@ DeferStmt    = "defer" Stmt .
 | 12 | `&&` | 左 |
 | 13 | `\|\|` | 左 |
 
-`*p is V::Value` 按 `(*p) is V::Value` 分组。对 `as` 的提取结果继续访问字段、取下标或调用时，须将提取表达式括起，如 `(v as V::Value).field`、`(v as V::Array)[0u]`、`(v as V::Callback)(x)`。
+`*p is ::Value` 按 `(*p) is ::Value` 分组。对 `as` 的提取结果继续访问字段、取下标或调用时，须将提取表达式括起，如 `(v as ::Value).field`、`(v as ::Array)[0u]`、`(v as ::Callback)(x)`。
 
 ### 运算表达式
 
@@ -322,7 +326,7 @@ BitwiseAndExpr     = ShiftExpr { "&" ShiftExpr } .
 ShiftExpr          = AdditiveExpr { ( "<<" | ">>" ) AdditiveExpr } .
 AdditiveExpr       = MultiplicativeExpr { ( "+" | "-" ) MultiplicativeExpr } .
 MultiplicativeExpr = VariantExpr { ( "*" | "/" | "%" ) VariantExpr } .
-VariantExpr        = UnaryExpr { ( "is" | "as" ) Named } .
+VariantExpr        = UnaryExpr { ( "is" | "as" ) "::" identifier } .
 UnaryExpr          = ( "-" | "!" | "~" | "*" ) UnaryExpr | PostfixExpr .
 
 PostfixExpr        = PrimaryExpr { PostfixDot | PostfixCall | PostfixIndex } .

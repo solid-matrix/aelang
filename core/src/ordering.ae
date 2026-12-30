@@ -9,58 +9,73 @@ variant Ordering: u8 {
 
 @public
 func Ordering::reverse(o: Ordering): Ordering {
-    if (o is Ordering::Less) {
+    match (o)
+    ::Less {
         return Ordering::Greater;
     }
-    if (o is Ordering::Greater) {
+    ::Equal {
+        return Ordering::Equal;
+    }
+    ::Greater {
         return Ordering::Less;
     }
-    return Ordering::Equal;
 }
 
 @public
 func Ordering::then(left: Ordering, right: Ordering): Ordering {
-    if (left is Ordering::Equal) {
+    match (left)
+    ::Equal {
         return right;
     }
-    return left;
+    ::Less, ::Greater {
+        return left;
+    }
 }
 
 @public
 func Ordering::equal(left: Ordering, right: Ordering): bool {
-    if (left is Ordering::Less) {
-        return right is Ordering::Less;
+    match (left)
+    ::Less {
+        return right is ::Less;
     }
-    if (left is Ordering::Equal) {
-        return right is Ordering::Equal;
+    ::Equal {
+        return right is ::Equal;
     }
-    return right is Ordering::Greater;
+    ::Greater {
+        return right is ::Greater;
+    }
 }
 
 @public
 func Ordering::compare(left: Ordering, right: Ordering): Ordering {
-    if (left is Ordering::Less) {
-        if (right is Ordering::Less) {
+    match (left)
+    ::Less {
+        if (right is ::Less) {
             return Ordering::Equal;
         }
         return Ordering::Less;
     }
-    if (left is Ordering::Greater) {
-        if (right is Ordering::Greater) {
+    ::Equal {
+        return Ordering::reverse(right);
+    }
+    ::Greater {
+        if (right is ::Greater) {
             return Ordering::Equal;
         }
         return Ordering::Greater;
     }
-    return Ordering::reverse(right);
 }
 
 @public
 func Ordering::hash(h: &Hasher, o: Ordering) {
-    if (o is Ordering::Less) {
+    match (o)
+    ::Less {
         Hasher::write_u8(h, 0_u8);
-    } else if (o is Ordering::Equal) {
+    }
+    ::Equal {
         Hasher::write_u8(h, 1_u8);
-    } else {
+    }
+    ::Greater {
         Hasher::write_u8(h, 2_u8);
     }
 }
@@ -68,13 +83,16 @@ func Ordering::hash(h: &Hasher, o: Ordering) {
 @public
 func Ordering::format(w: &Writer, o: Ordering, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    if (o is Ordering::Less) {
+    match (o)
+    ::Less {
         return Writer::write_string(w, "Less");
     }
-    if (o is Ordering::Equal) {
+    ::Equal {
         return Writer::write_string(w, "Equal");
     }
-    return Writer::write_string(w, "Greater");
+    ::Greater {
+        return Writer::write_string(w, "Greater");
+    }
 }

@@ -17,10 +17,10 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     let base_addr = @bitcast(usize, buffer.data);
     let cur_addr = base_addr + cur_pos;
     let aligned_res = Memory::align_up(cur_addr, align);
-    if (aligned_res is Result$[usize, Error]::Err) {
+    if (aligned_res is ::Error) {
         return @null(&u8);
     }
-    let aligned_addr = aligned_res as Result$[usize, Error]::Ok;
+    let aligned_addr = aligned_res as ::Value;
     let rel_start = aligned_addr - base_addr;
     if (rel_start > buffer.len || len > buffer.len - rel_start) {
         return @null(&u8);

@@ -228,6 +228,148 @@ static const SemanticStmt *check_let_stmt(
     return st;
 }
 
+static const SemanticStmt *check_block_impl(
+    SemaContext *ctx,
+    SemaFnCtx *fn_ctx,
+    const SyntaxBlockStmt *block,
+    bool open_new_scope,
+    bool *out_has_normal_succ
+);
+
+static const SemanticStmt *check_match_stmt(
+    SemaContext *ctx,
+    SemaFnCtx *fn_ctx,
+    const SyntaxMatchStmt *ms,
+    bool *out_has_normal_succ
+) {
+    *out_has_normal_succ = true;
+    SemanticTypeId stid = SEMANTIC_INVALID_ID;
+    const SemanticExpr *scrut = sema_check_expr(ctx, fn_ctx, ms->expression, &stid, false);
+    if (!sema_tid_is_valid(stid)) return NULL;
+
+    if (!sema_tid_is_symbolic(stid)) {
+        const SemanticType *st = sema_get_type(ctx, stid);
+        if (st == NULL || st->kind != SEMANTIC_TYPE_VARIANT) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span);
+            return NULL;
+        }
+        if (!sema_ensure_type_layout_ready(ctx, stid, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span)) {
+            return NULL;
+        }
+    }
+
+    size_t total_cases = 0;
+    if (!sema_variant_case_count(ctx, stid, &total_cases) || total_cases == 0) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span);
+        return NULL;
+    }
+
+    bool *covered = (bool *)ae_arena_calloc(ctx->scratch, total_cases, sizeof(bool));
+    size_t covered_count = 0;
+    bool had_bad_case = false;
+    bool any_arm_succ = false;
+
+    size_t arm_count = ms->arms.count;
+    SemanticMatchArm *hir_arms = NULL;
+    if (!fn_ctx->is_def_check && arm_count > 0) {
+        hir_arms = (SemanticMatchArm *)ae_arena_calloc(ctx->result_arena, arm_count, sizeof(SemanticMatchArm));
+    }
+
+    for (size_t i = 0; i < arm_count; ++i) {
+        const SyntaxMatchArm *arm = (const SyntaxMatchArm *)ms->arms.data[i];
+        uint32_t *cidxs = NULL;
+        uint32_t valid_cidx_cnt = 0;
+        if (!fn_ctx->is_def_check && arm->cases.count > 0) {
+            cidxs = (uint32_t *)ae_arena_calloc(ctx->result_arena, arm->cases.count, sizeof(uint32_t));
+        }
+
+        bool arm_has_binding = false;
+        const SyntaxIdentifier *bind_ident = NULL;
+        SemanticTypeId bind_tid = SEMANTIC_INVALID_ID;
+
+        for (size_t c = 0; c < arm->cases.count; ++c) {
+            const SyntaxMatchCase *mc = (const SyntaxMatchCase *)arm->cases.data[c];
+            uint32_t cidx = 0;
+            SemanticTypeId ptid = SEMANTIC_INVALID_ID;
+            if (!sema_lookup_variant_case(ctx, stid, mc->case_name->value, &cidx, &ptid, NULL)) {
+                had_bad_case = true;
+                sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->case_name->header.span);
+                continue;
+            }
+            if (covered[cidx]) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_MATCH_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->header.span);
+                continue;
+            }
+            covered[cidx] = true;
+            covered_count += 1;
+            if (cidxs != NULL) {
+                cidxs[valid_cidx_cnt++] = cidx;
+            }
+
+            if (mc->binding_name != NULL) {
+                if (arm->cases.count > 1) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->binding_name->header.span);
+                } else if (!sema_tid_is_valid(ptid)) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->binding_name->header.span);
+                } else {
+                    arm_has_binding = true;
+                    bind_ident = mc->binding_name;
+                    bind_tid = ptid;
+                }
+            }
+        }
+
+        fn_ctx->scope_depth += 1;
+        SemanticLocalId bind_lid = SEMANTIC_INVALID_ID;
+        bool pushed_binding = false;
+        if (arm_has_binding && bind_ident != NULL) {
+            if (sema_check_no_shadowing(
+                    ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx,
+                    fn_ctx->source, bind_ident->value, bind_ident->header.span
+                )) {
+                bind_lid = push_local(
+                    fn_ctx, bind_ident->value, bind_tid, bind_tid,
+                    false, false, NULL, bind_ident->header.span
+                );
+                pushed_binding = true;
+            }
+        }
+        bool arm_succ = true;
+        const SemanticStmt *body_hir = check_block_impl(ctx, fn_ctx, arm->body, false, &arm_succ);
+        pop_locals_to_depth(fn_ctx, fn_ctx->scope_depth - 1);
+        fn_ctx->scope_depth -= 1;
+
+        if (arm_succ) any_arm_succ = true;
+        if (hir_arms != NULL) {
+            hir_arms[i].case_indices = cidxs;
+            hir_arms[i].case_count = valid_cidx_cnt;
+            hir_arms[i].has_binding = pushed_binding;
+            hir_arms[i].binding_local = bind_lid;
+            hir_arms[i].body_block = body_hir;
+        }
+    }
+
+    const SemanticStmt *else_hir = NULL;
+    if (ms->else_branch != NULL) {
+        if (!had_bad_case && covered_count == total_cases) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_REDUNDANT_MATCH_ELSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->else_branch->header.span);
+        }
+        bool else_succ = true;
+        else_hir = sema_check_block(ctx, fn_ctx, ms->else_branch, &else_succ);
+        if (else_succ) any_arm_succ = true;
+    } else if (!had_bad_case && covered_count < total_cases) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_NON_EXHAUSTIVE_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->header.span);
+    }
+
+    *out_has_normal_succ = any_arm_succ;
+    if (fn_ctx->is_def_check) return NULL;
+    SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_MATCH, ms->header.span);
+    st->data.match_stmt.scrutinee = scrut;
+    st->data.match_stmt.arms = ae_semantic_match_arm_slice_make(hir_arms, arm_count);
+    st->data.match_stmt.else_block = else_hir;
+    return st;
+}
+
 const SemanticStmt *sema_check_stmt(
     SemaContext *ctx,
     SemaFnCtx *fn_ctx,
@@ -300,6 +442,9 @@ const SemanticStmt *sema_check_stmt(
         st->data.if_stmt.else_branch = else_br;
         return st;
     }
+
+    case SYNTAX_KIND_MATCH_STMT:
+        return check_match_stmt(ctx, fn_ctx, (const SyntaxMatchStmt *)node, out_has_normal_succ);
 
     case SYNTAX_KIND_WHILE_STMT: {
         const SyntaxWhileStmt *ws = (const SyntaxWhileStmt *)node;

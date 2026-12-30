@@ -207,7 +207,7 @@ func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
 @internal
 func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let buf = @var_uninit([21u]u8);
     let start = @var(fmt_u64_to_buf(buf, mag));
@@ -648,7 +648,7 @@ func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
 func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32): Status$[Error] {
     if (neg) {
         let st_neg = Writer::write_byte(w, b'-');
-        if (st_neg is Status$[Error]::Err) {
+        if (st_neg is ::Error) {
             return st_neg;
         }
     }
@@ -659,21 +659,21 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
 
     if (sci_exp < -4_i32 || sci_exp >= max_fixed_exp) {
         let st_d0 = Writer::write_byte(w, *(buf[start]));
-        if (st_d0 is Status$[Error]::Err) {
+        if (st_d0 is ::Error) {
             return st_d0;
         }
         if (dlen > 1u) {
             let st_dot = Writer::write_byte(w, b'.');
-            if (st_dot is Status$[Error]::Err) {
+            if (st_dot is ::Error) {
                 return st_dot;
             }
             let st_f = Writer::write(w, View$[u8]{ data = buf[start + 1u], len = dlen - 1u });
-            if (st_f is Status$[Error]::Err) {
+            if (st_f is ::Error) {
                 return st_f;
             }
         }
         let st_e = Writer::write_byte(w, b'e');
-        if (st_e is Status$[Error]::Err) {
+        if (st_e is ::Error) {
             return st_e;
         }
         return fmt_i64_core(w, @itoi(i64, sci_exp), "");
@@ -683,20 +683,20 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
         let int_digits = @itoi(usize, sci_exp) + 1u;
         if (int_digits >= dlen) {
             let st_i1 = Writer::write(w, View$[u8]{ data = buf[start], len = dlen });
-            if (st_i1 is Status$[Error]::Err) {
+            if (st_i1 is ::Error) {
                 return st_i1;
             }
             if (int_digits > dlen) {
                 return Writer::write_repeat(w, b'0', int_digits - dlen);
             }
-            return Status$[Error]::Ok;
+            return Status$[Error]::Success;
         }
         let st_i = Writer::write(w, View$[u8]{ data = buf[start], len = int_digits });
-        if (st_i is Status$[Error]::Err) {
+        if (st_i is ::Error) {
             return st_i;
         }
         let st_dot = Writer::write_byte(w, b'.');
-        if (st_dot is Status$[Error]::Err) {
+        if (st_dot is ::Error) {
             return st_dot;
         }
         return Writer::write(w, View$[u8]{ data = buf[start + int_digits], len = dlen - int_digits });
@@ -705,12 +705,12 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
     // 1e-4 <= |x| < 1.0: "0." + leading zeros + significant digits
     let lead_zeros = @itoi(usize, -sci_exp - 1_i32);
     let st_0d = Writer::write_string(w, "0.");
-    if (st_0d is Status$[Error]::Err) {
+    if (st_0d is ::Error) {
         return st_0d;
     }
     if (lead_zeros > 0u) {
         let st_lz = Writer::write_repeat(w, b'0', lead_zeros);
-        if (st_lz is Status$[Error]::Err) {
+        if (st_lz is ::Error) {
             return st_lz;
         }
     }
@@ -720,7 +720,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
 @internal
 func fmt_f64_core(w: &Writer, value: f64, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let bits = @bitcast(u64, value);
     let neg = (bits >> 63u) != 0_u64;
@@ -749,7 +749,7 @@ func fmt_f64_core(w: &Writer, value: f64, spec: String): Status$[Error] {
 @internal
 func fmt_f32_core(w: &Writer, value: f32, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let bits = @bitcast(u32, value);
     let neg = (bits >> 31u) != 0_u32;

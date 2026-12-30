@@ -20,11 +20,13 @@ func Duration::zero(): Duration {
 func Duration::make(seconds: u64, nanoseconds: u32): Duration {
     let extra = @itoi(u64, nanoseconds / DURATION_NANOS_PER_SEC_U32);
     let rem = nanoseconds % DURATION_NANOS_PER_SEC_U32;
-    let sum = u64::checked_add(seconds, extra);
-    if (sum is Result$[u64, Error]::Err) {
+    match (u64::checked_add(seconds, extra))
+    ::Value as s {
+        return Duration{ secs_val = s, nanos_val = rem };
+    }
+    ::Error {
         return Duration{ secs_val = u64::MAX, nanos_val = 999_999_999_u32 };
     }
-    return Duration{ secs_val = sum as Result$[u64, Error]::Ok, nanos_val = rem };
 }
 
 @public
@@ -122,36 +124,36 @@ func Duration::hash(h: &Hasher, d: Duration) {
 @public
 func Duration::checked_add(left: Duration, right: Duration): Result$[Duration, Error] {
     let s_res = u64::checked_add(left.secs_val, right.secs_val);
-    if (s_res is Result$[u64, Error]::Err) {
-        return Result$[Duration, Error]::Err{ s_res as Result$[u64, Error]::Err };
+    if (s_res is ::Error) {
+        return Result$[Duration, Error]::Error{ s_res as ::Error };
     }
-    let s = @var(s_res as Result$[u64, Error]::Ok);
+    let s = @var(s_res as ::Value);
     let n = @var(left.nanos_val + right.nanos_val);
     if (*n >= DURATION_NANOS_PER_SEC_U32) {
         let carry_res = u64::checked_add(*s, 1_u64);
-        if (carry_res is Result$[u64, Error]::Err) {
-            return Result$[Duration, Error]::Err{ carry_res as Result$[u64, Error]::Err };
+        if (carry_res is ::Error) {
+            return Result$[Duration, Error]::Error{ carry_res as ::Error };
         }
-        set s = carry_res as Result$[u64, Error]::Ok;
+        set s = carry_res as ::Value;
         set n = *n - DURATION_NANOS_PER_SEC_U32;
     }
-    return Result$[Duration, Error]::Ok{ Duration{ secs_val = *s, nanos_val = *n } };
+    return Result$[Duration, Error]::Value{ Duration{ secs_val = *s, nanos_val = *n } };
 }
 
 @public
 func Duration::checked_sub(left: Duration, right: Duration): Result$[Duration, Error] {
-    if (Duration::compare(left, right) is Ordering::Less) {
-        return Result$[Duration, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+    if (Duration::compare(left, right) is ::Less) {
+        return Result$[Duration, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
     if (left.nanos_val >= right.nanos_val) {
-        return Result$[Duration, Error]::Ok{
+        return Result$[Duration, Error]::Value{
             Duration{
                 secs_val = left.secs_val - right.secs_val,
                 nanos_val = left.nanos_val - right.nanos_val,
             },
         };
     }
-    return Result$[Duration, Error]::Ok{
+    return Result$[Duration, Error]::Value{
         Duration{
             secs_val = left.secs_val - right.secs_val - 1_u64,
             nanos_val = left.nanos_val + DURATION_NANOS_PER_SEC_U32 - right.nanos_val,
@@ -161,31 +163,35 @@ func Duration::checked_sub(left: Duration, right: Duration): Result$[Duration, E
 
 @public
 func Duration::saturating_add(left: Duration, right: Duration): Duration {
-    let res = Duration::checked_add(left, right);
-    if (res is Result$[Duration, Error]::Err) {
+    match (Duration::checked_add(left, right))
+    ::Value as d {
+        return d;
+    }
+    ::Error {
         return Duration{ secs_val = u64::MAX, nanos_val = 999_999_999_u32 };
     }
-    return res as Result$[Duration, Error]::Ok;
 }
 
 @public
 func Duration::saturating_sub(left: Duration, right: Duration): Duration {
-    let res = Duration::checked_sub(left, right);
-    if (res is Result$[Duration, Error]::Err) {
+    match (Duration::checked_sub(left, right))
+    ::Value as d {
+        return d;
+    }
+    ::Error {
         return Duration::zero();
     }
-    return res as Result$[Duration, Error]::Ok;
 }
 
 @internal
 func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: String): Status$[Error] {
     let st_w = fmt_u64_core(w, false, whole, "");
-    if (st_w is Status$[Error]::Err) {
+    if (st_w is ::Error) {
         return st_w;
     }
     if (frac > 0_u32) {
         let st_dot = Writer::write_byte(w, b'.');
-        if (st_dot is Status$[Error]::Err) {
+        if (st_dot is ::Error) {
             return st_dot;
         }
         let digits = @var_uninit([9u]u8);
@@ -201,7 +207,7 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
             set dlen = *dlen - 1u;
         }
         let st_f = Writer::write(w, View$[u8]{ data = digits[0u], len = *dlen });
-        if (st_f is Status$[Error]::Err) {
+        if (st_f is ::Error) {
             return st_f;
         }
     }
@@ -211,7 +217,7 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
 @public
 func Duration::format(w: &Writer, d: Duration, spec: String): Status$[Error] {
     if (spec.len != 0u) {
-        return Status$[Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Status$[Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (d.secs_val == 0_u64 && d.nanos_val == 0_u32) {
         return Writer::write_string(w, "0s");
@@ -238,7 +244,7 @@ func Duration::format(w: &Writer, d: Duration, spec: String): Status$[Error] {
         );
     }
     let st_ns = fmt_u64_core(w, false, @itoi(u64, d.nanos_val), "");
-    if (st_ns is Status$[Error]::Err) {
+    if (st_ns is ::Error) {
         return st_ns;
     }
     return Writer::write_string(w, "ns");

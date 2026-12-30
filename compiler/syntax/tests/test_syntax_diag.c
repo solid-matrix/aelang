@@ -117,7 +117,13 @@ static void test_signature_and_expression_errors(void) {
     test_assert_err_str("let x:never;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
     test_assert_err_str("let never:T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
     test_assert_err_str("func f(){trap \"bad\";}", SYNTAX_ERROR_EXPECTED_SEMICOLON, 14, 14);
-    test_assert_err_str("let x:T=v as V::X.a;", SYNTAX_ERROR_EXPECTED_SEMICOLON, 17, 17);
+    test_assert_err_str("let x:T=v as ::X.a;", SYNTAX_ERROR_EXPECTED_SEMICOLON, 16, 16);
+    test_assert_err_str("let x:T=v is V::X;", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 13, 13);
+    test_assert_err_str("let x:T=v as V::X;", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 13, 13);
+    test_assert_err_str("func f(){match (v) { ::A {} }}", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 19, 19);
+    test_assert_err_str("func f(){match (v) ::A, {}}", SYNTAX_ERROR_TRAILING_COMMA, 22, 23);
+    test_assert_err_str("func f(){match (v) ::A as {}}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 26, 26);
+    test_assert_err_str("func f(){match (v) else {}}", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 19, 19);
     test_assert_err_str("let x:T=A$[U,];", SYNTAX_ERROR_TRAILING_COMMA, 12, 13);
     test_assert_err_str("let x:T=$;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 8, 8);
     test_assert_err_str("func f() require (a < b < c);", SYNTAX_ERROR_CHAINED_COMPARISON, 24, 25);
@@ -155,16 +161,16 @@ static void assert_deep_nesting_error(const char *prefix, const char *open_rep, 
 }
 
 static void test_parser_edge_diagnostics(void) {
-    /* All 21 reserved keywords rejected as identifier */
-    static const char *const kKeywords[21] = {
+    /* All 22 reserved keywords rejected as identifier */
+    static const char *const kKeywords[22] = {
         "func", "struct", "union", "variant", "enum",
         "let", "set", "require",
-        "if", "else", "while", "defer",
+        "if", "else", "match", "while", "defer",
         "break", "continue", "return", "never",
         "readonly", "writeonly", "noaccess",
         "is", "as"
     };
-    for (size_t i = 0; i < 21u; ++i) {
+    for (size_t i = 0; i < 22u; ++i) {
         char buf[64];
         snprintf(buf, sizeof(buf), "let %s: T;", kKeywords[i]);
         test_assert_err_str(buf, SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
@@ -185,6 +191,7 @@ static void test_parser_edge_diagnostics(void) {
     assert_deep_nesting_error("func f()", "{", "", "}", "", "deep_blk.ae");
     assert_deep_nesting_error("func f(){", "defer ", "return;", "", "}", "deep_defer.ae");
     assert_deep_nesting_error("func f(){if(a){}", "else if(a){}", "", "", "}", "deep_elif.ae");
+    assert_deep_nesting_error("func f(){", "match(a)::A{", "", "}", "}", "deep_match.ae");
     assert_deep_nesting_error("let x:T=", "f(", "1", ")", ";", "deep_call.ae");
     assert_deep_nesting_error("let x:T=", "T{", "1", "}", ";", "deep_comp.ae");
 }

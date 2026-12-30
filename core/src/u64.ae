@@ -125,41 +125,41 @@ func u64::clamp(value: u64, min: u64, max: u64): u64 {
 func u64::checked_add(left: u64, right: u64): Result$[u64, Error] {
     let sum = left + right;
     if (sum < left) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u64, Error]::Ok{ sum };
+    return Result$[u64, Error]::Value{ sum };
 }
 
 @public
 func u64::checked_sub(left: u64, right: u64): Result$[u64, Error] {
     if (left < right) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Underflow) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[u64, Error]::Ok{ left - right };
+    return Result$[u64, Error]::Value{ left - right };
 }
 
 @public
 func u64::checked_mul(left: u64, right: u64): Result$[u64, Error] {
     if (Intrinsics::mul_high_u64(left, right) != 0_u64) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u64, Error]::Ok{ left * right };
+    return Result$[u64, Error]::Value{ left * right };
 }
 
 @public
 func u64::checked_div(left: u64, right: u64): Result$[u64, Error] {
     if (right == 0_u64) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[u64, Error]::Ok{ left / right };
+    return Result$[u64, Error]::Value{ left / right };
 }
 
 @public
 func u64::checked_rem(left: u64, right: u64): Result$[u64, Error] {
     if (right == 0_u64) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::DivisionByZero) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::DivisionByZero) };
     }
-    return Result$[u64, Error]::Ok{ left % right };
+    return Result$[u64, Error]::Value{ left % right };
 }
 
 @public
@@ -181,11 +181,13 @@ func u64::saturating_sub(left: u64, right: u64): u64 {
 
 @public
 func u64::saturating_mul(left: u64, right: u64): u64 {
-    let checked = u64::checked_mul(left, right);
-    if (checked is Result$[u64, Error]::Err) {
+    match (u64::checked_mul(left, right))
+    ::Value as v {
+        return v;
+    }
+    ::Error {
         return u64::MAX;
     }
-    return checked as Result$[u64, Error]::Ok;
 }
 
 @public @intrinsic
@@ -222,13 +224,13 @@ func u64::is_power_of_two(value: u64): bool {
 @public
 func u64::next_power_of_two(value: u64): Result$[u64, Error] {
     if (value <= 1_u64) {
-        return Result$[u64, Error]::Ok{ 1_u64 };
+        return Result$[u64, Error]::Value{ 1_u64 };
     }
     let lz = u64::leading_zeros(value - 1_u64);
     if (lz == 0_u32) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::Overflow) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::Overflow) };
     }
-    return Result$[u64, Error]::Ok{ 1_u64 << @itoi(usize, u64::BITS - lz) };
+    return Result$[u64, Error]::Value{ 1_u64 << @itoi(usize, u64::BITS - lz) };
 }
 
 @public

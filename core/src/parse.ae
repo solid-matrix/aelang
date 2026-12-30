@@ -8,32 +8,32 @@
 @internal
 func parse_digits_u64(s: String, start: usize, limit: u64, overflow_kind: ErrorKind): Result$[u64, Error] {
     if (start >= s.len) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
     let acc = @var(0_u64);
     let idx = @var(start);
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
         if (ch < b'0' || ch > b'9') {
-            return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+            return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
         }
         let digit = @itoi(u64, ch - b'0');
         if (*acc > (limit - digit) / 10_u64) {
-            return Result$[u64, Error]::Err{ Error::from_kind(overflow_kind) };
+            return Result$[u64, Error]::Error{ Error::from_kind(overflow_kind) };
         }
         set acc = *acc * 10_u64 + digit;
         set idx = *idx + 1u;
     }
-    return Result$[u64, Error]::Ok{ *acc };
+    return Result$[u64, Error]::Value{ *acc };
 }
 
 @internal
 func parse_u64_bounded(s: String, spec: String, max_val: u64): Result$[u64, Error] {
     if (spec.len != 0u) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (s.len == 0u) {
-        return Result$[u64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[u64, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
     let start = @var(0u);
     if (*(s.data) == b'+') {
@@ -45,10 +45,10 @@ func parse_u64_bounded(s: String, spec: String, max_val: u64): Result$[u64, Erro
 @internal
 func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64): Result$[i64, Error] {
     if (spec.len != 0u) {
-        return Result$[i64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (s.len == 0u) {
-        return Result$[i64, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[i64, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
     let start = @var(0u);
     let neg = @var(false);
@@ -66,14 +66,14 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
         set err_kind = ErrorKind::Underflow;
     }
     let res = parse_digits_u64(s, *start, *limit, *err_kind);
-    if (res is Result$[u64, Error]::Err) {
-        return Result$[i64, Error]::Err{ res as Result$[u64, Error]::Err };
+    if (res is ::Error) {
+        return Result$[i64, Error]::Error{ res as ::Error };
     }
-    let mag = res as Result$[u64, Error]::Ok;
+    let mag = res as ::Value;
     if (*neg) {
-        return Result$[i64, Error]::Ok{ @itoi(i64, (~mag) + 1_u64) };
+        return Result$[i64, Error]::Value{ @itoi(i64, (~mag) + 1_u64) };
     }
-    return Result$[i64, Error]::Ok{ @itoi(i64, mag) };
+    return Result$[i64, Error]::Value{ @itoi(i64, mag) };
 }
 
 // =========================================================================
@@ -536,7 +536,7 @@ struct ParsedFloatParts {
 @internal
 func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error] {
     if (s.len == 0u) {
-        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[ParsedFloatParts, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
     let idx = @var(0u);
     let neg = @var(false);
@@ -548,7 +548,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
         set idx = 1u;
     }
     if (*idx >= s.len) {
-        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[ParsedFloatParts, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
 
     let rest = String::sub(s, *idx, s.len - *idx);
@@ -557,7 +557,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
         if (is_f32) {
             set nan_bits = 0x7FC0_0000_u64;
         }
-        return Result$[ParsedFloatParts, Error]::Ok{
+        return Result$[ParsedFloatParts, Error]::Value{
             ParsedFloatParts{
                 neg = false,
                 mant = 0_u64,
@@ -581,7 +581,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
         if (*neg) {
             set inf_bits = *inf_bits | *sign_bit;
         }
-        return Result$[ParsedFloatParts, Error]::Ok{
+        return Result$[ParsedFloatParts, Error]::Value{
             ParsedFloatParts{
                 neg = *neg,
                 mant = 0_u64,
@@ -661,7 +661,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
     }
 
     if (!(*saw_digit)) {
-        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[ParsedFloatParts, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
 
     let exp_part = @var(0_i32);
@@ -693,7 +693,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
                 set idx = *idx + 1u;
             }
             if (!(*saw_exp)) {
-                return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+                return Result$[ParsedFloatParts, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
             }
             if (*exp_neg) {
                 set exp_part = -(*exp_mag);
@@ -704,10 +704,10 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts, Error]
     }
 
     if (*idx != s.len) {
-        return Result$[ParsedFloatParts, Error]::Err{ Error::from_kind(ErrorKind::InvalidSyntax) };
+        return Result$[ParsedFloatParts, Error]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
 
-    return Result$[ParsedFloatParts, Error]::Ok{
+    return Result$[ParsedFloatParts, Error]::Value{
         ParsedFloatParts{
             neg = *neg,
             mant = *mant,
@@ -768,21 +768,21 @@ func parse_fill_decimal(s: String, exp_part: i32, out: &ParseDecimal) {
 @internal
 func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
     if (spec.len != 0u) {
-        return Result$[f64, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Result$[f64, Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let scan_res = parse_float_scan(s, false);
-    if (scan_res is Result$[ParsedFloatParts, Error]::Err) {
-        return Result$[f64, Error]::Err{ scan_res as Result$[ParsedFloatParts, Error]::Err };
+    if (scan_res is ::Error) {
+        return Result$[f64, Error]::Error{ scan_res as ::Error };
     }
-    let p = scan_res as Result$[ParsedFloatParts, Error]::Ok;
+    let p = scan_res as ::Value;
     if (p.is_special) {
-        return Result$[f64, Error]::Ok{ @bitcast(f64, p.special_bits) };
+        return Result$[f64, Error]::Value{ @bitcast(f64, p.special_bits) };
     }
     if (p.is_zero) {
         if (p.neg) {
-            return Result$[f64, Error]::Ok{ -0.0_f64 };
+            return Result$[f64, Error]::Value{ -0.0_f64 };
         }
-        return Result$[f64, Error]::Ok{ 0.0_f64 };
+        return Result$[f64, Error]::Value{ 0.0_f64 };
     }
 
     let q = p.dec_exp + p.exp_part;
@@ -795,20 +795,20 @@ func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
             set v = *v / *(PARSE_POW10_F64[@itoi(usize, -q)]);
         }
         if (p.neg) {
-            return Result$[f64, Error]::Ok{ -(*v) };
+            return Result$[f64, Error]::Value{ -(*v) };
         }
-        return Result$[f64, Error]::Ok{ *v };
+        return Result$[f64, Error]::Value{ *v };
     }
 
     // 2. Eisel-Lemire 128-bit fast path
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, false);
-        if (el is Option$[u64]::Some) {
-            let bits = @var(el as Option$[u64]::Some);
+        if (el is ::Some) {
+            let bits = @var(el as ::Some);
             if (p.neg) {
                 set bits = *bits | (1_u64 << 63u);
             }
-            return Result$[f64, Error]::Ok{ @bitcast(f64, *bits) };
+            return Result$[f64, Error]::Value{ @bitcast(f64, *bits) };
         }
     }
 
@@ -819,27 +819,27 @@ func parse_f64_core(s: String, spec: String): Result$[f64, Error] {
     if (p.neg) {
         set bits = *bits | (1_u64 << 63u);
     }
-    return Result$[f64, Error]::Ok{ @bitcast(f64, *bits) };
+    return Result$[f64, Error]::Value{ @bitcast(f64, *bits) };
 }
 
 @internal
 func parse_f32_core(s: String, spec: String): Result$[f32, Error] {
     if (spec.len != 0u) {
-        return Result$[f32, Error]::Err{ Error::from_kind(ErrorKind::InvalidFormat) };
+        return Result$[f32, Error]::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     let scan_res = parse_float_scan(s, true);
-    if (scan_res is Result$[ParsedFloatParts, Error]::Err) {
-        return Result$[f32, Error]::Err{ scan_res as Result$[ParsedFloatParts, Error]::Err };
+    if (scan_res is ::Error) {
+        return Result$[f32, Error]::Error{ scan_res as ::Error };
     }
-    let p = scan_res as Result$[ParsedFloatParts, Error]::Ok;
+    let p = scan_res as ::Value;
     if (p.is_special) {
-        return Result$[f32, Error]::Ok{ @bitcast(f32, @itoi(u32, p.special_bits)) };
+        return Result$[f32, Error]::Value{ @bitcast(f32, @itoi(u32, p.special_bits)) };
     }
     if (p.is_zero) {
         if (p.neg) {
-            return Result$[f32, Error]::Ok{ -0.0_f32 };
+            return Result$[f32, Error]::Value{ -0.0_f32 };
         }
-        return Result$[f32, Error]::Ok{ 0.0_f32 };
+        return Result$[f32, Error]::Value{ 0.0_f32 };
     }
 
     let q = p.dec_exp + p.exp_part;
@@ -852,20 +852,20 @@ func parse_f32_core(s: String, spec: String): Result$[f32, Error] {
             set v = *v / *(PARSE_POW10_F32[@itoi(usize, -q)]);
         }
         if (p.neg) {
-            return Result$[f32, Error]::Ok{ -(*v) };
+            return Result$[f32, Error]::Value{ -(*v) };
         }
-        return Result$[f32, Error]::Ok{ *v };
+        return Result$[f32, Error]::Value{ *v };
     }
 
     // 2. Eisel-Lemire 128-bit fast path (direct f32, zero double rounding)
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, true);
-        if (el is Option$[u64]::Some) {
-            let bits = @var(@itoi(u32, el as Option$[u64]::Some));
+        if (el is ::Some) {
+            let bits = @var(@itoi(u32, el as ::Some));
             if (p.neg) {
                 set bits = *bits | (1_u32 << 31u);
             }
-            return Result$[f32, Error]::Ok{ @bitcast(f32, *bits) };
+            return Result$[f32, Error]::Value{ @bitcast(f32, *bits) };
         }
     }
 
@@ -876,5 +876,5 @@ func parse_f32_core(s: String, spec: String): Result$[f32, Error] {
     if (p.neg) {
         set bits = *bits | (1_u32 << 31u);
     }
-    return Result$[f32, Error]::Ok{ @bitcast(f32, *bits) };
+    return Result$[f32, Error]::Value{ @bitcast(f32, *bits) };
 }

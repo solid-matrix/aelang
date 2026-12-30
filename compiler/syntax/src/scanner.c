@@ -231,6 +231,7 @@ static TokenKind match_keyword(const uint8_t *data, size_t len) {
     case 5:
         if (memcmp(data, "never", 5) == 0) return TOKEN_KW_NEVER;
         if (memcmp(data, "union", 5) == 0) return TOKEN_KW_UNION;
+        if (memcmp(data, "match", 5) == 0) return TOKEN_KW_MATCH;
         if (memcmp(data, "while", 5) == 0) return TOKEN_KW_WHILE;
         if (memcmp(data, "break", 5) == 0) return TOKEN_KW_BREAK;
         if (memcmp(data, "defer", 5) == 0) return TOKEN_KW_DEFER;

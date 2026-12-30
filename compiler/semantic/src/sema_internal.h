@@ -837,6 +837,11 @@ bool sema_lookup_record_field(
     SemaVisibility *out_vis,
     uint32_t *out_owner_project_id
 );
+bool sema_variant_case_count(
+    const SemaContext *ctx,
+    SemanticTypeId tid,
+    size_t *out_count
+);
 bool sema_lookup_variant_case(
     SemaContext *ctx,
     SemanticTypeId tid,
