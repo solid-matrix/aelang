@@ -3366,6 +3366,920 @@ static void test_ir_cold_noinline_and_target_feature(void) {
     }
 }
 
+/* ========================================================================= */
+/* 20. Comprehensive SIMD 128/256/512b + SimdMask + all-cast stress matrix   */
+/* ========================================================================= */
+static void test_ir_stress_all_simd_widths_and_casts(void) {
+    const char *src_part1 =
+        "@export(\"simd_all_512\") func simd_all_512(\n"
+        "    pu8: &readonly u8, out_u8: &writeonly u8,\n"
+        "    pf32: &readonly f32, out_f32: &writeonly f32,\n"
+        "    pf64: &readonly f64, out_f64: &writeonly f64,\n"
+        "    pi64: &readonly i64, out_i64: &writeonly i64,\n"
+        "    bits: u64\n"
+        ") cdecl: u64 {\n"
+        "    let v64a = Simd$[u8, 64u]::unaligned_load(pu8);\n"
+        "    let v64b = Simd$[u8, 64u]::splat(3u8);\n"
+        "    let v64c = Simd$[u8, 64u]::saturating_add(v64a, v64b);\n"
+        "    let v64d = Simd$[u8, 64u]::saturating_sub(v64c, v64b);\n"
+        "    let v64e = Simd$[u8, 64u]::shift_left(v64d, 1u);\n"
+        "    let v64f = Simd$[u8, 64u]::shift_right(v64e, 1u);\n"
+        "    let v64g = Simd$[u8, 64u]::shift_left_lanes(v64f, v64b);\n"
+        "    let v64h = Simd$[u8, 64u]::shift_right_lanes(v64g, v64b);\n"
+        "    let v64rev = Simd$[u8, 64u]::reverse(v64h);\n"
+        "    let v64rot = Simd$[u8, 64u]::rotate_left$[7u](v64rev);\n"
+        "    let v64spl = Simd$[u8, 64u]::splat_lane$[63u](v64rot);\n"
+        "    let v64zip = Simd$[u8, 64u]::interleave_low(v64a, v64spl);\n"
+        "    let v64uzp = Simd$[u8, 64u]::deinterleave_odd(v64zip, v64b);\n"
+        "    let lo32 = Simd$[u8, 64u]::low_half(v64uzp);\n"
+        "    let hi32 = Simd$[u8, 64u]::high_half(v64uzp);\n"
+        "    let recon64 = Simd$[u8, 64u]::from_halves(lo32, hi32);\n"
+        "    let arr64 = Simd$[u8, 64u]::to_array(recon64);\n"
+        "    let from64 = Simd$[u8, 64u]::from_array(arr64);\n"
+        "    let m64a = SimdMask$[u8, 64u]::from_bitmask(bits);\n"
+        "    let m64b = Simd$[u8, 64u]::lanes_greater_equal(from64, v64b);\n"
+        "    let m64c = SimdMask$[u8, 64u]::bit_and_not(SimdMask$[u8, 64u]::bit_xor(m64a, m64b), SimdMask$[u8, 64u]::bit_not(m64a));\n"
+        "    let m64_arr = SimdMask$[u8, 64u]::to_array(m64c);\n"
+        "    let m64_rt = SimdMask$[u8, 64u]::from_array(m64_arr);\n"
+        "    let m64_rep = SimdMask$[u8, 64u]::replace(m64_rt, 63u, SimdMask$[u8, 64u]::extract(m64_rt, 0u));\n"
+        "    let m64_lo = SimdMask$[u8, 64u]::low_half(m64_rep);\n"
+        "    let m64_hi = SimdMask$[u8, 64u]::high_half(m64_rep);\n"
+        "    let m64_cat = SimdMask$[u8, 64u]::from_halves(m64_lo, m64_hi);\n"
+        "    let m64_i8 = SimdMask$[u8, 64u]::cast$[i8](m64_cat);\n"
+        "    let sel64 = Simd$[u8, 64u]::select(m64_cat, from64, v64b);\n"
+        "    Simd$[u8, 64u]::unaligned_store(out_u8, sel64);\n"
+        "    let vf16 = Simd$[f32, 16u]::unaligned_load(pf32);\n"
+        "    let vf16b = Simd$[f32, 16u]::div(Simd$[f32, 16u]::abs(Simd$[f32, 16u]::negate(vf16)), Simd$[f32, 16u]::splat(2.0f32));\n"
+        "    let vf16c = Simd$[f32, 16u]::trunc(Simd$[f32, 16u]::ceil(Simd$[f32, 16u]::floor(Simd$[f32, 16u]::round_even(vf16b))));\n"
+        "    let mf16 = SimdMask$[f32, 16u]::bit_or(Simd$[f32, 16u]::is_nan(vf16c), Simd$[f32, 16u]::is_finite(vf16c));\n"
+        "    Simd$[f32, 16u]::unaligned_store(out_f32, Simd$[f32, 16u]::select(mf16, vf16c, vf16));\n"
+        "    let rf32 = Simd$[f32, 16u]::reduce_add(vf16c) + Simd$[f32, 16u]::reduce_min(vf16c) + Simd$[f32, 16u]::reduce_max(vf16c);\n"
+        "    let vd8 = Simd$[f64, 8u]::unaligned_load(pf64);\n"
+        "    let vd8r = Simd$[f64, 8u]::fma(vd8, Simd$[f64, 8u]::sqrt(vd8), Simd$[f64, 8u]::splat(1.0f64));\n"
+        "    Simd$[f64, 8u]::unaligned_store(out_f64, vd8r);\n"
+        "    let rf64 = Simd$[f64, 8u]::reduce_add(vd8r) + Simd$[f64, 8u]::reduce_min(vd8r) + Simd$[f64, 8u]::reduce_max(vd8r);\n"
+        "    let vi8 = Simd$[i64, 8u]::unaligned_load(pi64);\n"
+        "    let vi8a = Simd$[i64, 8u]::abs(Simd$[i64, 8u]::negate(vi8));\n"
+        "    let vi8b = Simd$[i64, 8u]::replace(vi8a, 3u, Simd$[i64, 8u]::extract(vi8a, 2u));\n"
+        "    Simd$[i64, 8u]::unaligned_store(out_i64, vi8b);\n"
+        "    let ri = Simd$[i64, 8u]::reduce_bit_and(vi8b) | Simd$[i64, 8u]::reduce_bit_or(vi8b) ^ Simd$[i64, 8u]::reduce_bit_xor(vi8b);\n"
+        "    let swz_i8 = Simd$[i8, 16u]::swizzle(Simd$[i8, 16u]::splat(-1i8), Simd$[u8, 16u]::splat(2u8));\n"
+        "    let bm = SimdMask$[i8, 64u]::to_bitmask(m64_i8);\n"
+        "    let bflag: u64 = if_any_all(m64_cat);\n"
+        "    return bm + bflag + @bitcast(u64, ri) + @itoi(u64, @ftoi(i64, rf64 + @ftof(f64, rf32))) + @itoi(u64, @bitcast(u8, Simd$[i8, 16u]::extract(swz_i8, 0u)));\n"
+        "}\n"
+        "func if_any_all(m: SimdMask$[u8, 64u]): u64 {\n"
+        "    if (SimdMask$[u8, 64u]::any(m) && SimdMask$[u8, 64u]::all(m)) { return 1u64; }\n"
+        "    return 0u64;\n"
+        "}\n";
+    const char *src_part2 =
+        "@export(\"simd_all_casts\") func simd_all_casts(pf32: &readonly f32, pf64: &readonly f64, pu8: &readonly u8) cdecl: i64 {\n"
+        "    let f16 = Simd$[f32, 16u]::unaligned_load(pf32);\n"
+        "    let f8 = Simd$[f32, 8u]::unaligned_load(pf32);\n"
+        "    let f4 = Simd$[f32, 4u]::unaligned_load(pf32);\n"
+        "    let c_f32_i8 = Simd$[f32, 16u]::cast$[i8](f16);\n"
+        "    let c_f32_u8 = Simd$[f32, 16u]::cast$[u8](f16);\n"
+        "    let c_f32_i16 = Simd$[f32, 8u]::cast$[i16](f8);\n"
+        "    let c_f32_u16 = Simd$[f32, 8u]::cast$[u16](f8);\n"
+        "    let c_f32_i32 = Simd$[f32, 4u]::cast$[i32](f4);\n"
+        "    let c_f32_u32 = Simd$[f32, 4u]::cast$[u32](f4);\n"
+        "    let c_f32_i64 = Simd$[f32, 4u]::cast$[i64](f4);\n"
+        "    let c_f32_u64 = Simd$[f32, 4u]::cast$[u64](f4);\n"
+        "    let c_f32_f64 = Simd$[f32, 4u]::cast$[f64](f4);\n"
+        "    let d8 = Simd$[f64, 8u]::unaligned_load(pf64);\n"
+        "    let d4 = Simd$[f64, 4u]::unaligned_load(pf64);\n"
+        "    let c_f64_i16 = Simd$[f64, 8u]::cast$[i16](d8);\n"
+        "    let c_f64_u16 = Simd$[f64, 8u]::cast$[u16](d8);\n"
+        "    let c_f64_i32 = Simd$[f64, 4u]::cast$[i32](d4);\n"
+        "    let c_f64_u32 = Simd$[f64, 4u]::cast$[u32](d4);\n"
+        "    let c_f64_i64 = Simd$[f64, 4u]::cast$[i64](d4);\n"
+        "    let c_f64_u64 = Simd$[f64, 4u]::cast$[u64](d4);\n"
+        "    let c_f64_f32 = Simd$[f64, 4u]::cast$[f32](d4);\n"
+        "    let b16 = Simd$[u8, 16u]::unaligned_load(pu8);\n"
+        "    let w_u8_u32 = Simd$[u8, 16u]::cast$[u32](b16);\n"
+        "    let w_i8_i32 = Simd$[i8, 16u]::cast$[i32](Simd$[u8, 16u]::cast$[i8](b16));\n"
+        "    let n_i64_i32 = Simd$[i64, 4u]::cast$[i32](c_f32_i64);\n"
+        "    let i2f_s = Simd$[i32, 4u]::cast$[f32](c_f32_i32);\n"
+        "    let i2f_u = Simd$[u32, 4u]::cast$[f64](c_f32_u32);\n"
+        "    return @itoi(i64, Simd$[i8, 16u]::extract(c_f32_i8, 0u))\n"
+        "         + @itoi(i64, Simd$[u8, 16u]::extract(c_f32_u8, 0u))\n"
+        "         + @itoi(i64, Simd$[i16, 8u]::extract(c_f32_i16, 0u))\n"
+        "         + @itoi(i64, Simd$[u16, 8u]::extract(c_f32_u16, 0u))\n"
+        "         + Simd$[i64, 4u]::extract(c_f32_i64, 0u)\n"
+        "         + @bitcast(i64, Simd$[u64, 4u]::extract(c_f32_u64, 0u))\n"
+        "         + @ftoi(i64, Simd$[f64, 4u]::extract(c_f32_f64, 0u))\n"
+        "         + @itoi(i64, Simd$[i16, 8u]::extract(c_f64_i16, 0u))\n"
+        "         + @itoi(i64, Simd$[u16, 8u]::extract(c_f64_u16, 0u))\n"
+        "         + @itoi(i64, Simd$[i32, 4u]::extract(c_f64_i32, 0u))\n"
+        "         + @itoi(i64, Simd$[u32, 4u]::extract(c_f64_u32, 0u))\n"
+        "         + Simd$[i64, 4u]::extract(c_f64_i64, 0u)\n"
+        "         + @bitcast(i64, Simd$[u64, 4u]::extract(c_f64_u64, 0u))\n"
+        "         + @ftoi(i64, Simd$[f32, 4u]::extract(c_f64_f32, 0u))\n"
+        "         + @itoi(i64, Simd$[u32, 16u]::extract(w_u8_u32, 0u))\n"
+        "         + @itoi(i64, Simd$[i32, 16u]::extract(w_i8_i32, 0u))\n"
+        "         + @itoi(i64, Simd$[i32, 4u]::extract(n_i64_i32, 0u))\n"
+        "         + @ftoi(i64, Simd$[f32, 4u]::extract(i2f_s, 0u))\n"
+        "         + @ftoi(i64, Simd$[f64, 4u]::extract(i2f_u, 0u));\n"
+        "}\n"
+        "func pass_512(a: Simd$[f32, 16u], b: Simd$[f32, 16u], c: Simd$[u8, 64u]): Simd$[f32, 16u] {\n"
+        "    let s = Simd$[f32, 16u]::add(a, b);\n"
+        "    if (Simd$[u8, 64u]::extract(c, 0u) == 0u8) { return s; }\n"
+        "    return Simd$[f32, 16u]::sub(a, b);\n"
+        "}\n"
+        "@export(\"call_pass_512\") func call_pass_512(pa: &readonly f32, pb: &readonly f32, pc: &readonly u8, out: &writeonly f32) cdecl {\n"
+        "    let r = pass_512(Simd$[f32, 16u]::unaligned_load(pa), Simd$[f32, 16u]::unaligned_load(pb), Simd$[u8, 64u]::unaligned_load(pc));\n"
+        "    Simd$[f32, 16u]::unaligned_store(out, r);\n"
+        "}\n";
+
+    SemanticProjectDepInput dep = {ae_string_view_from_cstr("core"), 0u};
+    TestUnitSpec app_u[2] = {
+        {"simd1.ae", src_part1, false},
+        {"simd2.ae", src_part2, false},
+    };
+    TestProjectSpec projs[2];
+    memset(projs, 0, sizeof(projs));
+    projs[0].project_key = "core";
+    projs[0].is_core = true;
+    projs[1].project_key = "app";
+    projs[1].is_entry = true;
+    projs[1].deps = &dep;
+    projs[1].dep_count = 1;
+    projs[1].units = app_u;
+    projs[1].unit_count = 2;
+
+    const struct {
+        SemanticOs os;
+        SemanticArch arch;
+        SemanticAbi abi;
+        const char *cpu;
+        const char *label;
+    } kTargets[] = {
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, "", "win64-baseline"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, "x86-64-v3", "win64-v3"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, "x86-64-v4", "win64-v4"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, "", "lin64-baseline"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, "x86-64-v3", "lin64-v3"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, "", "lin32-sse2"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, "", "win32-sse2"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, "", "lin-arm64"},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, "", "mac-arm64"},
+    };
+
+    for (size_t i = 0; i < sizeof(kTargets) / sizeof(kTargets[0]); ++i) {
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.cpu = ae_string_view_from_cstr(kTargets[i].cpu);
+        ir_opts.emit_flags = IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_projects(
+            projs, 2, make_sem_opts(kTargets[i].os, kTargets[i].arch, kTargets[i].abi, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+        );
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.ok, kTargets[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.object.count > 0u, kTargets[i].label);
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(ci.ir.output.assembly, "fma@PLT"), kTargets[i].label);
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(ci.ir.output.assembly, "sqrt@PLT"), kTargets[i].label);
+        destroy_compiled_ir(&ci);
+    }
+}
+
+/* ========================================================================= */
+/* 21. Atomics (refs, bool, 8..64b), Memory unaligned/volatile, mul_high_u64 */
+/* ========================================================================= */
+static void test_ir_stress_atomics_memory_and_mulhi_all_targets(void) {
+    const char *src =
+        "struct Big40 { a: u64, b: u64, c: u64, d: u64, e: u64 }\n"
+        "struct Small12 { a: u32, b: u32, c: u32 }\n"
+        "enum Color: u16 { Red = 1u16, Blue = 2u16 }\n"
+        "@export(\"atomic_ref_and_bool\") func atomic_ref_and_bool(\n"
+        "    pr: & &readonly u32, expected: &readonly u32, desired: &readonly u32,\n"
+        "    pb: &bool, pu64: &u64, pi8: &i8\n"
+        ") cdecl: u64 {\n"
+        "    let old_r = Atomic::load_acquire$[&readonly u32](pr);\n"
+        "    Atomic::store_release$[&readonly u32](pr, desired);\n"
+        "    let sw_r = Atomic::swap_acq_rel$[&readonly u32](pr, old_r);\n"
+        "    let c1 = Atomic::cas_seq_cst_seq_cst$[&readonly u32](pr, expected, sw_r);\n"
+        "    let c2 = Atomic::cas_weak_acq_rel_acquire$[&readonly u32](pr, expected, desired);\n"
+        "    let ob = Atomic::fetch_xor_seq_cst$[bool](pb, true);\n"
+        "    let ob2 = Atomic::fetch_and_relaxed$[bool](pb, ob);\n"
+        "    let ob3 = Atomic::fetch_or_release$[bool](pb, ob2);\n"
+        "    let cb = Atomic::cas_acquire_relaxed$[bool](pb, ob3, false);\n"
+        "    let u = Atomic::fetch_add_seq_cst$[u64](pu64, 7u64);\n"
+        "    let u2 = Atomic::fetch_sub_acq_rel$[u64](pu64, 3u64);\n"
+        "    let b8 = Atomic::fetch_add_relaxed$[i8](pi8, 1i8);\n"
+        "    Atomic::fence_seq_cst();\n"
+        "    Atomic::compiler_fence_acq_rel();\n"
+        "    Atomic::spin_loop();\n"
+        "    let mut_acc = @var(u + u2 + @itoi(u64, b8));\n"
+        "    if (c1 is Status$[&readonly u32]::Err) { set mut_acc = *mut_acc + 1u64; }\n"
+        "    if (c2 is Status$[&readonly u32]::Ok) { set mut_acc = *mut_acc + 2u64; }\n"
+        "    if (cb is Status$[bool]::Ok) { set mut_acc = *mut_acc + 4u64; }\n"
+        "    return *mut_acc;\n"
+        "}\n"
+        "@export(\"mem_and_mulhi\") func mem_and_mulhi(\n"
+        "    src_b: &readonly u8, dst_b: &writeonly u8,\n"
+        "    vc: &Color, vf: &f64, x: u64, y: u64\n"
+        ") cdecl: u64 {\n"
+        "    let big = Memory::unaligned_load$[Big40](src_b);\n"
+        "    Memory::unaligned_store$[Big40](dst_b, big);\n"
+        "    let sm = Memory::unaligned_load$[Small12](src_b);\n"
+        "    Memory::unaligned_store$[Small12](dst_b, sm);\n"
+        "    let c = Memory::volatile_load$[Color](vc);\n"
+        "    Memory::volatile_store$[Color](vc, c);\n"
+        "    let f = Memory::volatile_load$[f64](vf);\n"
+        "    Memory::volatile_store$[f64](vf, f + 1.0f64);\n"
+        "    let hi = Intrinsics::mul_high_u64(x, y);\n"
+        "    return hi + big.e + @itoi(u64, sm.c) + @itoi(u64, @etoi(c));\n"
+        "}\n";
+
+    const struct {
+        SemanticOs os;
+        SemanticArch arch;
+        SemanticAbi abi;
+        const char *label;
+    } kTargets[] = {
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, "lin-x64"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, "win-x64"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, "lin-x86"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, "win-x86"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, "lin-arm64"},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, "mac-arm64"},
+    };
+
+    for (size_t i = 0; i < sizeof(kTargets) / sizeof(kTargets[0]); ++i) {
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.prune_unreachable = true;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            src, make_sem_opts(kTargets[i].os, kTargets[i].arch, kTargets[i].abi, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+        );
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.ok, kTargets[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.object.count > 0u, kTargets[i].label);
+        /* mul_high_u64 must NEVER degrade to __multi3 even on 32-bit x86! */
+        TEST_ASSERT_FALSE_MESSAGE(sv_contains(ci.ir.output.assembly, "__multi3"), kTargets[i].label);
+        destroy_compiled_ir(&ci);
+    }
+}
+
+/* ========================================================================= */
+/* 22. Relocatable globals, swap order, over-aligned structs/arrays/variants */
+/* ========================================================================= */
+static void test_ir_stress_globals_reloc_layouts_and_overalign(void) {
+    const char *src =
+        "@align(16u) struct Over16 { x: u32 }\n"
+        "@align(32u) struct Over32 { a: u8, b: u64 }\n"
+        "@align(16u) union OverU16 { a: u32, b: u8 }\n"
+        "struct OuterOver { tag: u8, o: Over16, u: OverU16, arr: [2u]Over16 }\n"
+        "union RelocU { p: &readonly u8, raw: [2u]u64 }\n"
+        "variant WideTag: u16 { A, B, C }\n"
+        "variant UnitOnly: u8 { X, Y }\n"
+        "variant DirectVal: u8 { None, Val: u32 }\n"
+        "variant OverPayload: u8 { Empty, Item: Over16 }\n"
+        "variant MultiReloc: u8 { Empty, Ptr: &readonly u8, Arr: [2u]RelocU }\n"
+        "struct RelocHolder { u: RelocU, v: MultiReloc, n: u32 }\n"
+        "\n"
+        "let BYTE_TARGET: &readonly u8 = @const(0x5Au8);\n"
+        "// Forward reference to G_RELOC_B (declared later, whose global type is swapped in ir_init_globals!)\n"
+        "let G_PTR_BEFORE: &readonly &readonly RelocHolder = @const(G_RELOC_B);\n"
+        "let G_FIELD_BEFORE: &readonly &readonly u32 = @const(G_RELOC_B.n);\n"
+        "let G_RELOC_B: &readonly RelocHolder = @const(RelocHolder{\n"
+        "    u = RelocU{ p = BYTE_TARGET },\n"
+        "    v = MultiReloc::Arr{ [2u]RelocU{ RelocU{ p = BYTE_TARGET }, RelocU{ raw = [2u]u64{ 1u64, 2u64 } } } },\n"
+        "    n = 77u32\n"
+        "});\n"
+        "let G_PTR_AFTER: &readonly &readonly RelocHolder = @const(G_RELOC_B);\n"
+        "let G_OVER_ARR: &readonly [3u]Over16 = @const([3u]Over16{ Over16{ x = 1u32 }, Over16{ x = 2u32 }, Over16{ x = 3u32 } });\n"
+        "let G_OVER32: &Over32 = @thread_local(Over32{ a = 1u8, b = 2u64 });\n"
+        "\n"
+        "@export(\"use_layouts\") func use_layouts(idx: usize) cdecl: u64 {\n"
+        "    let o = OuterOver{ tag = 1u8, o = Over16{ x = 10u32 }, u = OverU16{ a = 5u32 }, arr = [2u]Over16{ Over16{ x = 20u32 }, Over16{ x = 30u32 } } };\n"
+        "    let wt = WideTag::C;\n"
+        "    let uo = UnitOnly::Y;\n"
+        "    let dov = DirectVal::Val{ 99u32 };\n"
+        "    let op = OverPayload::Item{ Over16{ x = 42u32 } };\n"
+        "    let p1 = *G_PTR_BEFORE;\n"
+        "    let p2 = *G_PTR_AFTER;\n"
+        "    let fn_val = **G_FIELD_BEFORE;\n"
+        "    let acc = @var(@itoi(u64, o.o.x + o.u.a + o.arr[idx % 2u].x + fn_val + (*G_OVER_ARR)[idx % 3u].x));\n"
+        "    if (wt is WideTag::C && uo is UnitOnly::Y) { set acc = *acc + 1u64; }\n"
+        "    if (dov is DirectVal::Val) { set acc = *acc + @itoi(u64, dov as DirectVal::Val); }\n"
+        "    if (op is OverPayload::Item) { set acc = *acc + @itoi(u64, (op as OverPayload::Item).x); }\n"
+        "    set G_OVER32.b = *(G_OVER32.b) + 1u64;\n"
+        "    if (p1 == p2) { set acc = *acc + @itoi(u64, *(p1.n)); }\n"
+        "    return *acc + *(G_OVER32.b);\n"
+        "}\n";
+
+    const struct {
+        SemanticOs os;
+        SemanticArch arch;
+        SemanticAbi abi;
+        const char *label;
+    } kTargets[] = {
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, "lin-x86"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, "win-x86-msvc"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, "win-x86-gnu"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, "lin-x64"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, "win-x64"},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_DARWIN, "mac-x64"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, "lin-arm64"},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, "mac-arm64"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_MSVC, "win-arm64"},
+    };
+
+    for (size_t i = 0; i < sizeof(kTargets) / sizeof(kTargets[0]); ++i) {
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            src, make_sem_opts(kTargets[i].os, kTargets[i].arch, kTargets[i].abi, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+        );
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.ok, kTargets[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.object.count > 0u, kTargets[i].label);
+        destroy_compiled_ir(&ci);
+    }
+}
+
+/* ========================================================================= */
+/* 23. Control flow, defer, short-circuit temps, indirect C ABI, DEBUG+O0..3 */
+/* ========================================================================= */
+static void test_ir_stress_control_flow_lifetimes_and_debug_opt(void) {
+    const char *src =
+        "struct Big32 { a: u64, b: u64, c: u64, d: u64 }\n"
+        "struct Hfa3 { x: f64, y: f64, z: f64 }\n"
+        "struct SmallPad { a: u8, b: u32 }\n"
+        "func make_big(x: u64): Big32 {\n"
+        "    return Big32{ a = x, b = x + 1u64, c = x + 2u64, d = x + 3u64 };\n"
+        "}\n"
+        "@export(\"cf_cdecl_hfa\") func cf_cdecl_hfa(h: Hfa3, flag: bool) cdecl: Hfa3 {\n"
+        "    let v = @var(h);\n"
+        "    defer {\n"
+        "        let tmp = @var(Big32{ a = 1u64, b = 2u64, c = 3u64, d = 4u64 });\n"
+        "        set tmp = *tmp;\n"
+        "        set v.x = *v.x + 1.0f64;\n"
+        "    }\n"
+        "    if (flag) {\n"
+        "        return @zeroed(Hfa3);\n"
+        "    }\n"
+        "    return *v;\n"
+        "}\n"
+        "@export(\"cf_cdecl_big\") func cf_cdecl_big(cb: &func(Big32) cdecl: Big32, x: u64) cdecl: Big32 {\n"
+        "    let acc = @var(make_big(x));\n"
+        "    defer set acc.a = 999u64;\n"
+        "    let i = @var(0u64);\n"
+        "    while (*i < 4u64) {\n"
+        "        defer set i = *i + 1u64;\n"
+        "        if (*i == 1u64) { continue; }\n"
+        "        if (*i == 2u64 && (make_big(*i).b == 3u64 || make_big(*i).c == 4u64)) {\n"
+        "            set acc = cb(*acc);\n"
+        "            break;\n"
+        "        }\n"
+        "        set acc = Big32{ a = (*acc).d, b = (*acc).c, c = (*acc).b, d = (*acc).a };\n"
+        "    }\n"
+        "    return *acc;\n"
+        "}\n"
+        "func never_fallthrough(flag: bool): never {\n"
+        "    let x = @var(0u32);\n"
+        "    defer set x = 1u32;\n"
+        "    if (flag) { core::trap(\"explicit\"); }\n"
+        "}\n"
+        "@export(\"call_never_ptr\") func call_never_ptr(fp: &func() cdecl: never, b: bool) cdecl {\n"
+        "    if (b) { fp(); }\n"
+        "    never_fallthrough(b);\n"
+        "}\n"
+        "@export(\"entry_never_helper\") func entry_never_helper(a: f64, b: f64, c: f64) cdecl: f64 {\n"
+        "    return Intrinsics::fma_f64(a, b, c);\n"
+        "}\n";
+
+    /* 1. Verify DEBUG + O0/O1/O2/O3 + simultaneous IR/BC/OBJ/ASM emit on DWARF & CodeView + AArch64 */
+    const struct {
+        SemanticOs os;
+        SemanticArch arch;
+        SemanticAbi abi;
+        IrOptLevel opt;
+        const char *label;
+    } kCases[] = {
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O0, "lin64-dbg-O0"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O1, "lin64-dbg-O1"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O2, "lin64-dbg-O2"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, IR_OPT_O3, "lin64-dbg-O3"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, IR_OPT_O2, "win64-dbg-O2"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_GNU, IR_OPT_O2, "lin-arm64-dbg-O2"},
+        {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_AARCH64, SEMANTIC_ABI_DARWIN, IR_OPT_O2, "mac-arm64-dbg-O2"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, IR_OPT_O2, "win32-dbg-O2"},
+    };
+
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); ++i) {
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_BITCODE | IR_EMIT_OBJECT | IR_EMIT_ASSEMBLY;
+        ir_opts.opt_level = kCases[i].opt;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+        ir_opts.emit_trap_runtime = true;
+
+        CompiledIr ci = compile_single_app(
+            src, make_sem_opts(kCases[i].os, kCases[i].arch, kCases[i].abi, SEMANTIC_BUILD_MODE_DEBUG), ir_opts
+        );
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.ok, kCases[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.bitcode.count > 0u, kCases[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.object.count > 0u, kCases[i].label);
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.output.assembly.length > 0u, kCases[i].label);
+        destroy_compiled_ir(&ci);
+    }
+
+    /* 2. @entry returning : never + empty test runner + split-module unused dep fast path (skip_all_decls) */
+    {
+        const char *never_entry_src =
+            "@entry func main(): never {\n"
+            "    core::trap(\"done\");\n"
+            "}\n";
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = true;
+        ir_opts.emit_trap_runtime = true;
+        CompiledIr ci = compile_single_app(
+            never_entry_src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+            ir_opts
+        );
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "never function returned"));
+        destroy_compiled_ir(&ci);
+    }
+    {
+        /* Empty @test program with emit_test_runner = true */
+        const char *empty_test_src = "func helper(): i32 { return 1; }\n";
+        SemanticOptions sem_opts = make_sem_opts(
+            SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
+        );
+        sem_opts.kind = SEMANTIC_BUILD_KIND_TEST;
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+        ir_opts.emit_test_runner = true;
+        ir_opts.emit_trap_runtime = true;
+        CompiledIr ci = compile_single_app(empty_test_src, sem_opts, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "define i32 @main("));
+        destroy_compiled_ir(&ci);
+    }
+}
+
+/* ========================================================================= */
+/* 24. @bitcast(@zeroed(...)) same-LLVM-type & edge bitcasts                 */
+/* ========================================================================= */
+static void test_ir_stress_bitcast_zeroed_and_edge_casts(void) {
+    const char *src =
+        "struct Pad8 { a: u8, b: u32 }\n"
+        "union UA { x: u64, f: f64 }\n"
+        "union UB { y: i64, b: [8u]u8 }\n"
+        "union BigU { p: Pad8, raw: [32u]u8 }\n"
+        "@export(\"bc_zero_simd128\") func bc_zero_simd128() cdecl: i32 {\n"
+        "    let v = @bitcast(Simd$[i32, 4u], @zeroed(Simd$[u32, 4u]));\n"
+        "    return Simd$[i32, 4u]::extract(v, 0u);\n"
+        "}\n"
+        "@export(\"bc_zero_simd256\") func bc_zero_simd256() cdecl: i32 {\n"
+        "    let v = @bitcast(Simd$[i32, 8u], @zeroed(Simd$[u32, 8u]));\n"
+        "    return Simd$[i32, 8u]::extract(v, 0u);\n"
+        "}\n"
+        "@export(\"bc_zero_simd512\") func bc_zero_simd512() cdecl: i32 {\n"
+        "    let v = @bitcast(Simd$[i32, 16u], @zeroed(Simd$[u32, 16u]));\n"
+        "    return Simd$[i32, 16u]::extract(v, 0u);\n"
+        "}\n"
+        "@export(\"bc_zero_set\") func bc_zero_set(out: &Pad8) cdecl {\n"
+        "    set out = @bitcast(Pad8, @zeroed(Pad8));\n"
+        "}\n"
+        "@export(\"bc_zero_variant\") func bc_zero_variant() cdecl: bool {\n"
+        "    let o = @bitcast(Option$[i32], @zeroed(Option$[u32]));\n"
+        "    return o is Option$[i32]::None;\n"
+        "}\n"
+        "@export(\"bc_zero_arr16\") func bc_zero_arr16() cdecl: i32 {\n"
+        "    return (@bitcast([4u]i32, @zeroed([4u]u32)))[0u];\n"
+        "}\n"
+        "@export(\"bc_zero_union\") func bc_zero_union() cdecl: i64 {\n"
+        "    return (@bitcast(UB, @zeroed(UA))).y;\n"
+        "}\n"
+        "@export(\"bc_zero_same_struct\") func bc_zero_same_struct() cdecl: Pad8 {\n"
+        "    return @bitcast(Pad8, @zeroed(Pad8));\n"
+        "}\n"
+        "@export(\"bc_zero_pad_to_u64\") func bc_zero_pad_to_u64() cdecl: u64 {\n"
+        "    return @bitcast(u64, @zeroed(Pad8));\n"
+        "}\n"
+        "@export(\"bc_ptr_f64\") func bc_ptr_f64(p: &readonly u8) cdecl: &readonly u8 {\n"
+        "    let f = @bitcast(f64, p);\n"
+        "    return @bitcast(&readonly u8, f);\n"
+        "}\n"
+        "@export(\"bc_union_zero_pad\") func bc_union_zero_pad() cdecl: u8 {\n"
+        "    let u = BigU{ p = @zeroed(Pad8) };\n"
+        "    return u.raw[1u];\n"
+        "}\n";
+
+    /* Sub-test 1: test bc_zero_same_struct + bc_zero_arr16 + bc_zero_union + bc_zero_simd128/256 */
+    IrEmitOptions ir_opts = default_ir_opts();
+    ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+    ir_opts.opt_level = IR_OPT_O0;
+    ir_opts.verify_module = true;
+    ir_opts.emit_entry_wrapper = false;
+
+    CompiledIr ci = compile_single_app(
+        src,
+        make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+        ir_opts
+    );
+    TEST_ASSERT_TRUE(ci.ir.ok);
+    StringView ir = ci.ir.output.llvm_ir;
+
+    StringView fn_same = sv_extract_func_ir(ir, "@bc_zero_same_struct(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_same, "ret i64"), "bc_zero_same_struct must return i64");
+    TEST_ASSERT_FALSE_MESSAGE(sv_contains(fn_same, "unreachable"), "bc_zero_same_struct must not fall through to unreachable");
+
+    StringView fn_pad_u64 = sv_extract_func_ir(ir, "@bc_zero_pad_to_u64(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_pad_u64, "ret i64 0"), "bc_zero_pad_to_u64 must return exact i64 0");
+
+    StringView fn_simd128 = sv_extract_func_ir(ir, "@bc_zero_simd128(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_simd128, "ret i32"), "bc_zero_simd128 must return i32");
+
+    StringView fn_simd256 = sv_extract_func_ir(ir, "@bc_zero_simd256(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_simd256, "ret i32"), "bc_zero_simd256 must return i32");
+
+    StringView fn_simd512 = sv_extract_func_ir(ir, "@bc_zero_simd512(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_simd512, "ret i32"), "bc_zero_simd512 must return i32");
+
+    StringView fn_set = sv_extract_func_ir(ir, "@bc_zero_set(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_set, "store %struct."), "bc_zero_set must emit store, not drop it");
+
+    StringView fn_var = sv_extract_func_ir(ir, "@bc_zero_variant(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_var, "ret i8"), "bc_zero_variant must return i8");
+
+    StringView fn_arr16 = sv_extract_func_ir(ir, "@bc_zero_arr16(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_arr16, "ret i32"), "bc_zero_arr16 must return i32");
+
+    StringView fn_union = sv_extract_func_ir(ir, "@bc_zero_union(");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(fn_union, "ret i64"), "bc_zero_union must return i64");
+
+    destroy_compiled_ir(&ci);
+}
+
+/* ========================================================================= */
+/* 25. AArch64 bool ABI, @import/@export collisions, __ae_trap & runner edge */
+/* ========================================================================= */
+static void test_ir_bug_aarch64_bool_abi(void) {
+    char line[1024];
+
+    /* AAPCS64 (Linux & Windows ARM64) bool must NOT carry zeroext (matches Clang & AAPCS64);
+     * assembly must mask to low byte (tst w0, #0xff), not compare all 32 bits (cmp w0, #0). */
+    const char *bool_src =
+        "@export(\"chk_bool\") func chk_bool(b: bool) cdecl: u32 {\n"
+        "    if (b) { return 11u32; }\n"
+        "    return 22u32;\n"
+        "}\n"
+        "@export(\"ret_bool\") func ret_bool(b: bool) cdecl: bool { return !b; }\n";
+
+    const struct {
+        SemanticOs os;
+        SemanticAbi abi;
+        const char *label;
+    } kAapcs64[] = {
+        {SEMANTIC_OS_LINUX, SEMANTIC_ABI_GNU, "lin-arm64-gnu"},
+        {SEMANTIC_OS_LINUX, SEMANTIC_ABI_MUSL, "lin-arm64-musl"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ABI_MSVC, "win-arm64-msvc"},
+        {SEMANTIC_OS_WINDOWS, SEMANTIC_ABI_GNU, "win-arm64-gnu"},
+    };
+    for (size_t i = 0; i < sizeof(kAapcs64) / sizeof(kAapcs64[0]); ++i) {
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_ASSEMBLY;
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(
+            bool_src, make_sem_opts(kAapcs64[i].os, SEMANTIC_ARCH_AARCH64, kAapcs64[i].abi, SEMANTIC_BUILD_MODE_RELEASE), ir_opts
+        );
+        TEST_ASSERT_TRUE_MESSAGE(ci.ir.ok, kAapcs64[i].label);
+        TEST_ASSERT_TRUE(sv_extract_line(ci.ir.output.llvm_ir, "@chk_bool(", line, sizeof(line)));
+        TEST_ASSERT_NULL_MESSAGE(strstr(line, "zeroext"), line);
+        TEST_ASSERT_TRUE(sv_extract_line(ci.ir.output.llvm_ir, "@ret_bool(", line, sizeof(line)));
+        TEST_ASSERT_NULL_MESSAGE(strstr(line, "zeroext"), line);
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ci.ir.output.assembly, "tst\tw0, #0xff") ||
+                                 sv_contains(ci.ir.output.assembly, "tst w0, #0xff"),
+                                 kAapcs64[i].label);
+        destroy_compiled_ir(&ci);
+    }
+}
+
+static void test_ir_bug_import_export_same_llvm_type(void) {
+    char line[1024];
+
+    /* @import declaration preceding local @export definition with SAME LLVM function type
+     * but DIFFERENT ABI attributes (byval, signext/zeroext, noreturn). */
+    const char *lib_src =
+        "@public @import(\"shared_never\") func imp_never() cdecl: never;\n"
+        "@public @import(\"shared_byval\") func imp_byval(p: &readonly u8) cdecl;\n"
+        "@public @import(\"shared_ext\") func imp_ext(x: u8) cdecl: u8;\n"
+        "@public func use_imps(p: &readonly u8): u8 {\n"
+        "    imp_byval(p);\n"
+        "    return imp_ext(1u8);\n"
+        "}\n";
+    const char *app_src =
+        "struct Big24 { a: u64, b: u64, c: u64 }\n"
+        "@export(\"shared_never\") func exp_never() cdecl: never {\n"
+        "    core::trap(\"boom\");\n"
+        "}\n"
+        "@export(\"shared_byval\") func exp_byval(x: Big24) cdecl {\n"
+        "    let _v = x.a;\n"
+        "}\n"
+        "@export(\"shared_ext\") func exp_ext(x: i8) cdecl: i8 {\n"
+        "    return x;\n"
+        "}\n"
+        "@export(\"driver\") func driver(p: &readonly u8) cdecl: u8 {\n"
+        "    return lib::use_imps(p);\n"
+        "}\n";
+
+    SemanticProjectDepInput lib_deps[1] = {{ae_string_view_from_cstr("core"), 0u}};
+    SemanticProjectDepInput app_deps[2] = {
+        {ae_string_view_from_cstr("core"), 0u},
+        {ae_string_view_from_cstr("lib"), 1u},
+    };
+    TestUnitSpec lib_u[1] = {{"lib.ae", lib_src, false}};
+    TestUnitSpec app_u[1] = {{"main.ae", app_src, false}};
+    TestProjectSpec projs[3];
+    memset(projs, 0, sizeof(projs));
+    projs[0].project_key = "core"; projs[0].is_core = true;
+    projs[1].project_key = "lib";  projs[1].deps = lib_deps; projs[1].dep_count = 1; projs[1].units = lib_u; projs[1].unit_count = 1;
+    projs[2].project_key = "app";  projs[2].is_entry = true; projs[2].deps = app_deps; projs[2].dep_count = 2; projs[2].units = app_u; projs[2].unit_count = 1;
+
+    IrEmitOptions ir_opts = default_ir_opts();
+    ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+    ir_opts.opt_level = IR_OPT_O0;
+    ir_opts.verify_module = true;
+    ir_opts.emit_entry_wrapper = false;
+
+    CompiledIr ci = compile_projects(
+        projs, 3,
+        make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+        ir_opts
+    );
+    TEST_ASSERT_TRUE(ci.ir.ok);
+    StringView ir = ci.ir.output.llvm_ir;
+
+    TEST_ASSERT_TRUE(sv_extract_line(ir, "define hidden void @shared_byval(", line, sizeof(line)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, " byval("), line);
+
+    TEST_ASSERT_TRUE(sv_extract_line(ir, "define hidden signext i8 @shared_ext(", line, sizeof(line)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "signext i8 @shared_ext(i8 signext"), line);
+    TEST_ASSERT_NULL_MESSAGE(strstr(line, "zeroext"), line);
+
+    /* Verify local : never definition gets noreturn + cold even after @import declaration */
+    TEST_ASSERT_TRUE(sv_extract_line(ir, "define hidden void @shared_never()", line, sizeof(line)));
+    const char *attr_ref = strstr(line, "#");
+    TEST_ASSERT_NOT_NULL_MESSAGE(attr_ref, line);
+    char attr_hdr[32];
+    int attr_num = atoi(attr_ref + 1);
+    snprintf(attr_hdr, sizeof(attr_hdr), "attributes #%d =", attr_num);
+    TEST_ASSERT_TRUE(sv_extract_line(ir, attr_hdr, line, sizeof(line)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "noreturn"), line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "cold"), line);
+
+    destroy_compiled_ir(&ci);
+}
+
+static void test_ir_bug_trap_import_collision(void) {
+    /* User @import("__ae_trap") + emit_trap_runtime = true must NOT create @__ae_trap.1! */
+    const char *trap_imp_src =
+        "@import(\"__ae_trap\") func user_trap(msg: &readonly u8, len: usize) cdecl: never;\n"
+        "@export(\"trigger\") func trigger(a: i32, b: i32) cdecl: i32 {\n"
+        "    if (b == 99) { user_trap(@zeroed(&readonly u8), 0u); }\n"
+        "    return a / b;\n"
+        "}\n";
+    IrEmitOptions ir_opts = default_ir_opts();
+    ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+    ir_opts.opt_level = IR_OPT_O0;
+    ir_opts.verify_module = true;
+    ir_opts.emit_entry_wrapper = false;
+    ir_opts.emit_trap_runtime = true;
+
+    CompiledIr ci = compile_single_app(
+        trap_imp_src,
+        make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG),
+        ir_opts
+    );
+    TEST_ASSERT_TRUE(ci.ir.ok);
+    StringView ir = ci.ir.output.llvm_ir;
+    TEST_ASSERT_FALSE_MESSAGE(sv_contains(ir, "@__ae_trap.1"), "duplicate @__ae_trap.1 emitted!");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "define internal void @__ae_trap("), "missing @__ae_trap definition");
+    destroy_compiled_ir(&ci);
+
+    /* Also test mismatched @import("__ae_trap") and @import("__ae_test_fail") signature replacement. */
+    {
+        const char *mismatch_src =
+            "@import(\"__ae_trap\") func bad_trap(x: i32) cdecl;\n"
+            "@import(\"__ae_test_fail\") func bad_fail(x: i32) cdecl;\n"
+            "@test func t_ok() {\n"
+            "    if (false) { bad_trap(1); bad_fail(2); }\n"
+            "}\n";
+        SemanticOptions sem_opts = make_sem_opts(
+            SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
+        );
+        sem_opts.kind = SEMANTIC_BUILD_KIND_TEST;
+        IrEmitOptions ir_opts2 = default_ir_opts();
+        ir_opts2.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts2.opt_level = IR_OPT_O0;
+        ir_opts2.verify_module = true;
+        ir_opts2.emit_entry_wrapper = false;
+        ir_opts2.emit_trap_runtime = true;
+        ir_opts2.emit_test_runner = true;
+
+        CompiledIr ci2 = compile_single_app(mismatch_src, sem_opts, ir_opts2);
+        TEST_ASSERT_TRUE(ci2.ir.ok);
+        TEST_ASSERT_FALSE(sv_contains(ci2.ir.output.llvm_ir, "@__ae_trap.1"));
+        TEST_ASSERT_FALSE(sv_contains(ci2.ir.output.llvm_ir, "@__ae_test_fail.1"));
+        TEST_ASSERT_TRUE(sv_contains(ci2.ir.output.llvm_ir, "define internal void @__ae_trap(ptr"));
+        TEST_ASSERT_TRUE(sv_contains(ci2.ir.output.llvm_ir, "define internal void @__ae_test_fail(ptr"));
+        destroy_compiled_ir(&ci2);
+    }
+}
+
+static void test_ir_bug_runner_argv_oob(void) {
+    /* Test runner argv[1] parser must NOT read a1[1]/a1[2] before checking a1[0] == '-' and a1[1] != 0! */
+    const char *t_src = "@test func t1() {}\n";
+    SemanticOptions sem_opts = make_sem_opts(
+        SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
+    );
+    sem_opts.kind = SEMANTIC_BUILD_KIND_TEST;
+    IrEmitOptions ir_opts = default_ir_opts();
+    ir_opts.emit_flags = IR_EMIT_LLVM_IR;
+    ir_opts.opt_level = IR_OPT_O0;
+    ir_opts.verify_module = true;
+    ir_opts.emit_entry_wrapper = false;
+    ir_opts.emit_test_runner = true;
+
+    CompiledIr ci = compile_single_app(t_src, sem_opts, ir_opts);
+    TEST_ASSERT_TRUE(ci.ir.ok);
+    StringView main_fn = sv_extract_func_ir(ci.ir.output.llvm_ir, "define i32 @main(");
+    const char *cm = sv_find(main_fn, "check_mode:");
+    TEST_ASSERT_NOT_NULL(cm);
+    const char *next_lbl = strstr(cm + 11, "\n\n");
+    StringView cm_blk = {(const uint8_t *)cm, next_lbl ? (size_t)(next_lbl - cm) : (size_t)strlen(cm)};
+    TEST_ASSERT_FALSE_MESSAGE(sv_contains(cm_blk, "%b2 = load i8"), "unconditional OOB load of argv[1][2] before NUL check!");
+    destroy_compiled_ir(&ci);
+}
+
+/* ========================================================================= */
+/* 29. Session pruning fast-path, reloc/code models, CPU validation & tools  */
+/* ========================================================================= */
+static void test_ir_session_reloc_codemodel_and_tools_api(void) {
+    /* 1. CPU validation edge cases (whitespace, control chars, >128B name, bad target) */
+    {
+        char err[256];
+        SemanticTarget x64 = {SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU};
+        SemanticTarget bad_t = {SEMANTIC_OS_MACOS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_DARWIN};
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(x64, AE_STRING_VIEW_LIT("has well"), err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(x64, AE_STRING_VIEW_LIT("haswell\n"), err, sizeof(err)));
+        char long_cpu[200];
+        memset(long_cpu, 'a', sizeof(long_cpu) - 1u);
+        long_cpu[sizeof(long_cpu) - 1u] = '\0';
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(x64, ae_string_view_from_cstr(long_cpu), err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_validate_cpu(bad_t, (StringView){NULL, 0}, err, sizeof(err)));
+    }
+
+    /* 2. IrEmitSession: invalid CPU error diagnostic + split-module unused dep skip_all_decls fast path */
+    {
+        ensure_real_core_loaded();
+        SourceManager *sm = ae_source_manager_create();
+        Arena *ast_arena = ae_arena_create();
+        Arena *sem_arena = ae_arena_create();
+        Arena *err_arena = ae_arena_create();
+
+        const char *unused_src = "@public func never_called(x: i32): i32 { return x + 1; }\n";
+        const char *app_src = "@entry func main() { let _x = 1i32; }\n";
+
+        const Source *s_unused = ae_source_manager_add_buffer(sm, "dead/lib.ae", ae_string_view_from_cstr(unused_src));
+        const Source *s_app = ae_source_manager_add_buffer(sm, "app/main.ae", ae_string_view_from_cstr(app_src));
+        SyntaxParseResult p_unused = ae_syntax_parse(s_unused, ast_arena);
+        SyntaxParseResult p_app = ae_syntax_parse(s_app, ast_arena);
+        TEST_ASSERT_NOT_NULL(p_unused.program);
+        TEST_ASSERT_NOT_NULL(p_app.program);
+
+        SemanticUnitInput u_unused = {s_unused, p_unused.program, AE_STRING_VIEW_LIT("lib.ae"), false};
+        SemanticUnitInput u_app = {s_app, p_app.program, AE_STRING_VIEW_LIT("main.ae"), false};
+        SemanticProjectDepInput dead_deps[1] = {{AE_STRING_VIEW_LIT("core"), 0u}};
+        SemanticProjectDepInput app_deps[2] = {{AE_STRING_VIEW_LIT("core"), 0u}, {AE_STRING_VIEW_LIT("dead"), 1u}};
+
+        SemanticProjectInput projs[3];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_id = 0u; projs[0].project_key = AE_STRING_VIEW_LIT("core"); projs[0].is_core = true; projs[0].units = g_real_core_units;
+        projs[1].project_id = 1u; projs[1].project_key = AE_STRING_VIEW_LIT("dead"); projs[1].dependencies = ae_semantic_proj_dep_slice_make(dead_deps, 1); projs[1].units = ae_semantic_unit_input_slice_make(&u_unused, 1);
+        projs[2].project_id = 2u; projs[2].project_key = AE_STRING_VIEW_LIT("app");  projs[2].is_entry = true; projs[2].dependencies = ae_semantic_proj_dep_slice_make(app_deps, 2); projs[2].units = ae_semantic_unit_input_slice_make(&u_app, 1);
+
+        SemanticInput sin = {ae_semantic_proj_input_slice_make(projs, 3)};
+        SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG);
+        SemanticAnalyzeResult sr = ae_semantic_analyze(&sin, &sopts, sem_arena);
+        TEST_ASSERT_NOT_NULL(sr.program);
+
+        /* Bad CPU -> session_create returns NULL with diagnostic */
+        IrSessionOptions bad_so;
+        memset(&bad_so, 0, sizeof(bad_so));
+        bad_so.cpu = AE_STRING_VIEW_LIT("invalid-cpu-999");
+        DiagnosticSlice diags = {NULL, 0};
+        TEST_ASSERT_NULL(ae_ir_session_create(sr.program, &bad_so, err_arena, &diags));
+        TEST_ASSERT_EQUAL_UINT32(1u, (uint32_t)diags.count);
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)IR_ERROR_TARGET_MACHINE_FAILED, diags.data[0].code);
+
+        /* Pruned session: dead dep module (project 1) hits skip_all_decls fast path -> emits empty valid object */
+        IrSessionOptions ok_so;
+        memset(&ok_so, 0, sizeof(ok_so));
+        ok_so.prune_unreachable = true;
+        ok_so.emit_entry_wrapper_any = true;
+        IrEmitSession *sess = ae_ir_session_create(sr.program, &ok_so, err_arena, &diags);
+        TEST_ASSERT_NOT_NULL(sess);
+        TEST_ASSERT_NOT_NULL(ae_ir_session_fn_reachable(sess));
+        TEST_ASSERT_NOT_NULL(ae_ir_session_global_reachable(sess));
+
+        Arena *out_arena = ae_arena_create();
+        IrEmitOptions dead_opts = default_ir_opts();
+        dead_opts.emit_project_id = 1u;
+        dead_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        dead_opts.prune_unreachable = true;
+        dead_opts.emit_entry_wrapper = false;
+        dead_opts.emit_trap_runtime = false;
+        IrEmitResult r_dead = ae_ir_session_emit(sess, &dead_opts, out_arena);
+        TEST_ASSERT_TRUE(r_dead.ok);
+        TEST_ASSERT_TRUE(r_dead.output.object.count > 0u);
+        TEST_ASSERT_FALSE(sv_contains(r_dead.output.llvm_ir, "never_called"));
+        TEST_ASSERT_FALSE(sv_contains(r_dead.output.llvm_ir, "!DICompileUnit"));
+
+        IrEmitOptions app_opts = default_ir_opts();
+        app_opts.emit_project_id = 2u;
+        app_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        app_opts.prune_unreachable = true;
+        app_opts.emit_entry_wrapper = true;
+        app_opts.emit_trap_runtime = true;
+        IrEmitResult r_app = ae_ir_session_emit(sess, &app_opts, out_arena);
+        TEST_ASSERT_TRUE(r_app.ok);
+        TEST_ASSERT_TRUE(sv_contains(r_app.output.llvm_ir, "define i32 @main("));
+
+        ae_arena_destroy(out_arena);
+        ae_ir_session_destroy(sess);
+        ae_arena_destroy(err_arena);
+        ae_arena_destroy(sem_arena);
+        ae_arena_destroy(ast_arena);
+        ae_source_manager_destroy(sm);
+    }
+
+    /* 3. Reloc modes & Code models on linux-x86_64-gnu */
+    {
+        const char *m_src =
+            "let G: &readonly u64 = @const(123u64);\n"
+            "@export(\"get_g\") func get_g() cdecl: u64 { return *G; }\n";
+        const IrRelocMode kRelocs[2] = {IR_RELOC_STATIC, IR_RELOC_PIC};
+        const IrCodeModel kModels[3] = {IR_CODE_MODEL_SMALL, IR_CODE_MODEL_MEDIUM, IR_CODE_MODEL_LARGE};
+        for (size_t r = 0; r < 2; ++r) {
+            for (size_t m = 0; m < 3; ++m) {
+                IrEmitOptions opts = default_ir_opts();
+                opts.emit_flags = IR_EMIT_OBJECT;
+                opts.reloc_mode = kRelocs[r];
+                opts.code_model = kModels[m];
+                opts.emit_entry_wrapper = false;
+                CompiledIr ci = compile_single_app(
+                    m_src,
+                    make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+                    opts
+                );
+                TEST_ASSERT_TRUE(ci.ir.ok);
+                TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+                destroy_compiled_ir(&ci);
+            }
+        }
+    }
+
+    /* 4. Embedded tools API error handling (works identically in both static & dynamic LLVM builds) */
+    {
+        char err[256];
+        TEST_ASSERT_FALSE(ae_ir_write_archive(IR_ARCHIVE_GNU, NULL, NULL, 0, err, sizeof(err)));
+        TEST_ASSERT_FALSE(ae_ir_create_coff_import_lib(IR_COFF_MACHINE_AMD64, false, NULL, NULL, err, sizeof(err)));
+        Arena *a = ae_arena_create();
+        char *out = NULL;
+        size_t out_len = 0u;
+        if (!ae_ir_has_embedded_lld()) {
+            TEST_ASSERT_FALSE(ae_ir_lld_link(IR_LLD_ELF, NULL, 0, a, &out, &out_len));
+            TEST_ASSERT_NOT_NULL(out);
+            TEST_ASSERT_TRUE(out_len > 0u);
+        }
+        ae_arena_destroy(a);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -3392,6 +4306,16 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_session_split_module_bit_identical);
     RUN_TEST(test_ir_debug_info_dwarf_and_codeview);
     RUN_TEST(test_ir_cold_noinline_and_target_feature);
+    RUN_TEST(test_ir_stress_all_simd_widths_and_casts);
+    RUN_TEST(test_ir_stress_atomics_memory_and_mulhi_all_targets);
+    RUN_TEST(test_ir_stress_globals_reloc_layouts_and_overalign);
+    RUN_TEST(test_ir_stress_control_flow_lifetimes_and_debug_opt);
+    RUN_TEST(test_ir_bug_aarch64_bool_abi);
+    RUN_TEST(test_ir_bug_import_export_same_llvm_type);
+    RUN_TEST(test_ir_bug_trap_import_collision);
+    RUN_TEST(test_ir_bug_runner_argv_oob);
+    RUN_TEST(test_ir_stress_bitcast_zeroed_and_edge_casts);
+    RUN_TEST(test_ir_session_reloc_codemodel_and_tools_api);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

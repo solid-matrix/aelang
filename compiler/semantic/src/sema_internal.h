@@ -195,6 +195,7 @@ struct SemaAssocDecl {
     /* For non-generic assoc func */
     SemanticFunctionId func_id;
     SemanticIntrinsicInfo intrinsic;
+    bool sig_resolving;
     bool sig_resolved;
     bool body_checked;
 };
@@ -236,6 +237,7 @@ struct SemaSymbol {
     /* FUNC */
     SemanticFunctionId func_id;
     SemanticIntrinsicInfo intrinsic;
+    bool sig_resolving;
     bool sig_resolved;
     bool body_checked;
 
@@ -790,6 +792,25 @@ bool sema_compute_generic_inst_layout(
     uint32_t use_unit_index,
     const Source *use_source,
     Span use_span
+);
+bool sema_ensure_type_layout_ready(
+    SemaContext *ctx,
+    SemanticTypeId tid,
+    uint32_t use_project_id,
+    uint32_t use_unit_index,
+    const Source *use_source,
+    Span use_span
+);
+bool sema_resolve_non_generic_func_sig(SemaContext *ctx, SemaSymbol *sym);
+bool sema_resolve_non_generic_assoc_func_sig(SemaContext *ctx, SemaSymbol *owner_sym, SemaAssocDecl *ad);
+void sema_check_bodyless_func_params(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const SemaNamespace *ns,
+    const Source *source,
+    const SyntaxFuncDecl *fd,
+    const SemaTypeSubst *subst
 );
 bool sema_flush_pending_ginst_layouts(SemaContext *ctx);
 bool sema_check_public_type_exposure(

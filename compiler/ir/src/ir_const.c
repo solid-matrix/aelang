@@ -124,9 +124,7 @@ bool ir_declare_globals(IrContext *ctx) {
                 LLVMSetAlignment(gv, ir_align_u(st->align));
             }
             LLVMSetGlobalConstant(gv, g->storage_kind == SEMANTIC_GLOBAL_STATIC_CONST ? 1 : 0);
-            if (g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL) {
-                LLVMSetThreadLocal(gv, 1);
-            }
+            LLVMSetThreadLocal(gv, g->storage_kind == SEMANTIC_GLOBAL_THREAD_LOCAL ? 1 : 0);
             ir_apply_linkage_and_vis(ctx, gv, g->linkage, g->is_entry_project, true);
             ctx->globals[i] = gv;
             continue;

@@ -158,7 +158,6 @@ static bool is_expr_start(TokenKind k) {
     case TOKEN_AT:
     case TOKEN_LPAREN:
     case TOKEN_LBRACKET:
-    case TOKEN_PLUS:
     case TOKEN_MINUS:
     case TOKEN_BANG:
     case TOKEN_TILDE:
@@ -596,13 +595,32 @@ static const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
     SyntaxNodeVector elems = syntax_node_vector_make(p->scratch);
     int mode = 0; /* 0 = undecided, 1 = named, 2 = positional */
 
-    if (p->current.kind != TOKEN_RBRACE) {
+    if (p->current.kind != TOKEN_RBRACE && p->current.kind != TOKEN_EOF) {
         for (;;) {
+            if (p->current.kind == TOKEN_ERROR) {
+                fail_span(p, p->current.error_code, p->current.span);
+                leave_depth(p);
+                return NULL;
+            }
+            Token next_tok = {TOKEN_EOF, {0, 0}, 0};
+            if (p->current.kind == TOKEN_IDENTIFIER) {
+                next_tok = peek_next(p);
+            }
             bool is_named = (p->current.kind == TOKEN_IDENTIFIER &&
-                             peek_next(p).kind == TOKEN_EQUAL);
+                             next_tok.kind == TOKEN_EQUAL);
             if (mode == 0) {
                 mode = is_named ? 1 : 2;
-            } else if ((mode == 1 && !is_named) || (mode == 2 && is_named)) {
+            } else if (mode == 1 && !is_named) {
+                if (p->current.kind == TOKEN_IDENTIFIER && next_tok.kind == TOKEN_ERROR) {
+                    fail_span(p, next_tok.error_code, next_tok.span);
+                } else if (is_expr_start(p->current.kind)) {
+                    fail_span(p, SYNTAX_ERROR_MIXED_COMPOSITE_ELEMENTS, p->current.span);
+                } else {
+                    fail_expected(p, SYNTAX_ERROR_EXPECTED_IDENTIFIER);
+                }
+                leave_depth(p);
+                return NULL;
+            } else if (mode == 2 && is_named) {
                 fail_span(p, SYNTAX_ERROR_MIXED_COMPOSITE_ELEMENTS, p->current.span);
                 leave_depth(p);
                 return NULL;
@@ -636,7 +654,7 @@ static const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
 
             if (p->current.kind == TOKEN_COMMA) {
                 advance(p);
-                if (p->current.kind == TOKEN_RBRACE) {
+                if (p->current.kind == TOKEN_RBRACE || p->current.kind == TOKEN_EOF) {
                     break; /* trailing comma allowed */
                 }
                 continue;
@@ -1733,7 +1751,7 @@ static bool parse_fields_body(Parser *p, SyntaxNodeSlice *out_fields, bool *out_
     *out_has_body = true;
 
     SyntaxNodeVector fields = syntax_node_vector_make(p->scratch);
-    while (p->current.kind != TOKEN_RBRACE) {
+    while (p->current.kind != TOKEN_RBRACE && p->current.kind != TOKEN_EOF) {
         SyntaxNodeSlice anns = {NULL, 0};
         Span first_ann = {0, 0};
         bool has_anns = (p->current.kind == TOKEN_AT);
@@ -1911,7 +1929,7 @@ static const SyntaxNode *parse_decl(Parser *p) {
             advance(p);
             has_body = true;
             SyntaxNodeVector vec = syntax_node_vector_make(p->scratch);
-            while (p->current.kind != TOKEN_RBRACE) {
+            while (p->current.kind != TOKEN_RBRACE && p->current.kind != TOKEN_EOF) {
                 SyntaxNodeSlice canns = {NULL, 0};
                 Span cf = {0, 0};
                 bool chas = (p->current.kind == TOKEN_AT);
@@ -1991,7 +2009,7 @@ static const SyntaxNode *parse_decl(Parser *p) {
             advance(p);
             has_body = true;
             SyntaxNodeVector vec = syntax_node_vector_make(p->scratch);
-            while (p->current.kind != TOKEN_RBRACE) {
+            while (p->current.kind != TOKEN_RBRACE && p->current.kind != TOKEN_EOF) {
                 SyntaxNodeSlice manns = {NULL, 0};
                 Span mf = {0, 0};
                 bool mhas = (p->current.kind == TOKEN_AT);

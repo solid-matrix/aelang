@@ -453,7 +453,13 @@ bool sema_check_require_clauses(
                 all_ok = false;
                 continue;
             }
-            if (dep) continue;
+            if (dep) {
+                if (sema_tid_is_valid(v.type_id) && v.type_id != ctx->core_types.type_bool) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, decl_project_id, decl_unit_index, decl_source, sr->condition->span);
+                    all_ok = false;
+                }
+                continue;
+            }
             if (v.type_id != ctx->core_types.type_bool || v.kind != SEMA_EVAL_BOOL) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, decl_project_id, decl_unit_index, decl_source, sr->condition->span);
                 all_ok = false;
@@ -1459,7 +1465,11 @@ static void def_check_generic_func_impl(
                 SemaEvalVal v;
                 bool dep = false;
                 if (sema_eval_const_expr(ctx, project_id, unit_index, ns, source, sr->condition, false, &subst, NULL, &v, &dep)) {
-                    if (!dep) {
+                    if (dep) {
+                        if (sema_tid_is_valid(v.type_id) && v.type_id != ctx->core_types.type_bool) {
+                            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, sr->condition->span);
+                        }
+                    } else {
                         if (v.type_id != ctx->core_types.type_bool) {
                             sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, sr->condition->span);
                         } else if (!v.data.bool_val) {
@@ -1510,6 +1520,7 @@ static void def_check_generic_func_impl(
     }
 
     if (fd->body == NULL) {
+        sema_check_bodyless_func_params(ctx, project_id, unit_index, ns, source, fd, &subst);
         if (!anns->is_intrinsic) {
             sema_emit_error(ctx, SEMANTIC_ERROR_BODYLESS_DECLARATION_FORBIDDEN, project_id, unit_index, source, fd->name->header.span);
         }

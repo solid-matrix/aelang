@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "test_syntax_helpers.h"
 
@@ -728,6 +729,110 @@ static void test_operator_spans(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_precedence_and_disambiguation_edges(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+
+    /* Complete adjacent precedence hierarchy:
+     * postfix > unary > is/as > mul/div/rem > add/sub > shift > & > ^ > | > cmp > && > || */
+    {
+        /* *p is V::A parses as (*p) is V::A */
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "p1.ae", "let x:T=*p is V::A;", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, d->initializer->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_UNARY_EXPR, ((const SyntaxIsExpr *)d->initializer)->expression->kind);
+
+        /* a as V::A * b parses as (a as V::A) * b */
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "p2.ae", "let x:T=a as V::A * b;", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, d->initializer->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)d->initializer)->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, ((const SyntaxBinaryExpr *)d->initializer)->left->kind);
+
+        /* a | b ^ c & d << e + f * g */
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "p3.ae", "let x:T=a|b^c&d<<e+f*g;", SYNTAX_KIND_LET_DECL
+        );
+        const SyntaxBinaryExpr *b_or = (const SyntaxBinaryExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_OR, b_or->op);
+        const SyntaxBinaryExpr *b_xor = (const SyntaxBinaryExpr *)b_or->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_XOR, b_xor->op);
+        const SyntaxBinaryExpr *b_and = (const SyntaxBinaryExpr *)b_xor->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_AND, b_and->op);
+        const SyntaxBinaryExpr *b_shl = (const SyntaxBinaryExpr *)b_and->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_SHIFT_LEFT, b_shl->op);
+        const SyntaxBinaryExpr *b_add = (const SyntaxBinaryExpr *)b_shl->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_ADD, b_add->op);
+        const SyntaxBinaryExpr *b_mul = (const SyntaxBinaryExpr *)b_add->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, b_mul->op);
+
+        /* a | b == c && d != e || f */
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "p4.ae", "let x:T=a|b==c&&d!=e||f;", SYNTAX_KIND_LET_DECL
+        );
+        const SyntaxBinaryExpr *lor = (const SyntaxBinaryExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_OR, lor->op);
+        const SyntaxBinaryExpr *land = (const SyntaxBinaryExpr *)lor->left;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_AND, land->op);
+        const SyntaxBinaryExpr *eq = (const SyntaxBinaryExpr *)land->left;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_EQUAL, eq->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_OR, ((const SyntaxBinaryExpr *)eq->left)->op);
+        const SyntaxBinaryExpr *ne = (const SyntaxBinaryExpr *)land->right;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_NOT_EQUAL, ne->op);
+
+        /* Chained right-associative unary operators */
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "p5.ae", "let x:T=!~-*p;", SYNTAX_KIND_LET_DECL
+        );
+        const SyntaxUnaryExpr *u0 = (const SyntaxUnaryExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_NOT, u0->op);
+        const SyntaxUnaryExpr *u1 = (const SyntaxUnaryExpr *)u0->operand;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_BITWISE_NOT, u1->op);
+        const SyntaxUnaryExpr *u2 = (const SyntaxUnaryExpr *)u1->operand;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_NEGATIVE, u2->op);
+        const SyntaxUnaryExpr *u3 = (const SyntaxUnaryExpr *)u2->operand;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_DEREFERENCE, u3->op);
+    }
+
+    /* Array composite literal as TypeOrExpr inside generic args and annotations */
+    {
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "arr_arg.ae", "let x: A$[[2u]u8, [2u]u8{1u8, 2u8}[0u] + 1u8];", SYNTAX_KIND_LET_DECL
+        );
+        const SyntaxNamed *nm = (const SyntaxNamed *)d->type;
+        const SyntaxNameSegment *seg = (const SyntaxNameSegment *)nm->segments.data[0];
+        TEST_ASSERT_EQUAL_size_t(2u, seg->generic_arguments.count);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_ARRAY_TYPE, seg->generic_arguments.data[0]->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, seg->generic_arguments.data[1]->kind);
+    }
+
+    /* Non-recursive iterative stress (2000 chained '+' terms and 2000 '.a' chains must succeed) */
+    {
+        const size_t n = 2000u;
+        size_t cap = 16u + n * 2u + 4u;
+        char *buf = (char *)ae_malloc(cap);
+        size_t pos = 0;
+        memcpy(buf + pos, "let x:T=a", 9); pos += 9;
+        for (size_t i = 0; i < n; ++i) { buf[pos++] = '+'; buf[pos++] = 'a'; }
+        buf[pos++] = ';'; buf[pos] = '\0';
+        SyntaxParseResult r = test_parse_str(sm, arena, "long_add.ae", buf, NULL);
+        TEST_ASSERT_NOT_NULL(r.program);
+
+        pos = 0;
+        memcpy(buf + pos, "let x:T=a", 9); pos += 9;
+        for (size_t i = 0; i < n; ++i) { buf[pos++] = '.'; buf[pos++] = 'a'; }
+        buf[pos++] = ';'; buf[pos] = '\0';
+        r = test_parse_str(sm, arena, "long_dot.ae", buf, NULL);
+        TEST_ASSERT_NOT_NULL(r.program);
+        ae_free(buf);
+    }
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 void run_syntax_ast_tests(void) {
     RUN_TEST(test_operator_spans);
     RUN_TEST(test_generic_constraints);
@@ -740,4 +845,5 @@ void run_syntax_ast_tests(void) {
     RUN_TEST(test_exprs);
     RUN_TEST(test_stmts);
     RUN_TEST(test_spans);
+    RUN_TEST(test_precedence_and_disambiguation_edges);
 }

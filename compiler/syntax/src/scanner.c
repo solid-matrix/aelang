@@ -427,23 +427,17 @@ static Token scan_number(Scanner *s) {
             p += 1;
         }
     }
-    while (p < s->length) {
-        uint8_t c = s->data[p];
-        if (c == 'e' || c == 'E') {
+    while (p < s->length && (s->data[p] == 'e' || s->data[p] == 'E')) {
+        p += 1;
+        if (p < s->length && (s->data[p] == '+' || s->data[p] == '-')) {
             p += 1;
-            if (p < s->length && (s->data[p] == '+' || s->data[p] == '-')) {
-                p += 1;
-            }
-            while (p < s->length && (is_dec_digit(s->data[p]) || s->data[p] == '_')) {
-                p += 1;
-            }
-            continue;
         }
-        if (is_ident_continue(c)) {
+        while (p < s->length && (is_dec_digit(s->data[p]) || s->data[p] == '_')) {
             p += 1;
-            continue;
         }
-        break;
+    }
+    while (p < s->length && is_ident_continue(s->data[p])) {
+        p += 1;
     }
     size_t end = p;
     s->pos = end;
