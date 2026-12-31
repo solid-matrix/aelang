@@ -922,10 +922,84 @@ static const SyntaxNode *parse_index_tail(Parser *p, const SyntaxNode *expr) {
     return &ie->header;
 }
 
+static const SyntaxNode *parse_method_call_tail(Parser *p, const SyntaxNode *receiver) {
+    if (!enter_depth(p)) {
+        return NULL;
+    }
+    Span arrow_span = p->current.span;
+    advance(p); /* '->' */
+    const SyntaxNameSegment *method = parse_name_segment(p);
+    if (method == NULL) {
+        leave_depth(p);
+        return NULL;
+    }
+    if (p->current.kind != TOKEN_LPAREN) {
+        fail_expected(p, SYNTAX_ERROR_EXPECTED_LEFT_PAREN);
+        leave_depth(p);
+        return NULL;
+    }
+    Span open_span = p->current.span;
+    advance(p); /* '(' */
+    SyntaxNodeVector args = syntax_node_vector_make(p->scratch);
+    if (p->current.kind != TOKEN_RPAREN) {
+        for (;;) {
+            const SyntaxNode *arg = parse_expr(p);
+            if (arg == NULL) {
+                leave_depth(p);
+                return NULL;
+            }
+            syntax_node_vector_push(&args, arg);
+            if (p->current.kind == TOKEN_COMMA) {
+                Span comma = p->current.span;
+                advance(p);
+                if (p->current.kind == TOKEN_RPAREN) {
+                    fail_span(p, SYNTAX_ERROR_TRAILING_COMMA, comma);
+                    leave_depth(p);
+                    return NULL;
+                }
+                continue;
+            }
+            if (p->current.kind == TOKEN_RPAREN) {
+                break;
+            }
+            if (is_expr_start(p->current.kind)) {
+                fail_expected(p, SYNTAX_ERROR_EXPECTED_COMMA);
+            } else {
+                fail_expected(p, SYNTAX_ERROR_EXPECTED_RIGHT_PAREN);
+            }
+            leave_depth(p);
+            return NULL;
+        }
+    }
+    if (p->current.kind != TOKEN_RPAREN) {
+        fail_expected(p, SYNTAX_ERROR_EXPECTED_RIGHT_PAREN);
+        leave_depth(p);
+        return NULL;
+    }
+    size_t rp_end = p->current.span.end;
+    advance(p);
+    SyntaxMethodCallExpr *mc = (SyntaxMethodCallExpr *)ae_arena_calloc(
+        p->arena, 1, sizeof(SyntaxMethodCallExpr)
+    );
+    mc->header.kind = SYNTAX_KIND_METHOD_CALL_EXPR;
+    mc->header.span.begin = receiver->span.begin;
+    mc->header.span.end = rp_end;
+    mc->receiver = receiver;
+    mc->arrow_span = arrow_span;
+    mc->method = method;
+    mc->op_span = open_span;
+    mc->arguments = finalize_nodes(p, &args);
+    leave_depth(p);
+    return &mc->header;
+}
+
 static const SyntaxNode *parse_postfix_tail(Parser *p, const SyntaxNode *expr) {
     for (;;) {
         if (p->current.kind == TOKEN_DOT) {
             expr = parse_dot_tail(p, expr);
+            if (expr == NULL) return NULL;
+        } else if (p->current.kind == TOKEN_ARROW) {
+            expr = parse_method_call_tail(p, expr);
             if (expr == NULL) return NULL;
         } else if (p->current.kind == TOKEN_LPAREN) {
             expr = parse_call_tail(p, expr);

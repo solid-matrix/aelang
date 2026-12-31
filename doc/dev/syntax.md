@@ -110,6 +110,7 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 48 | EXPR | ByteLiteralExpr |
 | 49 | STMT | MatchStmt |
 | 50–51 | AUX | MatchArm、MatchCase |
+| 52 | EXPR | MethodCallExpr |
 
 `ae_syntax_kind_is_decl`、`ae_syntax_kind_is_expr`、`ae_syntax_kind_is_stmt`、`ae_syntax_kind_is_type` 和 `ae_syntax_kind_is_aux` 接受 `SyntaxKind`，返回对应类别位是否置位的 `bool` 值。向下转型前须核对完整种类。`Named` 是唯一同时属于两个类别的节点。`Annotation` 仅属 `AUX`，`BuiltinExpr` 仅属 `EXPR`。
 
@@ -470,6 +471,15 @@ typedef struct SyntaxCallExpr {
     Span op_span;
     SyntaxNodeSlice arguments; // EXPR
 } SyntaxCallExpr;
+
+typedef struct SyntaxMethodCallExpr {
+    SyntaxNode header;
+    const SyntaxNode *receiver; // EXPR
+    Span arrow_span;
+    const SyntaxNameSegment *method;
+    Span op_span;
+    SyntaxNodeSlice arguments; // EXPR
+} SyntaxMethodCallExpr;
 
 typedef struct SyntaxIndexExpr {
     SyntaxNode header;

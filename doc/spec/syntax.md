@@ -70,7 +70,7 @@ is          as
 (    )
 [    ]
 {    }
-.    ,    :    ::    ;
+.    ,    :    ::    ;    ->
 =    @    $
 ```
 
@@ -298,7 +298,7 @@ DeferStmt    = "defer" Stmt .
 | 级别 | 运算符或形式 | 结合性 |
 | --- | --- | --- |
 | 1 | 字面量、名称路径、内建表达式、分组表达式 | — |
-| 2 | `.field`、`[index]`、`(args)` | 左 |
+| 2 | `.field`、`->method(args)`、`[index]`、`(args)` | 左 |
 | 3 | `-`、`!`、`~`、`*`（解引用） | 右 |
 | 4 | `is`、`as` | 左 |
 | 5 | `*`、`/`、`%` | 左 |
@@ -311,7 +311,7 @@ DeferStmt    = "defer" Stmt .
 | 12 | `&&` | 左 |
 | 13 | `\|\|` | 左 |
 
-`*p is ::Value` 按 `(*p) is ::Value` 分组。对 `as` 的提取结果继续访问字段、取下标或调用时，须将提取表达式括起，如 `(v as ::Value).field`、`(v as ::Array)[0u]`、`(v as ::Callback)(x)`。
+`*p is ::Value` 按 `(*p) is ::Value` 分组。对 `as` 的提取结果继续访问字段、调用方法、取下标或调用时，须将提取表达式括起，如 `(v as ::Value).field`、`(v as ::Value)->len()`、`(v as ::Array)[0u]`、`(v as ::Callback)(x)`。对解引用结果调用方法时同理，如 `(*p)->add(1)`；`*list->at(0u)` 按 `*(list->at(0u))` 分组。
 
 ### 运算表达式
 
@@ -330,8 +330,9 @@ MultiplicativeExpr = VariantExpr { ( "*" | "/" | "%" ) VariantExpr } .
 VariantExpr        = UnaryExpr { ( "is" | "as" ) "::" identifier } .
 UnaryExpr          = ( "-" | "!" | "~" | "*" ) UnaryExpr | PostfixExpr .
 
-PostfixExpr        = PrimaryExpr { PostfixDot | PostfixCall | PostfixIndex } .
+PostfixExpr        = PrimaryExpr { PostfixDot | PostfixMethodCall | PostfixCall | PostfixIndex } .
 PostfixDot         = "." identifier .
+PostfixMethodCall  = "->" NameSegment "(" [ Expr { "," Expr } ] ")" .
 PostfixIndex       = "[" Expr "]" .
 PostfixCall        = "(" [ Expr { "," Expr } ] ")" .
 ```

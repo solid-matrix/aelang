@@ -252,3 +252,48 @@ func test_string_utf8_and_runes() {
     let vt4 = String::validate_utf8(View$[u8]{ data = ubuf[0u], len = 25u });
     t_assert(vt4 is ::Error && (vt4 as ::Error) == 22u, "validate_utf8 trunc 4B");
 }
+
+@test
+func test_receiver_method_call_runtime() {
+    // 1. Chained value receivers on String & View
+    let s = "hello-aelang-world";
+    let mid = s->sub(6u, 6u);
+    t_assert(mid->equal("aelang"), "string->sub->equal");
+    t_assert(s->as_view()->sub(6u, 6u)->contain(b'g'), "string->as_view->sub->contain");
+    t_assert(!s->is_empty(), "string->is_empty");
+
+    // 2. Reference receiver, permission narrowing, set target, and defer
+    let raw = var [4u]i32{ 10, 20, 30, 40 };
+    let sl = Slice$[i32]::from_array$[4u](raw);
+    set sl->at(1u) = 200;
+    t_assert_eq$[i32](*(sl->at(1u)), 200, "set sl->at(1u)");
+    sl->reverse();
+    t_assert_eq$[i32](*(sl->at(0u)), 40, "sl->reverse [0]");
+    t_assert_eq$[i32](*(sl->at(2u)), 200, "sl->reverse [2]");
+
+    // 3. Buffer + FixedArena with defer destroy + generic method segment on Allocator
+    let backing = var @zeroed([1024u]u8);
+    let arena = var FixedArena::from_array$[1024u](backing);
+    let alloc = arena->as_allocator();
+    let buf = var Buffer::new(alloc);
+    defer buf->destroy();
+    t_assert(buf->push_string("abc") is ::Success, "buf->push_string is ::Success");
+    t_assert(buf->push_byte(b'!') is ::Success, "buf->push_byte is ::Success");
+    t_assert(buf->as_string()->equal("abc!"), "buf->as_string->equal");
+    t_assert_eq$[usize](buf->len(), 4u, "buf->len");
+
+    let p_res = alloc->alloc$[u64](2u);
+    t_assert(p_res is ::Value, "alloc->alloc$[u64] ok");
+    let p = p_res as ::Value;
+    set p = 123_u64;
+    set @offset(p, 1u) = 456_u64;
+    t_assert_eq$[u64](*p + *@offset(p, 1u), 579_u64, "alloc->alloc$[u64] values");
+    alloc->free$[u64](p, 2u);
+
+    // 4. Primitives & Simd chained methods
+    let v0 = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
+    let v1 = v0->add(Simd$[u32, 4u]::splat(10_u32))->rotate_left$[1u]();
+    t_assert_eq$[u32](v1->extract(0u), 12_u32, "simd chain [0]");
+    t_assert_eq$[u32](v1->extract(3u), 11_u32, "simd chain [3]");
+    t_assert_eq$[u32](u32::MAX->count_ones(), 32_u32, "u32::MAX->count_ones");
+}

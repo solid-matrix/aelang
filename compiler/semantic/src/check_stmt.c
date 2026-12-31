@@ -504,12 +504,15 @@ const SemanticStmt *sema_check_stmt(
         while (inner != NULL && inner->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
             inner = ((const SyntaxParenthesizedExpr *)inner)->expression;
         }
-        if (inner == NULL || inner->kind != SYNTAX_KIND_CALL_EXPR) {
+        if (inner == NULL ||
+            (inner->kind != SYNTAX_KIND_CALL_EXPR && inner->kind != SYNTAX_KIND_METHOD_CALL_EXPR)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_EXPR_STATEMENT, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, es->header.span);
             return NULL;
         }
         bool is_never = false;
-        const SemanticExpr *call_expr = sema_check_call_stmt(ctx, fn_ctx, (const SyntaxCallExpr *)inner, &is_never);
+        const SemanticExpr *call_expr = (inner->kind == SYNTAX_KIND_CALL_EXPR)
+            ? sema_check_call_stmt(ctx, fn_ctx, (const SyntaxCallExpr *)inner, &is_never)
+            : sema_check_method_call_stmt(ctx, fn_ctx, (const SyntaxMethodCallExpr *)inner, &is_never);
         *out_has_normal_succ = !is_never;
         if (fn_ctx->is_def_check) return NULL;
         SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_EXPR, es->header.span);

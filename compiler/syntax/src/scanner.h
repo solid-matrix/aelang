@@ -49,6 +49,7 @@ typedef enum TokenKind {
     // Operators and punctuation
     TOKEN_PLUS,          // +
     TOKEN_MINUS,         // -
+    TOKEN_ARROW,         // ->
     TOKEN_STAR,          // *
     TOKEN_SLASH,         // /
     TOKEN_PERCENT,       // %

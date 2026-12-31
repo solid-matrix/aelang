@@ -537,6 +537,41 @@ static void test_fmt_decl_signature(void) {
         TEST_ASSERT_EQUAL_STRING("@public @const\nlet ZERO: &readonly i32 = var 0_i32;", (const char *)z_all.data);
     }
 
+    /* Receiver method call `->` formatting (single-line, generic args, multiline chains, defer, set) */
+    {
+        const char *mc_in =
+            "func f(list: &List$[i32], alloc: Allocator) {\n"
+            "    defer list -> destroy();\n"
+            "    let _p = alloc -> alloc$[i32](4u);\n"
+            "    set list -> at(0u) = 42;\n"
+            "    let _a = list -> as_view() -> sub(0u, 2u);\n"
+            "    let _b = list\n"
+            "        // chain comment\n"
+            "        -> as_view()\n"
+            "        -> sub(0u, 2u);\n"
+            "}\n";
+        const char *mc_want =
+            "func f(list: &List$[i32], alloc: Allocator) {\n"
+            "    defer list->destroy();\n"
+            "    let _p = alloc->alloc$[i32](4u);\n"
+            "    set list->at(0u) = 42;\n"
+            "    let _a = list->as_view()->sub(0u, 2u);\n"
+            "    let _b = list\n"
+            "        // chain comment\n"
+            "        ->as_view()\n"
+            "        ->sub(0u, 2u);\n"
+            "}\n";
+        const Source *mcsrc = ae_source_manager_add_buffer(sm, "mc_fmt.ae", ae_string_view_from_cstr(mc_in));
+        FmtResult mcfr = ae_fmt_source(mcsrc, arena);
+        TEST_ASSERT_TRUE(mcfr.ok);
+        TEST_ASSERT_EQUAL_STRING(mc_want, (const char *)mcfr.formatted.data);
+
+        const Source *mcsrc2 = ae_source_manager_add_buffer(sm, "mc_fmt2.ae", mcfr.formatted);
+        FmtResult mcfr2 = ae_fmt_source(mcsrc2, arena);
+        TEST_ASSERT_TRUE(mcfr2.ok);
+        TEST_ASSERT_FALSE(mcfr2.changed);
+    }
+
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }

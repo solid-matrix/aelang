@@ -191,6 +191,13 @@ static void test_parser_edge_diagnostics(void) {
     test_assert_err_str("let A$[]::x:T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 7, 7);
     test_assert_err_str("let A$[T,]::x:T;", SYNTAX_ERROR_TRAILING_COMMA, 8, 9);
 
+    /* Receiver method call `->` error cases */
+    test_assert_err_str("func f(){a->foo;}", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 15, 15);
+    test_assert_err_str("func f(){a->();}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 12, 12);
+    test_assert_err_str("func f(){a->foo(1,);}", SYNTAX_ERROR_TRAILING_COMMA, 17, 18);
+    test_assert_err_str("func f(){a->foo$[]();}", SYNTAX_ERROR_EXPECTED_GENERIC_ARGUMENT, 17, 17);
+    test_assert_err_str("func f(){let x = ->a();}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
+
     /* Deep nesting protection across all recursive grammar constructs */
     assert_deep_nesting_error("let x:", "[1]", "T", "", ";", "deep_arr.ae");
     assert_deep_nesting_error("let x:", "& ", "T", "", ";", "deep_ref.ae");
@@ -202,6 +209,7 @@ static void test_parser_edge_diagnostics(void) {
     assert_deep_nesting_error("func f(){if(a){}", "else if(a){}", "", "", "}", "deep_elif.ae");
     assert_deep_nesting_error("func f(){", "match(a)::A{", "", "}", "}", "deep_match.ae");
     assert_deep_nesting_error("let x:T=", "f(", "1", ")", ";", "deep_call.ae");
+    assert_deep_nesting_error("let x:T=", "a->f(", "1", ")", ";", "deep_mc.ae");
     assert_deep_nesting_error("let x:T=", "T{", "1", "}", ";", "deep_comp.ae");
 }
 

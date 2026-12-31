@@ -90,6 +90,7 @@ typedef enum SyntaxKind {
     SYNTAX_KIND_MATCH_STMT             = SYNTAX_CATEGORY_STMT | 49u,
     SYNTAX_KIND_MATCH_ARM              = SYNTAX_CATEGORY_AUX  | 50u,
     SYNTAX_KIND_MATCH_CASE             = SYNTAX_CATEGORY_AUX  | 51u,
+    SYNTAX_KIND_METHOD_CALL_EXPR       = SYNTAX_CATEGORY_EXPR | 52u,
 } SyntaxKind;
 
 static inline bool ae_syntax_kind_is_decl(SyntaxKind kind) {
@@ -469,6 +470,15 @@ typedef struct SyntaxCallExpr {
     Span op_span;
     SyntaxNodeSlice arguments;
 } SyntaxCallExpr;
+
+typedef struct SyntaxMethodCallExpr {
+    SyntaxNode header;
+    const SyntaxNode *receiver;
+    Span arrow_span;
+    const SyntaxNameSegment *method;
+    Span op_span;
+    SyntaxNodeSlice arguments;
+} SyntaxMethodCallExpr;
 
 typedef struct SyntaxIndexExpr {
     SyntaxNode header;

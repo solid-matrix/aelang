@@ -408,16 +408,20 @@ static void fmt_decl_annotations(
     (void)emit_leading_comments(f, next_token_off, 0u, false);
 }
 
+static void fmt_name_segment(FmtCtx *f, const SyntaxNameSegment *seg, uint32_t indent) {
+    buf_put_sv(&f->out, seg->identifier->value);
+    if (seg->generic_arguments.count > 0u) {
+        size_t open_br = find_char_forward(f, seg->identifier->header.span.end, seg->header.span.end, '[');
+        size_t close_br = seg->header.span.end - 1u;
+        fmt_delimited_list(f, "$[", ']', open_br, close_br, seg->generic_arguments, indent);
+    }
+}
+
 static void fmt_named(FmtCtx *f, const SyntaxNamed *named, uint32_t indent) {
     for (size_t i = 0u; i < named->segments.count; ++i) {
         if (i > 0u) buf_puts(&f->out, "::");
         const SyntaxNameSegment *seg = (const SyntaxNameSegment *)named->segments.data[i];
-        buf_put_sv(&f->out, seg->identifier->value);
-        if (seg->generic_arguments.count > 0u) {
-            size_t open_br = find_char_forward(f, seg->identifier->header.span.end, seg->header.span.end, '[');
-            size_t close_br = seg->header.span.end - 1u;
-            fmt_delimited_list(f, "$[", ']', open_br, close_br, seg->generic_arguments, indent);
-        }
+        fmt_name_segment(f, seg, indent);
     }
 }
 
@@ -747,6 +751,25 @@ static void fmt_expr(FmtCtx *f, const SyntaxNode *node, uint32_t indent, uint32_
         size_t open_p = ce->op_span.begin;
         size_t close_p = ce->header.span.end - 1u;
         fmt_delimited_list(f, "(", ')', open_p, close_p, ce->arguments, indent);
+        break;
+    }
+
+    case SYNTAX_KIND_METHOD_CALL_EXPR: {
+        const SyntaxMethodCallExpr *mc = (const SyntaxMethodCallExpr *)node;
+        fmt_expr(f, mc->receiver, indent, bin_chain_indent, false);
+        uint32_t call_indent = indent;
+        if (gap_has_newline_or_comment(f, mc->receiver->span.end, mc->arrow_span.begin)) {
+            call_indent = indent + 1u;
+            emit_trailing_inline_comment(f, mc->receiver->span.end);
+            buf_putc(&f->out, '\n');
+            (void)emit_leading_comments(f, mc->arrow_span.begin, call_indent, false);
+            buf_indent(&f->out, call_indent);
+        }
+        buf_puts(&f->out, "->");
+        fmt_name_segment(f, mc->method, call_indent);
+        size_t open_p = mc->op_span.begin;
+        size_t close_p = mc->header.span.end - 1u;
+        fmt_delimited_list(f, "(", ')', open_p, close_p, mc->arguments, call_indent);
         break;
     }
 
