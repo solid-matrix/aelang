@@ -180,7 +180,7 @@ static void hash_build_env_header(
     bool whole_program_module,
     bool verify_module
 ) {
-    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V3");
+    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V4");
     cli_sha256_update_cstr(h, AE_VERSION_STRING);
     cli_sha256_update_cstr(h, AE_HOST_TARGET_STR);
     cli_sha256_update_u32(h, (uint32_t)sizeof(void *));
@@ -274,6 +274,298 @@ static void compute_dep_closure_hash(
         }
     }
     cli_sha256_final_hex(&h, out_hex);
+}
+
+/* Structural dep-fine hashing helpers: independent of unstable sequential TypeId/FuncId/GlobalId/RodataId
+ * while catching layout, folded-constant, and cross-project generic argument changes. */
+typedef struct DepHashCtx {
+    const SemanticProgram *prog;
+    CliSha256 *h;
+    uint8_t *type_vis;
+    uint32_t *type_ord;
+    uint32_t next_type_ord;
+} DepHashCtx;
+
+static void hash_dep_type(DepHashCtx *c, SemanticTypeId tid) {
+    if (tid == SEMANTIC_INVALID_ID || tid >= c->prog->types.count) {
+        cli_sha256_update_u32(c->h, 0xFFFF0000u);
+        return;
+    }
+    if (c->type_vis[tid]) {
+        cli_sha256_update_u32(c->h, 0xFFFF0001u);
+        cli_sha256_update_u32(c->h, c->type_ord[tid]);
+        return;
+    }
+    c->type_vis[tid] = 1u;
+    c->type_ord[tid] = c->next_type_ord++;
+    const SemanticType *t = &c->prog->types.data[tid];
+    cli_sha256_update_u32(c->h, (uint32_t)t->kind);
+    cli_sha256_update_u64(c->h, t->size);
+    cli_sha256_update_u64(c->h, t->align);
+    cli_sha256_update_u32(c->h, (t->is_complete ? 1u : 0u) | (t->is_intrinsic ? 2u : 0u));
+    switch (t->kind) {
+    case SEMANTIC_TYPE_STRUCT:
+    case SEMANTIC_TYPE_UNION:
+        cli_sha256_update_u64(c->h, (uint64_t)t->data.record.fields.count);
+        for (size_t i = 0; i < t->data.record.fields.count; ++i) {
+            cli_sha256_update_u64(c->h, t->data.record.fields.data[i].offset);
+            hash_dep_type(c, t->data.record.fields.data[i].type_id);
+        }
+        break;
+    case SEMANTIC_TYPE_ENUM:
+        hash_dep_type(c, t->data.enum_info.underlying_type_id);
+        break;
+    case SEMANTIC_TYPE_VARIANT:
+        cli_sha256_update_u64(c->h, t->data.variant_info.payload_offset);
+        hash_dep_type(c, t->data.variant_info.tag_type_id);
+        cli_sha256_update_u64(c->h, (uint64_t)t->data.variant_info.cases.count);
+        for (size_t i = 0; i < t->data.variant_info.cases.count; ++i) {
+            cli_sha256_update_u64(c->h, t->data.variant_info.cases.data[i].tag_value);
+            hash_dep_type(c, t->data.variant_info.cases.data[i].payload_type_id);
+        }
+        break;
+    case SEMANTIC_TYPE_ARRAY:
+        cli_sha256_update_u64(c->h, t->data.array_info.length);
+        hash_dep_type(c, t->data.array_info.element_type_id);
+        break;
+    case SEMANTIC_TYPE_SIMD:
+    case SEMANTIC_TYPE_SIMD_MASK:
+        cli_sha256_update_u32(c->h, t->data.simd_info.lane_count);
+        hash_dep_type(c, t->data.simd_info.element_type_id);
+        break;
+    case SEMANTIC_TYPE_REFERENCE:
+        cli_sha256_update_u32(c->h, (uint32_t)t->data.ref_info.modifier);
+        hash_dep_type(c, t->data.ref_info.pointee_type_id);
+        break;
+    case SEMANTIC_TYPE_FUNCTION:
+        cli_sha256_update_u32(c->h, (uint32_t)t->data.func_info.call_conv);
+        cli_sha256_update_u32(c->h, (uint32_t)t->data.func_info.return_kind);
+        cli_sha256_update_u64(c->h, (uint64_t)t->data.func_info.parameter_types.count);
+        for (size_t i = 0; i < t->data.func_info.parameter_types.count; ++i) {
+            hash_dep_type(c, t->data.func_info.parameter_types.data[i]);
+        }
+        if (t->data.func_info.return_kind == SEMANTIC_RETURN_VALUE) {
+            hash_dep_type(c, t->data.func_info.return_type_id);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void hash_dep_const(DepHashCtx *c, const SemanticConstValue *cv) {
+    cli_sha256_update_u32(c->h, (uint32_t)cv->kind);
+    hash_dep_type(c, cv->type_id);
+    switch (cv->kind) {
+    case SEMANTIC_CONST_ZERO:
+    case SEMANTIC_CONST_NULL_REF:
+        break;
+    case SEMANTIC_CONST_BOOL:
+        cli_sha256_update_u32(c->h, cv->data.bool_val ? 1u : 0u);
+        break;
+    case SEMANTIC_CONST_INT:
+        cli_sha256_update_u64(c->h, cv->data.int_bits);
+        break;
+    case SEMANTIC_CONST_FLOAT:
+        cli_sha256_update_u64(c->h, cv->data.float_bits);
+        break;
+    case SEMANTIC_CONST_NUMERIC_ADDR:
+        cli_sha256_update_u64(c->h, cv->data.addr_bits);
+        break;
+    case SEMANTIC_CONST_RODATA_PTR:
+        cli_sha256_update_u64(c->h, cv->data.rodata_ptr.byte_offset);
+        if (cv->data.rodata_ptr.rodata_id < c->prog->rodata.count) {
+            cli_sha256_update_sv(c->h, c->prog->rodata.data[cv->data.rodata_ptr.rodata_id].bytes);
+        }
+        break;
+    case SEMANTIC_CONST_GLOBAL_ADDR:
+        cli_sha256_update_u64(c->h, cv->data.global_addr.byte_offset);
+        if (cv->data.global_addr.global_id < c->prog->globals.count) {
+            const SemanticGlobal *tg = &c->prog->globals.data[cv->data.global_addr.global_id];
+            cli_sha256_update_sv(c->h, tg->link_name);
+            cli_sha256_update_u32(c->h, (uint32_t)tg->linkage);
+        }
+        break;
+    case SEMANTIC_CONST_FUNC_ADDR:
+        if (cv->data.func_id < c->prog->functions.count) {
+            const SemanticFunction *tf = &c->prog->functions.data[cv->data.func_id];
+            cli_sha256_update_sv(c->h, tf->link_name);
+            cli_sha256_update_u32(c->h, (uint32_t)tf->linkage);
+        }
+        break;
+    case SEMANTIC_CONST_COMPOSITE:
+        cli_sha256_update_u32(c->h, cv->data.composite.variant_case_index);
+        cli_sha256_update_u32(c->h, cv->data.composite.union_field_index);
+        cli_sha256_update_u64(c->h, (uint64_t)cv->data.composite.elements.count);
+        for (size_t i = 0; i < cv->data.composite.elements.count; ++i) {
+            hash_dep_const(c, &cv->data.composite.elements.data[i]);
+        }
+        break;
+    }
+}
+
+static void hash_dep_expr(DepHashCtx *c, const SemanticExpr *e) {
+    if (e == NULL) {
+        cli_sha256_update_u32(c->h, 0xFFFE0000u);
+        return;
+    }
+    cli_sha256_update_u32(c->h, (uint32_t)e->kind);
+    hash_dep_type(c, e->type_id);
+    switch (e->kind) {
+    case SEMANTIC_EXPR_CONST:
+        hash_dep_const(c, &e->data.const_val);
+        break;
+    case SEMANTIC_EXPR_LOCAL_REF:
+        cli_sha256_update_u32(c->h, e->data.local_id);
+        break;
+    case SEMANTIC_EXPR_GLOBAL_REF:
+        if (e->data.global_id < c->prog->globals.count) {
+            const SemanticGlobal *tg = &c->prog->globals.data[e->data.global_id];
+            cli_sha256_update_sv(c->h, tg->link_name);
+            cli_sha256_update_u32(c->h, (uint32_t)tg->linkage);
+        }
+        break;
+    case SEMANTIC_EXPR_FUNC_REF:
+        if (e->data.func_id < c->prog->functions.count) {
+            const SemanticFunction *tf = &c->prog->functions.data[e->data.func_id];
+            cli_sha256_update_sv(c->h, tf->link_name);
+            cli_sha256_update_u32(c->h, (uint32_t)tf->linkage);
+            hash_dep_type(c, tf->signature_type_id);
+        }
+        break;
+    case SEMANTIC_EXPR_UNARY:
+        cli_sha256_update_u32(c->h, (uint32_t)e->data.unary.op);
+        hash_dep_expr(c, e->data.unary.operand);
+        break;
+    case SEMANTIC_EXPR_BINARY:
+        cli_sha256_update_u32(c->h, (uint32_t)e->data.binary.op);
+        hash_dep_expr(c, e->data.binary.left);
+        hash_dep_expr(c, e->data.binary.right);
+        break;
+    case SEMANTIC_EXPR_FIELD_ACCESS:
+        cli_sha256_update_u32(c->h, e->data.field_access.field_index);
+        cli_sha256_update_u32(c->h, e->data.field_access.is_ref_projection ? 1u : 0u);
+        hash_dep_expr(c, e->data.field_access.base);
+        break;
+    case SEMANTIC_EXPR_INDEX:
+        cli_sha256_update_u32(c->h, e->data.index_expr.is_ref_projection ? 1u : 0u);
+        hash_dep_expr(c, e->data.index_expr.base);
+        hash_dep_expr(c, e->data.index_expr.index);
+        break;
+    case SEMANTIC_EXPR_CALL:
+        hash_dep_expr(c, e->data.call.callee);
+        cli_sha256_update_u64(c->h, (uint64_t)e->data.call.arguments.count);
+        for (size_t i = 0; i < e->data.call.arguments.count; ++i) {
+            hash_dep_expr(c, e->data.call.arguments.data[i]);
+        }
+        break;
+    case SEMANTIC_EXPR_VARIANT_IS:
+    case SEMANTIC_EXPR_VARIANT_AS:
+        cli_sha256_update_u32(c->h, e->data.variant_op.case_index);
+        hash_dep_expr(c, e->data.variant_op.base);
+        break;
+    case SEMANTIC_EXPR_COMPOSITE:
+        cli_sha256_update_u32(c->h, e->data.composite.variant_case_index);
+        cli_sha256_update_u64(c->h, (uint64_t)e->data.composite.items.count);
+        for (size_t i = 0; i < e->data.composite.items.count; ++i) {
+            cli_sha256_update_u32(c->h, e->data.composite.items.data[i].target_index);
+            hash_dep_expr(c, e->data.composite.items.data[i].value);
+        }
+        break;
+    case SEMANTIC_EXPR_BUILTIN:
+        cli_sha256_update_u32(c->h, (uint32_t)e->data.builtin.op);
+        hash_dep_expr(c, e->data.builtin.operand);
+        hash_dep_expr(c, e->data.builtin.second_operand);
+        break;
+    case SEMANTIC_EXPR_UNINIT:
+        break;
+    case SEMANTIC_EXPR_ARRAY_FILL:
+        hash_dep_expr(c, e->data.array_fill.element);
+        break;
+    }
+}
+
+static void hash_dep_stmt(DepHashCtx *c, const SemanticStmt *s) {
+    if (s == NULL) {
+        cli_sha256_update_u32(c->h, 0xFFFD0000u);
+        return;
+    }
+    cli_sha256_update_u32(c->h, (uint32_t)s->kind);
+    switch (s->kind) {
+    case SEMANTIC_STMT_BLOCK:
+        cli_sha256_update_u64(c->h, (uint64_t)s->data.block.statements.count);
+        for (size_t i = 0; i < s->data.block.statements.count; ++i) {
+            hash_dep_stmt(c, s->data.block.statements.data[i]);
+        }
+        break;
+    case SEMANTIC_STMT_LOCAL_INIT:
+        cli_sha256_update_u32(c->h, s->data.local_init.local_id);
+        hash_dep_expr(c, s->data.local_init.initializer);
+        break;
+    case SEMANTIC_STMT_SET:
+        hash_dep_expr(c, s->data.set_stmt.lhs);
+        hash_dep_expr(c, s->data.set_stmt.rhs);
+        break;
+    case SEMANTIC_STMT_IF:
+        hash_dep_expr(c, s->data.if_stmt.condition);
+        hash_dep_stmt(c, s->data.if_stmt.then_block);
+        hash_dep_stmt(c, s->data.if_stmt.else_branch);
+        break;
+    case SEMANTIC_STMT_MATCH:
+        hash_dep_expr(c, s->data.match_stmt.scrutinee);
+        cli_sha256_update_u64(c->h, (uint64_t)s->data.match_stmt.arms.count);
+        for (size_t i = 0; i < s->data.match_stmt.arms.count; ++i) {
+            const SemanticMatchArm *arm = &s->data.match_stmt.arms.data[i];
+            cli_sha256_update_u32(c->h, arm->case_count);
+            for (uint32_t k = 0; k < arm->case_count; ++k) {
+                cli_sha256_update_u32(c->h, arm->case_indices[k]);
+            }
+            cli_sha256_update_u32(c->h, arm->has_binding ? 1u : 0u);
+            if (arm->has_binding) cli_sha256_update_u32(c->h, arm->binding_local);
+            hash_dep_stmt(c, arm->body_block);
+        }
+        hash_dep_stmt(c, s->data.match_stmt.else_block);
+        break;
+    case SEMANTIC_STMT_WHILE:
+        hash_dep_expr(c, s->data.while_stmt.condition);
+        hash_dep_stmt(c, s->data.while_stmt.body_block);
+        break;
+    case SEMANTIC_STMT_DEFER:
+        hash_dep_stmt(c, s->data.defer_stmt.statement);
+        break;
+    case SEMANTIC_STMT_BREAK:
+    case SEMANTIC_STMT_CONTINUE:
+        break;
+    case SEMANTIC_STMT_RETURN:
+        hash_dep_expr(c, s->data.return_stmt.value);
+        break;
+    case SEMANTIC_STMT_EXPR:
+        hash_dep_expr(c, s->data.expr_stmt.expression);
+        break;
+    }
+}
+
+static int cmp_sv_lex(StringView a, StringView b) {
+    size_t n = a.length < b.length ? a.length : b.length;
+    if (n > 0) {
+        int r = memcmp(a.data, b.data, n);
+        if (r != 0) return r;
+    }
+    if (a.length < b.length) return -1;
+    if (a.length > b.length) return 1;
+    return 0;
+}
+
+static int cmp_fn_link_name(const void *pa, const void *pb) {
+    const SemanticFunction *a = *(const SemanticFunction *const *)pa;
+    const SemanticFunction *b = *(const SemanticFunction *const *)pb;
+    return cmp_sv_lex(a->link_name, b->link_name);
+}
+
+static int cmp_gl_link_name(const void *pa, const void *pb) {
+    const SemanticGlobal *a = *(const SemanticGlobal *const *)pa;
+    const SemanticGlobal *b = *(const SemanticGlobal *const *)pb;
+    return cmp_sv_lex(a->link_name, b->link_name);
 }
 
 /* ========================================================================= */
@@ -992,24 +1284,90 @@ static int run_compile_pipeline(
                 cli_sha256_update_u64(&dh, (uint64_t)pid);
                 cli_sha256_update_cstr(&dh, dep_lib_paths[pid]);
                 cli_sha256_update(&dh, dep_closure_hex, 64u);
+
+                const SemanticFunction **dep_fns = (const SemanticFunction **)ae_arena_calloc(
+                    arena, prog->functions.count > 0 ? prog->functions.count : 1u, sizeof(const SemanticFunction *)
+                );
+                size_t dep_fn_cnt = 0u;
                 for (size_t f = 0u; f < prog->functions.count; ++f) {
                     const SemanticFunction *fn = &prog->functions.data[f];
                     if (fn->project_id != (uint32_t)pid) continue;
                     if (fn_reach != NULL && !fn_reach[f]) continue;
-                    cli_sha256_update_u32(&dh, 1u);
-                    cli_sha256_update_sv(&dh, fn->link_name);
-                    cli_sha256_update_u32(&dh, (uint32_t)fn->linkage);
-                    cli_sha256_update_u32(&dh, fn->body != NULL ? 1u : 0u);
+                    dep_fns[dep_fn_cnt++] = fn;
                 }
+                if (dep_fn_cnt > 1u) {
+                    qsort(dep_fns, dep_fn_cnt, sizeof(const SemanticFunction *), cmp_fn_link_name);
+                }
+
+                const SemanticGlobal **dep_gls = (const SemanticGlobal **)ae_arena_calloc(
+                    arena, prog->globals.count > 0 ? prog->globals.count : 1u, sizeof(const SemanticGlobal *)
+                );
+                size_t dep_gl_cnt = 0u;
                 for (size_t g = 0u; g < prog->globals.count; ++g) {
                     const SemanticGlobal *gl = &prog->globals.data[g];
                     if (gl->project_id != (uint32_t)pid) continue;
                     if (glob_reach != NULL && !glob_reach[g]) continue;
+                    dep_gls[dep_gl_cnt++] = gl;
+                }
+                if (dep_gl_cnt > 1u) {
+                    qsort(dep_gls, dep_gl_cnt, sizeof(const SemanticGlobal *), cmp_gl_link_name);
+                }
+
+                DepHashCtx dctx_h;
+                dctx_h.prog = prog;
+                dctx_h.h = &dh;
+                dctx_h.type_vis = (uint8_t *)ae_arena_calloc(
+                    arena, prog->types.count > 0 ? prog->types.count : 1u, sizeof(uint8_t)
+                );
+                dctx_h.type_ord = (uint32_t *)ae_arena_calloc(
+                    arena, prog->types.count > 0 ? prog->types.count : 1u, sizeof(uint32_t)
+                );
+                dctx_h.next_type_ord = 0u;
+
+                cli_sha256_update_u64(&dh, (uint64_t)dep_fn_cnt);
+                for (size_t f = 0u; f < dep_fn_cnt; ++f) {
+                    const SemanticFunction *fn = dep_fns[f];
+                    cli_sha256_update_u32(&dh, 1u);
+                    cli_sha256_update_sv(&dh, fn->link_name);
+                    cli_sha256_update_u32(&dh, (uint32_t)fn->linkage);
+                    cli_sha256_update_u32(&dh, (fn->body != NULL ? 1u : 0u) |
+                                               (fn->is_cold ? 2u : 0u) |
+                                               (fn->is_noinline ? 4u : 0u));
+                    hash_dep_type(&dctx_h, fn->signature_type_id);
+                    if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) {
+                        cli_sha256_update_u32(&dh, (uint32_t)fn->intrinsic.kind);
+                        cli_sha256_update_u32(&dh, (uint32_t)fn->intrinsic.success_order);
+                        cli_sha256_update_u32(&dh, (uint32_t)fn->intrinsic.failure_order);
+                        cli_sha256_update_u64(&dh, fn->intrinsic.const_arg);
+                        hash_dep_type(&dctx_h, fn->intrinsic.target_type_id);
+                        hash_dep_type(&dctx_h, fn->intrinsic.aux_type_id);
+                    }
+                    cli_sha256_update_u64(&dh, (uint64_t)fn->locals.count);
+                    for (size_t l = 0u; l < fn->locals.count; ++l) {
+                        const SemanticLocal *loc = &fn->locals.data[l];
+                        cli_sha256_update_u32(&dh, (loc->is_parameter ? 1u : 0u) |
+                                                   (loc->is_stack_storage ? 2u : 0u));
+                        hash_dep_type(&dctx_h, loc->type_id);
+                        hash_dep_type(&dctx_h, loc->storage_type_id);
+                    }
+                    if (fn->body != NULL) {
+                        hash_dep_stmt(&dctx_h, fn->body);
+                    }
+                }
+
+                cli_sha256_update_u64(&dh, (uint64_t)dep_gl_cnt);
+                for (size_t g = 0u; g < dep_gl_cnt; ++g) {
+                    const SemanticGlobal *gl = dep_gls[g];
                     cli_sha256_update_u32(&dh, 2u);
                     cli_sha256_update_sv(&dh, gl->link_name);
                     cli_sha256_update_u32(&dh, (uint32_t)gl->linkage);
                     cli_sha256_update_u32(&dh, (uint32_t)gl->storage_kind);
                     cli_sha256_update_u32(&dh, gl->has_initializer ? 1u : 0u);
+                    hash_dep_type(&dctx_h, gl->type_id);
+                    hash_dep_type(&dctx_h, gl->storage_type_id);
+                    if (gl->has_initializer) {
+                        hash_dep_const(&dctx_h, &gl->initializer);
+                    }
                 }
                 cli_sha256_final_hex(&dh, dep_fine_hex);
             }

@@ -864,8 +864,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 
 - **`link_name`（供 `ae_ir` 直接作为 LLVM 符号名）**：
   - `@export("sym")`、`@import("sym")`、`@import(lib_key, "sym")`：直接使用声明的 C 级逻辑符号名 `"sym"`（无额外前缀修饰，由目标 ABI 在代码生成/链接阶段应用标准符号修饰）；
-  - 普通内部对象、函数与单态化实例：采用带长度前缀的确定性、无平台非法字符的修饰规则 `_AE_<len>_<project_key>[_N_<len>_<ns_path>][_T_<len>_<owner>]_D_<len>_<decl_name>[_G_<args>]`，其中泛型实参使用由规范 `TypeId` 与常量值编码派生的稳定摘要，保证跨次编译完全确定且不与 C 符号或 `__ae_*` 冲突；
-  - `@intrinsic` 函数：采用 `_AE_intrinsic_<id>_<name>`（供 `ir` 发射 `internal alwaysinline` 定义，取函数引用时天然提供可调用入口）。
+  - 普通内部对象、函数、`@intrinsic` 函数与单态化实例：统一采用带长度前缀、与全局顺序编号无关的规范结构化修饰规则 `_AE_<len>_<project_key>[_N_<len>_<ns_seg>...][_T_<len>_<owner>]_D_<len>_<decl_name>[_G<n>(_C<usize>_|_Y<canonical_type>)...]`，其中类型实参按完整结构（基础类型、引用权限、数组/SIMD 长度、函数签名、名义类型所属项目/命名空间/泛型实参）递归编码，彻底独立于易漂移的 `TypeId`/`FunctionId` 顺序编号，保证跨模块增量缓存稳定且不与 C 符号或 `__ae_*` 冲突（`@intrinsic` 函数仍由 `ir` 按 `internal alwaysinline` 发射）。
 - **`qualified_name`（供 `@function()` 与运行期 `trap` 位置消息使用）**：
   - 严格遵循语义规范：以 `::` 依次连接本项目内命名空间（省略根命名空间）、关联类型名（如有）与函数名，不含项目名、依赖键、泛型形参与泛型实参（例如 `math::Vector::scale`）。
 
