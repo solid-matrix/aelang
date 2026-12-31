@@ -3402,6 +3402,20 @@ static void test_semantic_storage_var_uninit_and_filled(void) {
     assert_err_res(run_single_app(sm, ast, out, "struct B$[T] { v: T }\n@static let B$[T]::G: &T = @zeroed(T);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "generic assoc @static without var");
     assert_err_res(run_single_app(sm, ast, out, "struct B$[T] { v: T }\nlet B$[T]::G: &T = var @zeroed(T);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "generic assoc var without @static");
 
+    /* 2b. Negative: `var` expression outside direct `let` initializer -> INVALID_STORAGE_PRIMITIVE (304) */
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let _x = (var 0); }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "parenthesized (var 0) in local let");
+    assert_err_res(run_single_app(sm, ast, out, "func g(p: &i32) { let _p = p; }\nfunc f() { g(var 0); }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var in call arg");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let p = var 0; set p = var 1; }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var in set rhs");
+    assert_err_res(run_single_app(sm, ast, out, "func f(): &i32 { return var 0; }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var in return");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { var 0; }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var as expr stmt");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let _p = var var 0; }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "nested var var");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { if (var true) {} }\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var in if condition");
+    assert_err_res(run_single_app(sm, ast, out, "@static let X: &i32 = (var 0);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "parenthesized (var 0) in @static let");
+    assert_err_res(run_single_app(sm, ast, out, "@static let X: &&i32 = var var 0;\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "nested var var in @static let");
+    assert_err_res(run_single_app(sm, ast, out, "let S: usize = @sizeof(Array$[u8, var 1u]);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "var in const expr");
+    /* Positive: &&T / &&readonly T / &&func() in semantic type resolution */
+    assert_ok_res(run_single_app(sm, ast, out, "func cb() {}\nfunc f(x: &&readonly i32, fp: &&func()) { let _a = **x; let _b = *fp; }\n", opts), "&&readonly i32 and &&func() in semantic");
+
     /* 3. Negative: removed old storage builtins -> UNKNOWN_BUILTIN (305) (note: @var() is a syntax error since `var` is a keyword) */
     assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @var_uninit(i32); }\n", opts), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "removed @var_uninit()");
     assert_err_res(run_single_app(sm, ast, out, "let X: &readonly i32 = @const(1);\n", opts), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "removed @const()");

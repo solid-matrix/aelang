@@ -80,7 +80,7 @@ typedef enum TokenKind {
     TOKEN_COLON_COLON,   // ::
     TOKEN_SEMICOLON,     // ;
     TOKEN_EQUAL,         // =
-    TOKEN_DOLLAR,        // $
+    TOKEN_DOLLAR_LBRACKET, // $[
     TOKEN_AT,            // @
 } TokenKind;
 

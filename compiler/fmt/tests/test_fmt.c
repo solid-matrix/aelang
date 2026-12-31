@@ -57,7 +57,7 @@ static void test_fmt_annotations_and_types(void) {
         "func Atomic::fence_acquire();\n"
         "@public\n"
         "@intrinsic\n"
-        "func Atomic::load_relaxed $ [ T ] ( ptr : & readonly T ) : T\n"
+        "func Atomic::load_relaxed $[ T ] ( ptr : & readonly T ) : T\n"
         "require (@is_type(T,u32)||@is_ref(T));\n",
         "@public @intrinsic\n"
         "func Atomic::fence_acquire();\n"
@@ -66,15 +66,16 @@ static void test_fmt_annotations_and_types(void) {
         "    require (@is_type(T, u32) || @is_ref(T));\n"
     );
 
-    /* Nested references (& &T and & &func) must preserve separating space */
+    /* Nested references (&&T, &&func, &&readonly T) normalize to canonical `& &...` */
     assert_fmt_eq(
-        "@public struct Refs { a: & &T, b: & &func(i32) cdecl: never, c: &readonly &u8, d: Array$[ u8 , 4u ] }\n",
+        "@public struct Refs { a: &&T, b: &&func(i32) cdecl: never, c: &readonly &u8, d: Array$[ u8 , 4u ], e: &&readonly u8 }\n",
         "@public\n"
         "struct Refs {\n"
         "    a: & &T,\n"
         "    b: & &func(i32) cdecl: never,\n"
         "    c: &readonly &u8,\n"
         "    d: Array$[u8, 4u],\n"
+        "    e: & &readonly u8,\n"
         "}\n"
     );
 

@@ -584,7 +584,7 @@ aelang 保证所有完整值类型的全零位模式均为有效表示。
 
 对象类型 `T` 由初值表达式 `init` 独立确定，须为完整值类型。绑定的类型标注不参与 `init` 定型，但返回的引用可在绑定时收窄最外层权限（如 `@const` 产生的 `&readonly T` 可收窄为 `&noaccess T`，局部 `var` 或 `@static` 产生的 `&T` 可收窄为 `&readonly T`、`&writeonly T` 或 `&noaccess T`）。
 
-顶层及类型关联 `let` 中，`@static`、`@const`、`@thread_local` 三者互斥且必须与 `= var expr;` 配对出现：缺少存储期注解而写 `= var expr;`，或携带存储期注解而未写 `= var expr;`（含省略初值），均报编译错误。局部 `let` 不接受声明注解，始终通过 `= var expr;` 创建局部对象。
+`var expr` 在句法上属于最低优先级的前缀表达式，但在语义上**仅允许直接作为 `let` 声明或语句的初值**（不得加外层分组括号，也不得嵌套于其他表达式、参数、`set`、`return`、条件或表达式语句中），否则报编译错误。顶层及类型关联 `let` 中，`@static`、`@const`、`@thread_local` 三者互斥且必须与 `= var expr;` 配对出现：缺少存储期注解而写 `= var expr;`，或携带存储期注解而未写 `= var expr;`（含省略初值），均报编译错误。局部 `let` 不接受声明注解，始终通过 `= var expr;` 创建局部对象。
 
 #### 局部存储
 
@@ -599,7 +599,7 @@ func example() {
     let buf = var @uninit(Array$[u8, 64u]); // 未初始化局部数组对象，绑定类型为 &Array$[u8, 64u]
 
     // let bad: &u8 = var 0;            // 初值类型为 i32
-    // let bad: &i32 = (var 42);        // 语法错误：`var` 不是普通表达式
+    // let bad: &i32 = (var 42);        // 编译错误：var 须直接作为 let 初值，不得加外层括号或用于其他表达式位置
 
     defer {
         set p = 0; // 此时 p 所指对象仍存活

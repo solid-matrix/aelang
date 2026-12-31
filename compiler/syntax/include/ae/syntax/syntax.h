@@ -90,6 +90,7 @@ typedef enum SyntaxKind {
     SYNTAX_KIND_MATCH_ARM              = SYNTAX_CATEGORY_AUX  | 50u,
     SYNTAX_KIND_MATCH_CASE             = SYNTAX_CATEGORY_AUX  | 51u,
     SYNTAX_KIND_METHOD_CALL_EXPR       = SYNTAX_CATEGORY_EXPR | 52u,
+    SYNTAX_KIND_VAR_EXPR               = SYNTAX_CATEGORY_EXPR | 53u,
 } SyntaxKind;
 
 static inline bool ae_syntax_kind_is_decl(SyntaxKind kind) {
@@ -308,8 +309,6 @@ typedef struct SyntaxLetDecl {
     const SyntaxIdentifier *name;
     const SyntaxNode *type;
     const SyntaxNode *initializer;
-    bool is_var_storage;
-    Span var_span;
 } SyntaxLetDecl;
 
 struct SyntaxBlockStmt;
@@ -338,8 +337,6 @@ typedef struct SyntaxLetStmt {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; /* NULL when omitted */
     const SyntaxNode *initializer;
-    bool is_var_storage;
-    Span var_span;
 } SyntaxLetStmt;
 
 typedef struct SyntaxSetStmt {
@@ -416,6 +413,12 @@ typedef struct SyntaxFuncType {
     SyntaxReturnKind return_kind;
     const SyntaxNode *return_type;
 } SyntaxFuncType;
+
+typedef struct SyntaxVarExpr {
+    SyntaxNode header;
+    Span var_span;
+    const SyntaxNode *initializer;
+} SyntaxVarExpr;
 
 typedef struct SyntaxBuiltinExpr {
     SyntaxNode header;
@@ -557,7 +560,6 @@ typedef enum SyntaxDiagnosticCode {
     SYNTAX_ERROR_EXPECTED_EQUAL = 306,
     SYNTAX_ERROR_EXPECTED_LEFT_PAREN = 307,
     SYNTAX_ERROR_EXPECTED_RIGHT_PAREN = 308,
-    SYNTAX_ERROR_EXPECTED_LEFT_BRACKET = 309,
     SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET = 310,
     SYNTAX_ERROR_EXPECTED_LEFT_BRACE = 311,
     SYNTAX_ERROR_EXPECTED_RIGHT_BRACE = 312,

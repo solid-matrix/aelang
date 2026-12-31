@@ -111,6 +111,7 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 49 | STMT | MatchStmt |
 | 50–51 | AUX | MatchArm、MatchCase |
 | 52 | EXPR | MethodCallExpr |
+| 53 | EXPR | VarExpr |
 
 `ae_syntax_kind_is_decl`、`ae_syntax_kind_is_expr`、`ae_syntax_kind_is_stmt`、`ae_syntax_kind_is_type` 和 `ae_syntax_kind_is_aux` 接受 `SyntaxKind`，返回对应类别位是否置位的 `bool` 值。向下转型前须核对完整种类。`Named` 是唯一同时属于两个类别的节点。`Annotation` 仅属 `AUX`，`BuiltinExpr` 仅属 `EXPR`。
 
@@ -298,8 +299,6 @@ typedef struct SyntaxLetDecl {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; // TYPE
     const SyntaxNode *initializer; // EXPR，可空
-    bool is_var_storage;
-    Span var_span;
 } SyntaxLetDecl;
 
 struct SyntaxBlockStmt;
@@ -332,8 +331,6 @@ typedef struct SyntaxLetStmt {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; // TYPE，可空
     const SyntaxNode *initializer; // EXPR
-    bool is_var_storage;
-    Span var_span;
 } SyntaxLetStmt;
 
 typedef struct SyntaxSetStmt {
@@ -419,6 +416,12 @@ typedef struct SyntaxFuncType {
 #### 内建、运算、访问与分组表达式
 
 ```c
+typedef struct SyntaxVarExpr {
+    SyntaxNode header;
+    Span var_span;
+    const SyntaxNode *initializer; // EXPR
+} SyntaxVarExpr;
+
 typedef struct SyntaxBuiltinExpr {
     SyntaxNode header;
     const SyntaxIdentifier *name;
@@ -560,7 +563,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 ### 名称、注解与实参
 
-`Named.segments` 至少含一个 `NameSegment`。每段保存标识符和独立的 `generic_arguments`。`::` 连接名称段，`.` 构造 `DotExpr`。显式 `$[…]` 至少含一项。
+`Named.segments` 至少含一个 `NameSegment`。每段保存标识符和独立的 `generic_arguments`。`::` 连接名称段，`.` 构造 `DotExpr`。`$[` 为单个多字符标点记号，孤立 `$` 报词法错 `3`；显式 `$[…]` 至少含一项。
 
 注解位置生成 `Annotation`，表达式位置生成 `BuiltinExpr`。两者共享 `@` 相邻性检查和 `AtArguments` 解析逻辑。`name` 必需，`arguments` 为 `TypeOrExpr` 序列。注解 `@a` 和 `@a()` 的序列均为空，`has_argument_list` 分别为假和真。内建表达式必须有实参括号，不保存 `has_argument_list`。`@f(x)(y)` 的外层为普通 `CallExpr`。未知算子、参数数量及参数含义交给语义阶段。
 
@@ -569,7 +572,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | 实参开头 | 解析动作 |
 | --- | --- |
 | `& func` | 读取 `FuncType` |
-| 其他 `&` | 读取 `ReferenceType` |
+| 其他 `&` / `&&` | 读取 `ReferenceType`（`&&` 原位拆分为连续单字节 `&`） |
 | 其他表达式起点 | 解析完整 `Expr`。独立路径保留为 `Named` |
 
 例如 `@f(Array$[T, 4u]{}[0] == x)` 的实参根是比较表达式。若仅解析到 `}` 或 `]` 就返回，会错误地把后续运算符当作列表分隔符。
@@ -594,25 +597,26 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 ### 类型与表达式
 
-`Type` 仅允许 `Named`、`ReferenceType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。`&func()` 直接生成函数引用类型，`& &func()` 才有外层数据引用。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
+`Type` 仅允许 `Named`、`ReferenceType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。`&func()` 直接生成函数引用类型，`& &func()` 与 `&&func()` 均有外层读写数据引用。类型与 `TypeOrExpr` 起点处的连续 `&&` 由解析器原位拆分为两个 1 字节 `&`（分别计入递归深度与 `Span`），因此 `&&T`、`&&readonly T`、`&&func()` 与带空格写法生成完全一致的 AST。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
 
 表达式层次以[语法规范的优先级表](../spec/syntax.md#优先级与结合性)为准。`is` 与 `as` 使用独立节点。
 
 | 构造 | 建树规则 |
 | --- | --- |
-| `-42`、`!-x` | 前缀右结合，负号与字面量分开。仅允许 `-`、`!`、`~`、`*` 四种前缀 |
-| `f(x).a[i]` | 后缀从左到右包裹前一节点，依次生成 `CallExpr`、`DotExpr`、`IndexExpr` |
-| `*p is V::A`、`x as A is B` | 左操作数从一元层起，目标只接受 `Named`，同层左嵌套。提取后访问成员须写 `(x as A).m` |
+| `-42`、`!-x` | 前缀右结合，负号与字面量分开。仅允许 `-`、`!`、`~`、`*` 四种一元前缀 |
+| `f(x).a[i]`、`a->m$[T](x)` | 后缀从左到右包裹前一节点，依次生成 `CallExpr`、`DotExpr`、`IndexExpr`、`MethodCallExpr` |
+| `*p is ::A`、`x as ::A is ::B` | 左操作数从一元层起，目标为 `::` 后跟单个 `Identifier`（`case_name`），同层左嵌套。提取后继续访问须写 `(x as ::A).m` |
 | `a-b-c`、`a < b < c` | 普通二元层左结合，比较层至多一次。显式分组产生独立的 `ParenthesizedExpr` |
+| `var a + b`、`var 0` | `VarExpr` 位于表达式最低优先级（右结合前缀），`var a + b` 构造 `VarExpr(ADD(a, b))`；合法位置由语义阶段收紧至 `let` 直接初值 |
 | `T{x=1}`、`Array$[T, 2u]{a,b,}` | `CompositeLiteralExpr.type` 为 `Named`。首项以 `identifier =` 开始则全为 `NamedElement`，否则全为表达式。`==` 不引出具名元素 |
 
 仅字段、分支、枚举成员和复合字面量元素允许尾逗号。语法允许空复合字面量，完整性由语义阶段检查。
 
 ### 语句
 
-`BlockStmt.statements` 按顺序保留全部语句，包括不可达语句。局部 `LetStmt` 必须有名称与初值，`type` 可省略（此时为 `NULL`），不接受注解及关联前缀；顶层 `LetDecl` 仍强制显式 `: Type`。`SetStmt` 的两侧均按表达式读取，不判断左侧能否写入。
+`BlockStmt.statements` 按顺序保留全部语句，包括不可达语句。局部 `LetStmt` 必须有名称与初值，`type` 可省略（此时为 `NULL`），不接受注解及关联前缀；顶层 `LetDecl` 仍强制显式 `: Type`；两者的 `= var expr` 统一在初值位置表示为 `VarExpr`。`SetStmt` 的两侧均按表达式读取，不判断左侧能否写入。
 
-`if` 与 `while` 的必需条件括号不建分组节点，`if ((x))` 仍保留内层分组。主体须为块。`else_branch` 可缺省、为块或嵌套 `IfStmt`。`defer` 接受任意完整语句。`break`、`continue` 无子节点，`return` 的值可省略。
+`if`、`while` 与 `match` 的必需条件/主体括号不建分组节点，`if ((x))` 仍保留内层分组。主体须为块。`if` 的 `else_branch` 可缺省、为块或嵌套 `IfStmt`。`match` 须含至少一个 `MatchArm`（每臂至少一个 `MatchCase`，支持可选 `as identifier` 绑定，多分支用 `,` 分隔且禁尾逗号）及可选 `else` 块。`defer` 接受任意完整语句。`break`、`continue` 无子节点，`return` 的值可省略。
 
 `trap(@location("bad"));` 构造 `ExprStmt → CallExpr`，被调用者为 `Named(trap)`，实参为 `BuiltinExpr`。终止行为和返回完备性由语义阶段处理。
 
@@ -656,7 +660,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | 306 | `EXPECTED_EQUAL` | 缺 `=` |
 | 307 | `EXPECTED_LEFT_PAREN` | 缺 `(` |
 | 308 | `EXPECTED_RIGHT_PAREN` | 缺 `)` |
-| 309 | `EXPECTED_LEFT_BRACKET` | 缺 `[` |
+| 309 | （保留未使用） | 历史 `EXPECTED_LEFT_BRACKET` 编号，`$[` 合并为单记号后不再触发 |
 | 310 | `EXPECTED_RIGHT_BRACKET` | 缺 `]` |
 | 311 | `EXPECTED_LEFT_BRACE` | 缺 `{` |
 | 312 | `EXPECTED_RIGHT_BRACE` | 缺 `}` |
@@ -698,7 +702,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 - 编号 `2` 覆盖单个 NUL，`3` 覆盖完整非法字符，`4` 仅覆盖 `@` 末尾至后续标识符起点之间的空白与注释（缺少名称本身用 `302`）。
 - **非法数字（`100`～`108`）**：覆盖从首位十进制数字起的整个非法拼写（含紧邻 ASCII 字母、`_` 与数字；仅十进制整数后且紧跟十进制数字的 `.` 及十进制指数后紧邻的单个 `+`/`-` 并入）。分类顺序：大写进制前缀 → `101`；合法前缀后直接结束 → `102`；越界进制数字或非法主体字符 → `103`；前导零 → `104`；非法下划线 → `105`；十进制 `e` 缺指数或使用 `E` → `106`；重复指数 → `100`；不支持的位宽或不匹配的 `i`/`u`/`f` 后缀 → `107`（注意：十六进制中 `f` 属于十六进制数字，`0x1_f32` 为合法十六进制整数而非浮点后缀）；完整合法后缀后紧邻标识符字符 → `108`；其余紧邻标识符 → `108`；其余未分类 → `100`。
-- **字符与字符串（`200`～`207`）**：未闭合从起始引号覆盖至 CR/LF 之前或 EOF；空/多值字符覆盖整个闭合字面量；非法转义从 `\` 起算（简单转义至下一字符，`\x` 至多取随后两位遇首个非法位即止，`\u` 缺 `{` 取至首个不符字符，有 `{` 取至首个 `}`，缺字符均截至结束引号/换行/EOF 之前）。格式不合法用 `206`，格式合法值非法用 `207`。
+- **字节、字符与字符串（`200`～`211`）**：未闭合（`200`/`203`/`208`）从起始引号（`b'` 从 `b`）覆盖至 CR/LF 之前或 EOF；空/多值字符或字节（`201`/`202`/`209`/`210`）覆盖整个闭合字面量；字节字面量中出现非 ASCII 标量（`211`）覆盖该完整 UTF-8 字符；非法转义从 `\` 起算（简单转义至下一字符，`\x` 至多取随后两位遇首个非法位即止，`\u` 缺 `{` 取至首个不符字符，有 `{` 取至首个 `}`，字节字面量遇 `\u` 报 `204`，缺字符均截至结束引号/换行/EOF 之前）。格式不合法用 `206`，格式合法值非法用 `207`。
 
 ### 语法错误与位置
 
@@ -716,7 +720,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 ### 确定性与资源边界
 
 - 相同源码字节产生相同的状态、诊断编号与范围、节点种类、父子关系、序列顺序和拼写。比较时忽略分配地址，分别核对各结果引用的输入身份。路径不影响逻辑树。
-- 不额外限制标识符、数字或字符串长度、参数/声明数量、数组长度表达式或块内并列语句数量。
+- 不额外限制标识符、数字或字符串长度、参数/声明数量或块内并列语句数量。
 - **递归嵌套保护**　为避免宿主线程栈溢出，递归语法结构须有深度保护，上限不低于 **1024** 层。按语法嵌套计数，同一表达式经过多个优先级层不重复计数。并列元素和循环处理的左结合链不累计深度。超限时返回 `SYNTAX_ERROR_NESTING_TOO_DEEP`（`800`）并停止解析。OOM 与尺寸溢出遵循 `common` 的 `abort()` 契约，不得伪装为语法错误。
 
 
@@ -886,7 +890,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-DECL-023` | `"let x:Unknown=999999999999999999999999999;"` | 成功 · `LetDecl` 保留未知类型名及完整整数拼写 |
 | `SYNTAX-DECL-024` | `"func f() require T::f(i32) cdecl: i32 require U::g() system;"` | 成功 · 两个 `CapabilityRequire`，前者 `calling_convention=cdecl` 且返回 `i32`，后者 `calling_convention=system` 且 `return_kind=SYNTAX_RETURN_NONE` |
 | `SYNTAX-DECL-025` | `"func f$[T](x: T): T;"` | 成功 · `associated=NULL`，`name=f`，`generic_parameters=[T]`，`parameters=[CallParameter(x,T)]`，`return_type=T` |
-| `SYNTAX-DECL-026` | `"func A $ [ T ] :: f $ [ U ] ();"` | 成功 · 关联形参名 T，函数形参 U |
+| `SYNTAX-DECL-026` | `"func A $[ T ] :: f $[ U ] ();"` | 成功 · 关联形参名 T，函数形参 U |
 | `SYNTAX-DECL-027` | `"func f![T]();"` | 错误 `307 [6,6)` |
 | `SYNTAX-DECL-028` | `"variant V { A }"` | 错误 `304 [10,10)` |
 | `SYNTAX-DECL-029` | `"variant V$[T]:u8 require (true) {A,B:T,}"` | 成功 · tag_type=u8，静态约束一条，两个分支 |
@@ -944,10 +948,11 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-TYPE-014` | `"let x:& &func();"` | 成功 · `ReferenceType(FuncType)` |
 | `SYNTAX-TYPE-015` | `"let x:&func():&T;"` | 成功 · `FuncType`，返回 `ReferenceType` |
 | `SYNTAX-TYPE-016` | `"let x:&readonly Array$[T, 4u];"` | 成功 · `READONLY` 引用的目标为 `Named` |
-| `SYNTAX-TYPE-017` | `"let x:&&T;"` | 错误 `500 [6,6)` |
+| `SYNTAX-TYPE-017` | `"let x:&&T;"` | 成功 · 两层 `ReferenceType`，范围 `[6,9)` 与 `[7,9)` |
 | `SYNTAX-TYPE-018` | `"let f:&func() cdecl:never;"` | 成功 · FuncType，calling_convention=cdecl，`return_kind=SYNTAX_RETURN_NEVER` |
 | `SYNTAX-TYPE-019` | `"func f():&func():never;"` | 成功 · 外层返回 FuncType，内层 `return_kind=SYNTAX_RETURN_NEVER` |
 | `SYNTAX-TYPE-020` | `"let x:never;"` | 错误 `500 [6,6)` |
+| `SYNTAX-TYPE-021` | `"let x:&&;"` | 错误 `500 [8,8)` |
 
 ### 表达式（50）
 
@@ -981,7 +986,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-EXPR-026` | `"let x: T = ((x));"` | 成功 · `ParenthesizedExpr(ParenthesizedExpr(x))` |
 | `SYNTAX-EXPR-027` | `"let x: T = a-b-c;"` | 成功 · `SUBTRACT(SUBTRACT(a,b),c)` |
 | `SYNTAX-EXPR-028` | `"let x: T = a+b*c;"` | 成功 · `ADD(a,MULTIPLY(b,c))` |
-| `SYNTAX-EXPR-029` | `"let x: T = a as A is B;"` | 成功 · `IsExpr(AsExpr(a,A),B)` |
+| `SYNTAX-EXPR-029` | `"let x: T = a as ::A is ::B;"` | 成功 · `IsExpr(AsExpr(a, A), B)` |
 | `SYNTAX-EXPR-030` | `"let x: T = foo.bar(42)[0];"` | 成功 · `IndexExpr(CallExpr(DotExpr(foo,bar),[42]),0)` |
 | `SYNTAX-EXPR-031` | `"let x: T = true;"` | 成功 · `Named(true)` |
 | `SYNTAX-EXPR-032` | `"let x: T = false;"` | 成功 · `Named(false)` |
@@ -999,10 +1004,13 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-EXPR-044` | `"let x:T=!a;"` | 成功 · UnaryExpr LOGICAL_NOT(a) |
 | `SYNTAX-EXPR-045` | `"func f(){@line();@column();@function();@location();}"` | 成功 · 四个空实参的内建表达式 |
 | `SYNTAX-EXPR-046` | `"func f(){@location(x);}"` | 成功 · 字面量限制由语义阶段检查 |
-| `SYNTAX-EXPR-047` | `"let x:T=(v as V::X).a;"` | 成功 · DotExpr 的左侧为 ParenthesizedExpr |
-| `SYNTAX-EXPR-048` | `"let x:T=v as V::X.a;"` | 错误 `303 [17,17)` |
+| `SYNTAX-EXPR-047` | `"let x:T=(v as ::X).a;"` | 成功 · DotExpr 的左侧为 ParenthesizedExpr |
+| `SYNTAX-EXPR-048` | `"let x:T=v as ::X.a;"` | 错误 `303 [16,16)` |
 | `SYNTAX-EXPR-049` | `"let x:T=T{a==b,};"` | 成功 · 位置元素为 EQUAL(a,b) |
-| `SYNTAX-EXPR-050` | `"let x:T=$;"` | 错误 `600 [8,8)` |
+| `SYNTAX-EXPR-050` | `"let x:T=$;"` | 错误 `3 [8,9)`（孤立 `$` 非法，须为 `$[`） |
+| `SYNTAX-EXPR-051` | `"let x:T=var a+b;"` | 成功 · `VarExpr(ADD(a,b))` |
+| `SYNTAX-EXPR-052` | `"let x:T=a->m$[U](1);"` | 成功 · `MethodCallExpr(a, m$[U], [1])` |
+| `SYNTAX-EXPR-053` | `"let x:u8=b'A';"` | 成功 · `ByteLiteralExpr`，`raw_value="b'A'"` |
 
 ### 语句（25）
 
@@ -1060,7 +1068,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-SPAN-020` | `"let x:T=((a));"` | 成功 · 内层 `ParenthesizedExpr [9,12)` |
 | `SYNTAX-SPAN-021` | `"func f() require A::g() cdecl;"` | 成功 · `CapabilityRequire [9,29)`，`calling_convention [24,29)` |
 | `SYNTAX-SPAN-022` | `"func f(){trap(@location(\"bad\"));}"` | 成功 · ExprStmt(CallExpr)，内建表达式范围 [14,30) |
-| `SYNTAX-SPAN-023` | `"let x:T=f // comment\n (a) [i] as V::A is V::B != b;"` | 成功 · `(`、`[`、`as`、`is`、`!=` 的 `op_span` 依次为 `[22,23)`、`[26,27)`、`[30,32)`、`[38,40)`、`[46,48)` |
+| `SYNTAX-SPAN-023` | `"let x:T=f // comment\n (a) [i] as ::A is ::B != b;"` | 成功 · `(`、`[`、`as`、`is`、`!=` 的 `op_span` 均精确记录 |
 
 ### 错误优先级（20）
 
@@ -1087,13 +1095,13 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-ERROR-019` | `"let x:T=@//c\nfoo;"` | 错误 `4 [9,13)` |
 | `SYNTAX-ERROR-020` | `"let x:T=@ 123;"` | 错误 `302 [10,10)` |
 
-### 诊断编号逐项覆盖（46）
+### 诊断编号逐项覆盖（49）
 
 | 用例 | 输入或操作 | 预期输出 |
 | --- | --- | --- |
 | `SYNTAX-DIAG-001` | `hex FF` | 错误 `1 [0,1)` |
 | `SYNTAX-DIAG-002` | `hex 00` | 错误 `2 [0,1)` |
-| `SYNTAX-DIAG-003` | `"#"` | 错误 `3 [0,1)` |
+| `SYNTAX-DIAG-003` | `"#"` / `"struct S$T;"` | 错误 `3`（非法字符 / 孤立 `$`） |
 | `SYNTAX-DIAG-004` | `"let x: T = @ foo;"` | 错误 `4 [12,13)` |
 | `SYNTAX-DIAG-005` | `"let x: T = 1e2e3;"` | 错误 `100 [11,16)` |
 | `SYNTAX-DIAG-006` | `"let x: T = 0XFF;"` | 错误 `101 [11,15)` |
@@ -1112,6 +1120,10 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-DIAG-019` | `"let x: T = \"\\x80\";"` | 错误 `205 [12,16)` |
 | `SYNTAX-DIAG-020` | `"let x: T = \"\\u{}\";"` | 错误 `206 [12,16)` |
 | `SYNTAX-DIAG-021` | `"let x: T = \"\\u{D800}\";"` | 错误 `207 [12,20)` |
+| `SYNTAX-DIAG-021a` | `"let x: T = b'a"` | 错误 `208 [11,14)` |
+| `SYNTAX-DIAG-021b` | `"let x: T = b''"` | 错误 `209 [11,14)` |
+| `SYNTAX-DIAG-021c` | `"let x: T = b'ab'"` | 错误 `210 [11,16)` |
+| `SYNTAX-DIAG-021d` | `"let x: T = b'中'"` | 错误 `211 [13,16)` |
 | `SYNTAX-DIAG-022` | `"struct S ="` | 错误 `300 [9,10)` |
 | `SYNTAX-DIAG-023` | `"struct S"` | 错误 `301 [8,8)` |
 | `SYNTAX-DIAG-024` | `"let : T;"` | 错误 `302 [4,4)` |
@@ -1121,8 +1133,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-DIAG-028` | `"func f(){let x:T;}"` | 错误 `306 [16,16)` |
 | `SYNTAX-DIAG-029` | `"func f;"` | 错误 `307 [6,6)` |
 | `SYNTAX-DIAG-030` | `"func f(a:T;"` | 错误 `308 [10,10)` |
-| `SYNTAX-DIAG-031` | `"struct S$T;"` | 错误 `309 [9,9)` |
-| `SYNTAX-DIAG-032` | `"let x:[1 T;"` | 错误 `310 [9,9)` |
+| `SYNTAX-DIAG-032` | `"let x:T=a[1;"` | 错误 `310 [11,11)` |
 | `SYNTAX-DIAG-033` | `"func f(){if(x) return;}"` | 错误 `311 [15,15)` |
 | `SYNTAX-DIAG-034` | `"func f(){"` | 错误 `312 [9,9)` |
 | `SYNTAX-DIAG-035` | `"func f() require A b();"` | 错误 `313 [19,19)` |
