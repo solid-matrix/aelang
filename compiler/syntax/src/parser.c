@@ -1406,6 +1406,13 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
         if (type == NULL) return NULL;
     }
     if (!expect_token(p, TOKEN_EQUAL, SYNTAX_ERROR_EXPECTED_EQUAL, NULL)) return NULL;
+    bool is_var_storage = false;
+    Span var_span = {0, 0};
+    if (p->current.kind == TOKEN_KW_VAR) {
+        is_var_storage = true;
+        var_span = p->current.span;
+        advance(p);
+    }
     const SyntaxNode *init = parse_expr(p);
     if (init == NULL) return NULL;
     Span semi = {0, 0};
@@ -1419,6 +1426,8 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
     st->name = name;
     st->type = type;
     st->initializer = init;
+    st->is_var_storage = is_var_storage;
+    st->var_span = var_span;
     return &st->header;
 }
 
@@ -2212,8 +2221,15 @@ static const SyntaxNode *parse_decl(Parser *p) {
         const SyntaxNode *type = parse_type(p);
         if (type == NULL) return NULL;
         const SyntaxNode *init = NULL;
+        bool is_var_storage = false;
+        Span var_span = {0, 0};
         if (p->current.kind == TOKEN_EQUAL) {
             advance(p);
+            if (p->current.kind == TOKEN_KW_VAR) {
+                is_var_storage = true;
+                var_span = p->current.span;
+                advance(p);
+            }
             init = parse_expr(p);
             if (init == NULL) return NULL;
         }
@@ -2232,6 +2248,8 @@ static const SyntaxNode *parse_decl(Parser *p) {
         d->name = name;
         d->type = type;
         d->initializer = init;
+        d->is_var_storage = is_var_storage;
+        d->var_span = var_span;
         return &d->header;
     }
     case TOKEN_KW_FUNC: {

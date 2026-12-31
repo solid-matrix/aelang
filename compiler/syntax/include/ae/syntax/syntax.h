@@ -308,6 +308,8 @@ typedef struct SyntaxLetDecl {
     const SyntaxIdentifier *name;
     const SyntaxNode *type;
     const SyntaxNode *initializer;
+    bool is_var_storage;
+    Span var_span;
 } SyntaxLetDecl;
 
 struct SyntaxBlockStmt;
@@ -336,6 +338,8 @@ typedef struct SyntaxLetStmt {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; /* NULL when omitted */
     const SyntaxNode *initializer;
+    bool is_var_storage;
+    Span var_span;
 } SyntaxLetStmt;
 
 typedef struct SyntaxSetStmt {

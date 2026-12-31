@@ -729,8 +729,8 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
     const char *good =
         "enum Flags: u8 { B = Flags::A | Flags::C, A = 1u8, C = 2u8 }\n"
         "struct Node { next: &Node }\n"
-        "let N1: &Node = @static(Node{ next = N2 });\n"
-        "let N2: &Node = @static(Node{ next = N1 });\n"
+        "@static let N1: &Node = var Node{ next = N2 };\n"
+        "@static let N2: &Node = var Node{ next = N1 };\n"
         "let PURE_VAL: i32 = 10 + 20;\n"
         "let SKIP: bool = false && (1 / 0 == 0);\n"
         "let MMIO: &u32 = @bitcast(&u32, 0x4000_0000u);\n"
@@ -738,7 +738,7 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
         "func local_chain(): usize {\n"
         "    let rows: usize = 4u;\n"
         "    let size: usize = rows * 8u;\n"
-        "    let buf: &[size]u8 = @var_uninit([size]u8);\n"
+        "    let buf: &[size]u8 = var @uninit([size]u8);\n"
         "    return @sizeof([size]u8);\n"
         "}\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
@@ -758,7 +758,7 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
 
     /* @thread_local address in static init -> 303 */
     assert_err_res(
-        run_single_app(sm, ast, out, "let TL: &i32 = @thread_local(1);\nlet BAD: &i32 = TL;\n", default_opts()),
+        run_single_app(sm, ast, out, "@thread_local let TL: &i32 = var 1;\nlet BAD: &i32 = TL;\n", default_opts()),
         SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, "CONST-01 tls addr"
     );
 
@@ -790,8 +790,8 @@ static void test_semantic_const_02_floats_bitcast_union_zeroed(void) {
         "let NZ: f32 = -0.0f32;\n"
         "let ONE_BITS: u32 = @bitcast(u32, 1.0f32);\n"
         "let ZERO_BYTES: [8u]u8 = @bitcast([8u]u8, @zeroed(Padded));\n"
-        "let NZ_STORE: &readonly f32 = @const(NZ);\n"
-        "let OB_STORE: &readonly u32 = @const(ONE_BITS);\n";
+        "@const let NZ_STORE: &readonly f32 = var NZ;\n"
+        "@const let OB_STORE: &readonly u32 = var ONE_BITS;\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
     assert_ok_res(r, "CONST-02 valid");
     const SemanticGlobal *nz = find_global_by_dname(r.program, "NZ_STORE");
@@ -908,7 +908,7 @@ static void test_semantic_expr_01_literals_ops_composite_narrow_set(void) {
         "func test_expr(): i32 {\n"
         "    let low: i8 = -128i8;\n"
         "    let pt: Pt = Pt{ y = b(), x = a() };\n"
-        "    let p: &Pt = @var(pt);\n"
+        "    let p: &Pt = var pt;\n"
         "    set p.x = 42;\n"
         "    let r: i32 = take_ro(p.x);\n"
         "    let v: Item = Item::Num{ r };\n"
@@ -963,7 +963,7 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
        if (false) does NOT emit unreachable; returning local stack address is legal! */
     const char *ok_info =
         "func helper() {}\n"
-        "func ret_local(): &i32 { let p: &i32 = @var(1); return p; }\n"
+        "func ret_local(): &i32 { let p: &i32 = var 1; return p; }\n"
         "func with_dead(): i32 {\n"
         "    if (false) { helper(); }\n"
         "    return 1;\n"
@@ -993,19 +993,19 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
         const char *inferred_ok =
             "func helper(v: u32): u32 { return v + 1_u32; }\n"
             "func wrap_id$[T](x: T): T {\n"
-            "    let p = @var(x);\n"
+            "    let p = var x;\n"
             "    let v = *p;\n"
             "    return v;\n"
             "}\n"
             "@entry func main() {\n"
             "    let a = 42;\n"
             "    let b = 4u;\n"
-            "    let arr = @var_uninit([b]u8);\n"
+            "    let arr = var @uninit([b]u8);\n"
             "    set arr[0u] = 7_u8;\n"
-            "    let p = @var(10_u32);\n"
+            "    let p = var 10_u32;\n"
             "    set p = helper(*p);\n"
             "    let ro: &readonly u32 = p;\n"
-            "    let q: &readonly u8 = @var(1_u8);\n"
+            "    let q: &readonly u8 = var 1_u8;\n"
             "    let fref = helper;\n"
             "    let out = wrap_id$[u32](fref(*ro) + @itoi(u32, *q) + @itoi(u32, a) + @itoi(u32, *(arr[0u])));\n"
             "    let _unused = out;\n"
@@ -1034,10 +1034,10 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
         );
         assert_err_res(
             run_single_app(sm, ast, out, "func f() { let p = @static(1); }\n", default_opts()),
-            SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "STMT-01 untyped let @static"
+            SEMANTIC_ERROR_UNKNOWN_BUILTIN, "STMT-01 removed @static() builtin -> 305"
         );
         assert_err_res(
-            run_single_app(sm, ast, out, "struct Inc;\nfunc f() { let p = @var_uninit(Inc); }\n", default_opts()),
+            run_single_app(sm, ast, out, "struct Inc;\nfunc f() { let p = var @uninit(Inc); }\n", default_opts()),
             SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, "STMT-01 untyped let incomplete @var_uninit"
         );
     }
@@ -1076,7 +1076,7 @@ static void test_semantic_gen_01_def_check_and_instantiation(void) {
 
     /* B2: local let inside generic depending on runtime param -> 300 at def-time */
     assert_err_res(
-        run_single_app(sm, ast, out, "func bad$[T](n: usize) { let k: usize = n + 1u; let b: &[k]u8 = @var_uninit([k]u8); }\n", default_opts()),
+        run_single_app(sm, ast, out, "func bad$[T](n: usize) { let k: usize = n + 1u; let b: &[k]u8 = var @uninit([k]u8); }\n", default_opts()),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "GEN-01 generic local param const"
     );
 
@@ -1425,17 +1425,17 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "let R5: bool = !@is_ref(String);\n"
             "func need_ref$[T](x: T): bool require (@is_ref(T)) { return @is_ref(T); }\n"
             "@entry func main() {\n"
-            "    let v: &u32 = @var(42u32);\n"
+            "    let v: &u32 = var 42u32;\n"
             "    let a: u32 = Atomic::load_acquire$[u32](v);\n"
             "    let cas_r: StatusWith$[u32] = Atomic::cas_seq_cst_acquire$[u32](v, 42u32, 43u32);\n"
-            "    let pv: & &u32 = @var(v);\n"
+            "    let pv: & &u32 = var v;\n"
             "    let loaded_p: &u32 = Atomic::load_relaxed$[&u32](pv);\n"
             "    let sw_p: &u32 = Atomic::swap_acq_rel$[&u32](pv, loaded_p);\n"
             "    let cas_p: StatusWith$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pv, sw_p, v);\n"
             "    let b: u32 = Memory::volatile_load$[u32](v);\n"
             "    let raw: &readonly u8 = @bitcast(&readonly u8, v);\n"
             "    let c: u32 = Memory::unaligned_load$[u32](raw);\n"
-            "    let dst_buf: &[4u]u8 = @var_uninit([4u]u8);\n"
+            "    let dst_buf: &[4u]u8 = var @uninit([4u]u8);\n"
             "    Memory::copy_bytes(dst_buf[0u], raw, 4u);\n"
             "    Memory::move_bytes(dst_buf[0u], dst_buf[0u], 4u);\n"
             "    Memory::fill_bytes(dst_buf[0u], 0_u8, 4u);\n"
@@ -1714,7 +1714,7 @@ static void test_semantic_audit_regressions(void) {
             "func local_str_len(): usize {\n"
             "    let s: String = \"abc\";\n"
             "    let n: usize = s.len;\n"
-            "    let b: &[n]u8 = @var_uninit([n]u8);\n"
+            "    let b: &[n]u8 = var @uninit([n]u8);\n"
             "    return @sizeof([n]u8);\n"
             "}\n";
         assert_ok_res(run_single_app(sm, ast, out, reloc_field, default_opts()), "IMPL-2 relocatable field extraction");
@@ -1772,12 +1772,12 @@ static void test_semantic_audit_regressions(void) {
         SEMANTIC_ERROR_TYPE_MISMATCH, "IMPL-6 uninstantiated generic assoc let bad init"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "struct S { x: i32 }\nlet S::P: &i32 = (@static(1));\n", default_opts()),
-        SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "IMPL-6 assoc parenthesized @static"
+        run_single_app(sm, ast, out, "struct S { x: i32 }\nlet S::P: &i32 = var 1;\n", default_opts()),
+        SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "IMPL-6 assoc var without storage annotation -> 304"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "let P: &i32 = @var(1);\n", default_opts()),
-        SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "IMPL-6 top-level @var -> 304"
+        run_single_app(sm, ast, out, "let P: &i32 = var 1;\n", default_opts()),
+        SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "IMPL-6 top-level var without storage annotation -> 304"
     );
 
     /* IMPL-8: Unreachable code INFO 550 deduplication in nested unreachable region and multi-instantiated generic */
@@ -1879,7 +1879,7 @@ static void test_semantic_audit_regressions(void) {
             {"main.ae",
              "struct LocalSink { v: i32 }\n"
              "func LocalSink::run(s: &LocalSink): i32 { return *(s.v); }\n"
-             "func entry(): i32 { let s: &LocalSink = @var(LocalSink{ v = 7 }); return dep::outer$[LocalSink](s); }\n",
+             "func entry(): i32 { let s: &LocalSink = var LocalSink{ v = 7 }; return dep::outer$[LocalSink](s); }\n",
              false},
         };
         TestUnitSpec app_bad_u[1] = {
@@ -1912,27 +1912,27 @@ static void test_semantic_audit_regressions(void) {
             "    val: T,\n"
             "    next: &GenNode$[T],\n"
             "}\n"
-            "let GenNode$[T]::SELF: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "@static let GenNode$[T]::SELF: &GenNode$[T] = var GenNode$[T]{\n"
             "    val = @zeroed(T),\n"
             "    next = GenNode$[T]::SELF,\n"
-            "});\n"
+            "};\n"
             "let GenNode$[T]::PTR_ALIAS: &GenNode$[T] = GenNode$[T]::SELF;\n"
-            "let GenNode$[T]::A: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "@static let GenNode$[T]::A: &GenNode$[T] = var GenNode$[T]{\n"
             "    val = @zeroed(T),\n"
             "    next = GenNode$[T]::B,\n"
-            "});\n"
-            "let GenNode$[T]::B: &GenNode$[T] = @static(GenNode$[T]{\n"
+            "};\n"
+            "@static let GenNode$[T]::B: &GenNode$[T] = var GenNode$[T]{\n"
             "    val = @zeroed(T),\n"
             "    next = GenNode$[T]::A,\n"
-            "});\n"
+            "};\n"
             "struct GenConstNode$[T] {\n"
             "    val: T,\n"
             "    next: &readonly GenConstNode$[T],\n"
             "}\n"
-            "let GenConstNode$[T]::CSELF: &readonly GenConstNode$[T] = @const(GenConstNode$[T]{\n"
+            "@const let GenConstNode$[T]::CSELF: &readonly GenConstNode$[T] = var GenConstNode$[T]{\n"
             "    val = @zeroed(T),\n"
             "    next = GenConstNode$[T]::CSELF,\n"
-            "});\n"
+            "};\n"
             "func use_all(): bool {\n"
             "    let p = GenNode$[i32]::SELF;\n"
             "    let q = GenNode$[i32]::PTR_ALIAS;\n"
@@ -1944,7 +1944,7 @@ static void test_semantic_audit_regressions(void) {
 
         const char *tls_src =
             "struct GenTls$[T] { val: T, next: &GenTls$[T] }\n"
-            "let GenTls$[T]::SELF: &GenTls$[T] = @thread_local(GenTls$[T]{ val = @zeroed(T), next = GenTls$[T]::SELF });\n"
+            "@thread_local let GenTls$[T]::SELF: &GenTls$[T] = var GenTls$[T]{ val = @zeroed(T), next = GenTls$[T]::SELF };\n"
             "func use_tls(): &GenTls$[i32] { return GenTls$[i32]::SELF; }\n";
         assert_err_res(
             run_single_app(sm, ast, out, tls_src, default_opts()),
@@ -2080,8 +2080,8 @@ static void test_semantic_simd_and_mask(void) {
     /* Valid 128b/256b/512b SIMD + const bitcast + capability require */
     {
         const char *ok_src =
-            "let C_VEC: &readonly Simd$[u8, 16u] = @const(@bitcast(Simd$[u8, 16u], @zeroed([16u]u8)));\n"
-            "let C_MASK: &readonly SimdMask$[u32, 4u] = @const(@bitcast(SimdMask$[u32, 4u], [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 }));\n"
+            "@const let C_VEC: &readonly Simd$[u8, 16u] = var @bitcast(Simd$[u8, 16u], @zeroed([16u]u8));\n"
+            "@const let C_MASK: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 });\n"
             "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
             "func demo(a: Simd$[f32, 8u], b: Simd$[f32, 8u]): f32 {\n"
             "    let c = Simd$[f32, 8u]::mul_add(a, b, Simd$[f32, 8u]::splat(1.0_f32));\n"
@@ -2155,7 +2155,7 @@ static void test_semantic_simd_and_mask(void) {
 
     /* Invalid SimdMask lane bit pattern in const @bitcast rejected */
     assert_err_res(
-        run_single_app(sm, ast, out, "let BAD_M: &readonly SimdMask$[u32, 4u] = @const(@bitcast(SimdMask$[u32, 4u], [4u]u32{ 1_u32, 0_u32, 0_u32, 0_u32 }));\n", opts),
+        run_single_app(sm, ast, out, "@const let BAD_M: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], [4u]u32{ 1_u32, 0_u32, 0_u32, 0_u32 });\n", opts),
         SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "SimdMask const bitcast invalid lane rejected"
     );
 
@@ -2265,7 +2265,7 @@ static void test_semantic_generic_error_dedup_and_scale(void) {
         }
         pos += (size_t)snprintf(
             csrc + pos, cap - pos,
-            "func big_locals(): usize {\n    let acc: &usize = @var(0u);\n"
+            "func big_locals(): usize {\n    let acc: &usize = var 0u;\n"
         );
         for (int i = 0; i < 120; ++i) {
             pos += (size_t)snprintf(
@@ -2317,7 +2317,7 @@ static void test_semantic_cold_noinline_and_target_feature(void) {
             "@cold @noinline func gen_slow$[T](v: T): T { return v; }\n"
             "@export(\"exp_cold\") @cold func exp_cold(x: i32) cdecl: i32 { return x; }\n"
             "@entry @noinline func main() {\n"
-            "    let s = @var(S{ x = 5 });\n"
+            "    let s = var S{ x = 5 };\n"
             "    let _a = f_cold(1) + f_noinline(2) + S::slow(s) + gen_slow$[i32](3) + exp_cold(4);\n"
             "}\n";
         SemanticOptions opts = default_opts();
@@ -2387,10 +2387,10 @@ static void test_semantic_cold_noinline_and_target_feature(void) {
     {
         const char *src =
             "let C_SSE2: bool = @target_feature(\"sse2\");\n"
-            "let HAS_SSE2: &readonly bool = @const(C_SSE2);\n"
-            "let HAS_AVX2: &readonly bool = @const(@target_feature(\"avx2\"));\n"
-            "let HAS_FMA: &readonly bool = @const(@target_feature(\"fma\"));\n"
-            "let HAS_NEON: &readonly bool = @const(@target_feature(\"neon\"));\n"
+            "@const let HAS_SSE2: &readonly bool = var C_SSE2;\n"
+            "@const let HAS_AVX2: &readonly bool = var @target_feature(\"avx2\");\n"
+            "@const let HAS_FMA: &readonly bool = var @target_feature(\"fma\");\n"
+            "@const let HAS_NEON: &readonly bool = var @target_feature(\"neon\");\n"
             "func pick(): i32 {\n"
             "    if (@target_feature(\"avx2\")) { return 256; }\n"
             "    if (@target_feature(\"neon\")) { return 128; }\n"
@@ -2475,25 +2475,25 @@ static void test_semantic_edge_comprehensive_pass(void) {
     /* 1. Integer & float edge const-eval */
     {
         const char *code =
-            "let SH_MOD: &readonly u32 = @const(1u32 << 32u);\n"
-            "let ASR_NEG: &readonly i8 = @const(-8i8 >> 1u);\n"
-            "let MIN_I8: &readonly i8 = @const(-128i8);\n"
-            "let DBL_NEG_MIN: &readonly i8 = @const(--128i8);\n"
-            "let SUBN: &readonly f32 = @const(1e-45f32);\n"
-            "let ZERO_EQ: &readonly bool = @const(-0.0f32 == 0.0f32);\n"
+            "@const let SH_MOD: &readonly u32 = var 1u32 << 32u;\n"
+            "@const let ASR_NEG: &readonly i8 = var -8i8 >> 1u;\n"
+            "@const let MIN_I8: &readonly i8 = var -128i8;\n"
+            "@const let DBL_NEG_MIN: &readonly i8 = var --128i8;\n"
+            "@const let SUBN: &readonly f32 = var 1e-45f32;\n"
+            "@const let ZERO_EQ: &readonly bool = var -0.0f32 == 0.0f32;\n"
             "let NAN_V: f32 = 0.0f32 / 0.0f32;\n"
-            "let NAN_NE: &readonly bool = @const(NAN_V != NAN_V);\n"
-            "let NAN_EQ: &readonly bool = @const(NAN_V == NAN_V);\n"
-            "let NAN_LT: &readonly bool = @const(NAN_V < 0.0f32);\n"
-            "let FTOI_NAN: &readonly i32 = @const(@ftoi(i32, NAN_V));\n"
-            "let FTOI_PINF: &readonly i8 = @const(@ftoi(i8, 1.0f32 / 0.0f32));\n"
-            "let FTOI_NINF: &readonly i8 = @const(@ftoi(i8, -1.0f32 / 0.0f32));\n"
-            "let FTOI_U8_NEG: &readonly u8 = @const(@ftoi(u8, -1.0f32));\n"
-            "let FTOI_I64_HI: &readonly i64 = @const(@ftoi(i64, 1e30));\n"
-            "let FTOI_I64_LO: &readonly i64 = @const(@ftoi(i64, -1e30));\n"
-            "let FTOI_U64_HI: &readonly u64 = @const(@ftoi(u64, 1e30));\n"
+            "@const let NAN_NE: &readonly bool = var NAN_V != NAN_V;\n"
+            "@const let NAN_EQ: &readonly bool = var NAN_V == NAN_V;\n"
+            "@const let NAN_LT: &readonly bool = var NAN_V < 0.0f32;\n"
+            "@const let FTOI_NAN: &readonly i32 = var @ftoi(i32, NAN_V);\n"
+            "@const let FTOI_PINF: &readonly i8 = var @ftoi(i8, 1.0f32 / 0.0f32);\n"
+            "@const let FTOI_NINF: &readonly i8 = var @ftoi(i8, -1.0f32 / 0.0f32);\n"
+            "@const let FTOI_U8_NEG: &readonly u8 = var @ftoi(u8, -1.0f32);\n"
+            "@const let FTOI_I64_HI: &readonly i64 = var @ftoi(i64, 1e30);\n"
+            "@const let FTOI_I64_LO: &readonly i64 = var @ftoi(i64, -1e30);\n"
+            "@const let FTOI_U64_HI: &readonly u64 = var @ftoi(u64, 1e30);\n"
             "let EXACT_NAN: f32 = @bitcast(f32, 0x7FC0_1234u32);\n"
-            "let NEG_EXACT_NAN_BITS: &readonly u32 = @const(@bitcast(u32, -@ftof(f32, EXACT_NAN)));\n";
+            "@const let NEG_EXACT_NAN_BITS: &readonly u32 = var @bitcast(u32, -@ftof(f32, EXACT_NAN));\n";
         SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
         assert_ok_res(r, "int/float const edges");
         TEST_ASSERT_EQUAL_UINT64(1u, find_global_by_dname(r.program, "SH_MOD")->initializer.data.int_bits);
@@ -2549,7 +2549,7 @@ static void test_semantic_edge_comprehensive_pass(void) {
             "func die(): never { trap(@location()); }\n"
             "func ok(): i32 {\n"
             "    defer {\n"
-            "        let i = @var(0);\n"
+            "        let i = var 0;\n"
             "        while (*i < 3) {\n"
             "            set i = *i + 1;\n"
             "            if (*i == 2) { break; }\n"
@@ -2665,10 +2665,10 @@ static void test_semantic_zeroed_scalar_and_neg_float(void) {
     /* 1. -@zeroed(f32) and -@zeroed(f64) must be -0.0 with known bits, NOT indeterminate/NaN! */
     {
         const char *neg_code =
-            "let NEG_Z_F32: &readonly f32 = @const(-@zeroed(f32));\n"
-            "let NEG_Z_BITS: &readonly u32 = @const(@bitcast(u32, -@zeroed(f32)));\n"
-            "let NEG_Z_F64: &readonly f64 = @const(-@zeroed(f64));\n"
-            "let NEG_Z_F64_BITS: &readonly u64 = @const(@bitcast(u64, -@zeroed(f64)));\n";
+            "@const let NEG_Z_F32: &readonly f32 = var -@zeroed(f32);\n"
+            "@const let NEG_Z_BITS: &readonly u32 = var @bitcast(u32, -@zeroed(f32));\n"
+            "@const let NEG_Z_F64: &readonly f64 = var -@zeroed(f64);\n"
+            "@const let NEG_Z_F64_BITS: &readonly u64 = var @bitcast(u64, -@zeroed(f64));\n";
         SemanticAnalyzeResult rn = run_single_app(sm, ast, out, neg_code, opts);
         assert_ok_res(rn, "-@zeroed(f32/f64) bitcast");
         TEST_ASSERT_EQUAL_UINT64(0x80000000ull, find_global_by_dname(rn.program, "NEG_Z_F32")->initializer.data.float_bits);
@@ -2783,9 +2783,9 @@ static void test_semantic_short_circuit_bitcast_and_union(void) {
 
     const char *code =
         "union U { raw: u8, flag: bool }\n"
-        "let OK1: &readonly bool = @const(false && @bitcast(bool, 2u8));\n"
-        "let OK2: &readonly bool = @const(false && U{ raw = 2u8 }.flag);\n"
-        "let OK3: &readonly bool = @const(true || @bitcast(bool, 2u8));\n";
+        "@const let OK1: &readonly bool = var false && @bitcast(bool, 2u8);\n"
+        "@const let OK2: &readonly bool = var false && U{ raw = 2u8 }.flag;\n"
+        "@const let OK3: &readonly bool = var true || @bitcast(bool, 2u8);\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, code, opts);
     assert_ok_res(r, "short-circuit skips bitcast & union repr checks");
     TEST_ASSERT_FALSE(find_global_by_dname(r.program, "OK1")->initializer.data.bool_val);
@@ -2919,8 +2919,8 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
         const char *ok_local =
             "func f$[N: usize]() require (N >= 1u) {\n"
             "    let m = N * 2u;\n"
-            "    let p = @var_uninit([m]u8);\n"
-            "    let q = @var(1u16);\n"
+            "    let p = var @uninit([m]u8);\n"
+            "    let q = var 1u16;\n"
             "    set q = 2u16;\n"
             "}\n"
             "func use() { f$[4u](); }\n";
@@ -2974,13 +2974,13 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
         SemanticOptions opts = default_opts();
         const char *ok_glet =
             "struct Node$[T] { next: &Node$[T], val: T }\n"
-            "let Node$[T]::SELF: &Node$[T] = @static(Node$[T]{ next = Node$[T]::SELF, val = @zeroed(T) });\n"
+            "@static let Node$[T]::SELF: &Node$[T] = var Node$[T]{ next = Node$[T]::SELF, val = @zeroed(T) };\n"
             "func use(): &Node$[i32] { return Node$[i32]::SELF; }\n";
         assert_ok_res(run_single_app(sm, ast, out, ok_glet, opts), "generic assoc @static self-ref");
 
         const char *bad_gtls =
             "struct Holder$[T] { v: T }\n"
-            "let Holder$[T]::TLS: &T = @thread_local(@zeroed(T));\n"
+            "@thread_local let Holder$[T]::TLS: &T = var @zeroed(T);\n"
             "let BAD: &i32 = Holder$[i32]::TLS;\n";
         assert_err_res(run_single_app(sm, ast, out, bad_gtls, opts), SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, "generic assoc @thread_local in static init");
     }
@@ -3071,7 +3071,7 @@ static void test_semantic_offset_usize_and_isize(void) {
         assert_err_res(
             run_single_app(
                 sm, ast, out,
-                "let ARR: &[4u]u8 = @static(@zeroed([4u]u8));\n"
+                "@static let ARR: &[4u]u8 = var @zeroed([4u]u8);\n"
                 "let BAD: &u8 = @offset(ARR[0u], 1u);\n",
                 opts64
             ),
@@ -3093,7 +3093,7 @@ static void test_semantic_ascii_byte_literal(void) {
     /* Positive: u8 typing, const_eval, enum, @const arrays, require, and 'b' identifier coexistence */
     {
         const char *ok_src =
-            "let MAGIC: &readonly [4u]u8 = @const([4u]u8{ b'A', b'E', b'K', b'V' });\n"
+            "@const let MAGIC: &readonly [4u]u8 = var [4u]u8{ b'A', b'E', b'K', b'V' };\n"
             "enum AsciiTok: u8 {\n"
             "    Nul = b'\\0',\n"
             "    Tab = b'\\t',\n"
@@ -3201,7 +3201,7 @@ static void test_semantic_match_and_variant_shorthand(void) {
             "    }\n"
             "}\n"
             "func match_in_loop_and_defer(t: Tok): i32 {\n"
-            "    let acc = @var(0);\n"
+            "    let acc = var 0;\n"
             "    while (*acc < 10) {\n"
             "        match (t)\n"
             "        ::Num as n {\n"
@@ -3277,7 +3277,7 @@ static void test_semantic_match_and_variant_shorthand(void) {
         SEMANTIC_ERROR_SHADOWING_FORBIDDEN, "arm let shadows match binding"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "variant V: u8 { A: usize, B }\nfunc f(v: V) { match (v) ::A as n { let _a = @var_uninit([n]u8); } ::B {} }\n", opts),
+        run_single_app(sm, ast, out, "variant V: u8 { A: usize, B }\nfunc f(v: V) { match (v) ::A as n { let _a = var @uninit([n]u8); } ::B {} }\n", opts),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "match binding not compile-time constant"
     );
     assert_err_res(
@@ -3298,6 +3298,96 @@ static void test_semantic_match_and_variant_shorthand(void) {
         run_single_app(sm, ast, out, "variant V: u8 { A: i32 }\nfunc f(v: V): bool { return v is ::Missing; }\n", opts),
         SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, "is ::Missing"
     );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_storage_var_uninit_and_filled(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Positive: top-level/assoc @static/@const/@thread_local + @export + local var + @uninit + @filled */
+    {
+        const char *ok_src =
+            "struct Partial { buf: [64u]u8, len: usize }\n"
+            "struct Box$[T] { v: T }\n"
+            "@static let Box$[T]::SLOT: &T = var @zeroed(T);\n"
+            "@export(\"g_cnt\") @static let G_CNT: &i32 = var 10;\n"
+            "@export(\"g_ro\") @const let G_RO: &readonly i32 = var 42;\n"
+            "@thread_local let G_TLS: &u64 = var 0_u64;\n"
+            "let CONST_FILL: [4u]i32 = @filled([4u]i32, 7);\n"
+            "@const let BIG_ZERO_FILL: &readonly [4096u]u8 = var @filled([4096u]u8, 0_u8);\n"
+            "@const let PTR_FILL: &readonly [4u]&readonly i32 = var @filled([4u]&readonly i32, G_CNT);\n"
+            "func fill_gen$[T, N: usize](x: T): [N]T\n"
+            "    require (N >= 1u)\n"
+            "    require ((@filled([4u]i32, 9))[2u] == 9)\n"
+            "{\n"
+            "    let a = var @filled([N]T, x);\n"
+            "    let _u: T = @uninit(T);\n"
+            "    return *a;\n"
+            "}\n"
+            "func run(): i32 {\n"
+            "    let p = var Partial{ buf = @uninit([64u]u8), len = 0u };\n"
+            "    set p.buf[0u] = 1_u8;\n"
+            "    let raw_u = @uninit(i32);\n"
+            "    let _discard = raw_u;\n"
+            "    let arr = var @filled([4u]i32, *G_RO);\n"
+            "    let ro_arr = var @filled([2u]&readonly i32, G_CNT);\n"
+            "    let g = fill_gen$[i32, 3u](5);\n"
+            "    let s = Box$[i32]::SLOT;\n"
+            "    return (*arr)[0u] + *((*ro_arr)[1u]) + g[2u] + CONST_FILL[3u] + *s + @itoi(i32, (*BIG_ZERO_FILL)[0u]) + *((*PTR_FILL)[0u]);\n"
+            "}\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_src, opts);
+        assert_ok_res(r, "storage var + @uninit + @filled positive");
+
+        const SemanticGlobal *bz = find_global_by_dname(r.program, "BIG_ZERO_FILL");
+        TEST_ASSERT_NOT_NULL(bz);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_CONST_ZERO, bz->initializer.kind);
+
+        const SemanticGlobal *gc = find_global_by_dname(r.program, "G_CNT");
+        TEST_ASSERT_NOT_NULL(gc);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_LINKAGE_EXPORT, gc->linkage);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_GLOBAL_STATIC_MUT, gc->storage_kind);
+    }
+
+    /* 2. Negative: storage annotation rules & conflict matrix */
+    assert_err_res(run_single_app(sm, ast, out, "@static func f() {}\n", opts), SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, "@static on func");
+    assert_err_res(run_single_app(sm, ast, out, "@const struct S { a: i32 }\n", opts), SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, "@const on struct");
+    assert_err_res(run_single_app(sm, ast, out, "@static(1) let X: &i32 = var 0;\n", opts), SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, "@static with args");
+    assert_err_res(run_single_app(sm, ast, out, "@static @static let X: &i32 = var 0;\n", opts), SEMANTIC_ERROR_DUPLICATE_ANNOTATION, "duplicate @static");
+    assert_err_res(run_single_app(sm, ast, out, "@static @const let X: &readonly i32 = var 0;\n", opts), SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "@static + @const");
+    assert_err_res(run_single_app(sm, ast, out, "@const @thread_local let X: &readonly i32 = var 0;\n", opts), SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "@const + @thread_local");
+    assert_err_res(run_single_app(sm, ast, out, "@import(\"c_g\") @static let X: &i32;\n", opts), SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "@import + @static");
+    assert_err_res(run_single_app(sm, ast, out, "@export(\"tls_g\") @thread_local let X: &i32 = var 0;\n", opts), SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, "@export + @thread_local");
+    assert_err_res(run_single_app(sm, ast, out, "@static let X: &i32 = 0;\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "@static without var");
+    assert_err_res(run_single_app(sm, ast, out, "@static let X: &i32;\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "@static without init");
+    assert_err_res(run_single_app(sm, ast, out, "@const let X: &i32 = var 0;\n", opts), SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, "@const with &T");
+    assert_err_res(run_single_app(sm, ast, out, "@static let S: &i32 = var 0;\n@export(\"alias_g\") let A: &i32 = S;\n", opts), SEMANTIC_ERROR_INVALID_FFI_DECL, "@export pure ref alias");
+    assert_err_res(run_single_app(sm, ast, out, "struct B$[T] { v: T }\n@static let B$[T]::G: &T = @zeroed(T);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "generic assoc @static without var");
+    assert_err_res(run_single_app(sm, ast, out, "struct B$[T] { v: T }\nlet B$[T]::G: &T = var @zeroed(T);\n", opts), SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, "generic assoc var without @static");
+
+    /* 3. Negative: removed old storage builtins -> UNKNOWN_BUILTIN (305) (note: @var() is a syntax error since `var` is a keyword) */
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @var_uninit(i32); }\n", opts), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "removed @var_uninit()");
+    assert_err_res(run_single_app(sm, ast, out, "let X: &readonly i32 = @const(1);\n", opts), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "removed @const()");
+    assert_err_res(run_single_app(sm, ast, out, "let X: &i32 = @thread_local(1);\n", opts), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "removed @thread_local()");
+
+    /* 4. Negative: @uninit(T) rules */
+    assert_err_res(run_single_app(sm, ast, out, "let BAD: i32 = @uninit(i32);\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in top-level const");
+    assert_err_res(run_single_app(sm, ast, out, "@static let BAD: &i32 = var @uninit(i32);\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in @static init");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let n: usize = @uninit(usize); let a = var @uninit([n]u8); }\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in array length");
+    assert_err_res(run_single_app(sm, ast, out, "struct Inc;\nfunc f() { let x = @uninit(Inc); }\n", opts), SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, "@uninit incomplete type");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @uninit(i32, i32); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@uninit bad arity");
+
+    /* 5. Negative: @filled([N]T, elem) rules */
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled(i32, 0); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@filled non-array type");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled([4u]i32); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@filled missing elem");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled([4u]i32, 1_u8); }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled elem type mismatch");
+    assert_err_res(run_single_app(sm, ast, out, "let BAD: [4u]i32 = @filled([4u]i32, 1_u8);\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled const elem type mismatch");
+    assert_err_res(run_single_app(sm, ast, out, "struct Secret { x: i32 }\n@public func f$[T]() require (@sizeof([1u]u8) == (@filled([1u]Secret, @zeroed(Secret)))[0u].x) {}\n", opts), SEMANTIC_ERROR_PUBLIC_EXPOSES_INTERNAL, "@filled public require exposure");
 
     ae_arena_destroy(out);
     ae_arena_destroy(ast);
@@ -3346,6 +3436,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_offset_usize_and_isize);
     RUN_TEST(test_semantic_ascii_byte_literal);
     RUN_TEST(test_semantic_match_and_variant_shorthand);
+    RUN_TEST(test_semantic_storage_var_uninit_and_filled);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

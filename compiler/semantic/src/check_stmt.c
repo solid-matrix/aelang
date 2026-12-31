@@ -2,10 +2,6 @@
 
 #include <string.h>
 
-static bool sv_eq_lit(StringView sv, const char *lit) {
-    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
-}
-
 static SemanticStmt *alloc_stmt(
     SemaContext *ctx,
     const SemaFnCtx *fn_ctx,
@@ -132,74 +128,32 @@ static const SemanticStmt *check_let_stmt(
         return NULL;
     }
 
-    /* Check direct @var(...) or @var_uninit(T) (NO parentheses allowed!) */
-    if (init->kind == SYNTAX_KIND_BUILTIN_EXPR) {
-        const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)init;
-        StringView bn = be->name->value;
-
-        if (sv_eq_lit(bn, "static") || sv_eq_lit(bn, "const") || sv_eq_lit(bn, "thread_local")) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
+    /* Local stack storage allocation: `let x [: &[mod] T] = var expr;` */
+    if (ls->is_var_storage) {
+        SemanticTypeId obj_tid = SEMANTIC_INVALID_ID;
+        const SemanticExpr *val_expr = sema_check_expr(ctx, fn_ctx, init, &obj_tid, false);
+        if (!sema_tid_is_valid(obj_tid) || (has_explicit_type && !sema_tid_is_valid(binding_tid))) return NULL;
+        if (!sema_type_is_complete(ctx, obj_tid)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
             return NULL;
         }
-
-        if (sv_eq_lit(bn, "var")) {
-            if (be->arguments.count != 1) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
+        /* `var expr` yields &T (readwrite); explicit binding_tid may narrow permission to &[mod] T */
+        SemanticTypeId produced_ref = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, obj_tid);
+        if (has_explicit_type) {
+            if (!sema_type_assignable(ctx, produced_ref, binding_tid, fn_ctx->is_def_check)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
                 return NULL;
             }
-            SemanticTypeId obj_tid = SEMANTIC_INVALID_ID;
-            const SemanticExpr *val_expr = sema_check_expr(ctx, fn_ctx, be->arguments.data[0], &obj_tid, false);
-            if (!sema_tid_is_valid(obj_tid) || (has_explicit_type && !sema_tid_is_valid(binding_tid))) return NULL;
-            if (!sema_type_is_complete(ctx, obj_tid)) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);
-                return NULL;
-            }
-            /* @var(init) yields &T (readwrite); explicit binding_tid may narrow permission to &[mod] T */
-            SemanticTypeId produced_ref = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, obj_tid);
-            if (has_explicit_type) {
-                if (!sema_type_assignable(ctx, produced_ref, binding_tid, fn_ctx->is_def_check)) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
-                    return NULL;
-                }
-            } else {
-                binding_tid = produced_ref;
-            }
-            if (!name_ok) return NULL;
-            SemanticLocalId lid = push_local(fn_ctx, ls->name->value, binding_tid, obj_tid, false, true, NULL, ls->name->header.span);
-            if (fn_ctx->is_def_check) return NULL;
-            SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_LOCAL_INIT, ls->header.span);
-            st->data.local_init.local_id = lid;
-            st->data.local_init.initializer = val_expr;
-            return st;
+        } else {
+            binding_tid = produced_ref;
         }
-
-        if (sv_eq_lit(bn, "var_uninit")) {
-            if (be->arguments.count != 1) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
-                return NULL;
-            }
-            SemanticTypeId obj_tid = sema_resolve_type(
-                ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source,
-                be->arguments.data[0], false, fn_ctx->subst, fn_ctx
-            );
-            if (!sema_tid_is_valid(obj_tid) || (has_explicit_type && !sema_tid_is_valid(binding_tid))) return NULL;
-            SemanticTypeId produced_ref = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, obj_tid);
-            if (has_explicit_type) {
-                if (!sema_type_assignable(ctx, produced_ref, binding_tid, fn_ctx->is_def_check)) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
-                    return NULL;
-                }
-            } else {
-                binding_tid = produced_ref;
-            }
-            if (!name_ok) return NULL;
-            SemanticLocalId lid = push_local(fn_ctx, ls->name->value, binding_tid, obj_tid, false, true, NULL, ls->name->header.span);
-            if (fn_ctx->is_def_check) return NULL;
-            SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_LOCAL_INIT, ls->header.span);
-            st->data.local_init.local_id = lid;
-            st->data.local_init.initializer = NULL;
-            return st;
-        }
+        if (!name_ok) return NULL;
+        SemanticLocalId lid = push_local(fn_ctx, ls->name->value, binding_tid, obj_tid, false, true, NULL, ls->name->header.span);
+        if (fn_ctx->is_def_check) return NULL;
+        SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_LOCAL_INIT, ls->header.span);
+        st->data.local_init.local_id = lid;
+        st->data.local_init.initializer = val_expr;
+        return st;
     }
 
     /* Normal local value binding */

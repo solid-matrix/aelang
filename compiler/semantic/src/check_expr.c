@@ -661,10 +661,61 @@ static const SemanticExpr *check_builtin_expr(
     StringView bname = be->name->value;
     Span span = be->header.span;
 
-    /* Storage primitives are forbidden as general expressions */
-    if (sema_is_storage_primitive_builtin(bname)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
-        return NULL;
+    if (sv_eq_lit(bname, "uninit")) {
+        if (be->arguments.count != 1) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
+            return NULL;
+        }
+        SemanticTypeId tid = sema_resolve_type(
+            ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source,
+            be->arguments.data[0], false, fn_ctx->subst, fn_ctx
+        );
+        if (!sema_tid_is_valid(tid)) return NULL;
+        if (!sema_tid_is_symbolic(tid) &&
+            !sema_ensure_type_layout_ready(ctx, tid, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span)) {
+            return NULL;
+        }
+        *out_tid = tid;
+        if (fn_ctx->is_def_check) return NULL;
+        return alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_UNINIT, tid, span);
+    }
+
+    if (sv_eq_lit(bname, "filled")) {
+        if (be->arguments.count != 2) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
+            return NULL;
+        }
+        SemanticTypeId arr_tid = sema_resolve_type(
+            ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx->source,
+            be->arguments.data[0], false, fn_ctx->subst, fn_ctx
+        );
+        SemanticTypeId elem_src_tid = SEMANTIC_INVALID_ID;
+        const SemanticExpr *elem_expr = sema_check_expr(ctx, fn_ctx, be->arguments.data[1], &elem_src_tid, false);
+        if (!sema_tid_is_valid(arr_tid) || !sema_tid_is_valid(elem_src_tid)) return NULL;
+        SemanticTypeId elem_tid = SEMANTIC_INVALID_ID;
+        bool has_len = false;
+        uint64_t len = 0;
+        if (!sema_unpack_array_type(ctx, arr_tid, &elem_tid, &has_len, &len)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);
+            return NULL;
+        }
+        if (!sema_type_is_complete(ctx, arr_tid)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);
+            return NULL;
+        }
+        if (!sema_tid_is_symbolic(arr_tid) &&
+            !sema_ensure_type_layout_ready(ctx, arr_tid, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span)) {
+            return NULL;
+        }
+        const SemanticExpr *coerced = sema_coerce_expr(
+            ctx, fn_ctx, elem_expr, elem_src_tid, elem_tid, be->arguments.data[1]->span
+        );
+        if (!sema_type_assignable(ctx, elem_src_tid, elem_tid, fn_ctx->is_def_check)) return NULL;
+        *out_tid = arr_tid;
+        if (fn_ctx->is_def_check) return NULL;
+        SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_ARRAY_FILL, arr_tid, span);
+        e->data.array_fill.element = coerced;
+        return e;
     }
 
     SemaEvalVal qval;

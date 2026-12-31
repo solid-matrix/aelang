@@ -11,8 +11,8 @@
 @internal
 let BUFFER_MIN_CAP: usize = 16u;
 
-@internal
-let BUFFER_EMPTY_NUL: &readonly [1u]u8 = @const([1u]u8{ b'\0' });
+@internal @const
+let BUFFER_EMPTY_NUL: &readonly [1u]u8 = var [1u]u8{ b'\0' };
 
 @public
 struct Buffer {
@@ -217,7 +217,7 @@ func Buffer::reserve(b: &Buffer, additional: usize): Status {
     if (required <= cur_cap) {
         return Status::Success;
     }
-    let new_cap = @var(BUFFER_MIN_CAP);
+    let new_cap = var BUFFER_MIN_CAP;
     if (cur_cap > 0u) {
         match (usize::checked_mul(cur_cap, 2u))
         ::Value as d {
@@ -323,7 +323,7 @@ func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status {
     let old_base = @bitcast(usize, *(b.data));
     let src_addr = @bitcast(usize, view.data);
     let is_self = cur_cap > 0u && src_addr >= old_base && (src_addr - old_base) < cur_cap;
-    let self_off = @var(0u);
+    let self_off = var 0u;
     if (is_self) {
         set self_off = src_addr - old_base;
     }
@@ -331,7 +331,7 @@ func buffer_push_view_slow(b: &Buffer, view: View$[u8]): Status {
     if (st is ::Error) {
         return st;
     }
-    let src = @var(view);
+    let src = var view;
     if (is_self) {
         set src = View$[u8]{
             data = @offset(*(b.data), *self_off),
@@ -360,7 +360,7 @@ func Buffer::push_byte(b: &Buffer, byte: u8): Status {
 
 @public
 func Buffer::push_rune(b: &Buffer, codepoint: u32): Status {
-    let buffer = @var_uninit([4u]u8);
+    let buffer = var @uninit([4u]u8);
     match (String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer)))
     ::Value as n {
         return Buffer::push_view(b, View$[u8]{ data = buffer[0u], len = n });

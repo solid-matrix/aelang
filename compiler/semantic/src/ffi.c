@@ -2,10 +2,6 @@
 
 #include <string.h>
 
-static bool sv_eq_lit(StringView sv, const char *lit) {
-    return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
-}
-
 static bool check_c_abi_type_recursive(
     const SemaContext *ctx,
     SemanticTypeId tid,
@@ -145,6 +141,7 @@ bool sema_check_ffi_decl(
     SemanticCallConv call_conv,
     SemanticTypeId decl_tid,
     const SyntaxNode *body_or_init,
+    bool is_var_storage,
     SemanticLinkage *out_linkage
 ) {
     (void)ns;
@@ -182,13 +179,8 @@ bool sema_check_ffi_decl(
                 return false;
             }
         } else {
-            /* @export let must directly initialize via @static(...) or @const(...) */
-            if (body_or_init == NULL || body_or_init->kind != SYNTAX_KIND_BUILTIN_EXPR) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_FFI_DECL, project_id, unit_index, source, span);
-                return false;
-            }
-            const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)body_or_init;
-            if (!sv_eq_lit(be->name->value, "static") && !sv_eq_lit(be->name->value, "const")) {
+            /* @export let must be a @static or @const storage object initialized with `= var expr` */
+            if (body_or_init == NULL || !is_var_storage || (!anns->is_static && !anns->is_const)) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_FFI_DECL, project_id, unit_index, source, span);
                 return false;
             }

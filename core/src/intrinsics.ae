@@ -86,8 +86,8 @@ func Intrinsics::sqrt_f32_soft(value: f32): f32 {
 
     let be = @itoi(i32, u >> 23u);
     let frac = u & 0x007F_FFFF_u32;
-    let e = @var(0_i32);
-    let sig = @var(0_u32);
+    let e = var 0_i32;
+    let sig = var 0_u32;
     if (be == 0_i32) {
         let lz = @itoi(i32, u32::leading_zeros(frac)) - 8_i32;
         set e = -126_i32 - lz;
@@ -105,10 +105,10 @@ func Intrinsics::sqrt_f32_soft(value: f32): f32 {
 
     // Exact 25-bit restoring integer square root (24-bit significand + 1 round bit).
     // For binary floats, sqrt(m) is never an exact halfway tie, so round bit == 1 always rounds up.
-    let rem = @var(*sig << 1u);
-    let q = @var(0_u32);
-    let s_q = @var(0_u32);
-    let bit = @var(0x0100_0000_u32);
+    let rem = var *sig << 1u;
+    let q = var 0_u32;
+    let s_q = var 0_u32;
+    let bit = var 0x0100_0000_u32;
     while (*bit != 0_u32) {
         let t = *s_q + *bit;
         if (*rem >= t) {
@@ -139,8 +139,8 @@ func Intrinsics::sqrt_f64_soft(value: f64): f64 {
 
     let be = @itoi(i32, u >> 52u);
     let frac = u & 0x000F_FFFF_FFFF_FFFF_u64;
-    let e = @var(0_i32);
-    let sig = @var(0_u64);
+    let e = var 0_i32;
+    let sig = var 0_u64;
     if (be == 0_i32) {
         let lz = @itoi(i32, u64::leading_zeros(frac)) - 11_i32;
         set e = -1022_i32 - lz;
@@ -157,10 +157,10 @@ func Intrinsics::sqrt_f64_soft(value: f64): f64 {
     let out_be = @itoi(u64, (*e / 2_i32) + 1023_i32);
 
     // Exact 54-bit restoring integer square root (53-bit significand + 1 round bit).
-    let rem = @var(*sig << 1u);
-    let q = @var(0_u64);
-    let s_q = @var(0_u64);
-    let bit = @var(0x0020_0000_0000_0000_u64);
+    let rem = var *sig << 1u;
+    let q = var 0_u64;
+    let s_q = var 0_u64;
+    let bit = var 0x0020_0000_0000_0000_u64;
     while (*bit != 0_u64) {
         let t = *s_q + *bit;
         if (*rem >= t) {
@@ -181,9 +181,9 @@ func Intrinsics::fma_f32_soft(a: f32, b: f32, c: f32): f32 {
     let xy = @ftof(f64, a) * @ftof(f64, b);
     let cd = @ftof(f64, c);
     let res = xy + cd;
-    let u = @var(@bitcast(u64, res));
+    let u = var @bitcast(u64, res);
     let e = (*u >> 52u) & 0x7FF_u64;
-    let need_fix = @var(false);
+    let need_fix = var false;
     if (e >= 897_u64) {
         if ((*u & 0x1FFF_FFFF_u64) == 0x1000_0000_u64 && e != 0x7FF_u64) {
             set need_fix = true;
@@ -194,7 +194,7 @@ func Intrinsics::fma_f32_soft(a: f32, b: f32, c: f32): f32 {
         set need_fix = true;
     }
     if (*need_fix) {
-        let err = @var(0.0_f64);
+        let err = var 0.0_f64;
         if (f64::abs(xy) >= f64::abs(cd)) {
             set err = (xy - res) + cd;
         } else {
@@ -249,9 +249,9 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     let raw_hi = Intrinsics::mul_high_u64(pa.sig, pb.sig);
     let raw_lo = pa.sig * pb.sig;
     let p_neg = pa.neg != pb.neg;
-    let p_exp = @var(pa.exp + pb.exp);
-    let p_hi = @var(0_u64);
-    let p_lo = @var(0_u64);
+    let p_exp = var pa.exp + pb.exp;
+    let p_hi = var 0_u64;
+    let p_lo = var 0_u64;
     if ((raw_hi >> 41u) != 0_u64) {
         set p_hi = (raw_hi << 21u) | (raw_lo >> 43u);
         set p_lo = raw_lo << 21u;
@@ -266,14 +266,14 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     let c_hi = pc.sig << 10u;
     let c_lo = 0_u64;
 
-    let big_neg = @var(p_neg);
-    let big_exp = @var(*p_exp);
-    let big_hi = @var(*p_hi);
-    let big_lo = @var(*p_lo);
-    let sm_neg = @var(c_neg);
-    let sm_exp = @var(c_exp);
-    let sm_hi = @var(c_hi);
-    let sm_lo = @var(c_lo);
+    let big_neg = var p_neg;
+    let big_exp = var *p_exp;
+    let big_hi = var *p_hi;
+    let big_lo = var *p_lo;
+    let sm_neg = var c_neg;
+    let sm_exp = var c_exp;
+    let sm_hi = var c_hi;
+    let sm_lo = var c_lo;
 
     let c_larger = (c_exp > *p_exp)
         || (c_exp == *p_exp && (c_hi > *p_hi || (c_hi == *p_hi && c_lo > *p_lo)));
@@ -289,14 +289,14 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     }
 
     let d = *big_exp - *sm_exp;
-    let sticky = @var(false);
+    let sticky = var false;
     if (d >= 127_i32) {
         set sm_hi = 0_u64;
         set sm_lo = 0_u64;
         set sticky = true;
     } else if (d >= 64_i32) {
         let s = @itoi(usize, d - 64_i32);
-        let lost_hi = @var(0_u64);
+        let lost_hi = var 0_u64;
         if (s != 0u) {
             set lost_hi = *sm_hi << (64u - s);
         }
@@ -310,14 +310,14 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
         set sm_hi = *sm_hi >> s;
     }
 
-    let r_exp = @var(*big_exp);
-    let r_hi = @var(0_u64);
-    let r_lo = @var(0_u64);
-    let r_sticky = @var(*sticky);
+    let r_exp = var *big_exp;
+    let r_hi = var 0_u64;
+    let r_lo = var 0_u64;
+    let r_sticky = var *sticky;
 
     if (*big_neg == *sm_neg) {
         set r_lo = *big_lo + *sm_lo;
-        let carry = @var(0_u64);
+        let carry = var 0_u64;
         if (*r_lo < *big_lo) {
             set carry = 1_u64;
         }
@@ -331,16 +331,16 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
             set r_exp = *r_exp + 1_i32;
         }
     } else {
-        let borrow0 = @var(0_u64);
+        let borrow0 = var 0_u64;
         if (*sticky) {
             set borrow0 = 1_u64;
         }
         let sub_lo = *sm_lo + *borrow0;
-        let borrow1 = @var(0_u64);
+        let borrow1 = var 0_u64;
         if (sub_lo < *sm_lo) {
             set borrow1 = 1_u64;
         }
-        let borrow2 = @var(0_u64);
+        let borrow2 = var 0_u64;
         if (*big_lo < sub_lo) {
             set borrow2 = 1_u64;
         }
@@ -370,7 +370,7 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
         }
     }
 
-    let sign_bit = @var(0_u64);
+    let sign_bit = var 0_u64;
     if (*big_neg) {
         set sign_bit = 0x8000_0000_0000_0000_u64;
     }
@@ -380,7 +380,7 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     }
 
     if (*r_exp >= -1022_i32) {
-        let mant = @var(*r_hi >> 10u);
+        let mant = var *r_hi >> 10u;
         let rb = (*r_hi >> 9u) & 1_u64;
         let st = ((*r_hi & 0x1FF_u64) != 0_u64) || (*r_lo != 0_u64) || *r_sticky;
         if (rb != 0_u64 && (st || ((*mant & 1_u64) != 0_u64))) {
@@ -410,7 +410,7 @@ func Intrinsics::fma_f64_soft(a: f64, b: f64, c: f64): f64 {
     }
 
     let shift = @itoi(usize, 10_i32 + sub_shift);
-    let mant = @var(*r_hi >> shift);
+    let mant = var *r_hi >> shift;
     let rb = (*r_hi >> (shift - 1u)) & 1_u64;
     let low_mask = (1_u64 << (shift - 1u)) - 1_u64;
     let st = ((*r_hi & low_mask) != 0_u64) || (*r_lo != 0_u64) || *r_sticky;

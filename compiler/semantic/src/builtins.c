@@ -6,12 +6,6 @@ static bool sv_eq_lit(StringView sv, const char *lit) {
     return ae_string_view_equal(sv, ae_string_view_from_cstr(lit));
 }
 
-bool sema_is_storage_primitive_builtin(StringView bname) {
-    return sv_eq_lit(bname, "var") || sv_eq_lit(bname, "var_uninit") ||
-           sv_eq_lit(bname, "static") || sv_eq_lit(bname, "const") ||
-           sv_eq_lit(bname, "thread_local");
-}
-
 static SemaQueryBuiltinStatus eval_target_or_mode_query(
     SemaContext *ctx,
     uint32_t project_id,

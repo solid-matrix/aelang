@@ -80,8 +80,8 @@ func Time::duration_since(later: Time, earlier: Time): Result$[Duration] {
 
 @public
 func Time::checked_add(t: Time, d: Duration): Result$[Time] {
-    let n = @var(t.nanos_val + d.nanos_val);
-    let carry = @var(0_u64);
+    let n = var t.nanos_val + d.nanos_val;
+    let carry = var 0_u64;
     if (*n >= DURATION_NANOS_PER_SEC_U32) {
         set n = *n - DURATION_NANOS_PER_SEC_U32;
         set carry = 1_u64;
@@ -101,8 +101,8 @@ func Time::checked_add(t: Time, d: Duration): Result$[Time] {
 
 @public
 func Time::checked_sub(t: Time, d: Duration): Result$[Time] {
-    let n = @var(0_u32);
-    let borrow = @var(0_u64);
+    let n = var 0_u32;
+    let borrow = var 0_u64;
     if (t.nanos_val >= d.nanos_val) {
         set n = t.nanos_val - d.nanos_val;
     } else {

@@ -126,8 +126,8 @@ func Slice$[T]::swap(s: Slice$[T], i: usize, j: usize) {
 
 @internal
 func slice_simd_reverse_u8(data: &u8, len: usize): usize {
-    let lo = @var(0u);
-    let hi = @var(len);
+    let lo = var 0u;
+    let hi = var len;
     while (*lo + 32u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 16u);
@@ -143,8 +143,8 @@ func slice_simd_reverse_u8(data: &u8, len: usize): usize {
 
 @internal
 func slice_simd_reverse_u16(data: &u16, len: usize): usize {
-    let lo = @var(0u);
-    let hi = @var(len);
+    let lo = var 0u;
+    let hi = var len;
     while (*lo + 16u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 8u);
@@ -160,8 +160,8 @@ func slice_simd_reverse_u16(data: &u16, len: usize): usize {
 
 @internal
 func slice_simd_reverse_u32(data: &u32, len: usize): usize {
-    let lo = @var(0u);
-    let hi = @var(len);
+    let lo = var 0u;
+    let hi = var len;
     while (*lo + 8u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 4u);
@@ -177,8 +177,8 @@ func slice_simd_reverse_u32(data: &u32, len: usize): usize {
 
 @internal
 func slice_simd_reverse_u64(data: &u64, len: usize): usize {
-    let lo = @var(0u);
-    let hi = @var(len);
+    let lo = var 0u;
+    let hi = var len;
     while (*lo + 4u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 2u);
@@ -197,7 +197,7 @@ func Slice$[T]::reverse(s: Slice$[T]) {
     if (s.len <= 1u) {
         return;
     }
-    let done = @var(0u);
+    let done = var 0u;
     if (@sizeof(T) == 1u) {
         set done = slice_simd_reverse_u8(@bitcast(&u8, s.data), s.len);
     } else if (@sizeof(T) == 2u) {
@@ -207,8 +207,8 @@ func Slice$[T]::reverse(s: Slice$[T]) {
     } else if (@sizeof(T) == 8u) {
         set done = slice_simd_reverse_u64(@bitcast(&u64, s.data), s.len);
     }
-    let lo = @var(*done);
-    let hi = @var(s.len - 1u - *done);
+    let lo = var *done;
+    let hi = var s.len - 1u - *done;
     while (*lo < *hi) {
         Memory::swap$[T](@offset(s.data, *lo), @offset(s.data, *hi));
         set lo = *lo + 1u;

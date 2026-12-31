@@ -296,7 +296,7 @@ func u32::parse(s: String, spec: String): Result$[u32] {
 
 @public
 func u32::random(r: &Random): u32 {
-    let buffer = @var_uninit([4u]u8);
+    let buffer = var @uninit([4u]u8);
     Random::fill(r, Slice$[u8]::from_array$[4u](buffer));
     return u32::from_le_bytes(*buffer);
 }

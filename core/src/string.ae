@@ -51,7 +51,7 @@ func String::from_cstring(ptr: &readonly u8): String {
     if (ptr == @null(&readonly u8)) {
         return String::empty();
     }
-    let len = @var(0u);
+    let len = var 0u;
     while (*@offset(ptr, *len) != b'\0') {
         set len = *len + 1u;
     }
@@ -158,7 +158,7 @@ func String::find(s: String, needle: String): Option$[usize] {
     }
     let first = *String::at(needle, 0u);
     let limit = s.len - needle.len;
-    let pos = @var(0u);
+    let pos = var 0u;
     while (*pos <= limit) {
         let found = Memory::find_byte(
             @offset(s.data, *pos),
@@ -340,13 +340,13 @@ func String::prev_rune(s: String, pos: &usize): Result$[u32] {
     if (end > s.len) {
         return Result$[u32]::Error{ Error::from_kind(ErrorKind::OutOfRange) };
     }
-    let start = @var(end - 1u);
-    let steps = @var(0u);
+    let start = var end - 1u;
+    let steps = var 0u;
     while (*start > 0u && *steps < 3u && utf8_is_cont(*String::at(s, *start))) {
         set start = *start - 1u;
         set steps = *steps + 1u;
     }
-    let cursor = @var(*start);
+    let cursor = var *start;
     let prefix = String::sub(s, 0u, end);
     let res = String::next_rune(prefix, cursor);
     if (res is ::Error) {
@@ -372,7 +372,7 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
     // Advance by maximal valid subpart of the ill-formed subsequence (Unicode §3.9)
     let rem = s.len - start;
     let b0 = *@offset(s.data, start);
-    let adv = @var(1u);
+    let adv = var 1u;
     if (b0 >= 0xE0_u8 && b0 <= 0xEF_u8) {
         if (rem >= 2u && utf8_valid_second_byte(b0, *@offset(s.data, start + 1u))) {
             set adv = 2u;
@@ -394,7 +394,7 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
 func String::validate_utf8(bytes: View$[u8]): StatusWith$[usize] {
     let data = bytes.data;
     let len = bytes.len;
-    let pos = @var(0u);
+    let pos = var 0u;
     let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
     while (*pos < len) {
         while (*pos + 16u <= len) {
@@ -465,8 +465,8 @@ func String::is_valid_utf8(s: String): bool {
 func String::rune_count(s: String): Result$[usize] {
     let data = s.data;
     let len = s.len;
-    let pos = @var(0u);
-    let count = @var(0u);
+    let pos = var 0u;
+    let count = var 0u;
     let ascii_max = Simd$[u8, 16u]::splat(0x7F_u8);
     while (*pos < len) {
         while (*pos + 16u <= len) {

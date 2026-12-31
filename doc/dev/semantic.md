@@ -419,9 +419,9 @@ struct SemanticConstValue {
 };
 
 typedef enum SemanticGlobalStorageKind {
-    SEMANTIC_GLOBAL_STATIC_CONST = 0, /* @const(init): read-only static storage (.rodata) */
-    SEMANTIC_GLOBAL_STATIC_MUT = 1,   /* @static(init): mutable static storage (.data/.bss) */
-    SEMANTIC_GLOBAL_THREAD_LOCAL = 2, /* @thread_local(init): thread-local storage (.tdata/.tbss) */
+    SEMANTIC_GLOBAL_STATIC_CONST = 0, /* @const let ... = var init: read-only static storage (.rodata) */
+    SEMANTIC_GLOBAL_STATIC_MUT = 1,   /* @static let ... = var init: mutable static storage (.data/.bss) */
+    SEMANTIC_GLOBAL_THREAD_LOCAL = 2, /* @thread_local let ... = var init: thread-local storage (.tdata/.tbss) */
     SEMANTIC_GLOBAL_EXTERNAL = 3,     /* @import let: external object symbol (no local storage) */
 } SemanticGlobalStorageKind;
 
@@ -473,6 +473,8 @@ typedef enum SemanticExprKind {
     SEMANTIC_EXPR_VARIANT_AS,
     SEMANTIC_EXPR_COMPOSITE,
     SEMANTIC_EXPR_BUILTIN,
+    SEMANTIC_EXPR_UNINIT,
+    SEMANTIC_EXPR_ARRAY_FILL,
 } SemanticExprKind;
 
 typedef struct SemanticExpr SemanticExpr;
@@ -537,6 +539,9 @@ struct SemanticExpr {
             const SemanticExpr *operand;
             const SemanticExpr *second_operand; /* Used only by SEMANTIC_BUILTIN_OFFSET */
         } builtin;
+        struct {
+            const SemanticExpr *element; /* Used by SEMANTIC_EXPR_ARRAY_FILL */
+        } array_fill;
     } data;
 };
 
@@ -576,7 +581,7 @@ struct SemanticStmt {
         } block;
         struct {
             SemanticLocalId local_id;
-            const SemanticExpr *initializer; /* NULL iff initialized by @var_uninit(T) */
+            const SemanticExpr *initializer; /* May be SEMANTIC_EXPR_UNINIT for uninitialized storage */
         } local_init;
         struct {
             const SemanticExpr *lhs; /* Writable data reference (&T or &writeonly T) */
@@ -614,7 +619,7 @@ typedef struct SemanticLocal {
     StringView name;
     SemanticTypeId type_id;         /* Binding type (&[mod] T when is_stack_storage) */
     bool is_parameter;
-    bool is_stack_storage;          /* true iff created by @var(init) or @var_uninit(T) */
+    bool is_stack_storage;          /* true iff created by local `let x = var init;` */
     SemanticTypeId storage_type_id; /* Stack object type T when is_stack_storage, else type_id */
     Span span;
 } SemanticLocal;
@@ -818,7 +823,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 - `type_pool.c`：规范化类型驻留表（`TypeId` / `SemaSymType`）、基础类型谓词、引用/数组/函数/泛型解包与结构化同型/权限收窄判定；
 - `type_layout.c`：AST 类型解析、按值包含环检测、目标布局计算、`@public` 接口泄露校验、字段/分支查找与 Stage 2 驱动；
 - `const_repr.c`：整数与精确十进制浮点字面量解析、只读字节池（`rodata`）去重、全零值构造、端序字节序列化/反序列化（`@bitcast` 与 `union` 字节掩码）及 `SemaEvalVal -> SemanticConstValue` 降低；
-- `builtins.c`：18 项纯编译期查询与构造内建算子（`@zeroed`/`@null`/`@sizeof`/`@alignof`/`@offsetof`/`@is_type`/`@is_scalar`/`@is_ref`/`@target_*`/`@build_mode`/`@line`/`@column`/`@function`/`@location`/`@embed`）及存储原语判定的单一权威实现，由 `const_eval.c` 与 `check_expr.c` 共享调用；
+- `builtins.c`：18 项纯编译期查询与构造内建算子（`@zeroed`/`@null`/`@sizeof`/`@alignof`/`@offsetof`/`@is_type`/`@is_scalar`/`@is_ref`/`@target_*`/`@build_mode`/`@line`/`@column`/`@function`/`@location`/`@embed`）的单一权威实现，由 `const_eval.c` 与 `check_expr.c` 共享调用；
 - `const_eval.c`：需求驱动常量与可重定位静态初值求值器（按表达式种类拆分为独立静态辅助函数）、三色依赖环检测、局部 `let` 惰性常量链求值与 Stage 3 驱动；
 - `core_contract.c`：`core` 受信任声明与核心 `@intrinsic`（含 `Simd`、`Memory`、`Atomic`、`Intrinsics` 等）签名契约校验；
 - `ffi.c`：全局 FFI 逻辑符号表、C ABI 递归检查、目标原子宽度校验与 Stage 6 `@entry`/测试收集/链接名分配；
@@ -898,7 +903,7 @@ SemanticAnalyzeResult ae_semantic_analyze(
 | `SEMANTIC-CONST-02` | 精确十进制浮点舍入（次正规数、溢出无穷、非零下溢零）、算术 NaN 标为位未确定、`@bitcast` 与 `union` 字节序列化、`@zeroed(Padded)` 直接 `@bitcast` 合法但绑定至 `let` 后填充未确定报 `309` | 精确命中 `402` 与 `309`，`float_bits` 无损保留确定位模式 |
 | `SEMANTIC-CONST-03` | `@target_os`/`@target_arch`/`@target_abi`/`@build_mode`、`@line`/`@column`/`@function`/`@location`（含泛型实例化取书写位置与非字面量报错）、`@embed("key")` 跨项目按定义所属项目查找与 `rodata` 去重 | 合法结果折叠入 `rodata` 与 `SEMANTIC_EXPR_CONST`；缺失键报 `307`；非法参数报 `306` |
 | `SEMANTIC-EXPR-01` | 无后缀整数字面量与 `-128i8`/`-(128i8)`、复合字面量乱序字段保留源码求值序、`&T` 权限收窄显式生成 `REF_NARROW`、`set` 校验可写数据引用、`is`/`as`、`debug` 投影标记 `is_ref_projection` | 精确产出预期 Typed HIR，越界字面量报 `402`，写只读引用报 `407`/`408` |
-| `SEMANTIC-STMT-01` | 局部 `let` 省略 `: Type`（字面量/表达式/`@var`/`@var_uninit`/泛型/常量链/显式权限收窄/无返回值报错）、返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配预期类型与 `500`–`504`、`550`（`INFO`） |
+| `SEMANTIC-STMT-01` | 局部 `let` 省略 `: Type`（字面量/表达式/`var`/`var @uninit`/`@filled`/泛型/常量链/显式权限收窄/无返回值报错）、返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配预期类型与 `500`–`504`、`550`（`INFO`） |
 | `SEMANTIC-GEN-01` | 泛型定义阶段全检（含未实例化错误、局部 `let` 依赖运行期形参报错、`[N+1u]u8` 与 `[1u+N]u8` 定义期放行与实例化精确校验、泛型类型递归实例化同参合法/异参报 `607`、无限递归函数实例化触上限报 `608`） | 精准捕获所有定义期与实例化期错误 |
 | `SEMANTIC-GEN-02` | `require (条件)`、`require T::name(...)`（含关联函数自身无泛型形参但属泛型类型、直接调用点所属项目可见性不穿透外层调用方、定义期与实例化期约束环检测） | 合法实例化通过；违规分别报 `603`–`606` |
 | `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[library]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |

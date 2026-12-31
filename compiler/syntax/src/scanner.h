@@ -28,6 +28,7 @@ typedef enum TokenKind {
     TOKEN_KW_VARIANT,
     TOKEN_KW_ENUM,
     TOKEN_KW_LET,
+    TOKEN_KW_VAR,
     TOKEN_KW_IF,
     TOKEN_KW_ELSE,
     TOKEN_KW_MATCH,

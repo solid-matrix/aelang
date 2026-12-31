@@ -810,7 +810,7 @@ static void fmt_stmt(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
             buf_puts(&f->out, ": ");
             fmt_type(f, ls->type, indent);
         }
-        buf_puts(&f->out, " = ");
+        buf_puts(&f->out, ls->is_var_storage ? " = var " : " = ");
         fmt_expr(f, ls->initializer, indent, indent + 1u, false);
         buf_putc(&f->out, ';');
         break;
@@ -1113,7 +1113,7 @@ static void fmt_decl(FmtCtx *f, const SyntaxNode *node) {
         buf_puts(&f->out, ": ");
         fmt_type(f, ld->type, 0u);
         if (ld->initializer != NULL) {
-            buf_puts(&f->out, " = ");
+            buf_puts(&f->out, ld->is_var_storage ? " = var " : " = ");
             fmt_expr(f, ld->initializer, 0u, 1u, false);
         }
         buf_putc(&f->out, ';');
@@ -1425,11 +1425,7 @@ static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
     case SYNTAX_KIND_BUILTIN_EXPR: {
         const SyntaxBuiltinExpr *bi = (const SyntaxBuiltinExpr *)expr;
         StringView bn = bi->name->value;
-        if (ae_string_view_equal(bn, AE_STRING_VIEW_LIT("const")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("static")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("thread_local")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("var")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("var_uninit")) ||
+        if (ae_string_view_equal(bn, AE_STRING_VIEW_LIT("uninit")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("embed")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("location")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("function")) ||
@@ -1630,8 +1626,8 @@ StringView ae_fmt_decl_signature(
         buf_puts(&ctx.out, ": ");
         fmt_type(&ctx, ld->type, 0u);
         if (ld->initializer != NULL &&
-            (include_internal_fields || expr_is_public_doc_initializer(ld->initializer))) {
-            buf_puts(&ctx.out, " = ");
+            (include_internal_fields || (!ld->is_var_storage && expr_is_public_doc_initializer(ld->initializer)))) {
+            buf_puts(&ctx.out, ld->is_var_storage ? " = var " : " = ");
             fmt_expr(&ctx, ld->initializer, 0u, 1u, false);
         }
         buf_putc(&ctx.out, ';');

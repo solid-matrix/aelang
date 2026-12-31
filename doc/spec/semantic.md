@@ -54,7 +54,7 @@ aelang 默认采用确定性语义。未指定内容与未定义行为仅限本�
 
 ```aelang
 func main() {
-    let p: &i32 = @var(42);
+    let p: &i32 = var 42;
     let q: &readonly i32 = p;
     let x: i32 = *p;
 
@@ -71,7 +71,7 @@ func main() {
 | ---- | ------------------------------------------ |
 | 名称 | `p`                                        |
 | 绑定 | 名称 `p` 与 `&i32` 类型的地址值之间的关联  |
-| 引用 | `@var(42)` 返回的地址值                    |
+| 引用 | `var 42` 产生的地址值                      |
 | 对象 | 一块用于存储 `i32` 的内存区域              |
 | 值   | 对象的初始值为 `42`，执行 `set` 后为 `100` |
 
@@ -81,7 +81,7 @@ func main() {
 
 可写对象在生命周期内可以先后存储不同的值。修改对象内容不改变已有绑定。
 
-对象在生命周期内不一定始终具有合法的值表示。例如，`@var_uninit(bool)` 创建的对象初始位模式未指定，可能不构成合法的 `bool` 值。
+对象在生命周期内不一定始终具有合法的值表示。例如，`let p = var @uninit(bool);` 创建的对象初始位模式未指定，可能不构成合法的 `bool` 值。
 
 ## 类型系统
 
@@ -302,7 +302,7 @@ struct PairBox { item: Box$[Box$[i32]] } // 合法，使用处显式嵌套
 
 ```aelang
 func main() {
-    let rw: &i32 = @var(0);
+    let rw: &i32 = var 0;
     let ro: &readonly i32 = rw;
     let wo: &writeonly i32 = rw;
     let na1: &noaccess i32 = ro;
@@ -571,33 +571,35 @@ aelang 保证所有完整值类型的全零位模式均为有效表示。
 
 退出词法块不会自动释放动态存储或关闭外部资源。程序可通过 `defer` 显式安排清理。
 
-### 显式存储原语
+### 显式存储创建（`var` 与存储期注解）
 
-存储原语创建对象并返回其数据引用。原语仅允许直接作为下表所列 `let` 绑定的完整初值，不得在原语外加分组括号。
+显式存储通过 `let` 声明中的 `= var expr;` 形式创建对象并返回其数据引用。关键字 `var` 仅允许直接出现在 `let` 初始化的 `=` 之后，不得作为普通表达式或在其外层加括号。
 
-| 存储原语 | 允许的绑定 | 创建的对象 | 结果类型 |
+| 形式 | 允许的绑定 | 创建的对象 | 结果类型 |
 | --- | --- | --- | --- |
-| `@var(init)` | 局部 | 局部可写对象 | `&T` |
-| `@var_uninit(T)` | 局部 | 未执行初始写入的局部可写对象 | `&T` |
-| `@static(init)` | 顶层或类型关联 | 静态可写对象 | `&T` |
-| `@const(init)` | 顶层或类型关联 | 静态只读对象 | `&readonly T` |
-| `@thread_local(init)` | 顶层或类型关联 | 线程局部可写对象 | `&T` |
+| `let x [: &[mod] T] = var init;` | 局部 | 局部可写对象 | `&T` |
+| `@static let X: &[mod] T = var init;` | 顶层或类型关联 | 静态可写对象 | `&T` |
+| `@const let X: &[mod] T = var init;` | 顶层或类型关联 | 静态只读对象 | `&readonly T` |
+| `@thread_local let X: &[mod] T = var init;` | 顶层或类型关联 | 线程局部可写对象 | `&T` |
 
-`@var_uninit(T)` 直接指定对象类型 `T`。其余原语的对象类型由初值表达式 `init` 独立确定。绑定的类型标注不参与初值定型，原语返回的引用可在绑定时收窄最外层权限。违反存储原语的位置、实参或类型要求均报编译错误。
+对象类型 `T` 由初值表达式 `init` 独立确定，须为完整值类型。绑定的类型标注不参与 `init` 定型，但返回的引用可在绑定时收窄最外层权限（如 `@const` 产生的 `&readonly T` 可收窄为 `&noaccess T`，局部 `var` 或 `@static` 产生的 `&T` 可收窄为 `&readonly T`、`&writeonly T` 或 `&noaccess T`）。
+
+顶层及类型关联 `let` 中，`@static`、`@const`、`@thread_local` 三者互斥且必须与 `= var expr;` 配对出现：缺少存储期注解而写 `= var expr;`，或携带存储期注解而未写 `= var expr;`（含省略初值），均报编译错误。局部 `let` 不接受声明注解，始终通过 `= var expr;` 创建局部对象。
 
 #### 局部存储
 
-每次执行局部存储声明均创建新对象。`@var(init)` 对初值求值一次并初始化对象。`@var_uninit(T)` 不执行初始写入，也不隐式清零。
+每次执行局部 `let x = var init;` 均创建新对象，对 `init` 求值一次并初始化对象。当 `init` 为 `@uninit(T)` 时，不执行初始写入，也不隐式清零。
 
 正常离开词法块或通过 `break`、`continue`、`return` 退出时，先执行该块已登记的 `defer`，再结束该块局部对象的生命周期。逐层退出时，每一层分别遵循此规则。
 
 ```aelang
 func example() {
-    let p = @var(42);                // 省略类型，绑定类型为 &i32
-    let q: &readonly u8 = @var(0u8); // 显式类型可用于权限收窄
+    let p = var 42;                     // 省略类型，绑定类型为 &i32
+    let q: &readonly u8 = var 0u8;      // 显式类型可用于权限收窄
+    let buf = var @uninit([64u]u8);     // 未初始化局部数组对象，绑定类型为 &[64u]u8
 
-    // let bad: &u8 = @var(0);       // 初值类型为 i32
-    // let bad: &i32 = (@var(42));   // 原语外有分组括号
+    // let bad: &u8 = var 0;            // 初值类型为 i32
+    // let bad: &i32 = (var 42);        // 语法错误：`var` 不是普通表达式
 
     defer {
         set p = 0; // 此时 p 所指对象仍存活
@@ -609,7 +611,7 @@ func example() {
 
 #### 静态存储
 
-`@static` 与 `@const` 的初值须为编译期常量或可重定位静态初值。静态对象在执行用户代码前完成初始化，不依赖源文件顺序，不执行用户定义的运行期初始化代码。
+`@static` 与 `@const` 修饰的 `= var init;` 初值须为编译期常量或可重定位静态初值（不得含 `@uninit`）。静态对象在执行用户代码前完成初始化，不依赖源文件顺序，不执行用户定义的运行期初始化代码。
 
 静态对象的初值可以相互引用对方的地址，但初值的计算不得形成值依赖环。
 
@@ -618,15 +620,17 @@ struct Node {
     next: &Node,
 }
 
-let a: &Node = @static(Node{ next = b });
-let b: &Node = @static(Node{ next = a });
+@static
+let a: &Node = var Node{ next = b };
+@static
+let b: &Node = var Node{ next = a };
 ```
 
 `@const` 保护对象自身的全部存储，包括填充字节。若对象内保存可写引用，仍可通过该引用修改其所指的其他可写对象。
 
 #### 线程局部存储
 
-`@thread_local` 的初值遵循静态对象的初值规则。每个线程在执行用户代码前按同一初值模板建立独立的对象实例。
+`@thread_local` 修饰的 `= var init;` 遵循静态对象的初值规则。每个线程在执行用户代码前按同一初值模板建立独立的对象实例。
 
 使用线程局部绑定时，取得当前线程所属对象的引用。复制或传递该引用保留原地址，不会改指接收线程的对象。所属线程退出时，该对象的生命周期结束。
 
@@ -641,10 +645,14 @@ let b: &Node = @static(Node{ next = a });
 实现可以合并类型相同、存储内容相同且合并后仍满足全部表示要求的 `@const` 对象。不同声明的对象满足合并条件时，地址是否相同未指定。同一 `@const` 绑定的引用及其副本始终表示同一地址。
 
 ```aelang
-let a: &i32 = @static(42);
-let b: &i32 = @static(42);
-let c: &readonly i32 = @const(42);
-let d: &readonly i32 = @const(42);
+@static
+let a: &i32 = var 42;
+@static
+let b: &i32 = var 42;
+@const
+let c: &readonly i32 = var 42;
+@const
+let d: &readonly i32 = var 42;
 let alias: &readonly i32 = c;
 
 // 运行期比较
@@ -693,7 +701,7 @@ func update(a: &i32, b: &readonly i32): i32 {
 }
 
 func example(): i32 {
-    let p: &i32 = @var(0);
+    let p: &i32 = var 0;
     return update(p, p); // 返回 42
 }
 ```
@@ -714,7 +722,7 @@ func example(): i32 {
 
 ```aelang
 func compare_reads(): bool {
-    let p: &u32 = @var_uninit(u32);
+    let p: &u32 = var @uninit(u32);
     let q: &readonly u32 = p;
     let a: u32 = *p;
     let b: u32 = *q;
@@ -754,7 +762,7 @@ func compare_reads(): bool {
 
 #### 分组与求值次序
 
-运算符优先级与结合性见[语法规范](./syntax.md)。分组表达式 `(e)` 保持 `e` 的类型、值及副作用。`f();` 与 `(f());` 均为合法的调用语句。类型实参与存储原语的书写限制仍按各自条款判定。
+运算符优先级与结合性见[语法规范](./syntax.md)。分组表达式 `(e)` 保持 `e` 的类型、值及副作用。`f();` 与 `(f());` 均为合法的调用语句。类型实参的书写限制仍按各自条款判定。
 
 实际执行的操作数按源码书写顺序从左到右各求值一次。函数调用先求值被调用表达式，再依次求值实参，最后进入函数体。若某一步未正常完成，后续步骤不再执行。
 
@@ -1016,7 +1024,7 @@ func Point::reset(p: &Point) {
 }
 
 func example() {
-    let p: &Point = @var(Point{ x = 1, y = 2 });
+    let p: &Point = var Point{ x = 1, y = 2 };
     Point::reset(p);
 }
 ```
@@ -1152,7 +1160,7 @@ func read_or_fail(ok: bool, fail: &func(String): never): i32 {
 
 ### 顶层绑定
 
-顶层 `let` 须显式声明类型，建立不可变的值绑定。仅 `@import` 和受信任的 `@intrinsic` 绑定必须省略初值，其余顶层绑定必须提供初值。初值及存储原语的使用分别遵循「编译期求值」和「存储」的规则。绑定本身不创建可寻址对象。
+顶层 `let` 须显式声明类型，建立不可变的值绑定。仅 `@import` 和受信任的 `@intrinsic` 绑定必须省略初值，其余顶层绑定必须提供初值。初值及显式存储创建分别遵循「编译期求值」和「存储」的规则。普通绑定本身不创建可寻址对象。
 
 命名空间级绑定属于当前命名空间。关联绑定属于所属类型的成员命名空间，通过 `类型::绑定名` 访问，不能通过实例的 `.` 访问。
 
@@ -1162,7 +1170,8 @@ struct Buffer$[T, N: usize] {
 }
 
 let Buffer$[T, N]::LENGTH: usize = N;
-let Buffer$[T, N]::COUNT: &u32 = @static(0u32);
+@static
+let Buffer$[T, N]::COUNT: &u32 = var 0u32;
 ```
 
 泛型关联绑定在使用时按需实例化，实例身份由原绑定声明及所属类型实例共同确定。实例化所属类型不会自动实例化其关联绑定。上例中，`Buffer$[i32, 4u]` 与 `Buffer$[u32, 4u]` 的 `LENGTH` 均为 `4u`，但各自的 `COUNT` 指向不同的静态对象。
@@ -1180,7 +1189,7 @@ let Buffer$[T, N]::COUNT: &u32 = @static(0u32);
 局部 `let` 在当前作用域内建立不可变绑定，类型标注 `: Type` 可省略。初值求值一次。
 
 - 显式声明类型时，所得值须与声明类型兼容（包含最外层数据引用权限收窄）。
-- 省略类型时，绑定类型严格取初值表达式独立确定的静态类型，不进行反向类型推断，且该类型须为完整值类型；直接以 `@var(init)` 或 `@var_uninit(T)` 作为初值时，绑定类型为对应的可读写数据引用 `&T`。
+- 省略类型时，绑定类型严格取初值表达式独立确定的静态类型，不进行反向类型推断，且该类型须为完整值类型；使用 `= var init;` 时，绑定类型为对应的可读写数据引用 `&T`。
 
 名称自声明结束后生效，不参与自身初值的名称解析。局部绑定不得前向引用或遮蔽外层可见名称。
 
@@ -1238,7 +1247,7 @@ func write(a: &[4u]i32, i: usize, p: &i32) {
 
 ```aelang
 func example(): i32 {
-    let p: &i32 = @var(1);
+    let p: &i32 = var 1;
     defer log(*p);
     defer set p = 2;
     return *p;
@@ -1276,7 +1285,7 @@ func example() {
 
 ## 内建行为
 
-声明注解指定声明属性，存储原语显式创建对象，内建算子提供语言直接定义的计算能力。内建名称由语言规定，区分大小写，不参与普通名称查找，不能由用户定义或重载。名称、使用位置或实参不符合本章规定时，报编译错误。
+声明注解指定声明属性，内建算子提供语言直接定义的计算与值构造能力。内建名称由语言规定，区分大小写，不参与普通名称查找，不能由用户定义或重载。名称、使用位置或实参不符合本章规定时，报编译错误。
 
 ### 声明注解
 
@@ -1285,6 +1294,7 @@ func example() {
 | 注解 | 用途 | 合法位置 |
 | --- | --- | --- |
 | `@public`、`@internal` | 指定公开或项目内部可见性 | 类型声明、顶层及关联绑定、函数、`struct` 与 `union` 字段 |
+| `@static`、`@const`、`@thread_local` | 指定顶层/关联存储对象的静态可写、静态只读或线程局部存储期 | 顶层及类型关联 `let`（须配合 `= var expr;`） |
 | `@entry` | 指定程序入口 | 命名空间级非泛型函数 |
 | `@test` | 声明单元测试函数（普通构建与依赖构建中忽略） | 命名空间级非泛型无参无返回非 `@public` 函数 |
 | `@expect_trap`、`@expect_trap("substr")` | 声明测试预期触发合法 `trap`（可选消息子串） | 仅限同时标注 `@test` 的函数 |
@@ -1294,13 +1304,9 @@ func example() {
 | `@noinline` | 禁止内联展开提示 | 有函数体的函数声明（含关联函数与泛型函数） |
 | `@intrinsic` | 声明受信任的内建能力 | 仅限 `core` 中受信任的 `struct`、`let` 与函数声明 |
 
-同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。`@cold` 与 `@noinline` 均无实参且各至多使用一次，可相互组合并与 `@public`/`@internal`/`@entry`/`@test`/`@export` 组合，但不得与 `@import` 或 `@intrinsic` 组合；两者仅为后端代码生成优化提示，不改变函数类型、调用约定、ABI 或公开 API 签名。
+同一声明上的注解顺序不影响语义。可见性注解 `@public`、`@internal` 至多使用一个。存储期注解 `@static`、`@const`、`@thread_local` 均无实参且至多使用一个，不得与 `@import` 或 `@intrinsic` 组合；`@static` 与 `@const` 可与 `@export` 组合，`@thread_local` 不得与 `@export` 组合。声明角色注解 `@entry`、`@test`、`@import`、`@export`、`@intrinsic` 至多使用一个。`@align` 至多使用一次，不得与 `@intrinsic` 组合。`@expect_trap` 仅允许与 `@test` 组合且至多使用一次。`@cold` 与 `@noinline` 均无实参且各至多使用一次，可相互组合并与 `@public`/`@internal`/`@entry`/`@test`/`@export` 组合，但不得与 `@import` 或 `@intrinsic` 组合；两者仅为后端代码生成优化提示，不改变函数类型、调用约定、ABI 或公开 API 签名。
 
 `@export` 的实参须为单个字符串字面量；`@import` 的实参须为单个字符串字面量，或单段无泛型实参的标识符后接字符串字面量；`@expect_trap` 无参时不得带括号，有参时须为单个非空字符串字面量。符号与接口限制见「FFI」。`@align` 的取值与布局规则见「内存布局」。可见性、程序入口、测试声明及受信任声明的具体要求分别见「项目、命名空间与可见性」「程序运行」、[测试框架规范](./test.md)和「核心库受信任契约」。
-
-### 存储原语
-
-`@var`、`@var_uninit`、`@static`、`@const` 和 `@thread_local` 仅允许直接作为对应作用域内 `let` 的完整初值。实参、结果类型及对象生命周期见「显式存储原语」。
 
 ### 内建算子
 
@@ -1308,19 +1314,24 @@ func example() {
 
 内建算子没有函数入口，不能取得其函数引用。`@intrinsic` 函数遵循「函数与顶层绑定」的规则。常量与静态初值的构成限制见「编译期求值」。
 
-#### 全零构造
+#### 值构造：`@zeroed`、`@uninit`、`@filled`
 
-`@zeroed(T)` 构造类型 `T` 的全零值，全部位均为零，包括填充和非活动载荷区域。`T` 可以是任意可见的完整值类型，包括含不可见字段的类型和满足完整性要求的泛型类型形参。
-
-直接用 `@zeroed(T)` 初始化对象或作为 `set` 的右侧时，目标对象的全部字节均置零。外层分组括号不影响此保证。后续普通按值复制遵循「值复制」的规则。
+- **`@zeroed(T)`**：构造类型 `T` 的全零值，全部位均为零，包括填充和非活动载荷区域。`T` 可以是任意可见的完整值类型，包括含不可见字段的类型和满足完整性要求的泛型类型形参。
+  直接用 `@zeroed(T)` 初始化对象或作为 `set` 的右侧时，目标对象的全部字节均置零。外层分组括号不影响此保证。后续普通按值复制遵循「值复制」的规则。
+- **`@uninit(T)`**：一等运行期值表达式，产出类型 `T` 的未初始化值，全部表示字节处于未确定状态（对应 LLVM `poison` 语义）。`T` 可以是任意可见的完整值类型（含泛型类型形参）。`@uninit(T)` 可直接用于 `let x = var @uninit(T);` 或作为结构体/数组/变体等复合字面量的字段初值（支持部分字段跳过写入的零拷贝初始化）；在将其作为有效值读取或运算前须写入合法位模式，否则产生未定义行为。`@uninit(T)` 不得用于编译期常量求值或静态/线程局部对象初值。
+- **`@filled([N]T, elem)`**：构造固定长度数组类型 `[N]T` 的纯值。第一实参须为固定长度数组类型 `[N]T`（支持泛型 `[N]T`），第二实参 `elem` 的类型须与 `T` 兼容（允许最外层数据引用权限收窄）。`elem` 仅求值一次，其结果按值复制填充至全部 `N` 个元素。`@filled` 既可用于运行期表达式，也可用于编译期常量及静态初值。
 
 ```aelang
 struct Data { flag: u8, count: u32 }
+struct PathBuf { buf: [1024u]u8, len: usize }
 
 func clear() {
-    let p: &Data = @var(@zeroed(Data));
+    let p: &Data = var @zeroed(Data);
     set p.count = 42u32;
     set p = @zeroed(Data); // 包括填充字节在内，全部清零
+
+    let path = var PathBuf{ buf = @uninit([1024u]u8), len = 0u }; // 跳过 1024 字节缓冲区初始化
+    let ones = var @filled([256u]u8, 0xFF_u8);                    // 重复填充数组
 }
 ```
 
@@ -1461,7 +1472,7 @@ trap(@location("invalid input"));
 
 仅当本规范要求编译期常量或静态初值时，编译器才须在编译期求值相应表达式及其所需的依赖。其他表达式是否提前求值由实现决定。常量折叠、常量传播及其他优化不得改变程序的静态合法性、规定的诊断及本规范保证的可观察行为。
 
-编译期求值不执行语句或函数调用，包括 `@intrinsic` 函数调用。不得通过数据引用读取对象，即使目标为 `@const` 对象。局部存储创建、线程局部对象的地址、经 `dynamic` 或 `framework` 形态导入的外部符号及 `@offset` 均不得参与编译期求值。
+编译期求值不执行语句或函数调用，包括 `@intrinsic` 函数调用。不得通过数据引用读取对象，即使目标为 `@const` 对象。局部存储创建、线程局部对象的地址、经 `dynamic` 或 `framework` 形态导入的外部符号、`@offset` 及 `@uninit` 均不得参与编译期求值。
 
 ### 编译期常量
 
@@ -1473,8 +1484,8 @@ trap(@location("invalid input"));
 func example(n: usize) {
     let rows: usize = 4u;
     let size: usize = rows * 8u;
-    let buffer: &[size]u8 = @var_uninit([size]u8);
-    // let other: &[n]u8 = @var_uninit([n]u8); // 函数形参不是编译期常量
+    let buffer: &[size]u8 = var @uninit([size]u8);
+    // let other: &[n]u8 = var @uninit([n]u8); // 函数形参不是编译期常量
 }
 ```
 
@@ -1503,7 +1514,8 @@ let DATA: &readonly u8 = MESSAGE.data;    // 可重定位地址
 // let SAME: bool = DATA == DATA;         // 编译错误
 
 let VALUE: i32 = 42;
-let PTR: &readonly i32 = @const(VALUE);
+@const
+let PTR: &readonly i32 = var VALUE;
 // let COPY: i32 = *PTR;                  // 编译错误，不能读取静态对象
 ```
 
@@ -1511,7 +1523,7 @@ let PTR: &readonly i32 = @const(VALUE);
 
 固定数组长度、枚举成员初值、泛型常量实参、静态约束条件及 `@align` 的实参必须为编译期常量。各位置的类型与取值限制见对应条款。
 
-命名空间级与类型关联 `let` 的普通初值须为静态初值。使用 `@static`、`@const` 或 `@thread_local` 创建对象时，此要求适用于原语接收的对象初值。线程局部对象可按含可重定位地址的模板初始化，但其自身地址不得用于任何静态初值。
+命名空间级与类型关联 `let` 的普通初值须为静态初值。使用 `@static`、`@const` 或 `@thread_local` 配合 `= var init;` 创建对象时，此要求适用于 `init`。线程局部对象可按含可重定位地址的模板初始化，但其自身地址不得用于任何静态初值。
 
 上述位置无法按要求完成求值时，报编译错误。实际执行到「求值失败」所列检查且检查失败时，同样报编译错误。普通运行期表达式不因实现能够提前计算结果而改变其静态合法性。
 
@@ -1934,7 +1946,7 @@ func add(a: i32, b: i32) cdecl: i32 {
 外部对象通过命名空间级数据引用绑定导入或导出。绑定值为对象地址，读取对象使用 `*`，写入使用 `set`。
 
 - **导入**　须省略初值。引用的目标可以是完整类型或不完整 `struct`。若外部对象本身存放指针，须用指向该指针对象的数据引用。从动态链接库导入数据对象时（尤其是 Windows 目标），须经双参 `@import(lib_key, "symbol")` 绑定至 `kind = "dynamic"` 的逻辑库键。
-- **导出**　须直接以 `@static(init)` 或 `@const(init)` 创建静态对象。不得导出普通值绑定或已有对象的引用别名。
+- **导出**　须直接以 `@static` 或 `@const` 配合 `= var init;` 创建静态对象。不得导出普通值绑定或已有对象的引用别名。
 
 不支持导入或导出线程局部对象。
 
@@ -1948,8 +1960,8 @@ let SQLITE_VERSION: &readonly u8; // 随项目配置中 sqlite.kind 自动适配
 @import("data")
 let DATA: & &readonly u8; // C 指针对象 const uint8_t *data
 
-@export("ae_version")
-let VERSION: &readonly u32 = @const(10u32);
+@export("ae_version") @const
+let VERSION: &readonly u32 = var 10u32;
 ```
 
 ### C ABI 类型映射

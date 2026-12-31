@@ -297,6 +297,8 @@ typedef struct SyntaxLetDecl {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; // TYPE
     const SyntaxNode *initializer; // EXPR，可空
+    bool is_var_storage;
+    Span var_span;
 } SyntaxLetDecl;
 
 struct SyntaxBlockStmt;
@@ -329,6 +331,8 @@ typedef struct SyntaxLetStmt {
     const SyntaxIdentifier *name;
     const SyntaxNode *type; // TYPE，可空
     const SyntaxNode *initializer; // EXPR
+    bool is_var_storage;
+    Span var_span;
 } SyntaxLetStmt;
 
 typedef struct SyntaxSetStmt {

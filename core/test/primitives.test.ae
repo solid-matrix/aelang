@@ -20,11 +20,11 @@ func test_bool() {
     let pfmt = bool::parse("true", "x");
     t_assert(pfmt is ::Error && (pfmt as ::Error).kind == ErrorKind::InvalidFormat, "bool parse bad spec");
 
-    let rng = @var(TestRng{ state = 42_u64 });
-    let r = @var(test_rng_as_random(rng));
-    let saw_t = @var(false);
-    let saw_f = @var(false);
-    let i = @var(0u);
+    let rng = var TestRng{ state = 42_u64 };
+    let r = var test_rng_as_random(rng);
+    let saw_t = var false;
+    let saw_f = var false;
+    let i = var 0u;
     while (*i < 64u) {
         if (bool::random(r)) {
             set saw_t = true;
@@ -452,8 +452,8 @@ func check_float_contract$[T](r: &Random, nan_v: T, inf_v: T, sub_v: T, min_pos:
 
 @test
 func test_all_numeric_contracts() {
-    let rng = @var(TestRng{ state = 0xDEAD_BEEF_1234_5678_u64 });
-    let r = @var(test_rng_as_random(rng));
+    let rng = var TestRng{ state = 0xDEAD_BEEF_1234_5678_u64 };
+    let r = var test_rng_as_random(rng);
 
     check_uint_contract$[u8](r, 10_u8, 20_u8, u8::MAX);
     check_uint_contract$[u16](r, 100_u16, 200_u16, u16::MAX);
@@ -487,7 +487,8 @@ func test_f64_clamp_nan_bounds() {
     f64::clamp(1.0_f64, f64::NAN, 2.0_f64);
 }
 
-let ASCII_MAGIC_BYTES: &readonly [4u]u8 = @const([4u]u8{ b'A', b'E', b'K', b'V' });
+@const
+let ASCII_MAGIC_BYTES: &readonly [4u]u8 = var [4u]u8{ b'A', b'E', b'K', b'V' };
 
 enum AsciiByteEnum: u8 {
     Nul = b'\0',

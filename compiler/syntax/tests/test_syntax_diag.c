@@ -161,20 +161,29 @@ static void assert_deep_nesting_error(const char *prefix, const char *open_rep, 
 }
 
 static void test_parser_edge_diagnostics(void) {
-    /* All 22 reserved keywords rejected as identifier */
-    static const char *const kKeywords[22] = {
+    /* All 23 reserved keywords rejected as identifier */
+    static const char *const kKeywords[23] = {
         "func", "struct", "union", "variant", "enum",
-        "let", "set", "require",
+        "let", "var", "set", "require",
         "if", "else", "match", "while", "defer",
         "break", "continue", "return", "never",
         "readonly", "writeonly", "noaccess",
         "is", "as"
     };
-    for (size_t i = 0; i < 22u; ++i) {
+    for (size_t i = 0; i < 23u; ++i) {
         char buf[64];
         snprintf(buf, sizeof(buf), "let %s: T;", kKeywords[i]);
         test_assert_err_str(buf, SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
     }
+
+    /* `var` is strictly restricted to LetInit (never a general expression) */
+    test_assert_err_str("func f(){let x = (var 0);}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 18, 18);
+    test_assert_err_str("func f(){g(var 0);}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 11, 11);
+    test_assert_err_str("func f(){set p = var 0;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
+    test_assert_err_str("func f(): &i32 {return var 0;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 23, 23);
+    test_assert_err_str("func f(){let x = var;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 20, 20);
+    test_assert_err_str("let X: &i32 = var;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
+    test_assert_err_str("func f(){let x = @var(1);}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 18, 18);
 
     /* Associated prefix disambiguation error cases */
     test_assert_err_str("func A$[]::f();", SYNTAX_ERROR_EXPECTED_GENERIC_PARAMETER, 8, 8);

@@ -104,6 +104,11 @@ static void reach_walk_expr(IrReachState *st, const SemanticExpr *e) {
         reach_walk_expr(st, e->data.builtin.operand);
         reach_walk_expr(st, e->data.builtin.second_operand);
         break;
+    case SEMANTIC_EXPR_UNINIT:
+        break;
+    case SEMANTIC_EXPR_ARRAY_FILL:
+        reach_walk_expr(st, e->data.array_fill.element);
+        break;
     }
 }
 
