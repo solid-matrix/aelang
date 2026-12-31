@@ -503,7 +503,7 @@ static void fmt_type(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
             break;
         case SYNTAX_REFERENCE_MODIFIER_READWRITE:
         default:
-            /* Separate consecutive '&' (both &T and &func start with '&') so lexer never sees '&&' */
+            /* Keep canonical separating space between consecutive '&' (& &T, & &func) */
             if (rt->referenced_type->kind == SYNTAX_KIND_REFERENCE_TYPE ||
                 rt->referenced_type->kind == SYNTAX_KIND_FUNC_TYPE) {
                 buf_putc(&f->out, ' ');
@@ -764,6 +764,13 @@ static void fmt_expr(FmtCtx *f, const SyntaxNode *node, uint32_t indent, uint32_
         break;
     }
 
+    case SYNTAX_KIND_VAR_EXPR: {
+        const SyntaxVarExpr *ve = (const SyntaxVarExpr *)node;
+        buf_puts(&f->out, "var ");
+        fmt_expr(f, ve->initializer, indent, bin_chain_indent, false);
+        break;
+    }
+
     default:
         break;
     }
@@ -824,7 +831,7 @@ static void fmt_stmt(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
             buf_puts(&f->out, ": ");
             fmt_type(f, ls->type, indent);
         }
-        buf_puts(&f->out, ls->is_var_storage ? " = var " : " = ");
+        buf_puts(&f->out, " = ");
         fmt_expr(f, ls->initializer, indent, indent + 1u, false);
         buf_putc(&f->out, ';');
         break;
@@ -1127,7 +1134,7 @@ static void fmt_decl(FmtCtx *f, const SyntaxNode *node) {
         buf_puts(&f->out, ": ");
         fmt_type(f, ld->type, 0u);
         if (ld->initializer != NULL) {
-            buf_puts(&f->out, ld->is_var_storage ? " = var " : " = ");
+            buf_puts(&f->out, " = ");
             fmt_expr(f, ld->initializer, 0u, 1u, false);
         }
         buf_putc(&f->out, ';');
@@ -1638,8 +1645,8 @@ StringView ae_fmt_decl_signature(
         buf_puts(&ctx.out, ": ");
         fmt_type(&ctx, ld->type, 0u);
         if (ld->initializer != NULL &&
-            (include_internal_fields || (!ld->is_var_storage && expr_is_public_doc_initializer(ld->initializer)))) {
-            buf_puts(&ctx.out, ld->is_var_storage ? " = var " : " = ");
+            (include_internal_fields || expr_is_public_doc_initializer(ld->initializer))) {
+            buf_puts(&ctx.out, " = ");
             fmt_expr(&ctx, ld->initializer, 0u, 1u, false);
         }
         buf_putc(&ctx.out, ';');

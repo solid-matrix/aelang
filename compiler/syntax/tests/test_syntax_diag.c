@@ -68,7 +68,6 @@ static void test_all_diag_codes(void) {
     test_assert_err_str("func f(){let x:T;}", SYNTAX_ERROR_EXPECTED_EQUAL, 16, 16);
     test_assert_err_str("func f;", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 6, 6);
     test_assert_err_str("func f(a:T;", SYNTAX_ERROR_EXPECTED_RIGHT_PAREN, 10, 10);
-    test_assert_err_str("struct S$T;", SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, 9, 9);
     test_assert_err_str("let x:T=a[1;", SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET, 11, 11);
     test_assert_err_str("func f(){if(x) return;}", SYNTAX_ERROR_EXPECTED_LEFT_BRACE, 15, 15);
     test_assert_err_str("func f(){", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 9, 9);
@@ -125,14 +124,17 @@ static void test_signature_and_expression_errors(void) {
     test_assert_err_str("func f(){match (v) ::A as {}}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 26, 26);
     test_assert_err_str("func f(){match (v) else {}}", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 19, 19);
     test_assert_err_str("let x:T=A$[U,];", SYNTAX_ERROR_TRAILING_COMMA, 12, 13);
-    test_assert_err_str("let x:T=$;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 8, 8);
+    test_assert_err_str("let x:T=$;", SYNTAX_ERROR_INVALID_CHARACTER, 8, 9);
+    test_assert_err_str("struct S$T;", SYNTAX_ERROR_INVALID_CHARACTER, 8, 9);
+    test_assert_err_str("let A$T;", SYNTAX_ERROR_INVALID_CHARACTER, 5, 6);
+    test_assert_err_str("func A $ [ T ] :: f();", SYNTAX_ERROR_INVALID_CHARACTER, 7, 8);
+    test_assert_err_str("let x: Array $ [u8, 4u];", SYNTAX_ERROR_INVALID_CHARACTER, 13, 14);
     test_assert_err_str("func f() require (a < b < c);", SYNTAX_ERROR_CHAINED_COMPARISON, 24, 25);
     test_assert_err_str("let x: T = @foo;", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 15, 15);
     test_assert_err_str("let x:T=@f;", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 10, 10);
     test_assert_err_str("struct S require T::f();", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 17, 17);
     test_assert_err_str("let x:&never;", SYNTAX_ERROR_EXPECTED_TYPE, 7, 7);
     test_assert_err_str("func f():;", SYNTAX_ERROR_EXPECTED_TYPE, 9, 9);
-    test_assert_err_str("let A$T;", SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, 6, 6);
     test_assert_err_str("variant V:;", SYNTAX_ERROR_EXPECTED_TYPE, 10, 10);
 }
 
@@ -176,13 +178,10 @@ static void test_parser_edge_diagnostics(void) {
         test_assert_err_str(buf, SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
     }
 
-    /* `var` is strictly restricted to LetInit (never a general expression) */
-    test_assert_err_str("func f(){let x = (var 0);}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 18, 18);
-    test_assert_err_str("func f(){g(var 0);}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 11, 11);
-    test_assert_err_str("func f(){set p = var 0;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
-    test_assert_err_str("func f(): &i32 {return var 0;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 23, 23);
+    /* `var` expression syntax edges (lowest precedence; semantic restricts placement to direct let init) */
     test_assert_err_str("func f(){let x = var;}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 20, 20);
     test_assert_err_str("let X: &i32 = var;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
+    test_assert_err_str("let x: T = a + var 1;", SYNTAX_ERROR_EXPECTED_EXPRESSION, 15, 15);
     test_assert_err_str("func f(){let x = @var(1);}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 18, 18);
 
     /* Associated prefix disambiguation error cases */
@@ -201,6 +200,8 @@ static void test_parser_edge_diagnostics(void) {
     /* Deep nesting protection across all recursive grammar constructs */
     assert_deep_nesting_error("let x:T=", "a[", "1", "]", ";", "deep_idx.ae");
     assert_deep_nesting_error("let x:", "& ", "T", "", ";", "deep_ref.ae");
+    assert_deep_nesting_error("let x:", "&&", "T", "", ";", "deep_amp_amp.ae");
+    assert_deep_nesting_error("let x:T=", "var ", "0", "", ";", "deep_var.ae");
     assert_deep_nesting_error("let x:T=", "-", "1", "", ";", "deep_unary.ae");
     assert_deep_nesting_error("let x:", "T$[", "U", "]", ";", "deep_gen.ae");
     assert_deep_nesting_error("let x:T=", "@f(", "1", ")", ";", "deep_at.ae");

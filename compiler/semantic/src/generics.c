@@ -726,9 +726,12 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
 
     /* Check storage annotations (@static/@const/@thread_local) paired with `= var expr` */
     const SyntaxNode *init = ld->initializer;
+    const SyntaxNode *var_inner = NULL;
+    Span var_span = {0, 0};
+    bool is_var_storage = sema_expr_is_var(init, &var_inner, &var_span);
     bool has_st_ann = sema_anns_has_storage(&assoc_decl->anns);
-    if (has_st_ann != ld->is_var_storage) {
-        Span err_span = ld->is_var_storage ? ld->var_span : assoc_decl->anns.storage_ann_span;
+    if (has_st_ann != is_var_storage) {
+        Span err_span = is_var_storage ? var_span : assoc_decl->anns.storage_ann_span;
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, err_span);
         ctx->gglobal_insts.data[idx].eval_state = 3;
         return NULL;
@@ -751,7 +754,7 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
             return NULL;
         }
         if (!sema_type_is_complete(ctx, bt->data.ref_info.pointee_type_id)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, init->span);
+            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, var_inner->span);
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
@@ -776,17 +779,17 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->owner_ns, assoc_decl->source,
-                init, true, &subst, NULL, &iv, NULL
+                var_inner, true, &subst, NULL, &iv, NULL
             )) {
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
         if (iv.type_id != bt->data.ref_info.pointee_type_id) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, init->span);
+            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, var_inner->span);
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
-        if (sema_eval_is_direct_zeroed(init)) {
+        if (sema_eval_is_direct_zeroed(var_inner)) {
             iv.kind = SEMA_EVAL_ZERO;
             iv.is_direct_zeroed = true;
         }
@@ -1592,8 +1595,11 @@ static void stage4_walk_ns(SemaContext *ctx, const SemaNamespace *ns) {
                             );
                         } else if (sema_tid_is_valid(btid)) {
                             const SyntaxNode *init = ld->initializer;
-                            if (has_st_ann != ld->is_var_storage) {
-                                Span err_span = ld->is_var_storage ? ld->var_span : ad->anns.storage_ann_span;
+                            const SyntaxNode *var_inner = NULL;
+                            Span var_span = {0, 0};
+                            bool is_var_storage = sema_expr_is_var(init, &var_inner, &var_span);
+                            if (has_st_ann != is_var_storage) {
+                                Span err_span = is_var_storage ? var_span : ad->anns.storage_ann_span;
                                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, err_span);
                             } else if (has_st_ann) {
                                 SyntaxReferenceModifier bmod = SYNTAX_REFERENCE_MODIFIER_READWRITE;
@@ -1622,11 +1628,11 @@ static void stage4_walk_ns(SemaContext *ctx, const SemaNamespace *ns) {
                                 } else if (!sema_ref_can_narrow(prod, bmod)) {
                                     sema_emit_error(ctx, SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, ad->project_id, ad->unit_index, ad->source, ad->span);
                                 } else if (!sema_type_is_complete(ctx, ptid)) {
-                                    sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, ad->project_id, ad->unit_index, ad->source, init->span);
+                                    sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, ad->project_id, ad->unit_index, ad->source, var_inner->span);
                                 } else {
                                     SemaEvalVal iv;
                                     bool dep = false;
-                                    if (sema_eval_const_expr(ctx, ad->project_id, ad->unit_index, ns, ad->source, init, true, &subst, NULL, &iv, &dep)) {
+                                    if (sema_eval_const_expr(ctx, ad->project_id, ad->unit_index, ns, ad->source, var_inner, true, &subst, NULL, &iv, &dep)) {
                                         if (!dep && !sema_types_equal(ctx, iv.type_id, ptid, true)) {
                                             sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, ad->project_id, ad->unit_index, ad->source, init->span);
                                         }

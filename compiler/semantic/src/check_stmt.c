@@ -129,19 +129,20 @@ static const SemanticStmt *check_let_stmt(
     }
 
     /* Local stack storage allocation: `let x [: &[mod] T] = var expr;` */
-    if (ls->is_var_storage) {
+    const SyntaxNode *var_inner = NULL;
+    if (sema_expr_is_var(init, &var_inner, NULL)) {
         SemanticTypeId obj_tid = SEMANTIC_INVALID_ID;
-        const SemanticExpr *val_expr = sema_check_expr(ctx, fn_ctx, init, &obj_tid, false);
+        const SemanticExpr *val_expr = sema_check_expr(ctx, fn_ctx, var_inner, &obj_tid, false);
         if (!sema_tid_is_valid(obj_tid) || (has_explicit_type && !sema_tid_is_valid(binding_tid))) return NULL;
         if (!sema_type_is_complete(ctx, obj_tid)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
+            sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, var_inner->span);
             return NULL;
         }
         /* `var expr` yields &T (readwrite); explicit binding_tid may narrow permission to &[mod] T */
         SemanticTypeId produced_ref = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READWRITE, obj_tid);
         if (has_explicit_type) {
             if (!sema_type_assignable(ctx, produced_ref, binding_tid, fn_ctx->is_def_check)) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, init->span);
+                sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, var_inner->span);
                 return NULL;
             }
         } else {
@@ -503,6 +504,17 @@ const SemanticStmt *sema_check_stmt(
         const SyntaxNode *inner = es->expression;
         while (inner != NULL && inner->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
             inner = ((const SyntaxParenthesizedExpr *)inner)->expression;
+        }
+        if (inner != NULL && inner->kind == SYNTAX_KIND_VAR_EXPR) {
+            sema_emit_error(
+                ctx,
+                SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE,
+                fn_ctx->project_id,
+                fn_ctx->unit_index,
+                fn_ctx->source,
+                ((const SyntaxVarExpr *)inner)->var_span
+            );
+            return NULL;
         }
         if (inner == NULL ||
             (inner->kind != SYNTAX_KIND_CALL_EXPR && inner->kind != SYNTAX_KIND_METHOD_CALL_EXPR)) {

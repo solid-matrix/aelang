@@ -954,6 +954,20 @@ bool sema_classify_core_intrinsic_func(
     SemanticIntrinsicInfo *out_info
 );
 
+static inline bool sema_expr_is_var(
+    const SyntaxNode *expr,
+    const SyntaxNode **out_inner,
+    Span *out_var_span
+) {
+    if (expr != NULL && expr->kind == SYNTAX_KIND_VAR_EXPR) {
+        const SyntaxVarExpr *ve = (const SyntaxVarExpr *)expr;
+        if (out_inner != NULL) *out_inner = ve->initializer;
+        if (out_var_span != NULL) *out_var_span = ve->var_span;
+        return true;
+    }
+    return false;
+}
+
 /* ========================================================================= */
 /* ffi.c (FFI symbols, C ABI, target atomics & Stage 6 @entry/link names)    */
 /* ========================================================================= */

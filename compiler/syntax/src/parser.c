@@ -152,7 +152,7 @@ static const SyntaxBlockStmt *parse_block_stmt(Parser *p);
 static const SyntaxNamed *parse_named(Parser *p);
 
 static bool is_type_start(TokenKind k) {
-    return k == TOKEN_IDENTIFIER || k == TOKEN_AMP;
+    return k == TOKEN_IDENTIFIER || k == TOKEN_AMP || k == TOKEN_AMP_AMP;
 }
 
 static bool is_expr_start(TokenKind k) {
@@ -165,6 +165,7 @@ static bool is_expr_start(TokenKind k) {
     case TOKEN_STRING_LIT:
     case TOKEN_AT:
     case TOKEN_LPAREN:
+    case TOKEN_KW_VAR:
     case TOKEN_MINUS:
     case TOKEN_BANG:
     case TOKEN_TILDE:
@@ -330,11 +331,8 @@ static const SyntaxNameSegment *parse_name_segment(Parser *p) {
     Span end_span = ident->header.span;
     SyntaxNodeVector gargs = syntax_node_vector_make(p->scratch);
 
-    if (p->current.kind == TOKEN_DOLLAR) {
-        advance(p); /* consume '$' */
-        if (!expect_token(p, TOKEN_LBRACKET, SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, NULL)) {
-            return NULL;
-        }
+    if (p->current.kind == TOKEN_DOLLAR_LBRACKET) {
+        advance(p); /* consume '$[' */
         if (p->current.kind == TOKEN_RBRACKET) {
             fail_expected(p, SYNTAX_ERROR_EXPECTED_GENERIC_ARGUMENT);
             return NULL;
@@ -505,6 +503,25 @@ static const SyntaxNode *parse_amp_type(Parser *p) {
         return NULL;
     }
     Span amp_span = p->current.span;
+    if (p->current.kind == TOKEN_AMP_AMP) {
+        amp_span.end = amp_span.begin + 1u;
+        p->current.kind = TOKEN_AMP;
+        p->current.span.begin += 1u;
+        const SyntaxNode *target = parse_amp_type(p);
+        if (target == NULL) {
+            leave_depth(p);
+            return NULL;
+        }
+        SyntaxReferenceType *rt = (SyntaxReferenceType *)ae_arena_calloc(
+            p->arena, 1, sizeof(SyntaxReferenceType)
+        );
+        rt->header.kind = SYNTAX_KIND_REFERENCE_TYPE;
+        rt->header.span = ae_span_merge(amp_span, target->span);
+        rt->modifier = SYNTAX_REFERENCE_MODIFIER_READWRITE;
+        rt->referenced_type = target;
+        leave_depth(p);
+        return &rt->header;
+    }
     advance(p); /* consume '&' */
 
     if (p->current.kind == TOKEN_KW_FUNC) {
@@ -543,7 +560,7 @@ static const SyntaxNode *parse_amp_type(Parser *p) {
 }
 
 static const SyntaxNode *parse_type(Parser *p) {
-    if (p->current.kind == TOKEN_AMP) {
+    if (p->current.kind == TOKEN_AMP || p->current.kind == TOKEN_AMP_AMP) {
         return parse_amp_type(p);
     }
     if (p->current.kind == TOKEN_IDENTIFIER) {
@@ -1249,7 +1266,32 @@ static const SyntaxNode *parse_logor_tail(Parser *p, const SyntaxNode *left) {
     return left;
 }
 
+static AE_PARSER_NOINLINE const SyntaxNode *parse_var_expr(Parser *p) {
+    if (!enter_depth(p)) {
+        return NULL;
+    }
+    Span var_span = p->current.span;
+    advance(p); /* 'var' */
+    const SyntaxNode *init = parse_expr(p);
+    if (init == NULL) {
+        leave_depth(p);
+        return NULL;
+    }
+    SyntaxVarExpr *ve = (SyntaxVarExpr *)ae_arena_calloc(
+        p->arena, 1, sizeof(SyntaxVarExpr)
+    );
+    ve->header.kind = SYNTAX_KIND_VAR_EXPR;
+    ve->header.span = ae_span_merge(var_span, init->span);
+    ve->var_span = var_span;
+    ve->initializer = init;
+    leave_depth(p);
+    return &ve->header;
+}
+
 static const SyntaxNode *parse_expr(Parser *p) {
+    if (p->current.kind == TOKEN_KW_VAR) {
+        return parse_var_expr(p);
+    }
     const SyntaxNode *e = parse_unary_expr(p);
     if (e == NULL) return NULL;
     e = parse_cast_tail(p, e);
@@ -1274,7 +1316,7 @@ static const SyntaxNode *parse_expr(Parser *p) {
 }
 
 static const SyntaxNode *parse_type_or_expr(Parser *p, SyntaxDiagnosticCode empty_err) {
-    if (p->current.kind == TOKEN_AMP) {
+    if (p->current.kind == TOKEN_AMP || p->current.kind == TOKEN_AMP_AMP) {
         return parse_amp_type(p);
     }
     if (!is_expr_start(p->current.kind)) {
@@ -1397,13 +1439,6 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
         if (type == NULL) return NULL;
     }
     if (!expect_token(p, TOKEN_EQUAL, SYNTAX_ERROR_EXPECTED_EQUAL, NULL)) return NULL;
-    bool is_var_storage = false;
-    Span var_span = {0, 0};
-    if (p->current.kind == TOKEN_KW_VAR) {
-        is_var_storage = true;
-        var_span = p->current.span;
-        advance(p);
-    }
     const SyntaxNode *init = parse_expr(p);
     if (init == NULL) return NULL;
     Span semi = {0, 0};
@@ -1417,8 +1452,6 @@ static const SyntaxNode *parse_let_stmt(Parser *p) {
     st->name = name;
     st->type = type;
     st->initializer = init;
-    st->is_var_storage = is_var_storage;
-    st->var_span = var_span;
     return &st->header;
 }
 
@@ -1707,14 +1740,11 @@ static const SyntaxNode *parse_stmt(Parser *p) {
 /* Declarations */
 
 static bool parse_generic_parameter_list(Parser *p, SyntaxNodeSlice *out_params) {
-    if (p->current.kind != TOKEN_DOLLAR) {
+    if (p->current.kind != TOKEN_DOLLAR_LBRACKET) {
         *out_params = ae_syntax_node_slice_make(NULL, 0);
         return true;
     }
-    advance(p); /* '$' */
-    if (!expect_token(p, TOKEN_LBRACKET, SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, NULL)) {
-        return false;
-    }
+    advance(p); /* '$[' */
     if (p->current.kind == TOKEN_RBRACKET) {
         fail_expected(p, SYNTAX_ERROR_EXPECTED_GENERIC_PARAMETER);
         return false;
@@ -1790,12 +1820,11 @@ static bool is_associated_prefix(const Parser *p, bool allow_generic_after_name)
     if (t1.kind == TOKEN_COLON_COLON) {
         return true;
     }
-    if (t1.kind != TOKEN_DOLLAR) {
+    if (t1.kind != TOKEN_DOLLAR_LBRACKET) {
         return false;
     }
-    /* Only an associated binding can have '$' after its first name. */
+    /* Only an associated binding can have '$[' after its first name. */
     if (!allow_generic_after_name) return true;
-    if (ae_scanner_next(&copy, NULL).kind != TOKEN_LBRACKET) return false;
 
     /* Only a plain identifier list can be shared with a generic function. */
     for (;;) {
@@ -1814,11 +1843,8 @@ static const SyntaxAssociated *parse_associated(Parser *p) {
     Span end_span = type_name->header.span;
     SyntaxNodeVector gnames = syntax_node_vector_make(p->scratch);
 
-    if (p->current.kind == TOKEN_DOLLAR) {
+    if (p->current.kind == TOKEN_DOLLAR_LBRACKET) {
         advance(p);
-        if (!expect_token(p, TOKEN_LBRACKET, SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, NULL)) {
-            return NULL;
-        }
         if (p->current.kind == TOKEN_RBRACKET) {
             fail_expected(p, SYNTAX_ERROR_EXPECTED_IDENTIFIER);
             return NULL;
@@ -2212,15 +2238,8 @@ static const SyntaxNode *parse_decl(Parser *p) {
         const SyntaxNode *type = parse_type(p);
         if (type == NULL) return NULL;
         const SyntaxNode *init = NULL;
-        bool is_var_storage = false;
-        Span var_span = {0, 0};
         if (p->current.kind == TOKEN_EQUAL) {
             advance(p);
-            if (p->current.kind == TOKEN_KW_VAR) {
-                is_var_storage = true;
-                var_span = p->current.span;
-                advance(p);
-            }
             init = parse_expr(p);
             if (init == NULL) return NULL;
         }
@@ -2239,8 +2258,6 @@ static const SyntaxNode *parse_decl(Parser *p) {
         d->name = name;
         d->type = type;
         d->initializer = init;
-        d->is_var_storage = is_var_storage;
-        d->var_span = var_span;
         return &d->header;
     }
     case TOKEN_KW_FUNC: {

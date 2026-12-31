@@ -926,7 +926,13 @@ Token ae_scanner_next(Scanner *s, SyntaxCommentVector *out_comments) {
     case '.': s->pos += 1; return make_token(TOKEN_DOT, start, s->pos);
     case ',': s->pos += 1; return make_token(TOKEN_COMMA, start, s->pos);
     case ';': s->pos += 1; return make_token(TOKEN_SEMICOLON, start, s->pos);
-    case '$': s->pos += 1; return make_token(TOKEN_DOLLAR, start, s->pos);
+    case '$':
+        if (next == '[') {
+            s->pos += 2;
+            return make_token(TOKEN_DOLLAR_LBRACKET, start, s->pos);
+        }
+        s->pos += 1;
+        return make_error(SYNTAX_ERROR_INVALID_CHARACTER, start, s->pos);
     case '@': s->pos += 1; return make_token(TOKEN_AT, start, s->pos);
     case '=':
         if (next == '=') {

@@ -71,10 +71,10 @@ is          as
 [    ]
 {    }
 .    ,    :    ::    ;    ->
-=    @    $
+=    @    $[
 ```
 
-`@` 与其后的标识符必须在源码中相邻。多字符运算符和标点各为单个记号。`&&` 是逻辑与运算符，连续的引用前缀须分隔，如 `& &T`。
+`@` 与其后的标识符必须在源码中相邻。多字符运算符和标点（含 `::`、`->`、`$[`、`&&` 等）各为单个记号，不得在内部插入空白或注释。`&&` 在表达式中是逻辑与运算符；在类型或 `TypeOrExpr` 起点位置，解析器将连续的 `&&` 原位拆分为嵌套的读写引用前缀（见「类型」），因此 `&&T`、`&&readonly T`、`&&func()` 分别等价于 `& &T`、`& &readonly T`、`& &func()`。
 
 ### 数字字面量
 
@@ -156,11 +156,11 @@ unicode_escape = "\\u{" hex_digit { hex_digit } "}" .
 ### 名称路径与泛型实参
 
 ```ebnf
-NameSegment = identifier [ "$" "[" TypeOrExpr { "," TypeOrExpr } "]" ] .
+NameSegment = identifier [ "$[" TypeOrExpr { "," TypeOrExpr } "]" ] .
 Named       = NameSegment { "::" NameSegment } .
 ```
 
-名称路径由 `::` 分隔的一个或多个名称段组成。每段均可带非空泛型实参列表，如 `math::Vector$[T, 4u]`。`$` 和 `[` 是两个记号，`Vector $ [ T ]` 与 `Vector$[T]` 的语法结构相同。
+名称路径由 `::` 分隔的一个或多个名称段组成。每段均可带非空泛型实参列表，如 `math::Vector$[T, 4u]`。`$[` 是单个多字符标点记号，不得在 `$` 与 `[` 之间插入空白或注释；名称与 `$[` 之间允许空白，例如 `Vector $[T]` 与 `Vector$[T]` 语法等价。
 
 ### 注解与内建表达式
 
@@ -201,6 +201,8 @@ FuncType      = "&" "func" "(" [ Type { "," Type } ] ")" [ CallConv ] [ ":" ( Ty
 
 `never` 仅可出现在函数声明、函数引用类型与能力约束的返回位置，不能作为类型使用。例如，`&func(String): never` 合法，`&never` 非法。
 
+类型起点的连续 `&&` 记号（如 `&&T`、`&&readonly T`、`&&func()`、`&&&T`）由解析器按逐个 `&` 拆分为嵌套引用类型，其语义与 `& &T`、`& &readonly T`、`& &func()`、`& & &T` 完全一致。引用权限修饰词仅绑定紧邻其左侧的单个 `&`。
+
 ## 声明
 
 ### 源文件与顶层声明
@@ -233,8 +235,7 @@ EnumMember  = [ Annotations ] identifier [ "=" Expr ] .
 ### 绑定与函数声明
 
 ```ebnf
-LetDecl              = [ Annotations ] "let" [ Associated "::" ] identifier ":" Type [ "=" LetInit ] ";" .
-LetInit              = [ "var" ] Expr .
+LetDecl              = [ Annotations ] "let" [ Associated "::" ] identifier ":" Type [ "=" Expr ] ";" .
 
 FuncDecl             = [ Annotations ] "func" [ Associated "::" ] identifier [ GenericParameterList ]
                        CallParameterList [ CallConv ] [ ":" ( Type | "never" ) ] { RequireClause }
@@ -244,7 +245,7 @@ StaticRequire        = "require" "(" Expr ")" .
 CapabilityRequire    = "require" identifier "::" identifier "(" [ Type { "," Type } ] ")"
                        [ CallConv ] [ ":" ( Type | "never" ) ] .
 
-GenericParameterList = "$" "[" GenericParameter { "," GenericParameter } "]" .
+GenericParameterList = "$[" GenericParameter { "," GenericParameter } "]" .
 GenericParameter     = [ Annotations ] identifier [ ":" Type ] .
 
 CallParameterList    = "(" [ CallParameter { "," CallParameter } ] ")" .
@@ -252,7 +253,7 @@ CallParameter        = [ Annotations ] identifier ":" Type .
 
 CallConv             = identifier .
 
-Associated           = identifier [ "$" "[" identifier { "," identifier } "]" ] .
+Associated           = identifier [ "$[" identifier { "," identifier } "]" ] .
 ```
 
 函数声明中，`func` 后的首段标识符与紧随的 `$[...]` 列表可能与 `Associated` 具有相同前缀；仅当标识符之后或该标识符列表的 `]` 之后紧接 `::` 时按 `Associated` 解析，否则按函数名及自身的 `GenericParameterList` 解析。
@@ -268,7 +269,7 @@ Stmt         = BlockStmt | LetStmt | SetStmt | IfStmt | MatchStmt | WhileStmt | 
                | BreakStmt | ContinueStmt | ReturnStmt | ExprStmt .
 
 BlockStmt    = "{" { Stmt } "}" .
-LetStmt      = "let" identifier [ ":" Type ] "=" LetInit ";" .
+LetStmt      = "let" identifier [ ":" Type ] "=" Expr ";" .
 SetStmt      = "set" Expr "=" Expr ";" .
 ExprStmt     = Expr ";" .
 
@@ -286,6 +287,8 @@ ReturnStmt   = "return" [ Expr ] ";" .
 DeferStmt    = "defer" Stmt .
 ```
 
+`if`、`while` 与 `match` 的主体表达式均强制带圆括号，从而避免与复合字面量花括号 `{` 产生歧义。`match` 须至少包含一个 `MatchArm`；多分支合并列表（`::A, ::B`）不允许尾随逗号，多分支与 `as` 绑定的合法组合及穷尽性由语义阶段检查。
+
 ## 表达式
 
 ### 优先级与结合性
@@ -295,7 +298,7 @@ DeferStmt    = "defer" Stmt .
 | 级别 | 运算符或形式 | 结合性 |
 | --- | --- | --- |
 | 1 | 字面量、名称路径、内建表达式、分组表达式 | — |
-| 2 | `.field`、`->method(args)`、`[index]`、`(args)` | 左 |
+| 2 | `.field`、`->method[$[...]] (args)`、`[index]`、`(args)` | 左 |
 | 3 | `-`、`!`、`~`、`*`（解引用） | 右 |
 | 4 | `is`、`as` | 左 |
 | 5 | `*`、`/`、`%` | 左 |
@@ -307,13 +310,14 @@ DeferStmt    = "defer" Stmt .
 | 11 | `==`、`!=`、`<`、`>`、`<=`、`>=` | 不可连写 |
 | 12 | `&&` | 左 |
 | 13 | `\|\|` | 左 |
+| 14 | `var expr` | 右 |
 
-`*p is ::Value` 按 `(*p) is ::Value` 分组。对 `as` 的提取结果继续访问字段、调用方法、取下标或调用时，须将提取表达式括起，如 `(v as ::Value).field`、`(v as ::Value)->len()`、`(v as ::Array)[0u]`、`(v as ::Callback)(x)`。对解引用结果调用方法时同理，如 `(*p)->add(1)`；`*list->at(0u)` 按 `*(list->at(0u))` 分组。
+`*p is ::Value` 按 `(*p) is ::Value` 分组。对 `as` 的提取结果继续访问字段、调用方法、取下标或调用时，须将提取表达式括起，如 `(v as ::Value).field`、`(v as ::Value)->len()`、`(v as ::Array)[0u]`、`(v as ::Callback)(x)`。对解引用结果调用方法时同理，如 `(*p)->add(1)`；`*list->at(0u)` 按 `*(list->at(0u))` 分组。`var` 位于表达式最低优先级，因此 `var a + b` 按 `var (a + b)` 分组；`var` 的合法使用位置由语义规范进一步约束。
 
 ### 运算表达式
 
 ```ebnf
-Expr               = LogicalOrExpr .
+Expr               = "var" Expr | LogicalOrExpr .
 LogicalOrExpr      = LogicalAndExpr { "||" LogicalAndExpr } .
 LogicalAndExpr     = RelationalExpr { "&&" RelationalExpr } .
 RelationalExpr     = BitwiseOrExpr [ ComparisonOp BitwiseOrExpr ] .

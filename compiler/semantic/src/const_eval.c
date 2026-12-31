@@ -2133,6 +2133,9 @@ static bool eval_expr_impl(
         return eval_builtin_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
     case SYNTAX_KIND_NAMED:
         return eval_named_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
+    case SYNTAX_KIND_VAR_EXPR:
+        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, project_id, unit_index, source, ((const SyntaxVarExpr *)expr)->var_span);
+        return false;
     default:
         /* Call expressions or anything else are not compile-time constant expressions */
         sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
@@ -2243,8 +2246,10 @@ static void pre_register_global_storage_in_ns(SemaContext *ctx, SemaNamespace *n
                 continue;
             }
 
-            if (has_st_ann != ld->is_var_storage) {
-                Span err_span = ld->is_var_storage ? ld->var_span : sym->anns.storage_ann_span;
+            Span var_span = {0, 0};
+            bool is_var_storage = sema_expr_is_var(ld->initializer, NULL, &var_span);
+            if (has_st_ann != is_var_storage) {
+                Span err_span = is_var_storage ? var_span : sym->anns.storage_ann_span;
                 sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, sym->project_id, sym->unit_index, sym->source, err_span);
                 sym->poisoned = true;
                 continue;
@@ -2304,8 +2309,10 @@ static void pre_register_global_storage_in_ns(SemaContext *ctx, SemaNamespace *n
                     }
                     continue;
                 }
-                if (has_st_ann != ld->is_var_storage) {
-                    Span err_span = ld->is_var_storage ? ld->var_span : ad->anns.storage_ann_span;
+                Span var_span = {0, 0};
+                bool is_var_storage = sema_expr_is_var(ld->initializer, NULL, &var_span);
+                if (has_st_ann != is_var_storage) {
+                    Span err_span = is_var_storage ? var_span : ad->anns.storage_ann_span;
                     sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, err_span);
                     ad->poisoned = true;
                     continue;
@@ -2382,7 +2389,9 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
         sym->eval_state = 2;
         return true;
     }
-    if (!sym->is_storage_obj && (ld->is_var_storage || sema_anns_has_storage(&sym->anns))) {
+    const SyntaxNode *var_inner = NULL;
+    bool is_var_storage = sema_expr_is_var(ld->initializer, &var_inner, NULL);
+    if (!sym->is_storage_obj && (is_var_storage || sema_anns_has_storage(&sym->anns))) {
         /* Referenced as pure constant in Stage 2 before Stage 3 storage registration */
         sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, sym->project_id, sym->unit_index, sym->source, sym->span);
         return false;
@@ -2390,7 +2399,7 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
     sym->eval_state = 1;
 
     if (sym->is_storage_obj) {
-        const SyntaxNode *inner = ld->initializer;
+        const SyntaxNode *inner = var_inner;
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, sym->project_id, sym->unit_index, sym->owner_ns, sym->source,
@@ -2462,14 +2471,16 @@ bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad) {
         ad->eval_state = 3;
         return false;
     }
-    if (!ad->is_storage_obj && (ld->is_var_storage || sema_anns_has_storage(&ad->anns))) {
+    const SyntaxNode *var_inner = NULL;
+    bool is_var_storage = sema_expr_is_var(ld->initializer, &var_inner, NULL);
+    if (!ad->is_storage_obj && (is_var_storage || sema_anns_has_storage(&ad->anns))) {
         sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, ad->project_id, ad->unit_index, ad->source, ad->span);
         return false;
     }
     ad->eval_state = 1;
 
     if (ad->is_storage_obj) {
-        const SyntaxNode *inner = ld->initializer;
+        const SyntaxNode *inner = var_inner;
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, ad->project_id, ad->unit_index, ad->owner_ns, ad->source,
@@ -2535,7 +2546,7 @@ static void check_ffi_in_ns(SemaContext *ctx, SemaNamespace *ns) {
             } else if (sym->kind == SEMA_SYM_LET) {
                 const SyntaxLetDecl *ld = (const SyntaxLetDecl *)sym->ast_decl;
                 body_or_init = ld->initializer;
-                is_var_storage = ld->is_var_storage;
+                is_var_storage = sema_expr_is_var(ld->initializer, NULL, NULL);
                 dtid = sym->binding_type_id;
             }
             SemanticLinkage linkage = SEMANTIC_LINKAGE_INTERNAL;

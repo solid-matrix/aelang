@@ -1745,6 +1745,16 @@ const SemanticExpr *sema_check_expr(
         return check_is_as_expr(ctx, fn_ctx, node, out_tid);
     case SYNTAX_KIND_COMPOSITE_LITERAL_EXPR:
         return check_composite_expr(ctx, fn_ctx, node, out_tid);
+    case SYNTAX_KIND_VAR_EXPR:
+        sema_emit_error(
+            ctx,
+            SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE,
+            fn_ctx->project_id,
+            fn_ctx->unit_index,
+            fn_ctx->source,
+            ((const SyntaxVarExpr *)node)->var_span
+        );
+        return NULL;
     default:
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_VALUE_EXPRESSION, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, node->span);
         return NULL;

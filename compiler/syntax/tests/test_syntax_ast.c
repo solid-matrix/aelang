@@ -240,6 +240,12 @@ static void test_types(void) {
         {"let x:&writeonly T;", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:&noaccess T;", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:& &T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&&T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&&readonly T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&&func();", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&&&T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&&&&T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&readonly &&T;", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:Array$[T, 4u];", SYNTAX_KIND_NAMED},
         {"let x:Array$[T, N+1];", SYNTAX_KIND_NAMED},
         {"let x:Array$[Array$[T, 3u], 2u];", SYNTAX_KIND_NAMED},
@@ -262,12 +268,56 @@ static void test_types(void) {
         if (i == 3) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READONLY, ((const SyntaxReferenceType *)d->type)->modifier);
         if (i == 4) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ((const SyntaxReferenceType *)d->type)->modifier);
         if (i == 5) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_NOACCESS, ((const SyntaxReferenceType *)d->type)->modifier);
-        if (i == 12) TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxReferenceType *)d->type)->referenced_type->kind);
+        if (i == 7) {
+            /* &&T: exact 1-byte spans for outer [6,9) and inner [7,9) */
+            const SyntaxReferenceType *outer = (const SyntaxReferenceType *)d->type;
+            TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READWRITE, outer->modifier);
+            test_assert_span(outer->header.span, 6, 9, "&&T outer");
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_REFERENCE_TYPE, outer->referenced_type->kind);
+            const SyntaxReferenceType *inner = (const SyntaxReferenceType *)outer->referenced_type;
+            TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READWRITE, inner->modifier);
+            test_assert_span(inner->header.span, 7, 9, "&&T inner");
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, inner->referenced_type->kind);
+        }
+        if (i == 8) {
+            /* &&readonly T: outer RW, inner RO */
+            const SyntaxReferenceType *outer = (const SyntaxReferenceType *)d->type;
+            TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READWRITE, outer->modifier);
+            const SyntaxReferenceType *inner = (const SyntaxReferenceType *)outer->referenced_type;
+            TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READONLY, inner->modifier);
+        }
+        if (i == 9) {
+            /* &&func(): outer RW ref to FuncType */
+            const SyntaxReferenceType *outer = (const SyntaxReferenceType *)d->type;
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, outer->referenced_type->kind);
+            test_assert_span(outer->referenced_type->span, 7, 14, "&&func() inner");
+        }
+        if (i == 18) TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxReferenceType *)d->type)->referenced_type->kind);
+    }
+    /* &&T in TypeOrExpr position (generic args & builtins) + coexistence with binary && */
+    {
+        SyntaxParseResult r = test_parse_str(
+            sm, arena, "amp_amp_expr.ae",
+            "let x: Option$[&&T] = @null(&&func());\n"
+            "let b: bool = p && q;\n",
+            NULL
+        );
+        TEST_ASSERT_NOT_NULL(r.program);
+        TEST_ASSERT_EQUAL_size_t(2u, r.program->declarations.count);
+        const SyntaxLetDecl *d0 = (const SyntaxLetDecl *)r.program->declarations.data[0];
+        const SyntaxNameSegment *seg = (const SyntaxNameSegment *)((const SyntaxNamed *)d0->type)->segments.data[0];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_REFERENCE_TYPE, seg->generic_arguments.data[0]->kind);
+        const SyntaxBuiltinExpr *bi = (const SyntaxBuiltinExpr *)d0->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_REFERENCE_TYPE, bi->arguments.data[0]->kind);
+        const SyntaxLetDecl *d1 = (const SyntaxLetDecl *)r.program->declarations.data[1];
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, d1->initializer->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_AND, ((const SyntaxBinaryExpr *)d1->initializer)->op);
     }
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 
-    test_assert_err_str("let x:&&T;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
+    test_assert_err_str("let x:&&;", SYNTAX_ERROR_EXPECTED_TYPE, 8, 8);
+    test_assert_err_str("let x:&&never;", SYNTAX_ERROR_EXPECTED_TYPE, 8, 8);
     test_assert_err_str("let x:[4]T;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
     test_assert_err_str("let x:T=[4]T{};", SYNTAX_ERROR_EXPECTED_EXPRESSION, 8, 8);
 }
@@ -424,51 +474,61 @@ static void test_stmts(void) {
         test_assert_ok_str(ok_stmts[i]);
     }
 
-    /* Optional local let type annotation + `var` storage; top-level let still requires : Type */
+    /* Optional local let type annotation + `var` expression; top-level let still requires : Type */
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
     SyntaxParseResult r = test_parse_str(
         sm, arena, "let_inferred.ae",
         "@static let G: &i32 = var 0;\n"
-        "func f(){let x=1;let p=var 42;let y:T=2;let q:&T=var @uninit(T);}",
+        "func f(){let x=1;let p=var 42+1;let y:T=2;let q:&T=var @uninit(T);let r=(var 0);g(var 1);return var 2;}",
         NULL
     );
     TEST_ASSERT_NOT_NULL(r.program);
     TEST_ASSERT_EQUAL_size_t(2u, r.program->declarations.count);
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_DECL, r.program->declarations.data[0]->kind);
     const SyntaxLetDecl *gd = (const SyntaxLetDecl *)r.program->declarations.data[0];
-    TEST_ASSERT_TRUE(gd->is_var_storage);
-    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, gd->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, gd->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, ((const SyntaxVarExpr *)gd->initializer)->initializer->kind);
 
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_DECL, r.program->declarations.data[1]->kind);
     const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)r.program->declarations.data[1];
-    TEST_ASSERT_EQUAL_size_t(4u, fn->body->statements.count);
+    TEST_ASSERT_EQUAL_size_t(7u, fn->body->statements.count);
     const SyntaxLetStmt *s0 = (const SyntaxLetStmt *)fn->body->statements.data[0];
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s0->header.kind);
     test_assert_ident(s0->name, "x", "STMT-024 name");
     TEST_ASSERT_NULL(s0->type);
-    TEST_ASSERT_FALSE(s0->is_var_storage);
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, s0->initializer->kind);
 
     const SyntaxLetStmt *s1 = (const SyntaxLetStmt *)fn->body->statements.data[1];
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s1->header.kind);
     test_assert_ident(s1->name, "p", "STMT-024b name");
     TEST_ASSERT_NULL(s1->type);
-    TEST_ASSERT_TRUE(s1->is_var_storage);
-    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, s1->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, s1->initializer->kind);
+    /* Lowest precedence: `var 42+1` parses as `var (42+1)`, NOT `(var 42)+1` */
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, ((const SyntaxVarExpr *)s1->initializer)->initializer->kind);
 
     const SyntaxLetStmt *s2 = (const SyntaxLetStmt *)fn->body->statements.data[2];
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s2->header.kind);
     test_assert_ident(s2->name, "y", "STMT-003 name");
     TEST_ASSERT_NOT_NULL(s2->type);
-    TEST_ASSERT_FALSE(s2->is_var_storage);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INTEGER_LITERAL_EXPR, s2->initializer->kind);
 
     const SyntaxLetStmt *s3 = (const SyntaxLetStmt *)fn->body->statements.data[3];
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_LET_STMT, s3->header.kind);
     test_assert_ident(s3->name, "q", "STMT-024c name");
     TEST_ASSERT_NOT_NULL(s3->type);
-    TEST_ASSERT_TRUE(s3->is_var_storage);
-    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, s3->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, s3->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, ((const SyntaxVarExpr *)s3->initializer)->initializer->kind);
+
+    const SyntaxLetStmt *s4 = (const SyntaxLetStmt *)fn->body->statements.data[4];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_PARENTHESIZED_EXPR, s4->initializer->kind);
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, ((const SyntaxParenthesizedExpr *)s4->initializer)->expression->kind);
+
+    const SyntaxExprStmt *s5 = (const SyntaxExprStmt *)fn->body->statements.data[5];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, ((const SyntaxCallExpr *)s5->expression)->arguments.data[0]->kind);
+
+    const SyntaxReturnStmt *s6 = (const SyntaxReturnStmt *)fn->body->statements.data[6];
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_VAR_EXPR, s6->value->kind);
 
     test_assert_err_str("func f(){let x:=1;}", SYNTAX_ERROR_EXPECTED_TYPE, 15, 15);
     test_assert_err_str("func f(){let x;}", SYNTAX_ERROR_EXPECTED_EQUAL, 14, 14);
@@ -618,7 +678,7 @@ static void test_generic_constraints(void) {
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
     const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)parse_single_decl(
-        sm, arena, "assoc.ae", "func A $ [ T ] :: f $ [ U ] ();", SYNTAX_KIND_FUNC_DECL
+        sm, arena, "assoc.ae", "func A $[ T ] :: f $[ U ] ();", SYNTAX_KIND_FUNC_DECL
     );
     test_assert_ok_str("func f$[@a T,N:usize]();");
     test_assert_ok_str("let A$[T]::x:T;");
