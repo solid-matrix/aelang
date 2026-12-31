@@ -6,7 +6,7 @@
 
 - [设计总览](./overview.md)：语言定位、设计哲学与评审原则。
 - [项目规范](./project.md)：`project.ae.toml` 配置格式、依赖图、`[embed]`、`[library]`、`[copy_to_output]` 与默认产物命名的唯一权威来源。
-- [语义规范](./semantic.md)：语言静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
+- [语言规范](./spec.md)：语言词法、句法、静态与运行期语义、`@entry`、`trap` 终止模型与 FFI 的唯一权威来源。
 - [库设计规范](./library.md)：库的设计原则、通用契约与正交命名规范（各库具体 API 文档由源码经 `ae doc` 生成）。
 - [测试框架](./test.md)：单元测试组织与运行器契约（`ae test`）。
 
