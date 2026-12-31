@@ -1,11 +1,11 @@
 # COMPILER syntax
 
-> 适用规范：[aelang 语法规范](../spec/syntax.md)
+> 适用规范：[aelang 语言规范](../spec/spec.md)
 > 文档性质：语法分析模块实现指南与验收契约
 
 `ae_syntax` 将单个源文件解析为保留源码位置的只读 AST。语法规范决定哪些输入合法，本文规定如何表示解析结果、如何定位错误，以及如何验收模块。实现只依赖 [COMPILER common](./common.md) 提供的公共类型和服务，模块边界遵循 [COMPILER overview](./overview.md)。
 
-解析从 `Program` 开始，成功时必须消费至 EOF。判断只依赖当前文件的字节，不读取项目配置、依赖或符号表。名称解析、注解合法性、约束求解、类型检查、字面量解码、常量求值与控制流检查由[语义阶段](../spec/semantic.md)负责。
+解析从 `Program` 开始，成功时必须消费至 EOF。判断只依赖当前文件的字节，不读取项目配置、依赖或符号表。名称解析、注解合法性、约束求解、类型检查、字面量解码、常量求值与控制流检查由[语义阶段](./semantic.md)（对齐[语言规范](../spec/spec.md)）负责。
 
 ## 1. 入口与所有权
 
@@ -599,7 +599,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 `Type` 仅允许 `Named`、`ReferenceType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。`&func()` 直接生成函数引用类型，`& &func()` 与 `&&func()` 均有外层读写数据引用。类型与 `TypeOrExpr` 起点处的连续 `&&` 由解析器原位拆分为两个 1 字节 `&`（分别计入递归深度与 `Span`），因此 `&&T`、`&&readonly T`、`&&func()` 与带空格写法生成完全一致的 AST。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
 
-表达式层次以[语法规范的优先级表](../spec/syntax.md#优先级与结合性)为准。`is` 与 `as` 使用独立节点。
+表达式层次以[语言规范的优先级表](../spec/spec.md#优先级与结合性)为准。`is` 与 `as` 使用独立节点。
 
 | 构造 | 建树规则 |
 | --- | --- |
