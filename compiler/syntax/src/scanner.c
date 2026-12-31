@@ -221,6 +221,7 @@ static TokenKind match_keyword(const uint8_t *data, size_t len) {
         break;
     case 3:
         if (memcmp(data, "let", 3) == 0) return TOKEN_KW_LET;
+        if (memcmp(data, "var", 3) == 0) return TOKEN_KW_VAR;
         if (memcmp(data, "set", 3) == 0) return TOKEN_KW_SET;
         break;
     case 4:

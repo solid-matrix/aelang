@@ -623,14 +623,14 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    if (first != 65_u8 || last != 33_u8) {\n"
             "        trap(@location(\"embed byte mismatch\"));\n"
             "    }\n"
-            "    let p2_32: &f32 = @var(2.0_f32);\n"
-            "    let p2_64: &f64 = @var(2.0_f64);\n"
-            "    let pnz_32: &f32 = @var(-0.0_f32);\n"
-            "    let pnz_64: &f64 = @var(-0.0_f64);\n"
-            "    let pneg_32: &f32 = @var(-1.0_f32);\n"
-            "    let pneg_64: &f64 = @var(-1.0_f64);\n"
-            "    let psub_32: &f32 = @var(f32::from_bits(2_u32));\n"
-            "    let psub_64: &f64 = @var(f64::from_bits(1_u64));\n"
+            "    let p2_32: &f32 = var 2.0_f32;\n"
+            "    let p2_64: &f64 = var 2.0_f64;\n"
+            "    let pnz_32: &f32 = var -0.0_f32;\n"
+            "    let pnz_64: &f64 = var -0.0_f64;\n"
+            "    let pneg_32: &f32 = var -1.0_f32;\n"
+            "    let pneg_64: &f64 = var -1.0_f64;\n"
+            "    let psub_32: &f32 = var f32::from_bits(2_u32);\n"
+            "    let psub_64: &f64 = var f64::from_bits(1_u64);\n"
             "    let v2_32: f32 = Memory::volatile_load$[f32](p2_32);\n"
             "    let v2_64: f64 = Memory::volatile_load$[f64](p2_64);\n"
             "    let vnz_32: f32 = Memory::volatile_load$[f32](pnz_32);\n"
@@ -666,11 +666,11 @@ static void test_cli_e2e_build_run_multi_project(void) {
         write_text_file(
             prim_src,
             "func check_core_primitives() {\n"
-            "    let pm_max: &u64 = @var(u64::MAX);\n"
-            "    let pm_hi1: &u64 = @var(0x8000_0000_0000_0001_u64);\n"
-            "    let pm_hi3: &u64 = @var(0x8000_0000_0000_0003_u64);\n"
-            "    let pm_zero: &u64 = @var(0_u64);\n"
-            "    let pm_two: &u64 = @var(2_u64);\n"
+            "    let pm_max: &u64 = var u64::MAX;\n"
+            "    let pm_hi1: &u64 = var 0x8000_0000_0000_0001_u64;\n"
+            "    let pm_hi3: &u64 = var 0x8000_0000_0000_0003_u64;\n"
+            "    let pm_zero: &u64 = var 0_u64;\n"
+            "    let pm_two: &u64 = var 2_u64;\n"
             "    let vm_max: u64 = Memory::volatile_load$[u64](pm_max);\n"
             "    let vm_hi1: u64 = Memory::volatile_load$[u64](pm_hi1);\n"
             "    let vm_hi3: u64 = Memory::volatile_load$[u64](pm_hi3);\n"
@@ -694,10 +694,10 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "        !(cm_ov2 is ::Error) || (cm_ov2 as ::Error).kind != ErrorKind::Overflow) {\n"
             "        trap(@location(\"u64::checked_mul overflow mismatch\"));\n"
             "    }\n"
-            "    let secret = @var([8u]u8{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 });\n"
+            "    let secret = var [8u]u8{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 };\n"
             "    Memory::volatile_zero_bytes(secret[0u], 8u);\n"
             "    Memory::volatile_zero_bytes(@null(&writeonly u8), 0u);\n"
-            "    let zi = @var(0u);\n"
+            "    let zi = var 0u;\n"
             "    while (*zi < 8u) {\n"
             "        if (Memory::volatile_load$[u8](@offset(secret[0u], @itoi(isize, *zi))) != 0_u8) {\n"
             "            trap(@location(\"Memory::volatile_zero_bytes mismatch\"));\n"
@@ -838,7 +838,7 @@ static void test_cli_e2e_trap_debug_and_release(void) {
             "    return a / b;\n"
             "}\n"
             "@entry func main() {\n"
-            "    let zero: &i32 = @var(0_i32);\n"
+            "    let zero: &i32 = var 0_i32;\n"
             "    let v: i32 = do_div(10_i32, *zero);\n"
             "    let _: i32 = v;\n"
             "}\n"
@@ -1671,7 +1671,7 @@ static void test_cli_e2e_test_framework(void) {
         write_text_file(cfg, "[build]\noutput = \"hang\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
-            "@test func hang_forever() { let x = @var(0_u64); while (true) { set x = *x + 1_u64; } }\n"
+            "@test func hang_forever() { let x = var 0_u64; while (true) { set x = *x + 1_u64; } }\n"
             "@test func quick_ok() {}\n"
         );
         const char *argv[] = {
@@ -2666,8 +2666,8 @@ static void test_cli_link_version_musl_dylib_and_icf(void) {
         write_text_file(cfg, "[build]\noutput = \"icfapp\"\n[source]\ndir = \"src\"\n");
         write_text_file(
             src,
-            "let G1: &i32 = @static(0_i32);\n"
-            "let G2: &i32 = @static(0_i32);\n"
+            "@static let G1: &i32 = var 0_i32;\n"
+            "@static let G2: &i32 = var 0_i32;\n"
             "func f_one(): i32 { return 77_i32; }\n"
             "func f_two(): i32 { return 77_i32; }\n"
             "@entry func main() {\n"
@@ -3014,7 +3014,7 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
     write_text_file(
         src,
         "func compute(a: i32, b: i32): i32 {\n"
-        "    let sum = @var(a + b);\n"
+        "    let sum = var a + b;\n"
         "    return *sum;\n"
         "}\n"
         "@entry func main() {\n"

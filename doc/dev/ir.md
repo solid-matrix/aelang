@@ -378,10 +378,12 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 
 ## 7. 表达式、语句、控制流与运行期 `trap` 降低
 
-### 7.1 局部存储、复合字面量与 `@zeroed` 保证
+### 7.1 局部存储、复合字面量与 `@zeroed` / `@uninit` / `@filled` 保证
 
-- 普通不可变 `let` 与形参直接保存 SSA `LLVMValueRef`（不分配多余 `alloca`）；仅 `local.is_stack_storage == true`（`@var` / `@var_uninit`）在函数 `entry` 块头部按 `storage_type.align` 发射 `alloca` 并将地址存入 `local_vals[id]`。
+- 普通不可变 `let` 与形参直接保存 SSA `LLVMValueRef`（不分配多余 `alloca`）；仅 `local.is_stack_storage == true`（`let x = var init;`）在函数 `entry` 块头部按 `storage_type.align` 发射 `alloca` 并将地址存入 `local_vals[id]`。
 - **直接 `@zeroed(T)` 全字节清零保证**：当 `SEMANTIC_STMT_LOCAL_INIT`（`is_stack_storage == true`）、`SEMANTIC_STMT_SET`、`@bitcast` 源操作数、`union` 复合字面量字段值、或 C ABI `sret`/`byval`/`indirect`/`coerced` 传参与返回直接接收 `SEMANTIC_EXPR_CONST` 且 `const_val.kind == SEMANTIC_CONST_ZERO` 时，统一通过 `LLVMBuildMemSet(builder, dst_ptr, i8 0, usize type.size, type.align)`（或打包后的全零标量常量）保证填充字节与非活动载荷字节全部清零。
+- **`@uninit(T)`（`SEMANTIC_EXPR_UNINIT`）零冗余写入保证**：直接初始化局部 `var` 槽位或 `lower_expr_into` 就地构造复合字面量成员（如结构体大数组字段）时跳过写入指令；作为一般 SSA 值降低为 `LLVMGetPoison(ty)`；作为大聚合临时值仅发射 `alloca` + `lifetime.start`。
+- **`@filled([N]T, elem)`（`SEMANTIC_EXPR_ARRAY_FILL`）单次求值与就地填充**：`elem` 严格仅求值一次；目标写入槽位时，对 `@uninit` 跳过、对 `@zeroed` 发 `memset 0`、对 1 字节 `i8` 元素发单次 `llvm.memset`、其余 `N <= 8` 展开写入、`N > 8` 发射计数循环就地写入，避免大数组临时拷贝。
 - **复合字面量严格源码求值序**：遍历 `SEMANTIC_EXPR_COMPOSITE.items` 按下标 `0..count-1` 依次求值保存至临时数组，全部求值完成后再按 `item.target_index` 写入目标聚合值/临时 `alloca`（禁止按字段声明顺序重排求值）。
 - **`SEMANTIC_STMT_SET`**：先求值 `lhs`（得目标 `ptr`），再求值 `rhs`，在 `DEBUG` 模式下检查 `lhs != null`（失败以 `set_stmt.op_span` 触发 `trap`），最后按目标类型对齐执行 `store`（或上述 `memset 0`）。
 

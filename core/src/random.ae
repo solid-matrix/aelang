@@ -10,8 +10,8 @@ func random_below_u8(r: &Random, bound: u8): u8 {
         return 0_u8;
     }
     let b = @itoi(u32, bound);
-    let m = @var(@itoi(u32, u8::random(r)) * b);
-    let lo = @var(*m & 0xFF_u32);
+    let m = var @itoi(u32, u8::random(r)) * b;
+    let lo = var *m & 0xFF_u32;
     if (*lo < b) {
         let t = (256_u32 - b) % b;
         while (*lo < t) {
@@ -28,8 +28,8 @@ func random_below_u16(r: &Random, bound: u16): u16 {
         return 0_u16;
     }
     let b = @itoi(u32, bound);
-    let m = @var(@itoi(u32, u16::random(r)) * b);
-    let lo = @var(*m & 0xFFFF_u32);
+    let m = var @itoi(u32, u16::random(r)) * b;
+    let lo = var *m & 0xFFFF_u32;
     if (*lo < b) {
         let t = (65536_u32 - b) % b;
         while (*lo < t) {
@@ -46,8 +46,8 @@ func random_below_u32(r: &Random, bound: u32): u32 {
         return 0_u32;
     }
     let b = @itoi(u64, bound);
-    let m = @var(@itoi(u64, u32::random(r)) * b);
-    let lo = @var(@itoi(u32, *m));
+    let m = var @itoi(u64, u32::random(r)) * b;
+    let lo = var @itoi(u32, *m);
     if (*lo < bound) {
         let t = (0_u32 - bound) % bound;
         while (*lo < t) {
@@ -63,9 +63,9 @@ func random_below_u64(r: &Random, bound: u64): u64 {
     if (bound <= 1_u64) {
         return 0_u64;
     }
-    let x = @var(u64::random(r));
-    let hi = @var(Intrinsics::mul_high_u64(*x, bound));
-    let lo = @var(*x * bound);
+    let x = var u64::random(r);
+    let hi = var Intrinsics::mul_high_u64(*x, bound);
+    let lo = var *x * bound;
     if (*lo < bound) {
         let t = (0_u64 - bound) % bound;
         while (*lo < t) {
@@ -134,7 +134,7 @@ func Random::shuffle$[T](r: &Random, slice: Slice$[T]) {
     if (slice.len <= 1u) {
         return;
     }
-    let i = @var(slice.len - 1u);
+    let i = var slice.len - 1u;
     while (*i > 0u) {
         let j = random_below_usize(r, *i + 1u);
         if (j != *i) {

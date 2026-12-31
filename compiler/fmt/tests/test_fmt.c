@@ -154,21 +154,21 @@ static void test_fmt_control_flow_and_composites(void) {
 
     /* Multi-line parameter list keeps one param per line without trailing comma; nested multiline composite in @const stays clean */
     assert_fmt_eq(
-        "@public let D: &readonly Dom = @const(Dom{\n"
+        "@public @const let D: &readonly Dom = var Dom{\n"
         "name=\"core\",\n"
         "id=1_u32,\n"
-        "});\n"
+        "};\n"
         "@internal func proc(\n"
         "ctx: &Opaque, op: u8,\n"
         "len: usize): &u8 {\n"
         "    defer close(ctx);\n"
         "    return @null(&u8);\n"
         "}\n",
-        "@public\n"
-        "let D: &readonly Dom = @const(Dom{\n"
+        "@public @const\n"
+        "let D: &readonly Dom = var Dom{\n"
         "    name = \"core\",\n"
         "    id = 1_u32,\n"
-        "});\n"
+        "};\n"
         "\n"
         "@internal\n"
         "func proc(\n"
@@ -490,6 +490,51 @@ static void test_fmt_decl_signature(void) {
         FmtResult mfr2 = ae_fmt_source(msrc2, arena);
         TEST_ASSERT_TRUE(mfr2.ok);
         TEST_ASSERT_FALSE(mfr2.changed);
+    }
+
+    /* Storage `var` + `@static`/`@const`/`@thread_local` + `@uninit`/`@filled` formatting & doc signatures */
+    {
+        const char *st_in =
+            "@public\n"
+            "@const\n"
+            "let ZERO: &readonly i32 = var 0_i32;\n"
+            "@public @static let CNT: &i32 = var 1_i32;\n"
+            "@thread_local let TLS: &u64 = var 0_u64;\n"
+            "func f() {\n"
+            "    let a = var 42_i32;\n"
+            "    let b: &[4u]u8 = var @uninit([4u]u8);\n"
+            "    let c = var @filled([4u]u8, 0xFF_u8);\n"
+            "}\n";
+        const char *st_want =
+            "@public @const\n"
+            "let ZERO: &readonly i32 = var 0_i32;\n"
+            "@public @static\n"
+            "let CNT: &i32 = var 1_i32;\n"
+            "@thread_local\n"
+            "let TLS: &u64 = var 0_u64;\n"
+            "\n"
+            "func f() {\n"
+            "    let a = var 42_i32;\n"
+            "    let b: &[4u]u8 = var @uninit([4u]u8);\n"
+            "    let c = var @filled([4u]u8, 0xFF_u8);\n"
+            "}\n";
+        const Source *stsrc = ae_source_manager_add_buffer(sm, "storage_fmt.ae", ae_string_view_from_cstr(st_in));
+        FmtResult stfr = ae_fmt_source(stsrc, arena);
+        TEST_ASSERT_TRUE(stfr.ok);
+        TEST_ASSERT_EQUAL_STRING(st_want, (const char *)stfr.formatted.data);
+
+        const Source *stsrc2 = ae_source_manager_add_buffer(sm, "storage_fmt2.ae", stfr.formatted);
+        FmtResult stfr2 = ae_fmt_source(stsrc2, arena);
+        TEST_ASSERT_TRUE(stfr2.ok);
+        TEST_ASSERT_FALSE(stfr2.changed);
+
+        SyntaxParseResult stpr = ae_syntax_parse(stsrc2, arena);
+        TEST_ASSERT_NOT_NULL(stpr.program);
+        /* Public doc hides `= var ...` storage initializer; internal doc keeps it */
+        StringView z_pub = ae_fmt_decl_signature(stsrc2, stpr.program->declarations.data[0], false, arena);
+        TEST_ASSERT_EQUAL_STRING("@public @const\nlet ZERO: &readonly i32;", (const char *)z_pub.data);
+        StringView z_all = ae_fmt_decl_signature(stsrc2, stpr.program->declarations.data[0], true, arena);
+        TEST_ASSERT_EQUAL_STRING("@public @const\nlet ZERO: &readonly i32 = var 0_i32;", (const char *)z_all.data);
     }
 
     ae_arena_destroy(arena);

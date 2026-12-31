@@ -1,8 +1,8 @@
 // Comprehensive tests for core::Simd$[T, N] and core::SimdMask$[T, N]
 // across 128-bit, 256-bit, and 512-bit widths.
 
-@internal
-let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = @const(@bitcast(
+@internal @const
+let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = var @bitcast(
     Simd$[u8, 16u],
     [16u]u8{
         10_u8,
@@ -22,13 +22,13 @@ let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = @const(@bitcast(
         24_u8,
         25_u8,
     }
-));
+);
 
-@internal
-let CONST_MASK_U32_4: &readonly SimdMask$[u32, 4u] = @const(@bitcast(
+@internal @const
+let CONST_MASK_U32_4: &readonly SimdMask$[u32, 4u] = var @bitcast(
     SimdMask$[u32, 4u],
     [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0xFFFF_FFFF_u32, 0_u32 }
-));
+);
 
 @internal
 func simd_axpy$[N: usize](a: f32, x: Simd$[f32, N], y: Simd$[f32, N]): Simd$[f32, N] {
@@ -80,7 +80,7 @@ func test_simd_layout_and_const() {
 @test
 func test_simd_load_store_array_bitcast() {
     // 128-bit aligned & unaligned load/store
-    let raw = @var([20u]u8{
+    let raw = var [20u]u8{
         0_u8,
         1_u8,
         2_u8,
@@ -101,13 +101,13 @@ func test_simd_load_store_array_bitcast() {
         17_u8,
         18_u8,
         19_u8,
-    });
+    };
     let unaligned_ptr = @offset(raw[0u], 3i);
     let vu = Simd$[u8, 16u]::unaligned_load(unaligned_ptr);
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 0u), 3_u8, "uload[0]");
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 15u), 18_u8, "uload[15]");
 
-    let out_buf = @var([20u]u8{
+    let out_buf = var [20u]u8{
         0_u8,
         0_u8,
         0_u8,
@@ -128,15 +128,15 @@ func test_simd_load_store_array_bitcast() {
         0_u8,
         0_u8,
         0_u8,
-    });
+    };
     Simd$[u8, 16u]::unaligned_store(@offset(out_buf[0u], 1i), vu);
     t_assert_eq$[u8](*out_buf[0u], 0_u8, "ustore guard[0]");
     t_assert_eq$[u8](*out_buf[1u], 3_u8, "ustore[1]");
     t_assert_eq$[u8](*out_buf[16u], 18_u8, "ustore[16]");
     t_assert_eq$[u8](*out_buf[17u], 0_u8, "ustore guard[17]");
 
-    // Aligned load/store via @var(Simd) backing
-    let aligned_slot = @var(Simd$[f32, 8u]::from_array([8u]f32{
+    // Aligned load/store via `var Simd` backing
+    let aligned_slot = var Simd$[f32, 8u]::from_array([8u]f32{
         1.0_f32,
         2.0_f32,
         3.0_f32,
@@ -145,13 +145,13 @@ func test_simd_load_store_array_bitcast() {
         6.0_f32,
         7.0_f32,
         8.0_f32,
-    }));
+    });
     let loaded = Simd$[f32, 8u]::load(@bitcast(&readonly f32, aligned_slot));
     let arr8 = Simd$[f32, 8u]::to_array(loaded);
     t_assert_eq$[f32](arr8[0u], 1.0_f32, "256b load[0]");
     t_assert_eq$[f32](arr8[7u], 8.0_f32, "256b load[7]");
 
-    let dst_slot = @var(@zeroed(Simd$[f32, 8u]));
+    let dst_slot = var @zeroed(Simd$[f32, 8u]);
     Simd$[f32, 8u]::store(@bitcast(&writeonly f32, dst_slot), loaded);
     t_assert(Simd$[f32, 8u]::equal(*dst_slot, loaded), "256b aligned store");
 
@@ -460,10 +460,10 @@ func test_simd_reductions_shuffles_swizzle_halves() {
         115_u8,
         116_u8,
     });
-    let batch = @var(0u);
+    let batch = var 0u;
     while (*batch < 16u) {
-        let idxs = @var_uninit([16u]u8);
-        let lane = @var(0u);
+        let idxs = var @uninit([16u]u8);
+        let lane = var 0u;
         while (*lane < 16u) {
             set idxs[*lane] = @itoi(u8, *batch * 16u + *lane);
             set lane = *lane + 1u;
@@ -472,7 +472,7 @@ func test_simd_reductions_shuffles_swizzle_halves() {
         set lane = 0u;
         while (*lane < 16u) {
             let iv = *batch * 16u + *lane;
-            let want = @var(0_u8);
+            let want = var 0_u8;
             if (iv < 16u) {
                 set want = @itoi(u8, 101u + iv);
             }
@@ -555,7 +555,7 @@ func test_intrinsics_hw_vs_soft_exact() {
         f32::from_bits(0x007F_FFFF_u32),
         f32::INF,
     };
-    let i = @var(0u);
+    let i = var 0u;
     while (*i < 18u) {
         let x = f32_cases[*i];
         t_assert_eq$[u32](
@@ -699,8 +699,8 @@ func test_intrinsics_hw_vs_soft_exact() {
         "fma_f64 hw == soft r_hi==0 lz==0"
     );
     // Sweep 2048 pseudorandom TwoProd pairs across hw vs soft
-    let f64_st = @var(0x1234_5678_9ABC_DEF1_u64);
-    let f64_k = @var(0u);
+    let f64_st = var 0x1234_5678_9ABC_DEF1_u64;
+    let f64_k = var 0u;
     while (*f64_k < 2048u) {
         set f64_st = *f64_st * 6364136223846793005_u64 + 1442695040888963407_u64;
         let sa = f64::from_bits(0x3FF0_0000_0000_0000_u64 | (*f64_st & 0x000F_FFFF_FFFF_FFFF_u64));
@@ -785,7 +785,7 @@ func test_intrinsics_hw_vs_soft_exact() {
     }
 
     // Sweep all 24 subnormal/min-normal bit positions for hw == soft parity
-    let bit = @var(0u);
+    let bit = var 0u;
     while (*bit < 24u) {
         let c_odd = f32::from_bits((1_u32 << *bit) | 1_u32);
         let a_lo = f32::from_bits(0x1A00_0020_u32);

@@ -10,8 +10,8 @@ func parse_digits_u64(s: String, start: usize, limit: u64, overflow_kind: ErrorK
     if (start >= s.len) {
         return Result$[u64]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
-    let acc = @var(0_u64);
-    let idx = @var(start);
+    let acc = var 0_u64;
+    let idx = var start;
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
         if (ch < b'0' || ch > b'9') {
@@ -35,7 +35,7 @@ func parse_u64_bounded(s: String, spec: String, max_val: u64): Result$[u64] {
     if (s.len == 0u) {
         return Result$[u64]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
-    let start = @var(0u);
+    let start = var 0u;
     if (*(s.data) == b'+') {
         set start = 1u;
     }
@@ -50,8 +50,8 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
     if (s.len == 0u) {
         return Result$[i64]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
-    let start = @var(0u);
-    let neg = @var(false);
+    let start = var 0u;
+    let neg = var false;
     let first = *(s.data);
     if (first == b'-') {
         set neg = true;
@@ -59,8 +59,8 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
     } else if (first == b'+') {
         set start = 1u;
     }
-    let limit = @var(max_pos);
-    let err_kind = @var(ErrorKind::Overflow);
+    let limit = var max_pos;
+    let err_kind = var ErrorKind::Overflow;
     if (*neg) {
         set limit = max_neg_mag;
         set err_kind = ErrorKind::Underflow;
@@ -80,8 +80,8 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
 // Exact IEEE 754 floating-point parsing (binary32 & binary64)
 // =========================================================================
 
-@internal
-let PARSE_POW10_F64: &readonly [23u]f64 = @const([23u]f64{
+@internal @const
+let PARSE_POW10_F64: &readonly [23u]f64 = var [23u]f64{
     1.0e0_f64,
     1.0e1_f64,
     1.0e2_f64,
@@ -105,10 +105,10 @@ let PARSE_POW10_F64: &readonly [23u]f64 = @const([23u]f64{
     1.0e20_f64,
     1.0e21_f64,
     1.0e22_f64,
-});
+};
 
-@internal
-let PARSE_POW10_F32: &readonly [11u]f32 = @const([11u]f32{
+@internal @const
+let PARSE_POW10_F32: &readonly [11u]f32 = var [11u]f32{
     1.0e0_f32,
     1.0e1_f32,
     1.0e2_f32,
@@ -120,17 +120,17 @@ let PARSE_POW10_F32: &readonly [11u]f32 = @const([11u]f32{
     1.0e8_f32,
     1.0e9_f32,
     1.0e10_f32,
-});
+};
 
 @internal
 func parse_ascii_eq_ignore_case(a: String, b: String): bool {
     if (a.len != b.len) {
         return false;
     }
-    let i = @var(0u);
+    let i = var 0u;
     while (*i < a.len) {
-        let ca = @var(*@offset(a.data, *i));
-        let cb = @var(*@offset(b.data, *i));
+        let ca = var *@offset(a.data, *i);
+        let cb = var *@offset(b.data, *i);
         if (*ca >= b'A' && *ca <= b'Z') {
             set ca = *ca + 32_u8;
         }
@@ -154,8 +154,8 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
     let lz = u64::leading_zeros(w);
     let w_norm = w << @itoi(usize, lz);
     let p0 = pow5_128(q);
-    let ph = @var(p0.hi);
-    let pl = @var(p0.lo);
+    let ph = var p0.hi;
+    let pl = var p0.lo;
     if (q < 0_i32) {
         let pl1 = *pl + 1_u64;
         if (pl1 < *pl) {
@@ -164,8 +164,8 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
         set pl = pl1;
     }
 
-    let upper = @var(Intrinsics::mul_high_u64(w_norm, *ph));
-    let lower = @var(w_norm * *ph);
+    let upper = var Intrinsics::mul_high_u64(w_norm, *ph);
+    let lower = var w_norm * *ph;
     let mid_hi = Intrinsics::mul_high_u64(w_norm, *pl);
     let lower2 = *lower + mid_hi;
     if (lower2 < *lower) {
@@ -184,16 +184,16 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
     let p_exp = (q * 217_706_i32) >> 16u;
     let exp2 = p_exp + 63_i32 + upperbit - @itoi(i32, lz);
 
-    let mant_bits = @var(52u);
-    let bias = @var(1023_i32);
-    let max_exp = @var(2047_i32);
+    let mant_bits = var 52u;
+    let bias = var 1023_i32;
+    let max_exp = var 2047_i32;
     if (is_f32) {
         set mant_bits = 23u;
         set bias = 127_i32;
         set max_exp = 255_i32;
     }
 
-    let biased_exp = @var(exp2 + *bias);
+    let biased_exp = var exp2 + *bias;
     if (*biased_exp <= 0_i32) {
         return Option$[u64]::None;
     }
@@ -210,7 +210,7 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
         return Option$[u64]::None;
     }
     let mant_r = *upper >> shift;
-    let mant = @var((mant_r + (mant_r & 1_u64)) >> 1u);
+    let mant = var (mant_r + (mant_r & 1_u64)) >> 1u;
     if (*mant >= (1_u64 << (*mant_bits + 1u))) {
         set mant = *mant >> 1u;
         set biased_exp = *biased_exp + 1_i32;
@@ -236,7 +236,7 @@ struct ParseDecimal {
 
 @internal
 func parse_dec_trim(d: &ParseDecimal) {
-    let n = @var(*(d.num_digits));
+    let n = var *(d.num_digits);
     while (*n > 0u && *(d.digits[*n - 1u]) == 0_u8) {
         set n = *n - 1u;
     }
@@ -250,13 +250,13 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
     if (cur_n == 0u) {
         return;
     }
-    let p5_buf = @var_uninit([21u]u8);
+    let p5_buf = var @uninit([21u]u8);
     let p5_start = fmt_u64_to_buf(p5_buf, *(POW5_SMALL[shift]));
     let p5_len = 21u - p5_start;
-    let ge = @var(true);
-    let i = @var(0u);
+    let ge = var true;
+    let i = var 0u;
     while (*i < p5_len) {
-        let di = @var(0_u8);
+        let di = var 0_u8;
         if (*i < cur_n) {
             set di = *(d.digits[*i]);
         }
@@ -270,13 +270,13 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
         }
         set i = *i + 1u;
     }
-    let delta = @var(shift - p5_len);
+    let delta = var shift - p5_len;
     if (*ge) {
         set delta = *delta + 1u;
     }
 
-    let n = @var(0_u64);
-    let r = @var(cur_n);
+    let n = var 0_u64;
+    let r = var cur_n;
     while (*r > 0u) {
         set r = *r - 1u;
         set n = *n + (@itoi(u64, *(d.digits[*r])) << shift);
@@ -290,7 +290,7 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
         }
         set n = q_div;
     }
-    let w_rem = @var(*delta);
+    let w_rem = var *delta;
     while (*w_rem > 0u) {
         set w_rem = *w_rem - 1u;
         let q_div = *n / 10_u64;
@@ -317,12 +317,12 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
 @internal
 func parse_dec_right_shift(d: &ParseDecimal, shift: usize) {
     let cur_n = *(d.num_digits);
-    let r = @var(0u);
-    let w = @var(0u);
-    let n = @var(0_u64);
+    let r = var 0u;
+    let w = var 0u;
+    let n = var 0_u64;
     let thresh = 1_u64 << shift;
     let mask = thresh - 1_u64;
-    let dp = @var(*(d.dp));
+    let dp = var *(d.dp);
 
     while (*n < thresh) {
         if (*r >= cur_n) {
@@ -372,12 +372,12 @@ func parse_dec_right_shift(d: &ParseDecimal, shift: usize) {
 
 @internal
 func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
-    let mant_bits = @var(52u);
-    let bias = @var(1023_i32);
-    let max_exp = @var(2047_i32);
-    let min_exp = @var(-1022_i32);
-    let max_dp = @var(310_i32);
-    let min_dp = @var(-325_i32);
+    let mant_bits = var 52u;
+    let bias = var 1023_i32;
+    let max_exp = var 2047_i32;
+    let min_exp = var -1022_i32;
+    let max_dp = var 310_i32;
+    let min_dp = var -325_i32;
     if (is_f32) {
         set mant_bits = 23u;
         set bias = 127_i32;
@@ -398,9 +398,9 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
         return 0_u64;
     }
 
-    let exp2 = @var(0_i32);
+    let exp2 = var 0_i32;
     while (*(d.dp) > 0_i32) {
-        let sh = @var(@itoi(usize, *(d.dp)) * 3u);
+        let sh = var @itoi(usize, *(d.dp)) * 3u;
         if (*sh > 26u) {
             set sh = 26u;
         }
@@ -414,7 +414,7 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
         if (*(d.num_digits) == 0u) {
             return 0_u64;
         }
-        let sh = @var(1u);
+        let sh = var 1u;
         if (*(d.dp) < 0_i32) {
             set sh = @itoi(usize, -(*(d.dp))) * 3u;
             if (*sh > 26u) {
@@ -436,8 +436,8 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
         return 0_u64;
     }
 
-    let biased_exp = @var(0_i32);
-    let total_shift = @var(0_i32);
+    let biased_exp = var 0_i32;
+    let total_shift = var 0_i32;
     if (unbiased >= *min_exp) {
         set biased_exp = unbiased + *bias;
         set total_shift = @itoi(i32, *mant_bits) + 1_i32;
@@ -449,9 +449,9 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
         }
     }
 
-    let rem_shift = @var(*total_shift);
+    let rem_shift = var *total_shift;
     while (*rem_shift > 0_i32) {
-        let sh = @var(@itoi(usize, *rem_shift));
+        let sh = var @itoi(usize, *rem_shift);
         if (*sh > 26u) {
             set sh = 26u;
         }
@@ -461,10 +461,10 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
 
     let dp = *(d.dp);
     let nd = *(d.num_digits);
-    let mant = @var(0_u64);
-    let i = @var(0_i32);
+    let mant = var 0_u64;
+    let i = var 0_i32;
     while (*i < dp) {
-        let dig = @var(0_u64);
+        let dig = var 0_u64;
         let ui = @itoi(usize, *i);
         if (ui < nd) {
             set dig = @itoi(u64, *(d.digits[ui]));
@@ -473,7 +473,7 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
         set i = *i + 1_i32;
     }
 
-    let round_up = @var(false);
+    let round_up = var false;
     if (dp >= 0_i32) {
         let udp = @itoi(usize, dp);
         if (udp < nd) {
@@ -481,9 +481,9 @@ func parse_dec_to_ieee_bits(d: &ParseDecimal, is_f32: bool): u64 {
             if (first_frac > 5_u8) {
                 set round_up = true;
             } else if (first_frac == 5_u8) {
-                let has_more = @var(*(d.truncated));
+                let has_more = var *(d.truncated);
                 if (!(*has_more)) {
-                    let j = @var(udp + 1u);
+                    let j = var udp + 1u;
                     while (*j < nd) {
                         if (*(d.digits[*j]) != 0_u8) {
                             set has_more = true;
@@ -538,8 +538,8 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
     if (s.len == 0u) {
         return Result$[ParsedFloatParts]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
-    let idx = @var(0u);
-    let neg = @var(false);
+    let idx = var 0u;
+    let neg = var false;
     let first = *(s.data);
     if (first == b'-') {
         set neg = true;
@@ -553,7 +553,7 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
 
     let rest = String::sub(s, *idx, s.len - *idx);
     if (parse_ascii_eq_ignore_case(rest, "nan")) {
-        let nan_bits = @var(0x7FF8_0000_0000_0000_u64);
+        let nan_bits = var 0x7FF8_0000_0000_0000_u64;
         if (is_f32) {
             set nan_bits = 0x7FC0_0000_u64;
         }
@@ -572,8 +572,8 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
         };
     }
     if (parse_ascii_eq_ignore_case(rest, "inf") || parse_ascii_eq_ignore_case(rest, "infinity")) {
-        let inf_bits = @var(0x7FF0_0000_0000_0000_u64);
-        let sign_bit = @var(1_u64 << 63u);
+        let inf_bits = var 0x7FF0_0000_0000_0000_u64;
+        let sign_bit = var 1_u64 << 63u;
         if (is_f32) {
             set inf_bits = 0x7F80_0000_u64;
             set sign_bit = 1_u64 << 31u;
@@ -596,12 +596,12 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
         };
     }
 
-    let mant = @var(0_u64);
-    let sig_count = @var(0u);
-    let saw_digit = @var(false);
-    let dec_exp = @var(0_i32);
-    let dp = @var(0_i32);
-    let mant_truncated = @var(false);
+    let mant = var 0_u64;
+    let sig_count = var 0u;
+    let saw_digit = var false;
+    let dec_exp = var 0_i32;
+    let dp = var 0_i32;
+    let mant_truncated = var false;
 
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
@@ -664,12 +664,12 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
         return Result$[ParsedFloatParts]::Error{ Error::from_kind(ErrorKind::InvalidSyntax) };
     }
 
-    let exp_part = @var(0_i32);
+    let exp_part = var 0_i32;
     if (*idx < s.len) {
         let e_ch = *@offset(s.data, *idx);
         if (e_ch == b'e' || e_ch == b'E') {
             set idx = *idx + 1u;
-            let exp_neg = @var(false);
+            let exp_neg = var false;
             if (*idx < s.len) {
                 let sgn = *@offset(s.data, *idx);
                 if (sgn == b'-') {
@@ -679,8 +679,8 @@ func parse_float_scan(s: String, is_f32: bool): Result$[ParsedFloatParts] {
                     set idx = *idx + 1u;
                 }
             }
-            let saw_exp = @var(false);
-            let exp_mag = @var(0_i32);
+            let saw_exp = var false;
+            let exp_mag = var 0_i32;
             while (*idx < s.len) {
                 let ch = *@offset(s.data, *idx);
                 if (ch < b'0' || ch > b'9') {
@@ -728,12 +728,12 @@ func parse_fill_decimal(s: String, exp_part: i32, out: &ParseDecimal) {
     set out.num_digits = 0u;
     set out.dp = exp_part;
     set out.truncated = false;
-    let idx = @var(0u);
+    let idx = var 0u;
     let first = *(s.data);
     if (first == b'-' || first == b'+') {
         set idx = 1u;
     }
-    let seen_dot = @var(false);
+    let seen_dot = var false;
     while (*idx < s.len) {
         let ch = *@offset(s.data, *idx);
         if (ch == b'.') {
@@ -788,7 +788,7 @@ func parse_f64_core(s: String, spec: String): Result$[f64] {
     let q = p.dec_exp + p.exp_part;
     // 1. Clinger exact fast path
     if (!p.mant_truncated && p.mant <= 0x001F_FFFF_FFFF_FFFF_u64 && q >= -22_i32 && q <= 22_i32) {
-        let v = @var(@itof(f64, p.mant));
+        let v = var @itof(f64, p.mant);
         if (q > 0_i32) {
             set v = *v * *(PARSE_POW10_F64[@itoi(usize, q)]);
         } else if (q < 0_i32) {
@@ -804,7 +804,7 @@ func parse_f64_core(s: String, spec: String): Result$[f64] {
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, false);
         if (el is ::Some) {
-            let bits = @var(el as ::Some);
+            let bits = var el as ::Some;
             if (p.neg) {
                 set bits = *bits | (1_u64 << 63u);
             }
@@ -813,9 +813,9 @@ func parse_f64_core(s: String, spec: String): Result$[f64] {
     }
 
     // 3. Exact stack-allocated decimal fallback
-    let dec = @var_uninit(ParseDecimal);
+    let dec = var @uninit(ParseDecimal);
     parse_fill_decimal(s, p.exp_part, dec);
-    let bits = @var(parse_dec_to_ieee_bits(dec, false));
+    let bits = var parse_dec_to_ieee_bits(dec, false);
     if (p.neg) {
         set bits = *bits | (1_u64 << 63u);
     }
@@ -845,7 +845,7 @@ func parse_f32_core(s: String, spec: String): Result$[f32] {
     let q = p.dec_exp + p.exp_part;
     // 1. Clinger exact fast path (direct f32, zero double rounding)
     if (!p.mant_truncated && p.mant <= 0x00FF_FFFF_u64 && q >= -10_i32 && q <= 10_i32) {
-        let v = @var(@itof(f32, p.mant));
+        let v = var @itof(f32, p.mant);
         if (q > 0_i32) {
             set v = *v * *(PARSE_POW10_F32[@itoi(usize, q)]);
         } else if (q < 0_i32) {
@@ -861,7 +861,7 @@ func parse_f32_core(s: String, spec: String): Result$[f32] {
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, true);
         if (el is ::Some) {
-            let bits = @var(@itoi(u32, el as ::Some));
+            let bits = var @itoi(u32, el as ::Some);
             if (p.neg) {
                 set bits = *bits | (1_u32 << 31u);
             }
@@ -870,9 +870,9 @@ func parse_f32_core(s: String, spec: String): Result$[f32] {
     }
 
     // 3. Exact stack-allocated decimal fallback (direct f32, zero double rounding)
-    let dec = @var_uninit(ParseDecimal);
+    let dec = var @uninit(ParseDecimal);
     parse_fill_decimal(s, p.exp_part, dec);
-    let bits = @var(@itoi(u32, parse_dec_to_ieee_bits(dec, true)));
+    let bits = var @itoi(u32, parse_dec_to_ieee_bits(dec, true));
     if (p.neg) {
         set bits = *bits | (1_u32 << 31u);
     }

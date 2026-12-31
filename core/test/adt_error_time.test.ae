@@ -107,8 +107,8 @@ func test_error_kind_and_error() {
     t_assert(t_hash_of$[Error](e2) != t_hash_of$[Error](e3), "error hash");
 
     // format_parts with empty domain & non-empty message
-    let buf = @var_uninit([64u]u8);
-    let w = @var(Writer::from_array$[64u](buf));
+    let buf = var @uninit([64u]u8);
+    let w = var Writer::from_array$[64u](buf);
     let st = Error::format_parts(w, "", ErrorKind::InvalidSyntax, "bad token");
     t_assert(st is ::Success, "format_parts ok");
     t_assert_eq$[String](Writer::buffered_string(w), "invalid syntax: bad token", "format_parts no domain");
@@ -264,10 +264,10 @@ func test_variant_match_comprehensive() {
     t_assert_eq$[u64](classify_sample(MatchSample::Other{ 3_u8 }), 99_u64, "match multi other");
 
     // 2. Partial match with else + sibling arms reusing same binding name + defer inside arm
-    let defer_sum = @var(0_u64);
-    let i = @var(0u);
+    let defer_sum = var 0_u64;
+    let i = var 0u;
     while (*i < 4u) {
-        let cur = @var(MatchSample::Empty);
+        let cur = var MatchSample::Empty;
         if (*i == 1u) {
             set cur = MatchSample::Small{ 10 };
         } else if (*i == 2u) {
@@ -299,11 +299,11 @@ func test_variant_match_comprehensive() {
     t_assert(nested is ::Value && (nested as ::Value) is ::Some, "chained is ::Case");
     t_assert_eq$[i32](nested as ::Value as ::Some, 42, "chained as ::Case");
 
-    let broke_val = @var(0);
-    let k = @var(0);
+    let broke_val = var 0;
+    let k = var 0;
     while (*k < 5) {
         set k = *k + 1;
-        let opt = @var(Option$[i32]::None);
+        let opt = var Option$[i32]::None;
         if (*k == 3) {
             set opt = Option$[i32]::Some{ 77 };
         }

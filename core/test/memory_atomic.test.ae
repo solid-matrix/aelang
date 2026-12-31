@@ -3,11 +3,11 @@
 @test
 func test_memory_ops() {
     // Volatile & unaligned load/store on odd byte offset
-    let raw = @var([12u]u8{ 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8 });
+    let raw = var [12u]u8{ 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8 };
     Memory::unaligned_store$[u32](raw[1u], 0x1234_5678_u32);
     t_assert_eq$[u32](Memory::unaligned_load$[u32](raw[1u]), 0x1234_5678_u32, "unaligned u32");
 
-    let vslot = @var(0_u64);
+    let vslot = var 0_u64;
     Memory::volatile_store$[u64](vslot, 0xCAFE_BABE_u64);
     t_assert_eq$[u64](Memory::volatile_load$[u64](vslot), 0xCAFE_BABE_u64, "volatile u64");
 
@@ -19,15 +19,15 @@ func test_memory_ops() {
     t_assert_eq$[u8](*(raw[1u]), 0x5A_u8, "zero_bytes left intact");
     t_assert_eq$[u8](*(raw[2u]), 0_u8, "zero_bytes mid");
     t_assert_eq$[u8](*(raw[6u]), 0x5A_u8, "zero_bytes right intact");
-    let mb = @var([6u]u8{ b'A', b'B', b'C', b'D', b'E', b'F' });
+    let mb = var [6u]u8{ b'A', b'B', b'C', b'D', b'E', b'F' };
     Memory::move_bytes(mb[2u], mb[0u], 4u);
     t_assert_eq$[String](String::from_view(View$[u8]::from_array$[6u](mb)), "ABABCD", "move_bytes overlap");
     Memory::volatile_zero_bytes(raw[0u], 8u);
     t_assert_eq$[u8](*(raw[0u]), 0_u8, "volatile_zero_bytes");
 
     // Typed copy/move/fill/zero/volatile_zero
-    let a = @var([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
-    let b = @var_uninit([4u]u32);
+    let a = var [4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 };
+    let b = var @uninit([4u]u32);
     Memory::copy$[u32](b[0u], a[0u], 4u);
     t_assert_eq$[u32](*(b[3u]), 4_u32, "Memory::copy");
     Memory::move$[u32](b[1u], b[0u], 3u);
@@ -49,17 +49,17 @@ func test_memory_ops() {
     t_assert(fb is ::Some && (fb as ::Some) == 3u, "find_byte d");
 
     // STD-18: exhaustive volatile_zero_bytes across offsets 0..=7 and lengths 0..=72 with sentinel guards
-    let vz = @var_uninit([96u]u8);
-    let off = @var(0u);
+    let vz = var @uninit([96u]u8);
+    let off = var 0u;
     while (*off < 8u) {
-        let zlen = @var(0u);
+        let zlen = var 0u;
         while (*zlen <= 72u) {
             Memory::fill_bytes(vz[0u], 0xA5_u8, 96u);
             let base = 4u + *off;
             Memory::volatile_zero_bytes(@offset(vz[0u], base), *zlen);
-            let k = @var(0u);
+            let k = var 0u;
             while (*k < 96u) {
-                let want = @var(0xA5_u8);
+                let want = var 0xA5_u8;
                 if (*k >= base && *k < base + *zlen) {
                     set want = 0_u8;
                 }
@@ -72,9 +72,9 @@ func test_memory_ops() {
     }
 
     // STD-19b & AVX2 32B: equal_bytes, compare_bytes, find_byte across 32B chunks, 16B remainder, and scalar tail (0..=95)
-    let cmp_a = @var_uninit([96u]u8);
-    let cmp_b = @var_uninit([96u]u8);
-    let ci = @var(0u);
+    let cmp_a = var @uninit([96u]u8);
+    let cmp_b = var @uninit([96u]u8);
+    let ci = var 0u;
     while (*ci < 96u) {
         set cmp_a[*ci] = @itoi(u8, *ci + 10u);
         set cmp_b[*ci] = @itoi(u8, *ci + 10u);
@@ -105,25 +105,25 @@ func test_memory_ops() {
     t_assert(Memory::compare_bytes(cmp_a[0u], cmp_b[0u], 91u) is ::Less, "compare_bytes 91 tail diff");
 
     // Typed SIMD fill across 32B AVX2 + 16B + scalar tail
-    let f16 = @var_uninit([25u]u16);
+    let f16 = var @uninit([25u]u16);
     Memory::fill$[u16](f16[0u], 0x1234_u16, 25u);
     t_assert_eq$[u16](*(f16[0u]), 0x1234_u16, "fill u16[0]");
     t_assert_eq$[u16](*(f16[16u]), 0x1234_u16, "fill u16[16]");
     t_assert_eq$[u16](*(f16[24u]), 0x1234_u16, "fill u16[24]");
-    let f32s = @var_uninit([15u]u32);
+    let f32s = var @uninit([15u]u32);
     Memory::fill$[u32](f32s[0u], 0xDEAD_BEEF_u32, 15u);
     t_assert_eq$[u32](*(f32s[0u]), 0xDEAD_BEEF_u32, "fill u32[0]");
     t_assert_eq$[u32](*(f32s[8u]), 0xDEAD_BEEF_u32, "fill u32[8]");
     t_assert_eq$[u32](*(f32s[14u]), 0xDEAD_BEEF_u32, "fill u32[14]");
-    let f64s = @var_uninit([7u]u64);
+    let f64s = var @uninit([7u]u64);
     Memory::fill$[u64](f64s[0u], 0x0123_4567_89AB_CDEF_u64, 7u);
     t_assert_eq$[u64](*(f64s[0u]), 0x0123_4567_89AB_CDEF_u64, "fill u64[0]");
     t_assert_eq$[u64](*(f64s[4u]), 0x0123_4567_89AB_CDEF_u64, "fill u64[4]");
     t_assert_eq$[u64](*(f64s[6u]), 0x0123_4567_89AB_CDEF_u64, "fill u64[6]");
 
     // swap, replace, take
-    let x = @var(10_u32);
-    let y = @var(20_u32);
+    let x = var 10_u32;
+    let y = var 20_u32;
     Memory::swap$[u32](x, y);
     t_assert_eq$[u32](*x, 20_u32, "swap x");
     t_assert_eq$[u32](*y, 10_u32, "swap y");
@@ -157,7 +157,7 @@ func test_atomic_ops() {
     Atomic::spin_loop();
 
     // Load / store / swap / fetch_RMW on u32
-    let v = @var(10_u32);
+    let v = var 10_u32;
     t_assert_eq$[u32](Atomic::load_acquire$[u32](v), 10_u32, "atomic load");
     Atomic::store_release$[u32](v, 20_u32);
     t_assert_eq$[u32](Atomic::swap_acq_rel$[u32](v, 30_u32), 20_u32, "atomic swap");
@@ -177,7 +177,7 @@ func test_atomic_ops() {
     t_assert(cas_fail is ::Error && (cas_fail as ::Error) == 0x77_u32, "cas u32 err actual");
 
     // Weak CAS loop
-    let cur = @var(Atomic::load_relaxed$[u32](v));
+    let cur = var Atomic::load_relaxed$[u32](v);
     while (true) {
         let st = Atomic::cas_weak_acq_rel_relaxed$[u32](v, *cur, *cur + 1_u32);
         if (st is ::Success) {
@@ -188,21 +188,21 @@ func test_atomic_ops() {
     t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x78_u32, "cas_weak incremented");
 
     // bool & reference atomics
-    let flag = @var(false);
+    let flag = var false;
     t_assert(!Atomic::fetch_or_seq_cst$[bool](flag, true), "atomic bool or");
     t_assert(Atomic::load_acquire$[bool](flag), "atomic bool true");
     let bcas = Atomic::cas_seq_cst_relaxed$[bool](flag, true, false);
     t_assert(bcas is ::Success && !Atomic::load_relaxed$[bool](flag), "atomic bool cas");
 
-    let other = @var(99_u32);
-    let pref = @var(v);
+    let other = var 99_u32;
+    let pref = var v;
     let pcas = Atomic::cas_seq_cst_seq_cst$[&u32](pref, v, other);
     t_assert(pcas is ::Success && Atomic::load_acquire$[&u32](pref) == other, "atomic ref cas ok");
     let pcas_fail = Atomic::cas_relaxed_relaxed$[&u32](pref, v, v);
     t_assert(pcas_fail is ::Error && (pcas_fail as ::Error) == other, "atomic ref cas err");
 
     // Exhaustive memory-ordering coverage across store / swap / fetch_RMW / cas / cas_weak
-    let m = @var(0_u64);
+    let m = var 0_u64;
     Atomic::store_relaxed$[u64](m, 1_u64);
     Atomic::store_seq_cst$[u64](m, 2_u64);
     t_assert_eq$[u64](Atomic::swap_relaxed$[u64](m, 3_u64), 2_u64, "swap_relaxed");
@@ -257,7 +257,7 @@ struct OffsetTestPair {
 
 @test
 func test_offset_usize_and_isize() {
-    let arr = @var([4u]u32{ 10_u32, 20_u32, 30_u32, 40_u32 });
+    let arr = var [4u]u32{ 10_u32, 20_u32, 30_u32, 40_u32 };
     let base: &u32 = arr[0u];
     t_assert(@offset(base, 0u) == base, "offset 0u identity");
     t_assert(@offset(base, 0i) == base, "offset 0i identity");
@@ -277,11 +277,11 @@ func test_offset_usize_and_isize() {
     t_assert(@offset(na, 2u) == arr[2u], "offset noaccess usize");
     t_assert(@offset(@offset(na, 3u), -1i) == arr[2u], "offset noaccess usize+isize");
 
-    let pairs = @var([3u]OffsetTestPair{
+    let pairs = var [3u]OffsetTestPair{
         OffsetTestPair{ a = 1_u64, b = 10_u32 },
         OffsetTestPair{ a = 2_u64, b = 20_u32 },
         OffsetTestPair{ a = 3_u64, b = 30_u32 },
-    });
+    };
     let p0: &readonly OffsetTestPair = pairs[0u];
     let p2: &readonly OffsetTestPair = @offset(p0, 2u);
     t_assert(p2 == pairs[2u], "struct offset 2u");
@@ -290,4 +290,94 @@ func test_offset_usize_and_isize() {
     t_assert_eq$[u32](*(p2.b), 30_u32, "struct offset 2u field b");
     let byte_diff = @bitcast(usize, p2) - @bitcast(usize, p0);
     t_assert_eq$[usize](byte_diff, 2u * @sizeof(OffsetTestPair), "struct offset byte stride");
+}
+
+struct PartialBuf {
+    buf: [512u]u8,
+    len: usize,
+}
+
+struct FillBig24 {
+    a: u64,
+    b: u64,
+    c: u64,
+}
+
+@static
+let STORAGE_FILL_CALLS: &u32 = var 0_u32;
+
+@const
+let STORAGE_CONST_FILLED: &readonly [16u]u32 = var @filled([16u]u32, 0xCAFE_BABE_u32);
+
+@const
+let STORAGE_ZERO_FILLED: &readonly [128u]u8 = var @filled([128u]u8, 0_u8);
+
+@thread_local
+let STORAGE_TLS_VAL: &u64 = var 77_u64;
+
+func make_fill_big_once(seed: u64): FillBig24 {
+    set STORAGE_FILL_CALLS = *STORAGE_FILL_CALLS + 1_u32;
+    return FillBig24{
+        a = seed,
+        b = seed + 1_u64,
+        c = seed + 2_u64,
+    };
+}
+
+func fill_generic_arr$[T, N: usize](val: T): [N]T {
+    return @filled([N]T, val);
+}
+
+@test
+func test_storage_var_uninit_and_filled() {
+    // 1. @static / @const / @thread_local + compile-time @filled
+    t_assert_eq$[u64](*STORAGE_TLS_VAL, 77_u64, "tls initial value");
+    set STORAGE_TLS_VAL = 99_u64;
+    t_assert_eq$[u64](*STORAGE_TLS_VAL, 99_u64, "tls mutated value");
+    t_assert_eq$[u32]((*STORAGE_CONST_FILLED)[0u], 0xCAFE_BABE_u32, "const filled[0]");
+    t_assert_eq$[u32]((*STORAGE_CONST_FILLED)[15u], 0xCAFE_BABE_u32, "const filled[15]");
+    t_assert_eq$[u8]((*STORAGE_ZERO_FILLED)[0u], 0_u8, "zero filled[0]");
+    t_assert_eq$[u8]((*STORAGE_ZERO_FILLED)[127u], 0_u8, "zero filled[127]");
+
+    // 2. Partial struct initialization with @uninit field
+    let pb = var PartialBuf{
+        buf = @uninit([512u]u8),
+        len = 3u,
+    };
+    set pb.buf[0u] = b'a';
+    set pb.buf[1u] = b'e';
+    set pb.buf[2u] = b'!';
+    t_assert_eq$[usize](*(pb.len), 3u, "partial struct len");
+    t_assert_eq$[u8](*(pb.buf[0u]), b'a', "partial struct buf[0]");
+    t_assert_eq$[u8](*(pb.buf[2u]), b'!', "partial struct buf[2]");
+
+    // 3. @filled: small SSA, 1-byte memset, counted loop, generic [N]T, and single-eval side effect
+    let small = @filled([4u]u32, 123_u32);
+    t_assert_eq$[u32](small[0u], 123_u32, "small filled[0]");
+    t_assert_eq$[u32](small[3u], 123_u32, "small filled[3]");
+
+    let dyn_byte = var 0x5A_u8;
+    let bytes = var @filled([256u]u8, *dyn_byte);
+    let bi = var 0u;
+    while (*bi < 256u) {
+        t_assert_eq$[u8](*(bytes[*bi]), 0x5A_u8, "u8 filled element");
+        set bi = *bi + 1u;
+    }
+
+    let u32s = var @filled([32u]u32, 0xDEAD_BEEF_u32);
+    let ui = var 0u;
+    while (*ui < 32u) {
+        t_assert_eq$[u32](*(u32s[*ui]), 0xDEAD_BEEF_u32, "u32 loop filled element");
+        set ui = *ui + 1u;
+    }
+
+    set STORAGE_FILL_CALLS = 0_u32;
+    let bigs = var @filled([12u]FillBig24, make_fill_big_once(100_u64));
+    t_assert_eq$[u32](*STORAGE_FILL_CALLS, 1_u32, "@filled evaluates elem strictly once");
+    t_assert_eq$[u64](*(bigs[0u].a), 100_u64, "big filled[0].a");
+    t_assert_eq$[u64](*(bigs[11u].c), 102_u64, "big filled[11].c");
+
+    let gen_arr = fill_generic_arr$[i64, 5u](-42_i64);
+    t_assert_eq$[i64](gen_arr[0u], -42_i64, "generic filled[0]");
+    t_assert_eq$[i64](gen_arr[4u], -42_i64, "generic filled[4]");
 }

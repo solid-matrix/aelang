@@ -71,6 +71,10 @@ typedef struct SemaParsedAnnotations {
     bool is_intrinsic;
     bool is_export;
     bool is_import;
+    bool is_static;
+    bool is_const;
+    bool is_thread_local;
+    Span storage_ann_span;
     bool is_cold;
     bool is_noinline;
     Span cold_span;
@@ -86,6 +90,16 @@ typedef struct SemaParsedAnnotations {
     Span import_lib_key_span;
     SemanticLinkage resolved_linkage;
 } SemaParsedAnnotations;
+
+static inline bool sema_anns_has_storage(const SemaParsedAnnotations *anns) {
+    return anns->is_static || anns->is_const || anns->is_thread_local;
+}
+
+static inline SemanticGlobalStorageKind sema_anns_storage_kind(const SemaParsedAnnotations *anns) {
+    if (anns->is_const) return SEMANTIC_GLOBAL_STATIC_CONST;
+    if (anns->is_thread_local) return SEMANTIC_GLOBAL_THREAD_LOCAL;
+    return SEMANTIC_GLOBAL_STATIC_MUT;
+}
 
 typedef struct SemaNamespace SemaNamespace;
 typedef struct SemaSymbol SemaSymbol;
@@ -901,7 +915,6 @@ typedef enum SemaQueryBuiltinStatus {
     SEMA_QUERY_BUILTIN_ERROR = 2,
 } SemaQueryBuiltinStatus;
 
-bool sema_is_storage_primitive_builtin(StringView bname);
 SemaQueryBuiltinStatus sema_try_eval_query_builtin(
     SemaContext *ctx,
     uint32_t project_id,
@@ -978,6 +991,7 @@ bool sema_check_ffi_decl(
     SemanticCallConv call_conv,
     SemanticTypeId decl_tid,
     const SyntaxNode *body_or_init,
+    bool is_var_storage,
     SemanticLinkage *out_linkage
 );
 bool sema_check_c_abi_func_type(

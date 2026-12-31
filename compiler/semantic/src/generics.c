@@ -707,34 +707,29 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
     sema_gglobal_inst_vec_push(&ctx->gglobal_insts, gi);
     (void)ae_hash_index_insert(&ctx->gglobal_inst_index, glhash, &glkey, (uint32_t)idx, gglobal_inst_eq, ctx, NULL);
 
-    /* Check storage primitive (@static/@const/@thread_local) */
+    /* Check storage annotations (@static/@const/@thread_local) paired with `= var expr` */
     const SyntaxNode *init = ld->initializer;
-    bool is_storage = false;
-    SemanticGlobalStorageKind sk = SEMANTIC_GLOBAL_STATIC_MUT;
-    const SyntaxNode *inner = NULL;
-    if (init->kind == SYNTAX_KIND_BUILTIN_EXPR) {
-        const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)init;
-        if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("static"))) {
-            is_storage = true;
-            sk = SEMANTIC_GLOBAL_STATIC_MUT;
-        } else if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("const"))) {
-            is_storage = true;
-            sk = SEMANTIC_GLOBAL_STATIC_CONST;
-        } else if (ae_string_view_equal(be->name->value, AE_STRING_VIEW_LIT("thread_local"))) {
-            is_storage = true;
-            sk = SEMANTIC_GLOBAL_THREAD_LOCAL;
-        }
-        if (is_storage && be->arguments.count == 1) inner = be->arguments.data[0];
+    bool has_st_ann = sema_anns_has_storage(&assoc_decl->anns);
+    if (has_st_ann != ld->is_var_storage) {
+        Span err_span = ld->is_var_storage ? ld->var_span : assoc_decl->anns.storage_ann_span;
+        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, err_span);
+        ctx->gglobal_insts.data[idx].eval_state = 3;
+        return NULL;
     }
 
-    if (is_storage) {
+    if (has_st_ann) {
+        SemanticGlobalStorageKind sk = sema_anns_storage_kind(&assoc_decl->anns);
         const SemanticType *bt = sema_get_type(ctx, btid);
         SyntaxReferenceModifier prod = (sk == SEMANTIC_GLOBAL_STATIC_CONST)
                                            ? SYNTAX_REFERENCE_MODIFIER_READONLY
                                            : SYNTAX_REFERENCE_MODIFIER_READWRITE;
-        if (inner == NULL || bt == NULL || bt->kind != SEMANTIC_TYPE_REFERENCE ||
-            !sema_ref_can_narrow(prod, bt->data.ref_info.modifier)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, init->span);
+        if (bt == NULL || bt->kind != SEMANTIC_TYPE_REFERENCE) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, assoc_decl->span);
+            ctx->gglobal_insts.data[idx].eval_state = 3;
+            return NULL;
+        }
+        if (!sema_ref_can_narrow(prod, bt->data.ref_info.modifier)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, assoc_decl->span);
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
@@ -764,17 +759,17 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->owner_ns, assoc_decl->source,
-                inner, true, &subst, NULL, &iv, NULL
+                init, true, &subst, NULL, &iv, NULL
             )) {
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
         if (iv.type_id != bt->data.ref_info.pointee_type_id) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, inner->span);
+            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, assoc_decl->project_id, assoc_decl->unit_index, assoc_decl->source, init->span);
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
-        if (sema_eval_is_direct_zeroed(inner)) {
+        if (sema_eval_is_direct_zeroed(init)) {
             iv.kind = SEMA_EVAL_ZERO;
             iv.is_direct_zeroed = true;
         }
@@ -1228,7 +1223,8 @@ static void check_static_require_expr_public_exposure(
                 }
             }
         } else if (sv_eq_lit_g(bn, "itoi") || sv_eq_lit_g(bn, "ftof") || sv_eq_lit_g(bn, "itof") ||
-                   sv_eq_lit_g(bn, "ftoi") || sv_eq_lit_g(bn, "itoe") || sv_eq_lit_g(bn, "bitcast")) {
+                   sv_eq_lit_g(bn, "ftoi") || sv_eq_lit_g(bn, "itoe") || sv_eq_lit_g(bn, "bitcast") ||
+                   sv_eq_lit_g(bn, "filled")) {
             if (be->arguments.count >= 1) {
                 SemanticTypeId tid = sema_resolve_type(ctx, project_id, unit_index, ns, source, be->arguments.data[0], true, subst, NULL);
                 if (sema_tid_is_valid(tid)) {
@@ -1570,24 +1566,19 @@ static void stage4_walk_ns(SemaContext *ctx, const SemaNamespace *ns) {
                         if (sema_tid_is_valid(btid) && ad->visibility == SEMA_VIS_PUBLIC) {
                             (void)sema_check_public_type_exposure(ctx, ad->project_id, ad->unit_index, ad->source, ld->type->span, btid);
                         }
+                        bool has_st_ann = sema_anns_has_storage(&ad->anns);
                         if (ld->initializer == NULL) {
-                            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, ad->project_id, ad->unit_index, ad->source, ad->span);
+                            sema_emit_error(
+                                ctx,
+                                has_st_ann ? SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE : SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER,
+                                ad->project_id, ad->unit_index, ad->source, ad->span
+                            );
                         } else if (sema_tid_is_valid(btid)) {
                             const SyntaxNode *init = ld->initializer;
-                            bool is_storage = false;
-                            bool is_const_st = false;
-                            const SyntaxNode *inner = NULL;
-                            if (init->kind == SYNTAX_KIND_BUILTIN_EXPR) {
-                                const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)init;
-                                if (sv_eq_lit_g(be->name->value, "static") ||
-                                    sv_eq_lit_g(be->name->value, "const") ||
-                                    sv_eq_lit_g(be->name->value, "thread_local")) {
-                                    is_storage = true;
-                                    is_const_st = sv_eq_lit_g(be->name->value, "const");
-                                    if (be->arguments.count == 1) inner = be->arguments.data[0];
-                                }
-                            }
-                            if (is_storage) {
+                            if (has_st_ann != ld->is_var_storage) {
+                                Span err_span = ld->is_var_storage ? ld->var_span : ad->anns.storage_ann_span;
+                                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, err_span);
+                            } else if (has_st_ann) {
                                 SyntaxReferenceModifier bmod = SYNTAX_REFERENCE_MODIFIER_READWRITE;
                                 SemanticTypeId ptid = SEMANTIC_INVALID_ID;
                                 bool is_ref = false;
@@ -1606,21 +1597,21 @@ static void stage4_walk_ns(SemaContext *ctx, const SemaNamespace *ns) {
                                         ptid = bt->data.ref_info.pointee_type_id;
                                     }
                                 }
-                                SyntaxReferenceModifier prod = is_const_st
+                                SyntaxReferenceModifier prod = ad->anns.is_const
                                                                    ? SYNTAX_REFERENCE_MODIFIER_READONLY
                                                                    : SYNTAX_REFERENCE_MODIFIER_READWRITE;
-                                if (inner == NULL) {
-                                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, init->span);
-                                } else if (!is_ref || !sema_ref_can_narrow(prod, bmod)) {
-                                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, init->span);
+                                if (!is_ref) {
+                                    sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
+                                } else if (!sema_ref_can_narrow(prod, bmod)) {
+                                    sema_emit_error(ctx, SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, ad->project_id, ad->unit_index, ad->source, ad->span);
                                 } else if (!sema_type_is_complete(ctx, ptid)) {
                                     sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, ad->project_id, ad->unit_index, ad->source, init->span);
                                 } else {
                                     SemaEvalVal iv;
                                     bool dep = false;
-                                    if (sema_eval_const_expr(ctx, ad->project_id, ad->unit_index, ns, ad->source, inner, true, &subst, NULL, &iv, &dep)) {
+                                    if (sema_eval_const_expr(ctx, ad->project_id, ad->unit_index, ns, ad->source, init, true, &subst, NULL, &iv, &dep)) {
                                         if (!dep && !sema_types_equal(ctx, iv.type_id, ptid, true)) {
-                                            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, ad->project_id, ad->unit_index, ad->source, inner->span);
+                                            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, ad->project_id, ad->unit_index, ad->source, init->span);
                                         }
                                     }
                                 }

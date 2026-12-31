@@ -337,6 +337,34 @@ bool sema_parse_annotations(
             out->external_symbol = decoded;
             out->external_symbol_span = sl->header.span;
             has_role = true;
+        } else if (sv_eq_lit(name, "static") || sv_eq_lit(name, "const") || sv_eq_lit(name, "thread_local")) {
+            bool is_st = sv_eq_lit(name, "static");
+            bool is_co = sv_eq_lit(name, "const");
+            bool is_tl = sv_eq_lit(name, "thread_local");
+            if (target_kind != 1) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (ann->has_argument_list) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ANNOTATION_ARGS, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if ((is_st && out->is_static) || (is_co && out->is_const) || (is_tl && out->is_thread_local)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_DUPLICATE_ANNOTATION, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (sema_anns_has_storage(out)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, span);
+                ok = false;
+                continue;
+            }
+            if (is_st) out->is_static = true;
+            else if (is_co) out->is_const = true;
+            else out->is_thread_local = true;
+            out->storage_ann_span = span;
         } else if (sv_eq_lit(name, "cold") || sv_eq_lit(name, "noinline")) {
             bool is_cold = sv_eq_lit(name, "cold");
             if (target_kind != 2) {
@@ -383,6 +411,18 @@ bool sema_parse_annotations(
         Span conflict_span = out->is_cold ? out->cold_span : out->noinline_span;
         sema_emit_error(
             ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, conflict_span
+        );
+        ok = false;
+    }
+    if (sema_anns_has_storage(out) && (out->is_import || out->is_intrinsic)) {
+        sema_emit_error(
+            ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, out->storage_ann_span
+        );
+        ok = false;
+    }
+    if (out->is_thread_local && out->is_export) {
+        sema_emit_error(
+            ctx, SEMANTIC_ERROR_CONFLICTING_ANNOTATIONS, project_id, unit_index, source, out->storage_ann_span
         );
         ok = false;
     }

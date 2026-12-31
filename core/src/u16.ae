@@ -286,7 +286,7 @@ func u16::parse(s: String, spec: String): Result$[u16] {
 
 @public
 func u16::random(r: &Random): u16 {
-    let buffer = @var_uninit([2u]u8);
+    let buffer = var @uninit([2u]u8);
     Random::fill(r, Slice$[u8]::from_array$[2u](buffer));
     return u16::from_le_bytes(*buffer);
 }

@@ -3,8 +3,8 @@ func trap(message: String): never;
 
 @public
 func trap_error(prefix: String, error: Error): never {
-    let buf = @var_uninit([512u]u8);
-    let w = @var(Writer::truncating(Slice$[u8]::from_array$[512u](buf)));
+    let buf = var @uninit([512u]u8);
+    let w = var Writer::truncating(Slice$[u8]::from_array$[512u](buf));
     if (prefix.len > 0u) {
         Writer::write_string(w, prefix);
         Writer::write_string(w, ": ");

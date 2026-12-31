@@ -437,7 +437,7 @@ static void test_ir_type_01_five_targets_and_layouts(void) {
         "    tail: [3u]u16,\n"
         "    op: &readonly OpaqueHandle,\n"
         "}\n"
-        "let G_OUTER: &readonly Outer = @const(@zeroed(Outer));\n"
+        "@const let G_OUTER: &readonly Outer = var @zeroed(Outer);\n"
         "func inspect(p: &readonly Outer): u32 {\n"
         "    let o: Outer = *p;\n"
         "    if (o.msg is ::Big) {\n"
@@ -992,9 +992,9 @@ static void test_ir_ctrl_01_eval_order_defer_never_entry(void) {
         "}\n"
         "@export(\"defer_loop\") func defer_loop(n: i32) cdecl: i32 {\n"
         "    defer step1();\n"
-        "    let i = @var(0);\n"
+        "    let i = var 0;\n"
         "    let ro: &readonly i32 = i;\n"
-        "    let scratch = @var_uninit([2u]i32);\n"
+        "    let scratch = var @uninit([2u]i32);\n"
         "    set scratch[0u] = 0;\n"
         "    while (*ro < n) {\n"
         "        defer step2();\n"
@@ -1113,19 +1113,19 @@ static void test_ir_ffi_01_linkage_visibility_dynamic_split_globals(void) {
         "@import(\"ext_ro\") let EXT_RO: &readonly i32;\n"
         "@import(dynlib, \"ext_dyn_g\") let EXT_DYN_G: &readonly i32;\n"
         "@import(dynlib, \"ext_opaque\") let EXT_OPQ: &readonly OpaqueExt;\n"
-        "let CONST_G: &readonly i32 = @const(42);\n"
-        "let MUT_G: &i32 = @static(7);\n"
-        "let TLS_G: &i32 = @thread_local(9);\n"
-        "let PURE_U: &readonly PtrU = @const(PtrU{ raw = 0x1234u });\n"
-        "let RELOC_U: &readonly PtrU = @const(PtrU{ p = CONST_G });\n"
-        "let RELOC_V: &readonly PtrV = @const(PtrV::Some{ CONST_G });\n"
-        "let RELOC_NESTED: &readonly WrapArr = @const(WrapArr{\n"
+        "@const let CONST_G: &readonly i32 = var 42;\n"
+        "@static let MUT_G: &i32 = var 7;\n"
+        "@thread_local let TLS_G: &i32 = var 9;\n"
+        "@const let PURE_U: &readonly PtrU = var PtrU{ raw = 0x1234u };\n"
+        "@const let RELOC_U: &readonly PtrU = var PtrU{ p = CONST_G };\n"
+        "@const let RELOC_V: &readonly PtrV = var PtrV::Some{ CONST_G };\n"
+        "@const let RELOC_NESTED: &readonly WrapArr = var WrapArr{\n"
         "    tag = 1u8,\n"
         "    arr = [2u]Elem{\n"
         "        Elem{ p = CONST_G, u = PtrU{ p = CONST_G } },\n"
         "        Elem{ p = CONST_G, u = PtrU{ raw = 99u } },\n"
         "    },\n"
-        "});\n"
+        "};\n"
         "@export(\"app_exp\") func app_exp(x: i32) cdecl: i32 {\n"
         "    c_static();\n"
         "    lib_static();\n"
@@ -1317,7 +1317,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Memory::unaligned_store$[u32](raw, ul + 1u32);\n"
         "    let vl: u32 = Memory::volatile_load$[u32](p32);\n"
         "    Memory::volatile_store$[u32](p32, vl + 2u32);\n"
-        "    let tmp_buf: &[8u]u8 = @var_uninit([8u]u8);\n"
+        "    let tmp_buf: &[8u]u8 = var @uninit([8u]u8);\n"
         "    Memory::copy_bytes(tmp_buf[0u], raw, 4u);\n"
         "    Memory::move_bytes(tmp_buf[1u], tmp_buf[0u], 4u);\n"
         "    Memory::fill_bytes(tmp_buf[0u], 0xAA_u8, 8u);\n"
@@ -1333,9 +1333,9 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let old_xor: u32 = Atomic::fetch_xor_seq_cst$[u32](p32, 0x01u32);\n"
         "    let r1: StatusWith$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
         "    let r2: StatusWith$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
-        "    let r1v: &u32 = @var(0u32);\n"
+        "    let r1v: &u32 = var 0u32;\n"
         "    if (r1 is ::Error) { set r1v = r1 as ::Error; }\n"
-        "    let r2v: &u32 = @var(0u32);\n"
+        "    let r2v: &u32 = var 0u32;\n"
         "    if (r2 is ::Error) { set r2v = r2 as ::Error; }\n"
         "    // bool atomics\n"
         "    let bl: bool = Atomic::load_seq_cst$[bool](pb);\n"
@@ -1348,7 +1348,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    Atomic::store_release$[&u32](pp, pl);\n"
         "    let psw: &u32 = Atomic::swap_acq_rel$[&u32](pp, p32);\n"
         "    let pcas: StatusWith$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
-        "    let _pr = @var(p32);\n"
+        "    let _pr = var p32;\n"
         "    if (pcas is ::Error) { set _pr = pcas as ::Error; }\n"
         "    // Atomic fences, compiler fences & spin_loop\n"
         "    Atomic::fence_acquire();\n"
@@ -1529,7 +1529,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         const char *crypto_prim_src =
             "@export(\"ae_mulhi64\") func ae_mulhi64(a: u64, b: u64) cdecl: u64 { return Intrinsics::mul_high_u64(a, b); }\n"
             "@export(\"ae_wipe16\") func ae_wipe16(seed: u8) cdecl {\n"
-            "    let buf = @var([16u]u8{ seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed });\n"
+            "    let buf = var [16u]u8{ seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed, seed };\n"
             "    Memory::volatile_zero_bytes(buf[0u], 16u);\n"
             "}\n";
         IrEmitOptions ir_opts = default_ir_opts();
@@ -1590,7 +1590,7 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
         "    len: usize,\n"
         "}\n"
         "func make_big(v: u64): ResultWith$[Big64K, u32] {\n"
-        "    let b: &Big64K = @var(Big64K{ words = @zeroed([8192u]u64), len = 1u });\n"
+        "    let b: &Big64K = var Big64K{ words = @zeroed([8192u]u64), len = 1u };\n"
         "    set b.words[0u] = v;\n"
         "    return ResultWith$[Big64K, u32]::Value{ *b };\n"
         "}\n"
@@ -1660,7 +1660,7 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
             "@import(\"WriteFile\") func WriteFile(h: &Opaque, buf: &readonly u8, n: u32, w: &u32, ov: &Opaque) system: i32;\n"
             "@export(\"trigger\") func trigger(x: i32) cdecl: i32 {\n"
             "    if (x == 0) { trap(\"boom\"); }\n"
-            "    let w: &u32 = @var(0u32);\n"
+            "    let w: &u32 = var 0u32;\n"
             "    return WriteFile(@null(&Opaque), @null(&readonly u8), 0u32, w, @null(&Opaque));\n"
             "}\n";
         /* 2a. O0: verify exact internal linkage, stdcall, and zero @WriteFile collision */
@@ -1830,10 +1830,10 @@ static void test_ir_prune_unreachable_01(void) {
         const char *src =
             "struct VTable { cb: &func(i32): i32 }\n"
             "func dead_unused(): i32 { let s: String = \"DEAD_RODATA_MARKER\"; return @itoi(i32, s.len); }\n"
-            "let DEAD_GLOB: &readonly i32 = @const(999_i32);\n"
+            "@const let DEAD_GLOB: &readonly i32 = var 999_i32;\n"
             "func alive_direct(x: i32): i32 { return x + 1_i32; }\n"
             "func alive_via_vtable(x: i32): i32 { return x + 2_i32; }\n"
-            "let ALIVE_VTABLE: &readonly VTable = @const(VTable { cb = alive_via_vtable });\n"
+            "@const let ALIVE_VTABLE: &readonly VTable = var VTable { cb = alive_via_vtable };\n"
             "func alive_via_export(): i32 { return 7_i32; }\n"
             "@export(\"exp_root_fn\") func exp_root_fn() cdecl: i32 { return alive_via_export(); }\n"
             "@entry func main() {\n"
@@ -1918,7 +1918,7 @@ static void test_ir_prune_unreachable_01(void) {
             "@import(\"ext_shared_fn\") func ext_a(x: i32) cdecl: i32;\n"
             "@import(\"ext_shared_gv\") let EXT_GA: &readonly i32;\n"
             "@export(\"local_shared_fn\") func local_def(x: i32) cdecl: i32 { return x + 40_i32; }\n"
-            "@export(\"local_shared_gv\") let LOCAL_GDEF: &readonly i32 = @const(2_i32);\n"
+            "@export(\"local_shared_gv\") @const let LOCAL_GDEF: &readonly i32 = var 2_i32;\n"
             "@public func call_a(): i32 { return ext_a(*EXT_GA); }\n",
             false
         }};
@@ -2470,10 +2470,10 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "variant SmallAlign: u8 { A: Align8Byte, B: [3u]u8 }\n"
             "variant PaddedTail: u32 { None, Some: u8 }\n"
             "struct Outer { flag: u8, opt: OptU64, res: Res24, u: U8, ex: ExitSt }\n"
-            "let G_VAL: &readonly u64 = @const(42u64);\n"
+            "@const let G_VAL: &readonly u64 = var 42u64;\n"
             "variant OptPtr: u8 { None, Some: &readonly u64 }\n"
-            "let G_OPT_PTR: &readonly OptPtr = @const(OptPtr::Some{ G_VAL });\n"
-            "let G_OPT_NONE: &readonly OptPtr = @const(OptPtr::None);\n"
+            "@const let G_OPT_PTR: &readonly OptPtr = var OptPtr::Some{ G_VAL };\n"
+            "@const let G_OPT_NONE: &readonly OptPtr = var OptPtr::None;\n"
             "func mk_opt_u64(x: u64): OptU64 {\n"
             "    if (x == 0u64) { return OptU64::None; }\n"
             "    return OptU64::Some{ x + 9u64 };\n"
@@ -2614,7 +2614,7 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "    return v.a + v.d;\n"
             "}\n"
             "func nrvo_nested(x: u64): u64 {\n"
-            "    let w = @var(Wrap64{ second = make_big(x + 1u64), first = make_big(x) });\n"
+            "    let w = var Wrap64{ second = make_big(x + 1u64), first = make_big(x) };\n"
             "    return *(w.first.a) + *(w.second.d);\n"
             "}\n"
             "func nrvo_return_defer(p: &u64): Big32 {\n"
@@ -2626,9 +2626,9 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "    set w = Wrap64{ first = *(w.second), second = *(w.first) };\n"
             "}\n"
             "@export(\"entry_nrvo\") func entry_nrvo(x: u64) cdecl: u64 {\n"
-            "    let acc = @var(x);\n"
-            "    let b = @var(forward_big(x));\n"
-            "    let w = @var(Wrap64{ first = make_big(x), second = nrvo_return_defer(acc) });\n"
+            "    let acc = var x;\n"
+            "    let b = var forward_big(x);\n"
+            "    let w = var Wrap64{ first = make_big(x), second = nrvo_return_defer(acc) };\n"
             "    set_overlap_safe(b, w);\n"
             "    return nrvo_local(x) + nrvo_nested(x) + *(b.a) + *(w.first.a) + *acc;\n"
             "}\n";
@@ -2780,21 +2780,21 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
             "@import(\"ext_sink\") func ext_sink(p: &u8) cdecl;\n"
             "@import(\"ext_cleanup\") func ext_cleanup(p: &u8) cdecl;\n"
             "@export(\"seq_4k_frames\") func seq_4k_frames(seed: u8) cdecl: u64 {\n"
-            "    let total = @var(0u64);\n"
+            "    let total = var 0u64;\n"
             "    {\n"
-            "        let b1 = @var_uninit([4096u]u8);\n"
+            "        let b1 = var @uninit([4096u]u8);\n"
             "        set b1[0u] = seed;\n"
             "        ext_sink(b1[0u]);\n"
             "        set total = *total + @itoi(u64, *(b1[4095u]));\n"
             "    }\n"
             "    {\n"
-            "        let b2 = @var_uninit([4096u]u8);\n"
+            "        let b2 = var @uninit([4096u]u8);\n"
             "        set b2[0u] = seed + 1u8;\n"
             "        ext_sink(b2[0u]);\n"
             "        set total = *total + @itoi(u64, *(b2[4095u]));\n"
             "    }\n"
             "    {\n"
-            "        let b3 = @var_uninit([4096u]u8);\n"
+            "        let b3 = var @uninit([4096u]u8);\n"
             "        set b3[0u] = seed + 2u8;\n"
             "        ext_sink(b3[0u]);\n"
             "        set total = *total + @itoi(u64, *(b3[4095u]));\n"
@@ -2802,7 +2802,7 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
             "    return *total;\n"
             "}\n"
             "@export(\"defer_before_lt\") func defer_before_lt(flag: bool) cdecl: u64 {\n"
-            "    let buf = @var_uninit([128u]u8);\n"
+            "    let buf = var @uninit([128u]u8);\n"
             "    set buf[0u] = 7u8;\n"
             "    defer { ext_cleanup(buf[0u]); }\n"
             "    if (flag) { return @itoi(u64, *(buf[0u])); }\n"
@@ -2869,8 +2869,8 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
     {
         const char *dbg_src =
             "@export(\"local_var_sum\") func local_var_sum(x: u64) cdecl: u64 {\n"
-            "    let acc = @var(x);\n"
-            "    let buf = @var([4u]u64{ 1u64, 2u64, 3u64, 4u64 });\n"
+            "    let acc = var x;\n"
+            "    let buf = var [4u]u64{ 1u64, 2u64, 3u64, 4u64 };\n"
             "    set acc = *acc + *(buf[0u]) + *(buf[3u]);\n"
             "    set buf[1u] = *acc;\n"
             "    return *acc + *(buf[1u]);\n"
@@ -2914,7 +2914,7 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
             "func v256_add(a: core::Simd$[f32, 8u], b: core::Simd$[f32, 8u]): core::Simd$[f32, 8u] {\n"
             "    return core::Simd$[f32, 8u]::add(a, b);\n"
             "}\n"
-            "let FP_V256: & &func(core::Simd$[f32, 8u], core::Simd$[f32, 8u]): core::Simd$[f32, 8u] = @static(v256_add);\n"
+            "@static let FP_V256: & &func(core::Simd$[f32, 8u], core::Simd$[f32, 8u]): core::Simd$[f32, 8u] = var v256_add;\n"
             "@export(\"call_v256\") func call_v256(x: f32) cdecl: f32 {\n"
             "    let f = core::Memory::volatile_load$[&func(core::Simd$[f32, 8u], core::Simd$[f32, 8u]): core::Simd$[f32, 8u]](FP_V256);\n"
             "    let r = f(core::Simd$[f32, 8u]::splat(x), core::Simd$[f32, 8u]::splat(2.0f32));\n"
@@ -3068,18 +3068,18 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         "union NumBits { i: u64, f: f64 }\n"
         "enum SignKind: i8 { Neg = -5_i8, Zero = 0_i8, Pos = 7_i8 }\n"
         "variant Expr: u8 { Empty, Lit: i32, Pair: Big32 }\n"
-        "let G_COUNTER: &i32 = @static(10_i32);\n"
-        "let G_CONST: &readonly u64 = @const(42_u64);\n"
-        "let G_TLS: &i32 = @thread_local(3_i32);\n"
+        "@static let G_COUNTER: &i32 = var 10_i32;\n"
+        "@const let G_CONST: &readonly u64 = var 42_u64;\n"
+        "@thread_local let G_TLS: &i32 = var 3_i32;\n"
         "func node_val(n: &Node): i32 {\n"
         "    if (n == @zeroed(&Node)) { return 0_i32; }\n"
         "    return *(n.val);\n"
         "}\n"
         "func sum_big(big: Big32, opq: &OpaqueCtx, sk: SignKind): u64 {\n"
         "    let _p = opq;\n"
-        "    let acc = @var(big.a + big.d);\n"
+        "    let acc = var big.a + big.d;\n"
         "    defer {\n"
-        "        let dtmp = @var(1_u64);\n"
+        "        let dtmp = var 1_u64;\n"
         "        set acc = *acc + *dtmp;\n"
         "    }\n"
         "    if (sk == SignKind::Neg) {\n"
@@ -3098,7 +3098,7 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         "    return *acc;\n"
         "}\n"
         "@entry func main() {\n"
-        "    let n = @var(Node{ val = 7_i32, next = @zeroed(&Node), cb = node_val });\n"
+        "    let n = var Node{ val = 7_i32, next = @zeroed(&Node), cb = node_val };\n"
         "    let big = Big32{ a = 1_u64, b = 2_u64, c = 3_u64, d = 4_u64 };\n"
         "    let r = sum_big(big, @zeroed(&OpaqueCtx), SignKind::Pos);\n"
         "    let cb_fn = *(n.cb);\n"
@@ -3574,7 +3574,7 @@ static void test_ir_stress_atomics_memory_and_mulhi_all_targets(void) {
         "    Atomic::fence_seq_cst();\n"
         "    Atomic::compiler_fence_acq_rel();\n"
         "    Atomic::spin_loop();\n"
-        "    let mut_acc = @var(u + u2 + @itoi(u64, b8));\n"
+        "    let mut_acc = var u + u2 + @itoi(u64, b8);\n"
         "    if (c1 is ::Error) { set mut_acc = *mut_acc + 1u64; }\n"
         "    if (c2 is ::Success) { set mut_acc = *mut_acc + 2u64; }\n"
         "    if (cb is ::Success) { set mut_acc = *mut_acc + 4u64; }\n"
@@ -3646,18 +3646,18 @@ static void test_ir_stress_globals_reloc_layouts_and_overalign(void) {
         "variant MultiReloc: u8 { Empty, Ptr: &readonly u8, Arr: [2u]RelocU }\n"
         "struct RelocHolder { u: RelocU, v: MultiReloc, n: u32 }\n"
         "\n"
-        "let BYTE_TARGET: &readonly u8 = @const(0x5Au8);\n"
+        "@const let BYTE_TARGET: &readonly u8 = var 0x5Au8;\n"
         "// Forward reference to G_RELOC_B (declared later, whose global type is swapped in ir_init_globals!)\n"
-        "let G_PTR_BEFORE: &readonly &readonly RelocHolder = @const(G_RELOC_B);\n"
-        "let G_FIELD_BEFORE: &readonly &readonly u32 = @const(G_RELOC_B.n);\n"
-        "let G_RELOC_B: &readonly RelocHolder = @const(RelocHolder{\n"
+        "@const let G_PTR_BEFORE: &readonly &readonly RelocHolder = var G_RELOC_B;\n"
+        "@const let G_FIELD_BEFORE: &readonly &readonly u32 = var G_RELOC_B.n;\n"
+        "@const let G_RELOC_B: &readonly RelocHolder = var RelocHolder{\n"
         "    u = RelocU{ p = BYTE_TARGET },\n"
         "    v = MultiReloc::Arr{ [2u]RelocU{ RelocU{ p = BYTE_TARGET }, RelocU{ raw = [2u]u64{ 1u64, 2u64 } } } },\n"
         "    n = 77u32\n"
-        "});\n"
-        "let G_PTR_AFTER: &readonly &readonly RelocHolder = @const(G_RELOC_B);\n"
-        "let G_OVER_ARR: &readonly [3u]Over16 = @const([3u]Over16{ Over16{ x = 1u32 }, Over16{ x = 2u32 }, Over16{ x = 3u32 } });\n"
-        "let G_OVER32: &Over32 = @thread_local(Over32{ a = 1u8, b = 2u64 });\n"
+        "};\n"
+        "@const let G_PTR_AFTER: &readonly &readonly RelocHolder = var G_RELOC_B;\n"
+        "@const let G_OVER_ARR: &readonly [3u]Over16 = var [3u]Over16{ Over16{ x = 1u32 }, Over16{ x = 2u32 }, Over16{ x = 3u32 } };\n"
+        "@thread_local let G_OVER32: &Over32 = var Over32{ a = 1u8, b = 2u64 };\n"
         "\n"
         "@export(\"use_layouts\") func use_layouts(idx: usize) cdecl: u64 {\n"
         "    let o = OuterOver{ tag = 1u8, o = Over16{ x = 10u32 }, u = OverU16{ a = 5u32 }, arr = [2u]Over16{ Over16{ x = 20u32 }, Over16{ x = 30u32 } } };\n"
@@ -3668,7 +3668,7 @@ static void test_ir_stress_globals_reloc_layouts_and_overalign(void) {
         "    let p1 = *G_PTR_BEFORE;\n"
         "    let p2 = *G_PTR_AFTER;\n"
         "    let fn_val = **G_FIELD_BEFORE;\n"
-        "    let acc = @var(@itoi(u64, o.o.x + o.u.a + o.arr[idx % 2u].x + fn_val + (*G_OVER_ARR)[idx % 3u].x));\n"
+        "    let acc = var @itoi(u64, o.o.x + o.u.a + o.arr[idx % 2u].x + fn_val + (*G_OVER_ARR)[idx % 3u].x);\n"
         "    if (wt is ::C && uo is ::Y) { set acc = *acc + 1u64; }\n"
         "    if (dov is ::Val) { set acc = *acc + @itoi(u64, dov as ::Val); }\n"
         "    if (op is ::Item) { set acc = *acc + @itoi(u64, (op as ::Item).x); }\n"
@@ -3722,9 +3722,9 @@ static void test_ir_stress_control_flow_lifetimes_and_debug_opt(void) {
         "    return Big32{ a = x, b = x + 1u64, c = x + 2u64, d = x + 3u64 };\n"
         "}\n"
         "@export(\"cf_cdecl_hfa\") func cf_cdecl_hfa(h: Hfa3, flag: bool) cdecl: Hfa3 {\n"
-        "    let v = @var(h);\n"
+        "    let v = var h;\n"
         "    defer {\n"
-        "        let tmp = @var(Big32{ a = 1u64, b = 2u64, c = 3u64, d = 4u64 });\n"
+        "        let tmp = var Big32{ a = 1u64, b = 2u64, c = 3u64, d = 4u64 };\n"
         "        set tmp = *tmp;\n"
         "        set v.x = *v.x + 1.0f64;\n"
         "    }\n"
@@ -3734,9 +3734,9 @@ static void test_ir_stress_control_flow_lifetimes_and_debug_opt(void) {
         "    return *v;\n"
         "}\n"
         "@export(\"cf_cdecl_big\") func cf_cdecl_big(cb: &func(Big32) cdecl: Big32, x: u64) cdecl: Big32 {\n"
-        "    let acc = @var(make_big(x));\n"
+        "    let acc = var make_big(x);\n"
         "    defer set acc.a = 999u64;\n"
-        "    let i = @var(0u64);\n"
+        "    let i = var 0u64;\n"
         "    while (*i < 4u64) {\n"
         "        defer set i = *i + 1u64;\n"
         "        if (*i == 1u64) { continue; }\n"
@@ -3749,7 +3749,7 @@ static void test_ir_stress_control_flow_lifetimes_and_debug_opt(void) {
         "    return *acc;\n"
         "}\n"
         "func never_fallthrough(flag: bool): never {\n"
-        "    let x = @var(0u32);\n"
+        "    let x = var 0u32;\n"
         "    defer set x = 1u32;\n"
         "    if (flag) { core::trap(\"explicit\"); }\n"
         "}\n"
@@ -4242,7 +4242,7 @@ static void test_ir_session_reloc_codemodel_and_tools_api(void) {
     /* 3. Reloc modes & Code models on linux-x86_64-gnu */
     {
         const char *m_src =
-            "let G: &readonly u64 = @const(123u64);\n"
+            "@const let G: &readonly u64 = var 123u64;\n"
             "@export(\"get_g\") func get_g() cdecl: u64 { return *G; }\n";
         const IrRelocMode kRelocs[2] = {IR_RELOC_STATIC, IR_RELOC_PIC};
         const IrCodeModel kModels[3] = {IR_CODE_MODEL_SMALL, IR_CODE_MODEL_MEDIUM, IR_CODE_MODEL_LARGE};
@@ -4307,8 +4307,8 @@ static void test_ir_variant_match_switch_and_lifetimes(void) {
         "    }\n"
         "}\n"
         "@export(\"match_else_loop\") func match_else_loop(k: u32) cdecl: u64 {\n"
-        "    let sum = @var(0_u64);\n"
-        "    let i = @var(0_u32);\n"
+        "    let sum = var 0_u64;\n"
+        "    let i = var 0_u32;\n"
         "    while (*i < 3_u32) {\n"
         "        set i = *i + 1_u32;\n"
         "        match (make_packet(k))\n"
@@ -4343,6 +4343,71 @@ static void test_ir_variant_match_switch_and_lifetimes(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.unreach"));
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.else"));
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "name: \"bp\""));
+        }
+        destroy_compiled_ir(&ci);
+    }
+}
+
+static void test_ir_storage_var_uninit_and_filled(void) {
+    const char *src =
+        "struct PartialPath { buf: [1024u]u8, len: usize }\n"
+        "struct Big24 { a: u64, b: u64, c: u64 }\n"
+        "@const let CONST_LUT: &readonly [16u]u32 = var @filled([16u]u32, 0x1234_5678_u32);\n"
+        "@const let ZERO_LUT: &readonly [4096u]u8 = var @filled([4096u]u8, 0_u8);\n"
+        "@static let CALLS: &u32 = var 0_u32;\n"
+        "func make_big_once(): Big24 {\n"
+        "    set CALLS = *CALLS + 1_u32;\n"
+        "    return Big24{ a = 1_u64, b = 2_u64, c = 3_u64 };\n"
+        "}\n"
+        "@export(\"ir_partial_uninit\") func ir_partial_uninit() cdecl: usize {\n"
+        "    let p = var PartialPath{ buf = @uninit([1024u]u8), len = 5u };\n"
+        "    set p.buf[0u] = b'A';\n"
+        "    return *(p.len);\n"
+        "}\n"
+        "@export(\"ir_filled_u8\") func ir_filled_u8(b: u8) cdecl: u8 {\n"
+        "    let a = var @filled([256u]u8, b);\n"
+        "    return (*a)[123u];\n"
+        "}\n"
+        "@export(\"ir_filled_loop\") func ir_filled_loop(v: u32) cdecl: u32 {\n"
+        "    let a = var @filled([32u]u32, v);\n"
+        "    let small = @filled([4u]u32, v);\n"
+        "    let bigs = var @filled([12u]Big24, make_big_once());\n"
+        "    return (*a)[31u] + small[3u] + @itoi(u32, (*bigs)[11u].c) + (*CONST_LUT)[7u] + @itoi(u32, (*ZERO_LUT)[0u]);\n"
+        "}\n"
+        "@export(\"ir_uninit_scalar\") func ir_uninit_scalar() cdecl: i32 {\n"
+        "    let x = @uninit(i32);\n"
+        "    return x;\n"
+        "}\n";
+
+    for (int t = 0; t < 2; ++t) {
+        SemanticOptions sem = (t == 0)
+            ? make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG)
+            : make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE);
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.opt_level = (t == 0) ? IR_OPT_O0 : IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(src, sem, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        if (t == 0) {
+            /* Partial struct @uninit([1024u]u8) must NOT emit memset/memcpy for buf */
+            StringView fn_partial = sv_extract_func_ir(ci.ir.output.llvm_ir, "define hidden i64 @ir_partial_uninit(");
+            TEST_ASSERT_FALSE(sv_contains(fn_partial, "llvm.memset"));
+            TEST_ASSERT_FALSE(sv_contains(fn_partial, "llvm.memcpy"));
+            /* 1-byte @filled([256u]u8, b) lowers to llvm.memset */
+            StringView fn_u8 = sv_extract_func_ir(ci.ir.output.llvm_ir, "define hidden zeroext i8 @ir_filled_u8(");
+            TEST_ASSERT_TRUE(sv_contains(fn_u8, "llvm.memset"));
+            /* Large non-byte @filled lowers to counted fill.loop */
+            StringView fn_loop = sv_extract_func_ir(ci.ir.output.llvm_ir, "define hidden i32 @ir_filled_loop(");
+            TEST_ASSERT_TRUE(sv_contains(fn_loop, "fill.loop"));
+            /* Scalar @uninit(i32) lowers to poison */
+            StringView fn_uninit = sv_extract_func_ir(ci.ir.output.llvm_ir, "define hidden i32 @ir_uninit_scalar(");
+            TEST_ASSERT_TRUE(sv_contains(fn_uninit, "ret i32 poison"));
+            /* All-zero scalar @filled global uses zeroinitializer */
+            TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "[4096 x i8] zeroinitializer"));
         }
         destroy_compiled_ir(&ci);
     }
@@ -4385,6 +4450,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_stress_bitcast_zeroed_and_edge_casts);
     RUN_TEST(test_ir_session_reloc_codemodel_and_tools_api);
     RUN_TEST(test_ir_variant_match_switch_and_lifetimes);
+    RUN_TEST(test_ir_storage_var_uninit_and_filled);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

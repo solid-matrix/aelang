@@ -1199,18 +1199,81 @@ static bool eval_builtin_expr(
     SemaEvalVal *out_val,
     bool *out_is_dependent
 ) {
-    (void)allow_reloc;
     const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)expr;
     StringView bname = be->name->value;
 
-    /* Storage primitives are forbidden as general expressions (304); @offset is not const (300) */
-    if (sema_is_storage_primitive_builtin(bname)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, project_id, unit_index, source, expr->span);
-        return false;
-    }
-    if (sv_eq_lit(bname, "offset")) {
+    /* @offset and @uninit are runtime-only builtins (not compile-time constant expressions) */
+    if (sv_eq_lit(bname, "offset") || sv_eq_lit(bname, "uninit")) {
         sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
         return false;
+    }
+
+    if (sv_eq_lit(bname, "filled")) {
+        if (be->arguments.count != 2) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+            return false;
+        }
+        SemanticTypeId arr_tid = sema_resolve_type(
+            ctx, project_id, unit_index, ns, source, be->arguments.data[0], false, subst, fn_ctx
+        );
+        if (!sema_tid_is_valid(arr_tid)) return false;
+        SemanticTypeId elem_tid = SEMANTIC_INVALID_ID;
+        bool has_len = false;
+        uint64_t len = 0;
+        if (!sema_unpack_array_type(ctx, arr_tid, &elem_tid, &has_len, &len)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
+            return false;
+        }
+        SemaEvalVal elem_val;
+        bool edep = false;
+        if (!eval_expr_impl(
+                ctx, project_id, unit_index, ns, source, be->arguments.data[1],
+                allow_reloc, skip_runtime_checks, subst, fn_ctx, &elem_val, out_is_dependent ? &edep : NULL
+            )) {
+            return false;
+        }
+        if (sema_tid_is_symbolic(arr_tid) || edep) {
+            if (!edep && sema_tid_is_valid(elem_val.type_id) &&
+                !sema_type_assignable(ctx, elem_val.type_id, elem_tid, true)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, be->arguments.data[1]->span);
+                return false;
+            }
+            if (out_is_dependent != NULL) *out_is_dependent = true;
+            out_val->type_id = arr_tid;
+            return true;
+        }
+        if (!sema_ensure_type_layout_ready(ctx, arr_tid, project_id, unit_index, source, expr->span)) {
+            return false;
+        }
+        if (!sema_type_assignable(ctx, elem_val.type_id, elem_tid, false)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, be->arguments.data[1]->span);
+            return false;
+        }
+        elem_val = sema_eval_copy_value(ctx, elem_val);
+        elem_val.type_id = elem_tid;
+        bool is_scalar_zero = false;
+        if (sema_type_is_scalar(ctx, elem_tid)) {
+            if (elem_val.kind == SEMA_EVAL_ZERO) is_scalar_zero = true;
+            else if (elem_val.kind == SEMA_EVAL_BOOL && !elem_val.data.bool_val) is_scalar_zero = true;
+            else if (elem_val.kind == SEMA_EVAL_INT && elem_val.data.int_bits == 0u) is_scalar_zero = true;
+            else if (elem_val.kind == SEMA_EVAL_FLOAT && elem_val.data.float_val.bits_known && elem_val.data.float_val.bits == 0u) is_scalar_zero = true;
+            else if (elem_val.kind == SEMA_EVAL_ADDR && elem_val.data.addr.kind == SEMA_ADDR_NULL) is_scalar_zero = true;
+        }
+        if (is_scalar_zero) {
+            out_val->kind = SEMA_EVAL_ZERO;
+            out_val->type_id = arr_tid;
+            out_val->is_direct_zeroed = true;
+            return true;
+        }
+        SemaEvalVal *evals = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, (size_t)len, sizeof(SemaEvalVal));
+        for (size_t i = 0; i < (size_t)len; ++i) {
+            evals[i] = elem_val;
+        }
+        out_val->kind = SEMA_EVAL_ARRAY;
+        out_val->type_id = arr_tid;
+        out_val->data.seq.items = evals;
+        out_val->data.seq.count = (size_t)len;
+        return true;
     }
 
     SemaQueryBuiltinStatus qstatus = sema_try_eval_query_builtin(
@@ -2133,26 +2196,6 @@ bool sema_eval_usize_const(
     return true;
 }
 
-static bool detect_top_storage_primitive(
-    const SyntaxNode *init,
-    SemanticGlobalStorageKind *out_kind,
-    const SyntaxNode **out_inner
-) {
-    if (init == NULL || init->kind != SYNTAX_KIND_BUILTIN_EXPR) return false;
-    const SyntaxBuiltinExpr *be = (const SyntaxBuiltinExpr *)init;
-    if (sv_eq_lit(be->name->value, "static")) {
-        *out_kind = SEMANTIC_GLOBAL_STATIC_MUT;
-    } else if (sv_eq_lit(be->name->value, "const")) {
-        *out_kind = SEMANTIC_GLOBAL_STATIC_CONST;
-    } else if (sv_eq_lit(be->name->value, "thread_local")) {
-        *out_kind = SEMANTIC_GLOBAL_THREAD_LOCAL;
-    } else {
-        return false;
-    }
-    *out_inner = (be->arguments.count == 1) ? be->arguments.data[0] : NULL;
-    return true;
-}
-
 static void pre_register_global_storage_in_ns(SemaContext *ctx, SemaNamespace *ns) {
     for (size_t i = 0; i < ns->symbols.count; ++i) {
         SemaSymbol *sym = ns->symbols.data[i];
@@ -2189,35 +2232,26 @@ static void pre_register_global_storage_in_ns(SemaContext *ctx, SemaNamespace *n
                 continue;
             }
 
+            bool has_st_ann = sema_anns_has_storage(&sym->anns);
             if (ld->initializer == NULL) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, sym->project_id, sym->unit_index, sym->source, sym->span);
+                sema_emit_error(
+                    ctx,
+                    has_st_ann ? SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE : SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER,
+                    sym->project_id, sym->unit_index, sym->source, sym->span
+                );
                 sym->poisoned = true;
                 continue;
             }
 
-            /* Reject parenthesized storage primitives */
-            if (ld->initializer->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
-                const SyntaxNode *unw = ld->initializer;
-                while (unw->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
-                    unw = ((const SyntaxParenthesizedExpr *)unw)->expression;
-                }
-                SemanticGlobalStorageKind tmp_sk;
-                const SyntaxNode *tmp_in;
-                if (detect_top_storage_primitive(unw, &tmp_sk, &tmp_in)) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, sym->project_id, sym->unit_index, sym->source, ld->initializer->span);
-                    sym->poisoned = true;
-                    continue;
-                }
+            if (has_st_ann != ld->is_var_storage) {
+                Span err_span = ld->is_var_storage ? ld->var_span : sym->anns.storage_ann_span;
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, sym->project_id, sym->unit_index, sym->source, err_span);
+                sym->poisoned = true;
+                continue;
             }
 
-            SemanticGlobalStorageKind sk = SEMANTIC_GLOBAL_STATIC_MUT;
-            const SyntaxNode *inner = NULL;
-            if (detect_top_storage_primitive(ld->initializer, &sk, &inner)) {
-                if (inner == NULL) {
-                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, sym->project_id, sym->unit_index, sym->source, ld->initializer->span);
-                    sym->poisoned = true;
-                    continue;
-                }
+            if (has_st_ann) {
+                SemanticGlobalStorageKind sk = sema_anns_storage_kind(&sym->anns);
                 const SemanticType *bt = sema_get_type(ctx, sym->binding_type_id);
                 if (bt == NULL || bt->kind != SEMANTIC_TYPE_REFERENCE) {
                     sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
@@ -2260,29 +2294,24 @@ static void pre_register_global_storage_in_ns(SemaContext *ctx, SemaNamespace *n
                 SemaAssocDecl *ad = sym->assoc_decls.data[a];
                 if (ad->poisoned || ad->is_func || ad->is_generic) continue;
                 const SyntaxLetDecl *ld = (const SyntaxLetDecl *)ad->ast_decl;
-                if (!sema_tid_is_valid(ad->binding_type_id) || ld->initializer == NULL) continue;
-                /* Reject parenthesized storage primitives */
-                if (ld->initializer->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
-                    const SyntaxNode *unw = ld->initializer;
-                    while (unw->kind == SYNTAX_KIND_PARENTHESIZED_EXPR) {
-                        unw = ((const SyntaxParenthesizedExpr *)unw)->expression;
-                    }
-                    SemanticGlobalStorageKind tmp_sk;
-                    const SyntaxNode *tmp_in;
-                    if (detect_top_storage_primitive(unw, &tmp_sk, &tmp_in)) {
-                        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, ld->initializer->span);
+                if (!sema_tid_is_valid(ad->binding_type_id)) continue;
+
+                bool has_st_ann = sema_anns_has_storage(&ad->anns);
+                if (ld->initializer == NULL) {
+                    if (has_st_ann) {
+                        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, ad->span);
                         ad->poisoned = true;
-                        continue;
                     }
+                    continue;
                 }
-                SemanticGlobalStorageKind sk = SEMANTIC_GLOBAL_STATIC_MUT;
-                const SyntaxNode *inner = NULL;
-                if (detect_top_storage_primitive(ld->initializer, &sk, &inner)) {
-                    if (inner == NULL) {
-                        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, ld->initializer->span);
-                        ad->poisoned = true;
-                        continue;
-                    }
+                if (has_st_ann != ld->is_var_storage) {
+                    Span err_span = ld->is_var_storage ? ld->var_span : ad->anns.storage_ann_span;
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STORAGE_PRIMITIVE, ad->project_id, ad->unit_index, ad->source, err_span);
+                    ad->poisoned = true;
+                    continue;
+                }
+                if (has_st_ann) {
+                    SemanticGlobalStorageKind sk = sema_anns_storage_kind(&ad->anns);
                     const SemanticType *bt = sema_get_type(ctx, ad->binding_type_id);
                     if (bt == NULL || bt->kind != SEMANTIC_TYPE_REFERENCE) {
                         sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, ad->project_id, ad->unit_index, ad->source, ad->span);
@@ -2353,21 +2382,15 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
         sym->eval_state = 2;
         return true;
     }
-    if (!sym->is_storage_obj && ld->initializer != NULL) {
-        SemanticGlobalStorageKind tmp_sk;
-        const SyntaxNode *tmp_in = NULL;
-        if (detect_top_storage_primitive(ld->initializer, &tmp_sk, &tmp_in)) {
-            /* Referenced as pure constant in Stage 2 before Stage 3 storage registration */
-            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, sym->project_id, sym->unit_index, sym->source, sym->span);
-            return false;
-        }
+    if (!sym->is_storage_obj && (ld->is_var_storage || sema_anns_has_storage(&sym->anns))) {
+        /* Referenced as pure constant in Stage 2 before Stage 3 storage registration */
+        sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, sym->project_id, sym->unit_index, sym->source, sym->span);
+        return false;
     }
     sym->eval_state = 1;
 
     if (sym->is_storage_obj) {
-        SemanticGlobalStorageKind sk = SEMANTIC_GLOBAL_STATIC_MUT;
-        const SyntaxNode *inner = NULL;
-        (void)detect_top_storage_primitive(ld->initializer, &sk, &inner);
+        const SyntaxNode *inner = ld->initializer;
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, sym->project_id, sym->unit_index, sym->owner_ns, sym->source,
@@ -2377,7 +2400,7 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
             return false;
         }
         SemanticTypeId stid = ctx->globals.data[sym->global_id].storage_type_id;
-        /* Storage primitive object type is determined by init independently (binding type cannot coerce init) */
+        /* Storage object type is determined by init independently (binding type cannot coerce init) */
         if (iv.type_id != stid) {
             sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, sym->project_id, sym->unit_index, sym->source, inner->span);
             sym->eval_state = 3;
@@ -2439,20 +2462,14 @@ bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad) {
         ad->eval_state = 3;
         return false;
     }
-    if (!ad->is_storage_obj) {
-        SemanticGlobalStorageKind tmp_sk;
-        const SyntaxNode *tmp_in = NULL;
-        if (detect_top_storage_primitive(ld->initializer, &tmp_sk, &tmp_in)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, ad->project_id, ad->unit_index, ad->source, ad->span);
-            return false;
-        }
+    if (!ad->is_storage_obj && (ld->is_var_storage || sema_anns_has_storage(&ad->anns))) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, ad->project_id, ad->unit_index, ad->source, ad->span);
+        return false;
     }
     ad->eval_state = 1;
 
     if (ad->is_storage_obj) {
-        SemanticGlobalStorageKind sk = SEMANTIC_GLOBAL_STATIC_MUT;
-        const SyntaxNode *inner = NULL;
-        (void)detect_top_storage_primitive(ld->initializer, &sk, &inner);
+        const SyntaxNode *inner = ld->initializer;
         SemaEvalVal iv;
         if (!sema_eval_const_expr(
                 ctx, ad->project_id, ad->unit_index, ad->owner_ns, ad->source,
@@ -2507,6 +2524,7 @@ static void check_ffi_in_ns(SemaContext *ctx, SemaNamespace *ns) {
             SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
             SemanticTypeId dtid = SEMANTIC_INVALID_ID;
             const SyntaxNode *body_or_init = NULL;
+            bool is_var_storage = false;
             if (is_func) {
                 const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
                 body_or_init = (const SyntaxNode *)fd->body;
@@ -2517,12 +2535,13 @@ static void check_ffi_in_ns(SemaContext *ctx, SemaNamespace *ns) {
             } else if (sym->kind == SEMA_SYM_LET) {
                 const SyntaxLetDecl *ld = (const SyntaxLetDecl *)sym->ast_decl;
                 body_or_init = ld->initializer;
+                is_var_storage = ld->is_var_storage;
                 dtid = sym->binding_type_id;
             }
             SemanticLinkage linkage = SEMANTIC_LINKAGE_INTERNAL;
             if (sema_check_ffi_decl(
                     ctx, sym->project_id, sym->unit_index, ns, sym->source, sym->span,
-                    &sym->anns, is_func, sym->is_generic, false, cc, dtid, body_or_init, &linkage
+                    &sym->anns, is_func, sym->is_generic, false, cc, dtid, body_or_init, is_var_storage, &linkage
                 )) {
                 sym->anns.resolved_linkage = linkage;
                 if (is_func && sym->sig_resolved) {

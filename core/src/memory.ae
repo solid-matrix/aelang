@@ -42,7 +42,7 @@ func Memory::volatile_zero_bytes(dst: &writeonly u8, len: usize) {
     if (len == 0u) {
         return;
     }
-    let idx = @var(0u);
+    let idx = var 0u;
     if (len >= 8u) {
         let misalign = @bitcast(usize, dst) & 7u;
         if (misalign != 0u) {
@@ -115,7 +115,7 @@ func Memory::move$[T](dst: &writeonly T, src: &readonly T, count: usize) {
 
 @internal
 func simd_fill_u16(dst: &writeonly u16, val: u16, count: usize): usize {
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         if (count >= 16u) {
             let v32 = Simd$[u16, 16u]::splat(val);
@@ -137,7 +137,7 @@ func simd_fill_u16(dst: &writeonly u16, val: u16, count: usize): usize {
 
 @internal
 func simd_fill_u32(dst: &writeonly u32, val: u32, count: usize): usize {
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         if (count >= 8u) {
             let v32 = Simd$[u32, 8u]::splat(val);
@@ -159,7 +159,7 @@ func simd_fill_u32(dst: &writeonly u32, val: u32, count: usize): usize {
 
 @internal
 func simd_fill_u64(dst: &writeonly u64, val: u64, count: usize): usize {
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         if (count >= 4u) {
             let v32 = Simd$[u64, 4u]::splat(val);
@@ -184,28 +184,28 @@ func Memory::fill$[T](dst: &writeonly T, value: T, count: usize) {
     if (count == 0u) {
         return;
     }
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@sizeof(T) == 1u) {
-        let v = @var(value);
+        let v = var value;
         Memory::fill_bytes(@bitcast(&writeonly u8, dst), *@bitcast(&readonly u8, v), count);
         return;
     }
     if (@sizeof(T) == 2u) {
-        let v = @var(value);
+        let v = var value;
         set idx = simd_fill_u16(
             @bitcast(&writeonly u16, dst),
             Memory::unaligned_load$[u16](@bitcast(&readonly u8, v)),
             count
         );
     } else if (@sizeof(T) == 4u) {
-        let v = @var(value);
+        let v = var value;
         set idx = simd_fill_u32(
             @bitcast(&writeonly u32, dst),
             Memory::unaligned_load$[u32](@bitcast(&readonly u8, v)),
             count
         );
     } else if (@sizeof(T) == 8u) {
-        let v = @var(value);
+        let v = var value;
         set idx = simd_fill_u64(
             @bitcast(&writeonly u64, dst),
             Memory::unaligned_load$[u64](@bitcast(&readonly u8, v)),
@@ -255,7 +255,7 @@ func Memory::equal_bytes(left: &readonly u8, right: &readonly u8, len: usize): b
     if (len == 0u || left == right) {
         return true;
     }
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         while (*idx + 32u <= len) {
             let off = *idx;
@@ -291,7 +291,7 @@ func Memory::compare_bytes(left: &readonly u8, right: &readonly u8, len: usize):
     if (len == 0u || left == right) {
         return Ordering::Equal;
     }
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         while (*idx + 32u <= len) {
             let off = *idx;
@@ -341,7 +341,7 @@ func Memory::compare_bytes(left: &readonly u8, right: &readonly u8, len: usize):
 
 @public
 func Memory::find_byte(ptr: &readonly u8, len: usize, needle: u8): Option$[usize] {
-    let idx = @var(0u);
+    let idx = var 0u;
     if (@target_feature("avx2")) {
         if (len >= 32u) {
             let target32 = Simd$[u8, 32u]::splat(needle);

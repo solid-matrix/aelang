@@ -12,8 +12,8 @@ struct FmtU128 {
 }
 
 // Coarse floor(5^(27*c) * 2^s) normalized to [2^127, 2^128) for c in [-13, 12]
-@internal
-let POW5_COARSE_HI: &readonly [26u]u64 = @const([26u]u64{
+@internal @const
+let POW5_COARSE_HI: &readonly [26u]u64 = var [26u]u64{
     0x8049_A4AC_0C58_11AE_u64,
     0xCF42_894A_5DCE_35EA_u64,
     0xA76C_5823_38ED_2621_u64,
@@ -40,10 +40,10 @@ let POW5_COARSE_HI: &readonly [26u]u64 = @const([26u]u64{
     0xF24A_01A7_3CF2_DCCF_u64,
     0xC3B8_3581_09E8_4F07_u64,
     0x9E19_DB92_B4E3_1BA9_u64,
-});
+};
 
-@internal
-let POW5_COARSE_LO: &readonly [26u]u64 = @const([26u]u64{
+@internal @const
+let POW5_COARSE_LO: &readonly [26u]u64 = var [26u]u64{
     0x205B_896D_777D_6278_u64,
     0x5206_4CAC_8286_75B9_u64,
     0xAF2A_F2B8_0AF6_F24E_u64,
@@ -70,11 +70,11 @@ let POW5_COARSE_LO: &readonly [26u]u64 = @const([26u]u64{
     0xBC63_3B39_673C_8CEC_u64,
     0x0A86_2F80_EC47_00C8_u64,
     0x6C07_A2C2_6A83_46D1_u64,
-});
+};
 
 // Exact small powers 5^0..5^26 (shared with parse.ae decimal left shift)
-@internal
-let POW5_SMALL: &readonly [27u]u64 = @const([27u]u64{
+@internal @const
+let POW5_SMALL: &readonly [27u]u64 = var [27u]u64{
     1_u64,
     5_u64,
     25_u64,
@@ -102,11 +102,11 @@ let POW5_SMALL: &readonly [27u]u64 = @const([27u]u64{
     59_604_644_775_390_625_u64,
     298_023_223_876_953_125_u64,
     1_490_116_119_384_765_625_u64,
-});
+};
 
 // 2-bit exactness corrections in {0, 1, 2} for all 668 exponents q in [-342, 325]
-@internal
-let POW5_CORR: &readonly [21u]u64 = @const([21u]u64{
+@internal @const
+let POW5_CORR: &readonly [21u]u64 = var [21u]u64{
     0x1501_0004_5555_5551_u64,
     0x0001_4000_4145_0500_u64,
     0x9565_5559_4454_1005_u64,
@@ -128,7 +128,7 @@ let POW5_CORR: &readonly [21u]u64 = @const([21u]u64{
     0x0010_0000_0001_5414_u64,
     0x0000_0004_0040_0000_u64,
     0x0000_0000_0000_0000_u64,
-});
+};
 
 // Returns exact floor(5^q * 2^s) normalized to [2^127, 2^128) for q in [-342, 325].
 @internal
@@ -147,14 +147,14 @@ func pow5_128(q: i32): FmtU128 {
     let hi_lo = ch * p;
     let hi_hi = Intrinsics::mul_high_u64(ch, p);
     let w1 = hi_lo + lo_hi;
-    let carry = @var(0_u64);
+    let carry = var 0_u64;
     if (w1 < hi_lo) {
         set carry = 1_u64;
     }
     let w2 = hi_hi + *carry;
     let lz = u64::leading_zeros(w2);
-    let top_hi = @var(w2);
-    let top_lo = @var(w1);
+    let top_hi = var w2;
+    let top_lo = var w1;
     if (lz != 0_u32) {
         let sh = @itoi(usize, lz);
         let rsh = 64u - sh;
@@ -166,7 +166,7 @@ func pow5_128(q: i32): FmtU128 {
     let bit = (idx * 2u) & 63u;
     let corr = (*(POW5_CORR[word]) >> bit) & 3_u64;
     let out_lo = *top_lo + corr;
-    let out_hi = @var(*top_hi);
+    let out_hi = var *top_hi;
     if (out_lo < *top_lo) {
         set out_hi = *top_hi + 1_u64;
     }
@@ -182,8 +182,8 @@ let FMT_DIGITS_200: String = "00010203040506070809101112131415161718192021222324
 
 @internal
 func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
-    let pos = @var(21u);
-    let n = @var(mag);
+    let pos = var 21u;
+    let n = var mag;
     while (*n >= 100_u64) {
         let q = *n / 100_u64;
         let rem2 = @itoi(usize, (*n - q * 100_u64) * 2_u64);
@@ -209,8 +209,8 @@ func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    let buf = @var_uninit([21u]u8);
-    let start = @var(fmt_u64_to_buf(buf, mag));
+    let buf = var @uninit([21u]u8);
+    let start = var fmt_u64_to_buf(buf, mag);
     if (negative) {
         set start = *start - 1u;
         set buf[*start] = b'-';
@@ -250,8 +250,8 @@ func ryu_log10_pow5(e: i32): i32 {
 
 @internal
 func ryu_pow5_factor(value: u64): i32 {
-    let v = @var(value);
-    let cnt = @var(0_i32);
+    let v = var value;
+    let cnt = var 0_i32;
     while (true) {
         let q = *v / 5_u64;
         if (*v - 5_u64 * q != 0_u64) {
@@ -282,7 +282,7 @@ func ryu_pow5_inv_split(i: i32): FmtU128 {
     let sh_hi = p.hi >> 3u;
     let sh_lo = (p.lo >> 3u) | ((p.hi & 7_u64) << 61u);
     let out_lo = sh_lo + 1_u64;
-    let out_hi = @var(sh_hi);
+    let out_hi = var sh_hi;
     if (out_lo < sh_lo) {
         set out_hi = sh_hi + 1_u64;
     }
@@ -304,7 +304,7 @@ func ryu_mul_shift_64(m: u64, mul: FmtU128, j: i32): u64 {
     let b2_lo = m * mul.hi;
     let b2_hi = Intrinsics::mul_high_u64(m, mul.hi);
     let s1 = b0_hi + b2_lo;
-    let c1 = @var(0_u64);
+    let c1 = var 0_u64;
     if (s1 < b0_hi) {
         set c1 = 1_u64;
     }
@@ -321,8 +321,8 @@ func ryu_mul_shift_64(m: u64, mul: FmtU128, j: i32): u64 {
 
 @internal
 func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
-    let e2 = @var(0_i32);
-    let m2 = @var(0_u64);
+    let e2 = var 0_i32;
+    let m2 = var 0_u64;
     if (ieee_exp == 0_u32) {
         set e2 = 1_i32 - 1023_i32 - 52_i32 - 2_i32;
         set m2 = ieee_mant;
@@ -332,24 +332,24 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
     }
     let accept_bounds = (*m2 & 1_u64) == 0_u64;
     let mv = 4_u64 * *m2;
-    let mm_shift = @var(0_u64);
+    let mm_shift = var 0_u64;
     if (ieee_mant != 0_u64 || ieee_exp <= 1_u32) {
         set mm_shift = 1_u64;
     }
     let mp = mv + 2_u64;
     let mm = mv - 1_u64 - *mm_shift;
 
-    let vr = @var(0_u64);
-    let vp = @var(0_u64);
-    let vm = @var(0_u64);
-    let e10 = @var(0_i32);
-    let vm_tz = @var(false);
-    let vr_tz = @var(false);
-    let last_removed = @var(0_u8);
+    let vr = var 0_u64;
+    let vp = var 0_u64;
+    let vm = var 0_u64;
+    let e10 = var 0_i32;
+    let vm_tz = var false;
+    let vr_tz = var false;
+    let last_removed = var 0_u8;
 
     if (*e2 >= 0_i32) {
         let q0 = ryu_log10_pow2(*e2);
-        let q = @var(q0);
+        let q = var q0;
         if (*e2 > 3_i32 && q0 > 0_i32) {
             set q = q0 - 1_i32;
         }
@@ -372,7 +372,7 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
     } else {
         let neg_e2 = -(*e2);
         let q0 = ryu_log10_pow5(neg_e2);
-        let q = @var(q0);
+        let q = var q0;
         if (neg_e2 > 1_i32 && q0 > 0_i32) {
             set q = q0 - 1_i32;
         }
@@ -396,8 +396,8 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
         }
     }
 
-    let removed = @var(0_i32);
-    let output = @var(0_u64);
+    let removed = var 0_i32;
+    let output = var 0_u64;
     if (*vm_tz || *vr_tz) {
         while (true) {
             let vp_d = *vp / 10_u64;
@@ -443,7 +443,7 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
             set output = *vr;
         }
     } else {
-        let round_up = @var(false);
+        let round_up = var false;
         let vp_d100 = *vp / 100_u64;
         let vm_d100 = *vm / 100_u64;
         if (vp_d100 > vm_d100) {
@@ -474,7 +474,7 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
         }
     }
 
-    let exp = @var(*e10 + *removed);
+    let exp = var *e10 + *removed;
     while (*output > 0_u64) {
         let q = *output / 10_u64;
         if (*output - 10_u64 * q != 0_u64) {
@@ -488,8 +488,8 @@ func ryu_d2d(ieee_mant: u64, ieee_exp: u32): RyuDecimal {
 
 @internal
 func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
-    let e2 = @var(0_i32);
-    let m2 = @var(0_u64);
+    let e2 = var 0_i32;
+    let m2 = var 0_u64;
     if (ieee_exp == 0_u32) {
         set e2 = 1_i32 - 127_i32 - 23_i32 - 2_i32;
         set m2 = @itoi(u64, ieee_mant);
@@ -499,20 +499,20 @@ func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
     }
     let accept_bounds = (*m2 & 1_u64) == 0_u64;
     let mv = 4_u64 * *m2;
-    let mm_shift = @var(0_u64);
+    let mm_shift = var 0_u64;
     if (ieee_mant != 0_u32 || ieee_exp <= 1_u32) {
         set mm_shift = 1_u64;
     }
     let mp = mv + 2_u64;
     let mm = mv - 1_u64 - *mm_shift;
 
-    let vr = @var(0_u64);
-    let vp = @var(0_u64);
-    let vm = @var(0_u64);
-    let e10 = @var(0_i32);
-    let vm_tz = @var(false);
-    let vr_tz = @var(false);
-    let last_removed = @var(0_u8);
+    let vr = var 0_u64;
+    let vp = var 0_u64;
+    let vm = var 0_u64;
+    let e10 = var 0_i32;
+    let vm_tz = var false;
+    let vr_tz = var false;
+    let last_removed = var 0_u8;
 
     if (*e2 >= 0_i32) {
         let q = ryu_log10_pow2(*e2);
@@ -565,8 +565,8 @@ func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
         }
     }
 
-    let removed = @var(0_i32);
-    let output = @var(0_u64);
+    let removed = var 0_i32;
+    let output = var 0_u64;
     if (*vm_tz || *vr_tz) {
         while (true) {
             let vp_d = *vp / 10_u64;
@@ -632,7 +632,7 @@ func ryu_f2d(ieee_mant: u32, ieee_exp: u32): RyuDecimal {
         }
     }
 
-    let exp = @var(*e10 + *removed);
+    let exp = var *e10 + *removed;
     while (*output > 0_u64) {
         let q = *output / 10_u64;
         if (*output - 10_u64 * q != 0_u64) {
@@ -652,7 +652,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
             return st_neg;
         }
     }
-    let buf = @var_uninit([21u]u8);
+    let buf = var @uninit([21u]u8);
     let start = fmt_u64_to_buf(buf, dec.mantissa);
     let dlen = 21u - start;
     let sci_exp = dec.exp10 + @itoi(i32, dlen) - 1_i32;

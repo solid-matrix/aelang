@@ -11,8 +11,8 @@ func test_allocator_and_fixed_arena() {
     Allocator::free_raw(fail_a, @null(&u8), 0u, 8u);
 
     // FixedArena + Allocator raw & typed operations
-    let mem = @var_uninit([1024u]u8);
-    let arena = @var(FixedArena::from_array$[1024u](mem));
+    let mem = var @uninit([1024u]u8);
+    let arena = var FixedArena::from_array$[1024u](mem);
     let a = FixedArena::as_allocator(arena);
     t_assert_eq$[usize](FixedArena::cap(arena), 1024u, "arena cap");
     t_assert_eq$[usize](FixedArena::used(arena), 0u, "arena used 0");
@@ -56,20 +56,20 @@ func test_allocator_and_fixed_arena() {
     FixedArena::reset(arena);
     t_assert_eq$[usize](FixedArena::used(arena), 0u, "arena reset");
 
-    let sbuf = @var_uninit([128u]u8);
-    let sarena = @var(FixedArena::from_slice(Slice$[u8]::from_array$[128u](sbuf)));
+    let sbuf = var @uninit([128u]u8);
+    let sarena = var FixedArena::from_slice(Slice$[u8]::from_array$[128u](sbuf));
     t_assert_eq$[usize](FixedArena::cap(sarena), 128u, "FixedArena::from_slice cap");
 
     // Unaligned backing buffer: freeing the first allocation (including LIFO multi-block)
     // reclaims leading alignment padding back to used == 0 on all architectures.
-    let unaligned_raw = @var_uninit([512u]u8);
+    let unaligned_raw = var @uninit([512u]u8);
     let base_slice = Slice$[u8]::from_array$[512u](unaligned_raw);
-    let odd_off = @var(1u);
+    let odd_off = var 1u;
     if ((@bitcast(usize, base_slice.data) & 1u) != 0u) {
         set odd_off = 0u;
     }
     let odd_slice = Slice$[u8]::sub(base_slice, *odd_off, 500u);
-    let uarena = @var(FixedArena::from_slice(odd_slice));
+    let uarena = var FixedArena::from_slice(odd_slice);
     let ua = FixedArena::as_allocator(uarena);
 
     let u1_res = Allocator::alloc_raw(ua, 32u, 16u);
@@ -97,20 +97,20 @@ func test_allocator_bad_align_trap() {
 
 @test @expect_trap("FixedArena::rewind: out of range")
 func test_fixed_arena_rewind_oob_trap() {
-    let mem = @var_uninit([64u]u8);
-    let arena = @var(FixedArena::from_array$[64u](mem));
+    let mem = var @uninit([64u]u8);
+    let arena = var FixedArena::from_array$[64u](mem);
     FixedArena::rewind(arena, 10u);
 }
 
 @test
 func test_buffer_lifecycle_and_zero_leak() {
-    let mem = @var_uninit([8192u]u8);
-    let arena = @var(FixedArena::from_array$[8192u](mem));
-    let tracker = @var(tracking_alloc_make(FixedArena::as_allocator(arena)));
+    let mem = var @uninit([8192u]u8);
+    let arena = var FixedArena::from_array$[8192u](mem);
+    let tracker = var tracking_alloc_make(FixedArena::as_allocator(arena));
     let alloc = tracking_alloc_as_allocator(tracker);
 
     // Empty Buffer::new does zero allocation
-    let b = @var(Buffer::new(alloc));
+    let b = var Buffer::new(alloc);
     t_assert_eq$[usize](*(tracker.live_allocs), 0u, "Buffer::new zero alloc");
     t_assert(Buffer::is_empty(b) && Buffer::len(b) == 0u && Buffer::cap(b) == 0u, "Buffer empty");
 
@@ -126,7 +126,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert_eq$[String](Buffer::as_string(b), "hi 中!", "buffer content");
 
     // Self-aliasing push_view (repeats buffer onto itself multiple times forcing reallocation)
-    let r = @var(0u);
+    let r = var 0u;
     while (*r < 4u) {
         t_assert(Buffer::push_view(b, Buffer::as_view(b)) is ::Success, "self push_view");
         set r = *r + 1u;
@@ -161,7 +161,7 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     // Buffer::as_writer streaming, Buffer::write, Buffer::as_slice, reserve / reserve_exact, allocator
     Buffer::clear(b);
-    let w = @var(Buffer::as_writer(b));
+    let w = var Buffer::as_writer(b);
     t_assert(Writer::write_string(w, "val=") is ::Success, "buf writer str");
     t_assert(f64::format(w, 3.25_f64, "") is ::Success, "buf writer f64");
     t_assert_eq$[String](Buffer::as_string(b), "val=3.25", "buf writer output");
@@ -178,12 +178,12 @@ func test_buffer_lifecycle_and_zero_leak() {
     // new_with_cap, new_from_view, new_from_string & idempotent destroy -> 0 live allocs & 0 live bytes!
     let b_cap_res = Buffer::new_with_cap(b_alloc, 64u);
     t_assert(b_cap_res is ::Value, "new_with_cap ok");
-    let b_cap = @var(b_cap_res as ::Value);
+    let b_cap = var b_cap_res as ::Value;
     t_assert(Buffer::is_empty(b_cap) && Buffer::cap(b_cap) == 64u, "new_with_cap state");
 
     // STD-19d: push_byte & self-aliasing push_view fast paths within existing capacity (zero realloc)
     let allocs_before = *(tracker.live_allocs);
-    let fi = @var(0u);
+    let fi = var 0u;
     while (*fi < 8u) {
         t_assert(Buffer::push_byte(b_cap, b'A' + @itoi(u8, *fi)) is ::Success, "fast push_byte");
         set fi = *fi + 1u;
@@ -197,12 +197,12 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     let b_v_res = Buffer::new_from_view(alloc, String::as_view("view_src"));
     t_assert(b_v_res is ::Value, "new_from_view ok");
-    let b_v = @var(b_v_res as ::Value);
+    let b_v = var b_v_res as ::Value;
     t_assert_eq$[String](Buffer::as_string(b_v), "view_src", "new_from_view val");
 
     let b2_res = Buffer::new_from_string(alloc, "copy me");
     t_assert(b2_res is ::Value, "new_from_string ok");
-    let b2 = @var(b2_res as ::Value);
+    let b2 = var b2_res as ::Value;
     t_assert_eq$[String](Buffer::as_string(b2), "copy me", "new_from_string val");
 
     Buffer::destroy(b);
@@ -214,7 +214,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert_eq$[usize](*(tracker.live_bytes), 0u, "zero leaked bytes");
 
     // OOM check on failing allocator
-    let bf = @var(Buffer::new(Allocator::failing()));
+    let bf = var Buffer::new(Allocator::failing());
     let oom = Buffer::push_string(bf, "boom");
     t_assert(oom is ::Error && (oom as ::Error).kind == ErrorKind::OutOfMemory, "buffer OOM");
     Buffer::destroy(bf);

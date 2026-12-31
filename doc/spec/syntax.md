@@ -52,7 +52,7 @@ identifier    = letter { letter | decimal_digit } .
 
 ```text
 func        struct      union       variant     enum
-let         set         require
+let         var         set         require
 if          else        match       while       defer
 break       continue    return      never
 readonly    writeonly   noaccess
@@ -236,7 +236,8 @@ EnumMember  = [ Annotations ] identifier [ "=" Expr ] .
 ### 绑定与函数声明
 
 ```ebnf
-LetDecl              = [ Annotations ] "let" [ Associated "::" ] identifier ":" Type [ "=" Expr ] ";" .
+LetDecl              = [ Annotations ] "let" [ Associated "::" ] identifier ":" Type [ "=" LetInit ] ";" .
+LetInit              = [ "var" ] Expr .
 
 FuncDecl             = [ Annotations ] "func" [ Associated "::" ] identifier [ GenericParameterList ]
                        CallParameterList [ CallConv ] [ ":" ( Type | "never" ) ] { RequireClause }
@@ -270,7 +271,7 @@ Stmt         = BlockStmt | LetStmt | SetStmt | IfStmt | MatchStmt | WhileStmt | 
                | BreakStmt | ContinueStmt | ReturnStmt | ExprStmt .
 
 BlockStmt    = "{" { Stmt } "}" .
-LetStmt      = "let" identifier [ ":" Type ] "=" Expr ";" .
+LetStmt      = "let" identifier [ ":" Type ] "=" LetInit ";" .
 SetStmt      = "set" Expr "=" Expr ";" .
 ExprStmt     = Expr ";" .
 

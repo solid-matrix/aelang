@@ -251,7 +251,7 @@ func Reader::take(r: &Reader, count: usize): Result$[View$[u8]] {
 
 @public
 func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8]] {
-    let scan_from = @var(*(r.pos));
+    let scan_from = var *(r.pos);
     while (true) {
         let cur_end = *(r.end);
         if (*scan_from < cur_end) {
@@ -318,7 +318,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8]] {
 func Reader::take_line(r: &Reader): Result$[String] {
     match (Reader::take_until(r, b'\n'))
     ::Value as bytes {
-        let out_len = @var(bytes.len);
+        let out_len = var bytes.len;
         if (*out_len > 0u && *@offset(bytes.data, *out_len - 1u) == b'\r') {
             set out_len = *out_len - 1u;
         }
@@ -347,7 +347,7 @@ func Reader::read_byte(r: &Reader): Result$[u8] {
         return Result$[u8]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
     }
     if (*(r.buffer_cap) == 0u) {
-        let one = @var_uninit([1u]u8);
+        let one = var @uninit([1u]u8);
         match (reader_fill_once(r, Slice$[u8]::from_array$[1u](one)))
         ::Value as got {
             if (got == 0u) {
@@ -411,7 +411,7 @@ func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize] {
 
 @public
 func Reader::read_exact(r: &Reader, dst: Slice$[u8]): Status {
-    let offset = @var(0u);
+    let offset = var 0u;
     while (*offset < dst.len) {
         let rem = Slice$[u8]::sub(dst, *offset, dst.len - *offset);
         match (Reader::read(r, rem))
@@ -433,7 +433,7 @@ func Reader::skip(r: &Reader, count: usize): Status {
     if (count == 0u) {
         return Status::Success;
     }
-    let rem = @var(count);
+    let rem = var count;
     if (*(r.fixed) || *(r.buffer_cap) > 0u) {
         while (*rem > 0u) {
             let peek_res = Reader::peek(r);
@@ -450,7 +450,7 @@ func Reader::skip(r: &Reader, count: usize): Status {
         }
         return Status::Success;
     }
-    let relay = @var_uninit([512u]u8);
+    let relay = var @uninit([512u]u8);
     while (*rem > 0u) {
         let chunk = usize::min(*rem, 512u);
         let res = reader_fill_once(r, Slice$[u8]{ data = relay[0u], len = chunk });
@@ -468,7 +468,7 @@ func Reader::skip(r: &Reader, count: usize): Status {
 
 @public
 func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
-    let total = @var(0_u64);
+    let total = var 0_u64;
     if (*(r.fixed) || *(r.buffer_cap) > 0u) {
         while (true) {
             let peek_res = Reader::peek(r);
@@ -488,7 +488,7 @@ func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
         }
         return Result$[u64]::Value{ *total };
     }
-    let relay = @var_uninit([512u]u8);
+    let relay = var @uninit([512u]u8);
     let relay_slice = Slice$[u8]::from_array$[512u](relay);
     while (true) {
         let rres = Reader::read(r, relay_slice);
@@ -511,7 +511,7 @@ func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
 @public
 func Reader::read_all(r: &Reader, dst: &Buffer): Result$[usize] {
     let start_len = Buffer::len(dst);
-    let w = @var(Buffer::as_writer(dst));
+    let w = var Buffer::as_writer(dst);
     match (Reader::copy_to(r, w))
     ::Value {
         return Result$[usize]::Value{ Buffer::len(dst) - start_len };

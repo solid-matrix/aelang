@@ -127,8 +127,8 @@ func Duration::checked_add(left: Duration, right: Duration): Result$[Duration] {
     if (s_res is ::Error) {
         return Result$[Duration]::Error{ s_res as ::Error };
     }
-    let s = @var(s_res as ::Value);
-    let n = @var(left.nanos_val + right.nanos_val);
+    let s = var s_res as ::Value;
+    let n = var left.nanos_val + right.nanos_val;
     if (*n >= DURATION_NANOS_PER_SEC_U32) {
         let carry_res = u64::checked_add(*s, 1_u64);
         if (carry_res is ::Error) {
@@ -194,15 +194,15 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
         if (st_dot is ::Error) {
             return st_dot;
         }
-        let digits = @var_uninit([9u]u8);
-        let tmp = @var(frac);
-        let k = @var(width);
+        let digits = var @uninit([9u]u8);
+        let tmp = var frac;
+        let k = var width;
         while (*k > 0u) {
             set k = *k - 1u;
             set digits[*k] = b'0' + @itoi(u8, *tmp % 10_u32);
             set tmp = *tmp / 10_u32;
         }
-        let dlen = @var(width);
+        let dlen = var width;
         while (*dlen > 0u && *(digits[*dlen - 1u]) == b'0') {
             set dlen = *dlen - 1u;
         }

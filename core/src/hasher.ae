@@ -85,14 +85,14 @@ func Hasher::write(h: &Hasher, bytes: View$[u8]) {
     if (bytes.len == 0u) {
         return;
     }
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
-    let tail = @var(*(h.tail));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
+    let tail = var *(h.tail);
     let total_len = *(h.total_len);
-    let tail_len = @var(@itoi(usize, total_len & 7_u64));
-    let idx = @var(0u);
+    let tail_len = var @itoi(usize, total_len & 7_u64);
+    let idx = var 0u;
 
     while (*tail_len > 0u && *idx < bytes.len) {
         let b = *@offset(bytes.data, *idx);
@@ -138,10 +138,10 @@ func Hasher::write_u8(h: &Hasher, value: u8) {
         set h.total_len = total_len + 1_u64;
         return;
     }
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
     siphash_compress(v0, v1, v2, v3, merged);
     set h.v0 = *v0;
     set h.v1 = *v1;
@@ -163,10 +163,10 @@ func Hasher::write_u16(h: &Hasher, value: u16) {
         set h.total_len = total_len + 2_u64;
         return;
     }
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
     siphash_compress(v0, v1, v2, v3, merged);
     set h.v0 = *v0;
     set h.v1 = *v1;
@@ -188,10 +188,10 @@ func Hasher::write_u32(h: &Hasher, value: u32) {
         set h.total_len = total_len + 4_u64;
         return;
     }
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
     siphash_compress(v0, v1, v2, v3, merged);
     set h.v0 = *v0;
     set h.v1 = *v1;
@@ -205,10 +205,10 @@ func Hasher::write_u32(h: &Hasher, value: u32) {
 func Hasher::write_u64(h: &Hasher, value: u64) {
     let total_len = *(h.total_len);
     let tail_len = @itoi(usize, total_len & 7_u64);
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
     if (tail_len == 0u) {
         siphash_compress(v0, v1, v2, v3, value);
         set h.v0 = *v0;
@@ -240,10 +240,10 @@ func Hasher::write_usize(h: &Hasher, value: usize) {
 
 @public
 func Hasher::finish(h: &readonly Hasher): u64 {
-    let v0 = @var(*(h.v0));
-    let v1 = @var(*(h.v1));
-    let v2 = @var(*(h.v2));
-    let v3 = @var(*(h.v3));
+    let v0 = var *(h.v0);
+    let v1 = var *(h.v1);
+    let v2 = var *(h.v2);
+    let v3 = var *(h.v3);
     let b = *(h.tail) | ((*(h.total_len) & 0xFF_u64) << 56u);
     siphash_compress(v0, v1, v2, v3, b);
     set v2 = *v2 ^ 0xFF_u64;

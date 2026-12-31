@@ -302,7 +302,7 @@ func u64::parse(s: String, spec: String): Result$[u64] {
 
 @public
 func u64::random(r: &Random): u64 {
-    let buffer = @var_uninit([8u]u8);
+    let buffer = var @uninit([8u]u8);
     Random::fill(r, Slice$[u8]::from_array$[8u](buffer));
     return u64::from_le_bytes(*buffer);
 }

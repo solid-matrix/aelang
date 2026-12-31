@@ -475,9 +475,9 @@ struct SemanticConstValue {
 };
 
 typedef enum SemanticGlobalStorageKind {
-    SEMANTIC_GLOBAL_STATIC_CONST = 0, /* @const(init): read-only static storage (.rodata) */
-    SEMANTIC_GLOBAL_STATIC_MUT = 1,   /* @static(init): mutable static storage (.data/.bss) */
-    SEMANTIC_GLOBAL_THREAD_LOCAL = 2, /* @thread_local(init): thread-local storage (.tdata/.tbss) */
+    SEMANTIC_GLOBAL_STATIC_CONST = 0, /* @const let ... = var init: read-only static storage (.rodata) */
+    SEMANTIC_GLOBAL_STATIC_MUT = 1,   /* @static let ... = var init: mutable static storage (.data/.bss) */
+    SEMANTIC_GLOBAL_THREAD_LOCAL = 2, /* @thread_local let ... = var init: thread-local storage (.tdata/.tbss) */
     SEMANTIC_GLOBAL_EXTERNAL = 3,     /* @import let: external object symbol (no local storage) */
 } SemanticGlobalStorageKind;
 
@@ -525,6 +525,8 @@ typedef enum SemanticExprKind {
     SEMANTIC_EXPR_VARIANT_AS,
     SEMANTIC_EXPR_COMPOSITE,
     SEMANTIC_EXPR_BUILTIN,
+    SEMANTIC_EXPR_UNINIT,
+    SEMANTIC_EXPR_ARRAY_FILL,
 } SemanticExprKind;
 
 typedef struct SemanticExpr SemanticExpr;
@@ -589,6 +591,9 @@ struct SemanticExpr {
             const SemanticExpr *operand;
             const SemanticExpr *second_operand; /* Used only by SEMANTIC_BUILTIN_OFFSET */
         } builtin;
+        struct {
+            const SemanticExpr *element; /* Used by SEMANTIC_EXPR_ARRAY_FILL */
+        } array_fill;
     } data;
 };
 
@@ -628,7 +633,7 @@ struct SemanticStmt {
         } block;
         struct {
             SemanticLocalId local_id;
-            const SemanticExpr *initializer; /* NULL iff initialized by @var_uninit(T) */
+            const SemanticExpr *initializer; /* May be SEMANTIC_EXPR_UNINIT for uninitialized storage */
         } local_init;
         struct {
             const SemanticExpr *lhs; /* Writable data reference (&T or &writeonly T) */
@@ -666,7 +671,7 @@ typedef struct SemanticLocal {
     StringView name;
     SemanticTypeId type_id;         /* Binding type (&[mod] T when is_stack_storage) */
     bool is_parameter;
-    bool is_stack_storage;          /* true iff created by @var(init) or @var_uninit(T) */
+    bool is_stack_storage;          /* true iff created by local `let x = var init;` */
     SemanticTypeId storage_type_id; /* Stack object type T when is_stack_storage, else type_id */
     Span span;
 } SemanticLocal;
