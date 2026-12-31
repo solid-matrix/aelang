@@ -329,11 +329,6 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
             SemanticFunction *fn = &ctx->functions.data[sym->func_id];
             if (sym->anns.is_export || sym->anns.is_import) {
                 fn->link_name = ae_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
-            } else if (sym->anns.is_intrinsic) {
-                fn->link_name = sema_arena_printf(
-                    ctx->result_arena, "_AE_intrinsic_%u_%.*s",
-                    fn->id, (int)sym->name.length, sym->name.data
-                );
             } else {
                 fn->link_name = sema_make_internal_link_name(ctx, sym->project_id, ns, NULL, sym->name, NULL, 0);
             }
@@ -346,14 +341,7 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
                         sema_make_internal_link_name(ctx, ad->project_id, ns, sym, ad->name, NULL, 0);
                 } else if (ad->is_func && ad->sig_resolved) {
                     SemanticFunction *fn = &ctx->functions.data[ad->func_id];
-                    if (ad->anns.is_intrinsic) {
-                        fn->link_name = sema_arena_printf(
-                            ctx->result_arena, "_AE_intrinsic_%u_%.*s",
-                            fn->id, (int)ad->name.length, ad->name.data
-                        );
-                    } else {
-                        fn->link_name = sema_make_internal_link_name(ctx, ad->project_id, ns, sym, ad->name, NULL, 0);
-                    }
+                    fn->link_name = sema_make_internal_link_name(ctx, ad->project_id, ns, sym, ad->name, NULL, 0);
                 }
             }
         }
@@ -390,22 +378,15 @@ void sema_stage6_entry_and_freeze(SemaContext *ctx, SemanticProgram *out_prog) {
     for (uint32_t p = 0; p < ctx->project_count; ++p) {
         assign_link_names_in_ns(ctx, ctx->projects[p].root_ns);
     }
-    /* Ensure generic instances also have deterministic link_names */
+    /* Ensure generic instances also have canonical, order-independent link_names */
     for (size_t i = 0; i < ctx->gfunc_insts.count; ++i) {
         const SemaGenericFuncInst *fi = &ctx->gfunc_insts.data[i];
         SemanticFunction *fn = &ctx->functions.data[fi->concrete_fid];
         if (fn->link_name.length == 0) {
-            if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC) {
-                fn->link_name = sema_arena_printf(
-                    ctx->result_arena, "_AE_intrinsic_%u_%.*s",
-                    fn->id, (int)fi->ast_decl->name->value.length, fi->ast_decl->name->value.data
-                );
-            } else {
-                fn->link_name = sema_make_internal_link_name(
-                    ctx, fi->decl_project_id, fi->decl_ns, fi->owner_type_sym,
-                    fi->ast_decl->name->value, fi->args, fi->total_arg_count
-                );
-            }
+            fn->link_name = sema_make_internal_link_name(
+                ctx, fi->decl_project_id, fi->decl_ns, fi->owner_type_sym,
+                fi->ast_decl->name->value, fi->args, fi->total_arg_count
+            );
         }
     }
     for (size_t i = 0; i < ctx->gglobal_insts.count; ++i) {

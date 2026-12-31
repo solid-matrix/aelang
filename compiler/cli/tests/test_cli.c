@@ -2996,6 +2996,88 @@ static void test_cli_incremental_cache_and_invalidation(void) {
     TEST_ASSERT_EQUAL_UINT64((uint64_t)warm_d_len, (uint64_t)cold_d_len);
     TEST_ASSERT_EQUAL_MEMORY(warm_d, cold_d, warm_d_len);
 
+    /* 8. Regression: generic symbol stability across TypeId shifts + layout invalidation for dep generics */
+    write_text_file(
+        dep_src,
+        "struct DepItem { a: u64, b: u64 }\n"
+        "@public func zero_dep_item(): u64 {\n"
+        "    let it = var DepItem{ a = 1_u64, b = 2_u64 };\n"
+        "    Memory::zero$[DepItem](it, 1u);\n"
+        "    return *it.a + *it.b;\n"
+        "}\n"
+        "@public func size_of_arg$[T](p: &readonly T): usize {\n"
+        "    let _p = p;\n"
+        "    return @sizeof(T);\n"
+        "}\n"
+    );
+    write_text_file(
+        app_src,
+        "struct AppBox { x: u32 }\n"
+        "@entry func main() {\n"
+        "    let b = var AppBox{ x = 7_u32 };\n"
+        "    if (mylib::zero_dep_item() != 0_u64) { trap(\"bad zero\"); }\n"
+        "    if (mylib::size_of_arg$[AppBox](b) != 4u) { trap(\"bad size 4\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    char dep_fine_g1[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_g1, NULL));
+
+    /* 8a. Add unrelated entry types that shift DepItem's TypeId -> dep fine stamp MUST stay cached & link cleanly! */
+    write_text_file(
+        app_src,
+        "struct NoiseA { a: u8 }\n"
+        "struct NoiseB { a: u16, b: u32 }\n"
+        "struct NoiseC$[T] { v: T }\n"
+        "struct AppBox { x: u32 }\n"
+        "@entry func main() {\n"
+        "    let n1 = var NoiseA{ a = 1_u8 };\n"
+        "    let n2 = var NoiseB{ a = 2_u16, b = 3_u32 };\n"
+        "    let n3 = var NoiseC$[u64]{ v = 4_u64 };\n"
+        "    Memory::zero$[NoiseA](n1, 1u);\n"
+        "    Memory::zero$[NoiseB](n2, 1u);\n"
+        "    Memory::zero$[NoiseC$[u64]](n3, 1u);\n"
+        "    let b = var AppBox{ x = 7_u32 };\n"
+        "    if (mylib::zero_dep_item() != 0_u64) { trap(\"bad zero\"); }\n"
+        "    if (mylib::size_of_arg$[AppBox](b) != 4u) { trap(\"bad size 4\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    char dep_fine_g2[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_g2, NULL));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(dep_fine_g1, dep_fine_g2, "dep fine stamp must stay cached when entry shifts TypeIds");
+
+    /* 8b. Change AppBox layout (4 -> 16 bytes) without editing mylib:
+     * monomorphized generics are emitted into entry.o, so entry rebuilds with 16 bytes while mylib stays cached! */
+    write_text_file(
+        app_src,
+        "struct NoiseA { a: u8 }\n"
+        "struct NoiseB { a: u16, b: u32 }\n"
+        "struct NoiseC$[T] { v: T }\n"
+        "struct AppBox { x: u32, y: u64 }\n"
+        "@entry func main() {\n"
+        "    let b = var AppBox{ x = 7_u32, y = 9_u64 };\n"
+        "    if (mylib::zero_dep_item() != 0_u64) { trap(\"bad zero\"); }\n"
+        "    if (mylib::size_of_arg$[AppBox](b) != 16u) { trap(\"bad size 16\"); }\n"
+        "}\n"
+    );
+    {
+        const char *argv[] = {"ae", "run", "-p", app_dir, "--core-dir", AE_CORE_LIB_DIR};
+        CliRunCapture c = run_cli(a, 6, argv, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, c.rc, c.err_text);
+    }
+    char dep_fine_g3[65];
+    TEST_ASSERT_TRUE(cli_cache_read_stamp_pair(a, dep_stamp, dep_fine_g3, NULL));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(dep_fine_g2, dep_fine_g3, "unchanged non-generic mylib stays cached while entry monomorphization updates");
+
     ae_arena_destroy(a);
 }
 

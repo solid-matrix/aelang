@@ -389,6 +389,166 @@ static size_t append_mangled_part(char *buf, size_t cap, size_t pos, StringView 
     return pos;
 }
 
+static size_t append_ns_segments(char *buf, size_t cap, size_t pos, const SemaNamespace *ns) {
+    if (ns == NULL || ns->full_path.length == 0) return pos;
+    const uint8_t *p = ns->full_path.data;
+    size_t len = ns->full_path.length;
+    size_t seg_start = 0;
+    for (size_t i = 0; i <= len; ++i) {
+        bool at_sep = (i + 1 < len && p[i] == ':' && p[i + 1] == ':');
+        if (i == len || at_sep) {
+            if (i > seg_start) {
+                pos = append_str(buf, cap, pos, "_N", 2);
+                pos = append_mangled_part(buf, cap, pos, ae_string_view_make(p + seg_start, i - seg_start));
+            }
+            if (at_sep) {
+                i += 1;
+                seg_start = i + 1;
+            }
+        }
+    }
+    return pos;
+}
+
+static size_t append_canonical_type(
+    const SemaContext *ctx,
+    char *buf,
+    size_t cap,
+    size_t pos,
+    SemanticTypeId tid,
+    unsigned depth
+);
+
+static size_t append_generic_args(
+    const SemaContext *ctx,
+    char *buf,
+    size_t cap,
+    size_t pos,
+    const SemaGenericArg *args,
+    size_t arg_count,
+    unsigned depth
+) {
+    char hdr[32];
+    int hn = snprintf(hdr, sizeof(hdr), "_G%zu", arg_count);
+    if (hn > 0) pos = append_str(buf, cap, pos, hdr, (size_t)hn);
+    for (size_t i = 0; i < arg_count; ++i) {
+        if (args[i].is_const) {
+            char tmp[64];
+            int n = snprintf(tmp, sizeof(tmp), "_C%llu_", (unsigned long long)args[i].const_usize);
+            if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+        } else {
+            pos = append_str(buf, cap, pos, "_Y", 2);
+            pos = append_canonical_type(ctx, buf, cap, pos, args[i].type_id, depth + 1u);
+        }
+    }
+    return pos;
+}
+
+static size_t append_canonical_type(
+    const SemaContext *ctx,
+    char *buf,
+    size_t cap,
+    size_t pos,
+    SemanticTypeId tid,
+    unsigned depth
+) {
+    const SemanticType *t = sema_get_type(ctx, tid);
+    if (t == NULL || depth > 256u) {
+        char tmp[32];
+        int n = snprintf(tmp, sizeof(tmp), "t%u_", (unsigned)tid);
+        if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+        return pos;
+    }
+
+    switch (t->kind) {
+    case SEMANTIC_TYPE_BOOL:  return append_str(buf, cap, pos, "b_", 2);
+    case SEMANTIC_TYPE_I8:    return append_str(buf, cap, pos, "i8_", 3);
+    case SEMANTIC_TYPE_I16:   return append_str(buf, cap, pos, "i16_", 4);
+    case SEMANTIC_TYPE_I32:   return append_str(buf, cap, pos, "i32_", 4);
+    case SEMANTIC_TYPE_I64:   return append_str(buf, cap, pos, "i64_", 4);
+    case SEMANTIC_TYPE_ISIZE: return append_str(buf, cap, pos, "is_", 3);
+    case SEMANTIC_TYPE_U8:    return append_str(buf, cap, pos, "u8_", 3);
+    case SEMANTIC_TYPE_U16:   return append_str(buf, cap, pos, "u16_", 4);
+    case SEMANTIC_TYPE_U32:   return append_str(buf, cap, pos, "u32_", 4);
+    case SEMANTIC_TYPE_U64:   return append_str(buf, cap, pos, "u64_", 4);
+    case SEMANTIC_TYPE_USIZE: return append_str(buf, cap, pos, "us_", 3);
+    case SEMANTIC_TYPE_F32:   return append_str(buf, cap, pos, "f32_", 4);
+    case SEMANTIC_TYPE_F64:   return append_str(buf, cap, pos, "f64_", 4);
+
+    case SEMANTIC_TYPE_ARRAY: {
+        char tmp[48];
+        int n = snprintf(tmp, sizeof(tmp), "A%llu_", (unsigned long long)t->data.array_info.length);
+        if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+        return append_canonical_type(ctx, buf, cap, pos, t->data.array_info.element_type_id, depth + 1u);
+    }
+
+    case SEMANTIC_TYPE_SIMD:
+    case SEMANTIC_TYPE_SIMD_MASK: {
+        char tag = (t->kind == SEMANTIC_TYPE_SIMD) ? 'V' : 'M';
+        char tmp[32];
+        int n = snprintf(tmp, sizeof(tmp), "%c%u_", tag, (unsigned)t->data.simd_info.lane_count);
+        if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+        return append_canonical_type(ctx, buf, cap, pos, t->data.simd_info.element_type_id, depth + 1u);
+    }
+
+    case SEMANTIC_TYPE_REFERENCE: {
+        const char *pfx = "Rw_";
+        if (t->data.ref_info.modifier == SYNTAX_REFERENCE_MODIFIER_READONLY) pfx = "Rr_";
+        else if (t->data.ref_info.modifier == SYNTAX_REFERENCE_MODIFIER_WRITEONLY) pfx = "Ro_";
+        else if (t->data.ref_info.modifier == SYNTAX_REFERENCE_MODIFIER_NOACCESS) pfx = "Rn_";
+        pos = append_str(buf, cap, pos, pfx, 3);
+        return append_canonical_type(ctx, buf, cap, pos, t->data.ref_info.pointee_type_id, depth + 1u);
+    }
+
+    case SEMANTIC_TYPE_FUNCTION: {
+        char cc = 'd';
+        if (t->data.func_info.call_conv == SEMANTIC_CALL_CONV_CDECL) cc = 'c';
+        else if (t->data.func_info.call_conv == SEMANTIC_CALL_CONV_SYSTEM) cc = 's';
+        char tmp[48];
+        int n = snprintf(tmp, sizeof(tmp), "F%c%zu_", cc, t->data.func_info.parameter_types.count);
+        if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+        for (size_t i = 0; i < t->data.func_info.parameter_types.count; ++i) {
+            pos = append_canonical_type(ctx, buf, cap, pos, t->data.func_info.parameter_types.data[i], depth + 1u);
+        }
+        if (t->data.func_info.return_kind == SEMANTIC_RETURN_NONE) {
+            return append_str(buf, cap, pos, "v_", 2);
+        }
+        if (t->data.func_info.return_kind == SEMANTIC_RETURN_NEVER) {
+            return append_str(buf, cap, pos, "x_", 2);
+        }
+        pos = append_str(buf, cap, pos, "r_", 2);
+        return append_canonical_type(ctx, buf, cap, pos, t->data.func_info.return_type_id, depth + 1u);
+    }
+
+    case SEMANTIC_TYPE_STRUCT:
+    case SEMANTIC_TYPE_UNION:
+    case SEMANTIC_TYPE_ENUM:
+    case SEMANTIC_TYPE_VARIANT: {
+        uint32_t ginst = UINT32_MAX;
+        const SemaSymbol *sym = sema_type_origin_sym(ctx, tid, &ginst);
+        if (sym == NULL) {
+            char tmp[32];
+            int n = snprintf(tmp, sizeof(tmp), "t%u_", (unsigned)tid);
+            if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
+            return pos;
+        }
+        pos = append_str(buf, cap, pos, "T", 1);
+        pos = append_mangled_part(buf, cap, pos, ctx->projects[sym->project_id].input->project_key);
+        pos = append_ns_segments(buf, cap, pos, sym->owner_ns);
+        pos = append_str(buf, cap, pos, "_D", 2);
+        pos = append_mangled_part(buf, cap, pos, sym->name);
+        if (ginst != UINT32_MAX && ginst < ctx->gtype_insts.count) {
+            const SemaGenericTypeInst *ti = &ctx->gtype_insts.data[ginst];
+            if (ti->arg_count > 0 && ti->args != NULL) {
+                pos = append_generic_args(ctx, buf, cap, pos, ti->args, ti->arg_count, depth + 1u);
+            }
+        }
+        return append_str(buf, cap, pos, "_E_", 3);
+    }
+    }
+    return pos;
+}
+
 StringView sema_make_internal_link_name(
     SemaContext *ctx,
     uint32_t project_id,
@@ -407,10 +567,7 @@ StringView sema_make_internal_link_name(
         size_t pos = 0;
         pos = append_str(buf, cap, pos, "_AE", 3);
         pos = append_mangled_part(buf, cap, pos, pkey);
-        if (ns != NULL && ns->full_path.length > 0) {
-            pos = append_str(buf, cap, pos, "_N", 2);
-            pos = append_mangled_part(buf, cap, pos, ns->full_path);
-        }
+        pos = append_ns_segments(buf, cap, pos, ns);
         if (owner_type_sym != NULL) {
             pos = append_str(buf, cap, pos, "_T", 2);
             pos = append_mangled_part(buf, cap, pos, owner_type_sym->name);
@@ -418,17 +575,7 @@ StringView sema_make_internal_link_name(
         pos = append_str(buf, cap, pos, "_D", 2);
         pos = append_mangled_part(buf, cap, pos, decl_name);
         if (arg_count > 0 && args != NULL) {
-            pos = append_str(buf, cap, pos, "_G", 2);
-            for (size_t i = 0; i < arg_count; ++i) {
-                char tmp[64];
-                int n = 0;
-                if (args[i].is_const) {
-                    n = snprintf(tmp, sizeof(tmp), "_c%llu", (unsigned long long)args[i].const_usize);
-                } else {
-                    n = snprintf(tmp, sizeof(tmp), "_t%u", (unsigned)args[i].type_id);
-                }
-                if (n > 0) pos = append_str(buf, cap, pos, tmp, (size_t)n);
-            }
+            pos = append_generic_args(ctx, buf, cap, pos, args, arg_count, 0u);
         }
         if (pass == 0) {
             if (pos < cap) {
