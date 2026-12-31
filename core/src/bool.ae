@@ -24,7 +24,7 @@ func bool::compare(left: bool, right: bool): Ordering {
 }
 
 @public
-func bool::hash(h: &Hasher, value: bool) {
+func bool::hash(value: bool, h: &Hasher) {
     if (value) {
         Hasher::write_u8(h, 1_u8);
     } else {
@@ -33,7 +33,7 @@ func bool::hash(h: &Hasher, value: bool) {
 }
 
 @public
-func bool::format(w: &Writer, value: bool, spec: String): Status {
+func bool::format(value: bool, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }

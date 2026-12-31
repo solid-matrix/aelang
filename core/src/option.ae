@@ -46,8 +46,8 @@ func Option$[T]::compare(left: Option$[T], right: Option$[T]): Ordering
 }
 
 @public
-func Option$[T]::hash(h: &Hasher, opt: Option$[T])
-    require T::hash(&Hasher, T)
+func Option$[T]::hash(opt: Option$[T], h: &Hasher)
+    require T::hash(T, &Hasher)
 {
     match (opt)
     ::None {
@@ -55,13 +55,13 @@ func Option$[T]::hash(h: &Hasher, opt: Option$[T])
     }
     ::Some as val {
         Hasher::write_u8(h, 1_u8);
-        T::hash(h, val);
+        T::hash(val, h);
     }
 }
 
 @public
-func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status
-    require T::format(&Writer, T, String): Status
+func Option$[T]::format(opt: Option$[T], w: &Writer, spec: String): Status
+    require T::format(T, &Writer, String): Status
 {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
@@ -75,7 +75,7 @@ func Option$[T]::format(w: &Writer, opt: Option$[T], spec: String): Status
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = T::format(w, val, "");
+        let st2 = T::format(val, w, "");
         if (st2 is ::Error) {
             return st2;
         }

@@ -321,12 +321,12 @@ func i16::to_be_bytes(value: i16): Array$[u8, 2u] {
 }
 
 @public
-func i16::hash(h: &Hasher, value: i16) {
+func i16::hash(value: i16, h: &Hasher) {
     Hasher::write_u16(h, @bitcast(u16, value));
 }
 
 @public
-func i16::format(w: &Writer, value: i16, spec: String): Status {
+func i16::format(value: i16, w: &Writer, spec: String): Status {
     return fmt_i64_core(w, @itoi(i64, value), spec);
 }
 

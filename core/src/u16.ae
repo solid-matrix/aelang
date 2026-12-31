@@ -264,12 +264,12 @@ func u16::to_be_bytes(value: u16): Array$[u8, 2u] {
 }
 
 @public
-func u16::hash(h: &Hasher, value: u16) {
+func u16::hash(value: u16, h: &Hasher) {
     Hasher::write_u16(h, value);
 }
 
 @public
-func u16::format(w: &Writer, value: u16, spec: String): Status {
+func u16::format(value: u16, w: &Writer, spec: String): Status {
     return fmt_u64_core(w, false, @itoi(u64, value), spec);
 }
 

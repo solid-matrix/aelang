@@ -120,7 +120,7 @@ func simd_fill_u16(dst: &writeonly u16, val: u16, count: usize): usize {
         if (count >= 16u) {
             let v32 = Simd$[u16, 16u]::splat(val);
             while (*idx + 16u <= count) {
-                Simd$[u16, 16u]::unaligned_store(@offset(dst, *idx), v32);
+                v32->unaligned_store(@offset(dst, *idx));
                 set idx = *idx + 16u;
             }
         }
@@ -128,7 +128,7 @@ func simd_fill_u16(dst: &writeonly u16, val: u16, count: usize): usize {
     if (*idx + 8u <= count) {
         let v = Simd$[u16, 8u]::splat(val);
         while (*idx + 8u <= count) {
-            Simd$[u16, 8u]::unaligned_store(@offset(dst, *idx), v);
+            v->unaligned_store(@offset(dst, *idx));
             set idx = *idx + 8u;
         }
     }
@@ -142,7 +142,7 @@ func simd_fill_u32(dst: &writeonly u32, val: u32, count: usize): usize {
         if (count >= 8u) {
             let v32 = Simd$[u32, 8u]::splat(val);
             while (*idx + 8u <= count) {
-                Simd$[u32, 8u]::unaligned_store(@offset(dst, *idx), v32);
+                v32->unaligned_store(@offset(dst, *idx));
                 set idx = *idx + 8u;
             }
         }
@@ -150,7 +150,7 @@ func simd_fill_u32(dst: &writeonly u32, val: u32, count: usize): usize {
     if (*idx + 4u <= count) {
         let v = Simd$[u32, 4u]::splat(val);
         while (*idx + 4u <= count) {
-            Simd$[u32, 4u]::unaligned_store(@offset(dst, *idx), v);
+            v->unaligned_store(@offset(dst, *idx));
             set idx = *idx + 4u;
         }
     }
@@ -164,7 +164,7 @@ func simd_fill_u64(dst: &writeonly u64, val: u64, count: usize): usize {
         if (count >= 4u) {
             let v32 = Simd$[u64, 4u]::splat(val);
             while (*idx + 4u <= count) {
-                Simd$[u64, 4u]::unaligned_store(@offset(dst, *idx), v32);
+                v32->unaligned_store(@offset(dst, *idx));
                 set idx = *idx + 4u;
             }
         }
@@ -172,7 +172,7 @@ func simd_fill_u64(dst: &writeonly u64, val: u64, count: usize): usize {
     if (*idx + 2u <= count) {
         let v = Simd$[u64, 2u]::splat(val);
         while (*idx + 2u <= count) {
-            Simd$[u64, 2u]::unaligned_store(@offset(dst, *idx), v);
+            v->unaligned_store(@offset(dst, *idx));
             set idx = *idx + 2u;
         }
     }

@@ -131,10 +131,10 @@ func slice_simd_reverse_u8(data: &u8, len: usize): usize {
     while (*lo + 32u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 16u);
-        let lv = Simd$[u8, 16u]::reverse(Simd$[u8, 16u]::unaligned_load(lptr));
-        let rv = Simd$[u8, 16u]::reverse(Simd$[u8, 16u]::unaligned_load(rptr));
-        Simd$[u8, 16u]::unaligned_store(lptr, rv);
-        Simd$[u8, 16u]::unaligned_store(rptr, lv);
+        let lv = Simd$[u8, 16u]::unaligned_load(lptr)->reverse();
+        let rv = Simd$[u8, 16u]::unaligned_load(rptr)->reverse();
+        rv->unaligned_store(lptr);
+        lv->unaligned_store(rptr);
         set lo = *lo + 16u;
         set hi = *hi - 16u;
     }
@@ -148,10 +148,10 @@ func slice_simd_reverse_u16(data: &u16, len: usize): usize {
     while (*lo + 16u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 8u);
-        let lv = Simd$[u16, 8u]::reverse(Simd$[u16, 8u]::unaligned_load(lptr));
-        let rv = Simd$[u16, 8u]::reverse(Simd$[u16, 8u]::unaligned_load(rptr));
-        Simd$[u16, 8u]::unaligned_store(lptr, rv);
-        Simd$[u16, 8u]::unaligned_store(rptr, lv);
+        let lv = Simd$[u16, 8u]::unaligned_load(lptr)->reverse();
+        let rv = Simd$[u16, 8u]::unaligned_load(rptr)->reverse();
+        rv->unaligned_store(lptr);
+        lv->unaligned_store(rptr);
         set lo = *lo + 8u;
         set hi = *hi - 8u;
     }
@@ -165,10 +165,10 @@ func slice_simd_reverse_u32(data: &u32, len: usize): usize {
     while (*lo + 8u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 4u);
-        let lv = Simd$[u32, 4u]::reverse(Simd$[u32, 4u]::unaligned_load(lptr));
-        let rv = Simd$[u32, 4u]::reverse(Simd$[u32, 4u]::unaligned_load(rptr));
-        Simd$[u32, 4u]::unaligned_store(lptr, rv);
-        Simd$[u32, 4u]::unaligned_store(rptr, lv);
+        let lv = Simd$[u32, 4u]::unaligned_load(lptr)->reverse();
+        let rv = Simd$[u32, 4u]::unaligned_load(rptr)->reverse();
+        rv->unaligned_store(lptr);
+        lv->unaligned_store(rptr);
         set lo = *lo + 4u;
         set hi = *hi - 4u;
     }
@@ -182,10 +182,10 @@ func slice_simd_reverse_u64(data: &u64, len: usize): usize {
     while (*lo + 4u <= *hi) {
         let lptr = @offset(data, *lo);
         let rptr = @offset(data, *hi - 2u);
-        let lv = Simd$[u64, 2u]::reverse(Simd$[u64, 2u]::unaligned_load(lptr));
-        let rv = Simd$[u64, 2u]::reverse(Simd$[u64, 2u]::unaligned_load(rptr));
-        Simd$[u64, 2u]::unaligned_store(lptr, rv);
-        Simd$[u64, 2u]::unaligned_store(rptr, lv);
+        let lv = Simd$[u64, 2u]::unaligned_load(lptr)->reverse();
+        let rv = Simd$[u64, 2u]::unaligned_load(rptr)->reverse();
+        rv->unaligned_store(lptr);
+        lv->unaligned_store(rptr);
         set lo = *lo + 2u;
         set hi = *hi - 2u;
     }

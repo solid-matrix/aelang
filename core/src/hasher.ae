@@ -239,6 +239,13 @@ func Hasher::write_usize(h: &Hasher, value: usize) {
 }
 
 @public
+func Hasher::write_value$[T](h: &Hasher, value: T)
+    require T::hash(T, &Hasher)
+{
+    T::hash(value, h);
+}
+
+@public
 func Hasher::finish(h: &readonly Hasher): u64 {
     let v0 = var *(h.v0);
     let v1 = var *(h.v1);

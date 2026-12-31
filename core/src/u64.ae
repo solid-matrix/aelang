@@ -286,12 +286,12 @@ func u64::to_be_bytes(value: u64): Array$[u8, 8u] {
 }
 
 @public
-func u64::hash(h: &Hasher, value: u64) {
+func u64::hash(value: u64, h: &Hasher) {
     Hasher::write_u64(h, value);
 }
 
 @public
-func u64::format(w: &Writer, value: u64, spec: String): Status {
+func u64::format(value: u64, w: &Writer, spec: String): Status {
     return fmt_u64_core(w, false, value, spec);
 }
 

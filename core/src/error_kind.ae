@@ -93,7 +93,7 @@ func ErrorKind::compare(left: ErrorKind, right: ErrorKind): Ordering {
 }
 
 @public
-func ErrorKind::hash(h: &Hasher, kind: ErrorKind) {
+func ErrorKind::hash(kind: ErrorKind, h: &Hasher) {
     Hasher::write_u32(h, @etoi(kind));
 }
 
@@ -295,7 +295,7 @@ func ErrorKind::name(kind: ErrorKind): String {
 }
 
 @public
-func ErrorKind::format(w: &Writer, kind: ErrorKind, spec: String): Status {
+func ErrorKind::format(kind: ErrorKind, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }

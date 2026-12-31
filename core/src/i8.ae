@@ -301,12 +301,12 @@ func i8::rotate_right(value: i8, shift: usize): i8 {
 }
 
 @public
-func i8::hash(h: &Hasher, value: i8) {
+func i8::hash(value: i8, h: &Hasher) {
     Hasher::write_u8(h, @bitcast(u8, value));
 }
 
 @public
-func i8::format(w: &Writer, value: i8, spec: String): Status {
+func i8::format(value: i8, w: &Writer, spec: String): Status {
     return fmt_i64_core(w, @itoi(i64, value), spec);
 }
 

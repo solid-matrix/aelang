@@ -216,6 +216,13 @@ func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status {
 }
 
 @public
+func Writer::write_fmt$[T](w: &Writer, value: T, spec: String): Status
+    require T::format(T, &Writer, String): Status
+{
+    return T::format(value, w, spec);
+}
+
+@public
 func Writer::flush(w: &Writer): Status {
     if (*(w.pos) == 0u) {
         return Status::Success;

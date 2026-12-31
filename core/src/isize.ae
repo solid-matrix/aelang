@@ -301,12 +301,12 @@ func isize::rotate_right(value: isize, shift: usize): isize {
 }
 
 @public
-func isize::hash(h: &Hasher, value: isize) {
+func isize::hash(value: isize, h: &Hasher) {
     Hasher::write_usize(h, @bitcast(usize, value));
 }
 
 @public
-func isize::format(w: &Writer, value: isize, spec: String): Status {
+func isize::format(value: isize, w: &Writer, spec: String): Status {
     return fmt_i64_core(w, @itoi(i64, value), spec);
 }
 

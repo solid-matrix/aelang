@@ -50,8 +50,8 @@ func Time::compare(left: Time, right: Time): Ordering {
 }
 
 @public
-func Time::hash(h: &Hasher, t: Time) {
-    i64::hash(h, t.secs_val);
+func Time::hash(t: Time, h: &Hasher) {
+    t.secs_val->hash(h);
     Hasher::write_u32(h, t.nanos_val);
 }
 

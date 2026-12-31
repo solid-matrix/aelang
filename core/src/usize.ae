@@ -238,12 +238,12 @@ func usize::next_power_of_two(value: usize): Result$[usize] {
 }
 
 @public
-func usize::hash(h: &Hasher, value: usize) {
+func usize::hash(value: usize, h: &Hasher) {
     Hasher::write_usize(h, value);
 }
 
 @public
-func usize::format(w: &Writer, value: usize, spec: String): Status {
+func usize::format(value: usize, w: &Writer, spec: String): Status {
     return fmt_u64_core(w, false, @itoi(u64, value), spec);
 }
 

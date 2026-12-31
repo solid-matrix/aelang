@@ -30,23 +30,23 @@ func Result$[T]::equal(left: Result$[T], right: Result$[T]): bool
 }
 
 @public
-func Result$[T]::hash(h: &Hasher, res: Result$[T])
-    require T::hash(&Hasher, T)
+func Result$[T]::hash(res: Result$[T], h: &Hasher)
+    require T::hash(T, &Hasher)
 {
     match (res)
     ::Value as val {
         Hasher::write_u8(h, 0_u8);
-        T::hash(h, val);
+        T::hash(val, h);
     }
     ::Error as err {
         Hasher::write_u8(h, 1_u8);
-        Error::hash(h, err);
+        err->hash(h);
     }
 }
 
 @public
-func Result$[T]::format(w: &Writer, res: Result$[T], spec: String): Status
-    require T::format(&Writer, T, String): Status
+func Result$[T]::format(res: Result$[T], w: &Writer, spec: String): Status
+    require T::format(T, &Writer, String): Status
 {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
@@ -57,7 +57,7 @@ func Result$[T]::format(w: &Writer, res: Result$[T], spec: String): Status
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = T::format(w, val, "");
+        let st2 = T::format(val, w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -68,7 +68,7 @@ func Result$[T]::format(w: &Writer, res: Result$[T], spec: String): Status
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = Error::format(w, err, "");
+        let st2 = err->format(w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -109,25 +109,25 @@ func ResultWith$[T, E]::equal(left: ResultWith$[T, E], right: ResultWith$[T, E])
 }
 
 @public
-func ResultWith$[T, E]::hash(h: &Hasher, res: ResultWith$[T, E])
-    require T::hash(&Hasher, T)
-    require E::hash(&Hasher, E)
+func ResultWith$[T, E]::hash(res: ResultWith$[T, E], h: &Hasher)
+    require T::hash(T, &Hasher)
+    require E::hash(E, &Hasher)
 {
     match (res)
     ::Value as val {
         Hasher::write_u8(h, 0_u8);
-        T::hash(h, val);
+        T::hash(val, h);
     }
     ::Error as err {
         Hasher::write_u8(h, 1_u8);
-        E::hash(h, err);
+        E::hash(err, h);
     }
 }
 
 @public
-func ResultWith$[T, E]::format(w: &Writer, res: ResultWith$[T, E], spec: String): Status
-    require T::format(&Writer, T, String): Status
-    require E::format(&Writer, E, String): Status
+func ResultWith$[T, E]::format(res: ResultWith$[T, E], w: &Writer, spec: String): Status
+    require T::format(T, &Writer, String): Status
+    require E::format(E, &Writer, String): Status
 {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
@@ -138,7 +138,7 @@ func ResultWith$[T, E]::format(w: &Writer, res: ResultWith$[T, E], spec: String)
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = T::format(w, val, "");
+        let st2 = T::format(val, w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -149,7 +149,7 @@ func ResultWith$[T, E]::format(w: &Writer, res: ResultWith$[T, E], spec: String)
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = E::format(w, err, "");
+        let st2 = E::format(err, w, "");
         if (st2 is ::Error) {
             return st2;
         }

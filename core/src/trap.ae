@@ -9,6 +9,6 @@ func trap_error(prefix: String, error: Error): never {
         Writer::write_string(w, prefix);
         Writer::write_string(w, ": ");
     }
-    Error::format(w, error, "");
+    error->format(w, "");
     trap(Writer::buffered_string(w));
 }

@@ -214,9 +214,10 @@ static bool lower_simd_mem_and_lane(const IrSimdCtx *sc) {
 
     case SEMANTIC_INTRINSIC_SIMD_STORE:
     case SEMANTIC_INTRINSIC_SIMD_UNALIGNED_STORE: {
-        LLVMValueRef ptr = LLVMGetParam(llvm_fn, 0);
+        LLVMValueRef val = LLVMGetParam(llvm_fn, 0);
+        LLVMValueRef ptr = LLVMGetParam(llvm_fn, 1);
         simd_emit_debug_null_check(ctx, llvm_fn, fn, ptr, "null pointer dereference in Simd::store");
-        LLVMValueRef st = LLVMBuildStore(ctx->builder, LLVMGetParam(llvm_fn, 1), ptr);
+        LLVMValueRef st = LLVMBuildStore(ctx->builder, val, ptr);
         LLVMSetAlignment(st, info->kind == SEMANTIC_INTRINSIC_SIMD_STORE ? ir_align_u(vt->align) : 1u);
         LLVMBuildRetVoid(ctx->builder);
         return true;

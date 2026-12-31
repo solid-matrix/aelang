@@ -22,19 +22,19 @@ func Status::equal(left: Status, right: Status): bool {
 }
 
 @public
-func Status::hash(h: &Hasher, st: Status) {
+func Status::hash(st: Status, h: &Hasher) {
     match (st)
     ::Success {
         Hasher::write_u8(h, 0_u8);
     }
     ::Error as err {
         Hasher::write_u8(h, 1_u8);
-        Error::hash(h, err);
+        err->hash(h);
     }
 }
 
 @public
-func Status::format(w: &Writer, st: Status, spec: String): Status {
+func Status::format(st: Status, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
@@ -47,7 +47,7 @@ func Status::format(w: &Writer, st: Status, spec: String): Status {
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = Error::format(w, err, "");
+        let st2 = err->format(w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -81,8 +81,8 @@ func StatusWith$[E]::equal(left: StatusWith$[E], right: StatusWith$[E]): bool
 }
 
 @public
-func StatusWith$[E]::hash(h: &Hasher, st: StatusWith$[E])
-    require E::hash(&Hasher, E)
+func StatusWith$[E]::hash(st: StatusWith$[E], h: &Hasher)
+    require E::hash(E, &Hasher)
 {
     match (st)
     ::Success {
@@ -90,13 +90,13 @@ func StatusWith$[E]::hash(h: &Hasher, st: StatusWith$[E])
     }
     ::Error as err {
         Hasher::write_u8(h, 1_u8);
-        E::hash(h, err);
+        E::hash(err, h);
     }
 }
 
 @public
-func StatusWith$[E]::format(w: &Writer, st: StatusWith$[E], spec: String): Status
-    require E::format(&Writer, E, String): Status
+func StatusWith$[E]::format(st: StatusWith$[E], w: &Writer, spec: String): Status
+    require E::format(E, &Writer, String): Status
 {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
@@ -110,7 +110,7 @@ func StatusWith$[E]::format(w: &Writer, st: StatusWith$[E], spec: String): Statu
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = E::format(w, err, "");
+        let st2 = E::format(err, w, "");
         if (st2 is ::Error) {
             return st2;
         }

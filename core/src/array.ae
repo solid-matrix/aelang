@@ -40,17 +40,17 @@ func Array$[T, N]::compare(left: Array$[T, N], right: Array$[T, N]): Ordering
 }
 
 @public
-func Array$[T, N]::hash(h: &Hasher, a: Array$[T, N])
-    require T::hash(&Hasher, T)
+func Array$[T, N]::hash(a: Array$[T, N], h: &Hasher)
+    require T::hash(T, &Hasher)
 {
     let s = var a;
-    View$[T]::hash(h, s->as_view());
+    s->as_view()->hash(h);
 }
 
 @public
-func Array$[T, N]::format(w: &Writer, a: Array$[T, N], spec: String): Status
-    require T::format(&Writer, T, String): Status
+func Array$[T, N]::format(a: Array$[T, N], w: &Writer, spec: String): Status
+    require T::format(T, &Writer, String): Status
 {
     let s = var a;
-    return View$[T]::format(w, s->as_view(), spec);
+    return s->as_view()->format(w, spec);
 }

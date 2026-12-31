@@ -240,12 +240,12 @@ func u8::next_power_of_two(value: u8): Result$[u8] {
 }
 
 @public
-func u8::hash(h: &Hasher, value: u8) {
+func u8::hash(value: u8, h: &Hasher) {
     Hasher::write_u8(h, value);
 }
 
 @public
-func u8::format(w: &Writer, value: u8, spec: String): Status {
+func u8::format(value: u8, w: &Writer, spec: String): Status {
     return fmt_u64_core(w, false, @itoi(u64, value), spec);
 }
 

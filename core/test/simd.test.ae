@@ -139,7 +139,7 @@ func test_simd_load_store_array_bitcast() {
         0_u8,
         0_u8,
     };
-    Simd$[u8, 16u]::unaligned_store(@offset(out_buf[0u], 1i), vu);
+    vu->unaligned_store(@offset(out_buf[0u], 1i));
     t_assert_eq$[u8](*out_buf[0u], 0_u8, "ustore guard[0]");
     t_assert_eq$[u8](*out_buf[1u], 3_u8, "ustore[1]");
     t_assert_eq$[u8](*out_buf[16u], 18_u8, "ustore[16]");
@@ -162,7 +162,7 @@ func test_simd_load_store_array_bitcast() {
     t_assert_eq$[f32](arr8[7u], 8.0_f32, "256b load[7]");
 
     let dst_slot = var @zeroed(Simd$[f32, 8u]);
-    Simd$[f32, 8u]::store(@bitcast(&writeonly f32, dst_slot), loaded);
+    loaded->store(@bitcast(&writeonly f32, dst_slot));
     t_assert(Simd$[f32, 8u]::equal(*dst_slot, loaded), "256b aligned store");
 
     // 512-bit from_array / to_array & mem_agg <-> vector @bitcast
@@ -337,8 +337,7 @@ func test_simd_masks_and_select() {
 
     // Cross-type mask cast i32 -> f32 + select
     let mf = SimdMask$[i32, 4u]::cast$[f32](m_lt);
-    let sel = Simd$[f32, 4u]::select(
-        mf,
+    let sel = mf->select(
         Simd$[f32, 4u]::splat(100.0_f32),
         Simd$[f32, 4u]::splat(-1.0_f32)
     );

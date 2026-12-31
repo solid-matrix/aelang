@@ -22,17 +22,17 @@ func t_assert(cond: bool, msg: String) {
 @internal
 func t_assert_eq$[T](actual: T, expected: T, msg: String)
     require T::equal(T, T): bool
-    require T::format(&Writer, T, String): Status
+    require T::format(T, &Writer, String): Status
 {
     if (!T::equal(actual, expected)) {
         let buf = var @uninit(Array$[u8, 512u]);
         let w = var Writer::truncating(Slice$[u8]::from_array$[512u](buf));
-        Writer::write_string(w, msg);
-        Writer::write_string(w, ": actual=");
-        T::format(w, actual, "");
-        Writer::write_string(w, " expected=");
-        T::format(w, expected, "");
-        t_abort(Writer::buffered_string(w));
+        w->write_string(msg);
+        w->write_string(": actual=");
+        T::format(actual, w, "");
+        w->write_string(" expected=");
+        T::format(expected, w, "");
+        t_abort(w->buffered_string());
     }
 }
 
@@ -47,24 +47,24 @@ func t_assert_eq_val$[T](actual: T, expected: T, msg: String)
 
 @internal
 func t_assert_fmt$[T](value: T, expected: String, msg: String)
-    require T::format(&Writer, T, String): Status
+    require T::format(T, &Writer, String): Status
 {
     let buf = var @uninit(Array$[u8, 256u]);
     let w = var Writer::from_array$[256u](buf);
-    let st = T::format(w, value, "");
+    let st = T::format(value, w, "");
     if (st is ::Error) {
         t_abort(msg);
     }
-    t_assert_eq$[String](Writer::buffered_string(w), expected, msg);
+    t_assert_eq$[String](w->buffered_string(), expected, msg);
 }
 
 @internal
 func t_hash_of$[T](value: T): u64
-    require T::hash(&Hasher, T)
+    require T::hash(T, &Hasher)
 {
     let h = var Hasher::make_default();
-    T::hash(h, value);
-    return Hasher::finish(h);
+    T::hash(value, h);
+    return h->finish();
 }
 
 // =========================================================================

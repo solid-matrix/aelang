@@ -154,3 +154,24 @@ func Random::choose$[T](r: &Random, view: View$[T]): Option$[T] {
     let idx = random_below_usize(r, view.len);
     return Option$[T]::Some{ *@offset(view.data, idx) };
 }
+
+@public
+func Random::next$[T](r: &Random): T
+    require T::random(&Random): T
+{
+    return T::random(r);
+}
+
+@public
+func Random::range$[T](r: &Random, min: T, max: T): T
+    require T::random_range(&Random, T, T): T
+{
+    return T::random_range(r, min, max);
+}
+
+@public
+func Random::range_inclusive$[T](r: &Random, min: T, max: T): T
+    require T::random_range_inclusive(&Random, T, T): T
+{
+    return T::random_range_inclusive(r, min, max);
+}

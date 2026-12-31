@@ -3684,9 +3684,9 @@ static void test_semantic_array_generic_type(void) {
             "struct CWrap { data: Array$[i32, 4u] }\n"
             "func c_wrap(w: CWrap) cdecl: CWrap { return w; }\n"
             "func check_eq$[T](a: T, b: T): bool require T::equal(T, T): bool { return T::equal(a, b); }\n"
-            "func check_hash$[T](h: &Hasher, x: T) require T::hash(&Hasher, T) { T::hash(h, x); }\n"
-            "func check_fmt$[T](w: &Writer, x: T): Status require T::format(&Writer, T, String): Status {\n"
-            "    return T::format(w, x, \"\");\n"
+            "func check_hash$[T](x: T, h: &Hasher) require T::hash(T, &Hasher) { T::hash(x, h); }\n"
+            "func check_fmt$[T](x: T, w: &Writer): Status require T::format(T, &Writer, String): Status {\n"
+            "    return T::format(x, w, \"\");\n"
             "}\n"
             "func use_arrays(h: &Hasher, w: &Writer): usize {\n"
             "    let a = var Array$[u8, 4u]{ 1_u8, 2_u8, 3_u8, 4_u8 };\n"
@@ -3695,8 +3695,8 @@ static void test_semantic_array_generic_type(void) {
             "    let s = a->as_slice();\n"
             "    s->reverse();\n"
             "    let _eq = check_eq$[Array$[u8, 4u]](*a, *b);\n"
-            "    check_hash$[Array$[u8, 4u]](h, *a);\n"
-            "    let _st = check_fmt$[Array$[u8, 4u]](w, *a);\n"
+            "    check_hash$[Array$[u8, 4u]](*a, h);\n"
+            "    let _st = check_fmt$[Array$[u8, 4u]](*a, w);\n"
             "    return Array$[u8, 4u]::LEN + a->len() + v.len;\n"
             "}\n";
         SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_code, opts);
