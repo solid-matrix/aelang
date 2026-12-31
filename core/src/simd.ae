@@ -52,10 +52,10 @@ func Simd$[T, N]::load(ptr: &readonly T): Simd$[T, N];
 func Simd$[T, N]::unaligned_load(ptr: &readonly T): Simd$[T, N];
 
 @public @intrinsic
-func Simd$[T, N]::store(ptr: &writeonly T, value: Simd$[T, N]);
+func Simd$[T, N]::store(value: Simd$[T, N], ptr: &writeonly T);
 
 @public @intrinsic
-func Simd$[T, N]::unaligned_store(ptr: &writeonly T, value: Simd$[T, N]);
+func Simd$[T, N]::unaligned_store(value: Simd$[T, N], ptr: &writeonly T);
 
 @public @intrinsic
 func Simd$[T, N]::extract(value: Simd$[T, N], index: usize): T;
@@ -179,7 +179,7 @@ func Simd$[T, N]::saturating_sub(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T
     require (@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64));
 
 // =========================================================================
-// Simd$[T, N] lane comparisons & selection
+// Simd$[T, N] lane comparisons
 // =========================================================================
 
 @public @intrinsic
@@ -199,9 +199,6 @@ func Simd$[T, N]::lanes_greater_than(left: Simd$[T, N], right: Simd$[T, N]): Sim
 
 @public @intrinsic
 func Simd$[T, N]::lanes_greater_equal(left: Simd$[T, N], right: Simd$[T, N]): SimdMask$[T, N];
-
-@public @intrinsic
-func Simd$[T, N]::select(mask: SimdMask$[T, N], on_true: Simd$[T, N], on_false: Simd$[T, N]): Simd$[T, N];
 
 // =========================================================================
 // Simd$[T, N] horizontal reductions
@@ -357,6 +354,9 @@ func SimdMask$[T, N]::any(mask: SimdMask$[T, N]): bool;
 
 @public @intrinsic
 func SimdMask$[T, N]::all(mask: SimdMask$[T, N]): bool;
+
+@public @intrinsic
+func SimdMask$[T, N]::select(mask: SimdMask$[T, N], on_true: Simd$[T, N], on_false: Simd$[T, N]): Simd$[T, N];
 
 @public @intrinsic
 func SimdMask$[T, N]::low_half(mask: SimdMask$[T, N]): SimdMask$[T, N / 2u]

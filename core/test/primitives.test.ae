@@ -241,8 +241,8 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     require T::clamp(T, T, T): T
     require T::equal(T, T): bool
     require T::compare(T, T): Ordering
-    require T::hash(&Hasher, T)
-    require T::format(&Writer, T, String): Status
+    require T::hash(T, &Hasher)
+    require T::format(T, &Writer, String): Status
     require T::parse(String, String): Result$[T]
     require T::random(&Random): T
     require T::random_range(&Random, T, T): T
@@ -343,8 +343,8 @@ func check_sint_contract$[T](r: &Random, lo: T, hi: T, min_val: T, max_val: T)
     require T::clamp(T, T, T): T
     require T::equal(T, T): bool
     require T::compare(T, T): Ordering
-    require T::hash(&Hasher, T)
-    require T::format(&Writer, T, String): Status
+    require T::hash(T, &Hasher)
+    require T::format(T, &Writer, String): Status
     require T::parse(String, String): Result$[T]
     require T::random(&Random): T
     require T::random_range(&Random, T, T): T

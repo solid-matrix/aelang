@@ -44,7 +44,7 @@ func SeekPos::equal(left: SeekPos, right: SeekPos): bool {
 }
 
 @public
-func SeekPos::hash(h: &Hasher, pos: SeekPos) {
+func SeekPos::hash(pos: SeekPos, h: &Hasher) {
     match (pos)
     ::Start as offset {
         Hasher::write_u8(h, 0_u8);
@@ -52,16 +52,16 @@ func SeekPos::hash(h: &Hasher, pos: SeekPos) {
     }
     ::Current as delta {
         Hasher::write_u8(h, 1_u8);
-        i64::hash(h, delta);
+        delta->hash(h);
     }
     ::End as delta {
         Hasher::write_u8(h, 2_u8);
-        i64::hash(h, delta);
+        delta->hash(h);
     }
 }
 
 @public
-func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status {
+func SeekPos::format(pos: SeekPos, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
@@ -71,7 +71,7 @@ func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status {
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = u64::format(w, offset, "");
+        let st2 = offset->format(w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -82,7 +82,7 @@ func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status {
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = i64::format(w, delta, "");
+        let st2 = delta->format(w, "");
         if (st2 is ::Error) {
             return st2;
         }
@@ -93,7 +93,7 @@ func SeekPos::format(w: &Writer, pos: SeekPos, spec: String): Status {
         if (st1 is ::Error) {
             return st1;
         }
-        let st2 = i64::format(w, delta, "");
+        let st2 = delta->format(w, "");
         if (st2 is ::Error) {
             return st2;
         }

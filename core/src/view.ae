@@ -333,20 +333,20 @@ func View$[T]::compare(left: View$[T], right: View$[T]): Ordering
 }
 
 @public
-func View$[T]::hash(h: &Hasher, v: View$[T])
-    require T::hash(&Hasher, T)
+func View$[T]::hash(v: View$[T], h: &Hasher)
+    require T::hash(T, &Hasher)
 {
     Hasher::write_usize(h, v.len);
     let idx = var 0u;
     while (*idx < v.len) {
-        T::hash(h, *@offset(v.data, *idx));
+        T::hash(*@offset(v.data, *idx), h);
         set idx = *idx + 1u;
     }
 }
 
 @public
-func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status
-    require T::format(&Writer, T, String): Status
+func View$[T]::format(v: View$[T], w: &Writer, spec: String): Status
+    require T::format(T, &Writer, String): Status
 {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
@@ -363,7 +363,7 @@ func View$[T]::format(w: &Writer, v: View$[T], spec: String): Status
                 return st_sep;
             }
         }
-        let st_el = T::format(w, *@offset(v.data, *idx), "");
+        let st_el = T::format(*@offset(v.data, *idx), w, "");
         if (st_el is ::Error) {
             return st_el;
         }

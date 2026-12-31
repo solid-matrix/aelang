@@ -2510,7 +2510,7 @@ static void test_cli_cpu_option(void) {
         "    let a = Simd$[f32, 8u]::unaligned_load(pa);\n"
         "    let b = Simd$[f32, 8u]::unaligned_load(pb);\n"
         "    let c = Simd$[f32, 8u]::unaligned_load(pc);\n"
-        "    Simd$[f32, 8u]::unaligned_store(out, Simd$[f32, 8u]::mul_add(a, b, c));\n"
+        "    Simd$[f32, 8u]::unaligned_store(Simd$[f32, 8u]::mul_add(a, b, c), out);\n"
         "}\n"
     );
 

@@ -116,7 +116,7 @@ func Duration::compare(left: Duration, right: Duration): Ordering {
 }
 
 @public
-func Duration::hash(h: &Hasher, d: Duration) {
+func Duration::hash(d: Duration, h: &Hasher) {
     Hasher::write_u64(h, d.secs_val);
     Hasher::write_u32(h, d.nanos_val);
 }
@@ -215,7 +215,7 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
 }
 
 @public
-func Duration::format(w: &Writer, d: Duration, spec: String): Status {
+func Duration::format(d: Duration, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }

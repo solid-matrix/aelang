@@ -223,7 +223,7 @@ func f64::to_be_bytes(value: f64): Array$[u8, 8u] {
 }
 
 @public
-func f64::format(w: &Writer, value: f64, spec: String): Status {
+func f64::format(value: f64, w: &Writer, spec: String): Status {
     return fmt_f64_core(w, value, spec);
 }
 

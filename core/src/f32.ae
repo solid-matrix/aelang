@@ -223,7 +223,7 @@ func f32::to_be_bytes(value: f32): Array$[u8, 4u] {
 }
 
 @public
-func f32::format(w: &Writer, value: f32, spec: String): Status {
+func f32::format(value: f32, w: &Writer, spec: String): Status {
     return fmt_f32_core(w, value, spec);
 }
 

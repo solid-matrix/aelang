@@ -163,7 +163,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     Buffer::clear(b);
     let w = var Buffer::as_writer(b);
     t_assert(Writer::write_string(w, "val=") is ::Success, "buf writer str");
-    t_assert(f64::format(w, 3.25_f64, "") is ::Success, "buf writer f64");
+    t_assert(w->write_fmt$[f64](3.25_f64, "") is ::Success, "buf writer f64");
     t_assert_eq$[String](Buffer::as_string(b), "val=3.25", "buf writer output");
     let bw = Buffer::write(b, String::as_view("!"));
     t_assert(bw is ::Value && (bw as ::Value) == 1u, "Buffer::write");

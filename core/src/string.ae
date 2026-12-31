@@ -536,19 +536,26 @@ func String::rune_count(s: String): Result$[usize] {
 }
 
 // =========================================================================
-// Hashing & formatting
+// Hashing, formatting & parsing
 // =========================================================================
 
 @public
-func String::hash(h: &Hasher, s: String) {
+func String::hash(s: String, h: &Hasher) {
     Hasher::write_usize(h, s.len);
     Hasher::write(h, String::as_view(s));
 }
 
 @public
-func String::format(w: &Writer, s: String, spec: String): Status {
+func String::format(s: String, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     return Writer::write_string(w, s);
+}
+
+@public
+func String::parse$[T](s: String, spec: String): Result$[T]
+    require T::parse(String, String): Result$[T]
+{
+    return T::parse(s, spec);
 }

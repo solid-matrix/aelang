@@ -41,9 +41,9 @@ func Error::compare(left: Error, right: Error): Ordering {
 }
 
 @public
-func Error::hash(h: &Hasher, err: Error) {
+func Error::hash(err: Error, h: &Hasher) {
     Hasher::write_usize(h, @bitcast(usize, err.format_fn));
-    ErrorKind::hash(h, err.kind);
+    err.kind->hash(h);
     Hasher::write_u32(h, err.code);
 }
 
@@ -64,7 +64,7 @@ func Error::format_parts(
             return st2;
         }
     }
-    let st3 = ErrorKind::format(w, kind, "");
+    let st3 = kind->format(w, "");
     if (st3 is ::Error) {
         return st3;
     }
@@ -79,12 +79,12 @@ func Error::format_parts(
 }
 
 @public
-func Error::format(w: &Writer, err: Error, spec: String): Status {
+func Error::format(err: Error, w: &Writer, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
     if (err.format_fn != @null(&func(&Writer, ErrorKind, u32): Status)) {
         return (err.format_fn)(w, err.kind, err.code);
     }
-    return ErrorKind::format(w, err.kind, "");
+    return err.kind->format(w, "");
 }

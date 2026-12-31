@@ -107,8 +107,7 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 
 **参数顺序规则**（无例外）：
 
-- 常规方法始终将接收者置于第 1 参数（变更/销毁用 `&T`，只读查询用 `&readonly T`，纯值与视图按值 `T` 传递）；
-- `T::hash` 与 `T::format` 契约将输出目标（`&Hasher` / `&Writer`）置于第 1 参数；
+- 所有实例方法与值契约方法（含 `T::hash`、`T::format`）始终将接收者置于第 1 参数（变更/销毁用 `&T`，只读查询用 `&readonly T`，纯值与视图按值 `T` 传递），天然适配 `->` 接收器语法；
 - 凡需 `Allocator` 的构造函数一律将 `alloc: Allocator` 置于第 1 参数。
 
 ## 标准泛型契约
@@ -119,10 +118,10 @@ aelang 库生态坚持**显式所有权、显式分配器、零隐式运行期�
 | --- | --- | --- |
 | 相等 | `T::equal(T, T): bool` | 仅纯值与只读视图 |
 | 全序 | `T::compare(T, T): Ordering` | 仅纯值与只读视图；浮点使用 `partial_compare` / `total_compare` |
-| 哈希 | `T::hash(&Hasher, T)` | 仅纯值与只读视图；浮点、可写视图与拥有型资源不提供 |
-| 格式化 | `T::format(&Writer, T, String): Status` | 仅纯值与只读视图 |
-| 解析 | `T::parse(String, String): Result$[T]` | — |
-| 随机生成 | `T::random(&Random): T`、`T::random_range(&Random, T, T): T`、`T::random_range_inclusive(&Random, T, T): T` | 区间采样分别为 `[min, max)` 与 `[min, max]`（浮点无闭区间） |
+| 哈希 | `T::hash(T, &Hasher)` | 仅纯值与只读视图；浮点、可写视图与拥有型资源不提供；亦可通过 `h->write_value$[T](v)` 链式调用 |
+| 格式化 | `T::format(T, &Writer, String): Status` | 仅纯值与只读视图；亦可通过 `w->write_fmt$[T](v, spec)` 链式调用 |
+| 解析 | `T::parse(String, String): Result$[T]` | 亦可通过 `s->parse$[T](spec)` 链式调用 |
+| 随机生成 | `T::random(&Random): T`、`T::random_range(&Random, T, T): T`、`T::random_range_inclusive(&Random, T, T): T` | 区间采样分别为 `[min, max)` 与 `[min, max]`（浮点无闭区间）；亦可通过 `r->next$[T]()` / `r->range$[T](min, max)` / `r->range_inclusive$[T](min, max)` 链式调用 |
 | 零元 / 幺元 | `T::zero(): T`、`T::one(): T` | 加法 / 乘法单位元 |
 | 算术 | `T::{add,sub,mul,div,rem}(T, T): T`、`T::negate(T): T` | 整型默认回绕（`div`/`rem` 非法时 `trap`）；浮点遵循 IEEE 754（无 `rem`）；无符号无 `negate` |
 | 检查算术 | `T::checked_{add,sub,mul,div,rem}(T, T): Result$[T]`、`T::checked_negate(T): Result$[T]` | 溢出/下溢/除零返回 `Error`；按类型能力提供子集 |

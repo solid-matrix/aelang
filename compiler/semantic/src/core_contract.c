@@ -344,7 +344,6 @@ bool sema_classify_core_intrinsic_func(
             if (sv_eq_lit(func_name, "lanes_less_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_LESS_EQUAL; return true; }
             if (sv_eq_lit(func_name, "lanes_greater_than") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_THAN; return true; }
             if (sv_eq_lit(func_name, "lanes_greater_equal") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_EQUAL; return true; }
-            if (sv_eq_lit(func_name, "select") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SELECT; return true; }
             if (sv_eq_lit(func_name, "reduce_add") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_ADD; return true; }
             if (sv_eq_lit(func_name, "reduce_min") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_MIN; return true; }
             if (sv_eq_lit(func_name, "reduce_max") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_REDUCE_MAX; return true; }
@@ -389,6 +388,7 @@ bool sema_classify_core_intrinsic_func(
             if (sv_eq_lit(func_name, "bit_and_not") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND_NOT; return true; }
             if (sv_eq_lit(func_name, "any") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_ANY; return true; }
             if (sv_eq_lit(func_name, "all") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_ALL; return true; }
+            if (sv_eq_lit(func_name, "select") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SELECT; return true; }
             if (sv_eq_lit(func_name, "low_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF; return true; }
             if (sv_eq_lit(func_name, "high_half") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF; return true; }
             if (sv_eq_lit(func_name, "from_halves") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES; return true; }
@@ -654,7 +654,7 @@ static bool verify_simd_assoc_intrinsic_signature(
         return sema_types_equal(ctx, pt[0], ro_t, true) && sema_types_equal(ctx, rt, simd_t, true);
     case SEMANTIC_INTRINSIC_SIMD_STORE:
     case SEMANTIC_INTRINSIC_SIMD_UNALIGNED_STORE:
-        return sema_types_equal(ctx, pt[0], wo_t, true) && sema_types_equal(ctx, pt[1], simd_t, true);
+        return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], wo_t, true);
     case SEMANTIC_INTRINSIC_SIMD_EXTRACT:
         return sema_types_equal(ctx, pt[0], simd_t, true) && sema_types_equal(ctx, pt[1], usize_t, true) &&
                sema_types_equal(ctx, rt, tparam, true);
@@ -1151,7 +1151,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             ctx->core_simd_sym ? ctx->core_simd_sym->span : (Span){0, 0},
             "missing or invalid core::Simd$[T, N] @intrinsic struct");
     } else {
-        static const struct { const char *name; SemanticIntrinsicKind kind; } kSimdIntrinsics[62] = {
+        static const struct { const char *name; SemanticIntrinsicKind kind; } kSimdIntrinsics[61] = {
             {"splat", SEMANTIC_INTRINSIC_SIMD_SPLAT},
             {"from_array", SEMANTIC_INTRINSIC_SIMD_FROM_ARRAY},
             {"to_array", SEMANTIC_INTRINSIC_SIMD_TO_ARRAY},
@@ -1195,7 +1195,6 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             {"lanes_less_equal", SEMANTIC_INTRINSIC_SIMD_LANES_LESS_EQUAL},
             {"lanes_greater_than", SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_THAN},
             {"lanes_greater_equal", SEMANTIC_INTRINSIC_SIMD_LANES_GREATER_EQUAL},
-            {"select", SEMANTIC_INTRINSIC_SIMD_SELECT},
             {"reduce_add", SEMANTIC_INTRINSIC_SIMD_REDUCE_ADD},
             {"reduce_min", SEMANTIC_INTRINSIC_SIMD_REDUCE_MIN},
             {"reduce_max", SEMANTIC_INTRINSIC_SIMD_REDUCE_MAX},
@@ -1215,7 +1214,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             {"from_halves", SEMANTIC_INTRINSIC_SIMD_FROM_HALVES},
             {"cast", SEMANTIC_INTRINSIC_SIMD_CAST},
         };
-        for (size_t i = 0; i < 62u; ++i) {
+        for (size_t i = 0; i < 61u; ++i) {
             require_core_assoc_intrinsic(ctx, core_root, ctx->core_simd_sym, kSimdIntrinsics[i].name, true, kSimdIntrinsics[i].kind);
         }
     }
@@ -1233,7 +1232,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             ctx->core_simd_mask_sym ? ctx->core_simd_mask_sym->span : (Span){0, 0},
             "missing or invalid core::SimdMask$[T, N] @intrinsic struct");
     } else {
-        static const struct { const char *name; SemanticIntrinsicKind kind; } kMaskIntrinsics[18] = {
+        static const struct { const char *name; SemanticIntrinsicKind kind; } kMaskIntrinsics[19] = {
             {"splat", SEMANTIC_INTRINSIC_SIMD_MASK_SPLAT},
             {"from_array", SEMANTIC_INTRINSIC_SIMD_MASK_FROM_ARRAY},
             {"to_array", SEMANTIC_INTRINSIC_SIMD_MASK_TO_ARRAY},
@@ -1249,11 +1248,12 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             {"bit_and_not", SEMANTIC_INTRINSIC_SIMD_MASK_BIT_AND_NOT},
             {"any", SEMANTIC_INTRINSIC_SIMD_MASK_ANY},
             {"all", SEMANTIC_INTRINSIC_SIMD_MASK_ALL},
+            {"select", SEMANTIC_INTRINSIC_SIMD_SELECT},
             {"low_half", SEMANTIC_INTRINSIC_SIMD_MASK_LOW_HALF},
             {"high_half", SEMANTIC_INTRINSIC_SIMD_MASK_HIGH_HALF},
             {"from_halves", SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES},
         };
-        for (size_t i = 0; i < 18u; ++i) {
+        for (size_t i = 0; i < 19u; ++i) {
             require_core_assoc_intrinsic(ctx, core_root, ctx->core_simd_mask_sym, kMaskIntrinsics[i].name, true, kMaskIntrinsics[i].kind);
         }
     }

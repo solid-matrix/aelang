@@ -248,6 +248,44 @@ func test_writer_modes() {
     t_assert(Writer::flush(dw) is ::Success, "discard flush");
 }
 
+@test
+func test_receiver_forwarding_helpers() {
+    // Hasher::write_value$[T] matches direct T::hash(v, h)
+    let h1 = var Hasher::make_default();
+    h1->write_value$[u32](0xCAFE_BABE_u32);
+    h1->write_value$[String]("hello");
+    let h2 = var Hasher::make_default();
+    (0xCAFE_BABE_u32)->hash(h2);
+    "hello"->hash(h2);
+    t_assert_eq$[u64](h1->finish(), h2->finish(), "Hasher::write_value matches T::hash");
+
+    // Writer::write_fmt$[T] matches direct T::format(v, w, spec)
+    let buf = var @uninit(Array$[u8, 64u]);
+    let w = var Writer::from_array$[64u](buf);
+    t_assert(w->write_fmt$[i32](-42, "") is ::Success, "write_fmt i32");
+    t_assert(w->write_byte(b',') is ::Success, "write_byte sep");
+    t_assert(w->write_fmt$[u32](255_u32, "") is ::Success, "write_fmt u32");
+    t_assert_eq$[String](w->buffered_string(), "-42,255", "write_fmt output");
+    let bad_fmt = w->write_fmt$[u32](255_u32, "x");
+    t_assert(bad_fmt is ::Error && (bad_fmt as ::Error).kind == ErrorKind::InvalidFormat, "write_fmt bad spec");
+
+    // String::parse$[T] forwards to T::parse
+    let pi = "-42"->parse$[i32]("");
+    t_assert(pi is ::Value && (pi as ::Value) == -42, "String::parse i32");
+    let pu = "255"->parse$[u32]("");
+    t_assert(pu is ::Value && (pu as ::Value) == 255_u32, "String::parse u32");
+
+    // Random::next$[T] / range$[T] / range_inclusive$[T]
+    let rng = var TestRng{ state = 0x55AA_1234_9876_FEDC_u64 };
+    let r = var test_rng_as_random(rng);
+    let _u = r->next$[u64]();
+    let _f = r->next$[f64]();
+    let rv = r->range$[i32](-10, 10);
+    t_assert(rv >= -10 && rv < 10, "Random::range i32");
+    let rvi = r->range_inclusive$[u8](5_u8, 15_u8);
+    t_assert(rvi >= 5_u8 && rvi <= 15_u8, "Random::range_inclusive u8");
+}
+
 // Chunked + Interrupted test source for Reader::make
 @internal
 struct ChunkedSource {
