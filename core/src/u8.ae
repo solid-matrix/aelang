@@ -262,7 +262,7 @@ func u8::parse(s: String, spec: String): Result$[u8] {
 
 @public
 func u8::random(r: &Random): u8 {
-    let buffer = var @uninit([1u]u8);
+    let buffer = var @uninit(Array$[u8, 1u]);
     Random::fill(r, Slice$[u8]::from_array$[1u](buffer));
     return *(buffer[0u]);
 }

@@ -66,7 +66,7 @@ func Writer::from_slice(buffer: Slice$[u8]): Writer {
 }
 
 @public
-func Writer::from_array$[N: usize](arr: &[N]u8): Writer {
+func Writer::from_array$[N: usize](arr: &Array$[u8, N]): Writer {
     return Writer::from_slice(Slice$[u8]::from_array$[N](arr));
 }
 
@@ -165,7 +165,7 @@ func Writer::write_byte(w: &Writer, byte: u8): Status {
         set w.pos = cur_pos + 1u;
         return Status::Success;
     }
-    let one = var [1u]u8{ byte };
+    let one = var Array$[u8, 1u]{ byte };
     return (*(w.drain_fn))(*(w.ctx), w, View$[u8]::from_array$[1u](one));
 }
 
@@ -185,7 +185,7 @@ func Writer::write_line(w: &Writer, s: String): Status {
 
 @public
 func Writer::write_rune(w: &Writer, codepoint: u32): Status {
-    let buffer = var @uninit([4u]u8);
+    let buffer = var @uninit(Array$[u8, 4u]);
     match (String::encode_rune(codepoint, Slice$[u8]::from_array$[4u](buffer)))
     ::Value as n {
         return Writer::write(w, View$[u8]{ data = buffer[0u], len = n });
@@ -200,7 +200,7 @@ func Writer::write_repeat(w: &Writer, byte: u8, count: usize): Status {
     if (count == 0u) {
         return Status::Success;
     }
-    let chunk = var @uninit([64u]u8);
+    let chunk = var @uninit(Array$[u8, 64u]);
     let chunk_len = usize::min(count, 64u);
     Memory::fill_bytes(chunk[0u], byte, chunk_len);
     let rem = var count;

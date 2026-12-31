@@ -126,7 +126,7 @@ func Reader::from_view(view: View$[u8]): Reader {
 }
 
 @public
-func Reader::from_array$[N: usize](arr: &readonly [N]u8): Reader {
+func Reader::from_array$[N: usize](arr: &readonly Array$[u8, N]): Reader {
     return Reader::from_view(View$[u8]::from_array$[N](arr));
 }
 
@@ -347,7 +347,7 @@ func Reader::read_byte(r: &Reader): Result$[u8] {
         return Result$[u8]::Error{ Error::from_kind(ErrorKind::EndOfStream) };
     }
     if (*(r.buffer_cap) == 0u) {
-        let one = var @uninit([1u]u8);
+        let one = var @uninit(Array$[u8, 1u]);
         match (reader_fill_once(r, Slice$[u8]::from_array$[1u](one)))
         ::Value as got {
             if (got == 0u) {
@@ -450,7 +450,7 @@ func Reader::skip(r: &Reader, count: usize): Status {
         }
         return Status::Success;
     }
-    let relay = var @uninit([512u]u8);
+    let relay = var @uninit(Array$[u8, 512u]);
     while (*rem > 0u) {
         let chunk = usize::min(*rem, 512u);
         let res = reader_fill_once(r, Slice$[u8]{ data = relay[0u], len = chunk });
@@ -488,7 +488,7 @@ func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
         }
         return Result$[u64]::Value{ *total };
     }
-    let relay = var @uninit([512u]u8);
+    let relay = var @uninit(Array$[u8, 512u]);
     let relay_slice = Slice$[u8]::from_array$[512u](relay);
     while (true) {
         let rres = Reader::read(r, relay_slice);

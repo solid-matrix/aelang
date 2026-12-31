@@ -103,7 +103,7 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 18–23 | EXPR | UnaryExpr、BinaryExpr、IsExpr、AsExpr、DotExpr、CallExpr |
 | 24–29 | EXPR | IndexExpr、ParenthesizedExpr、BuiltinExpr、IntegerLiteralExpr、FloatLiteralExpr、RuneLiteralExpr |
 | 30–31 | EXPR | StringLiteralExpr、CompositeLiteralExpr |
-| 32–34 | TYPE | ReferenceType、ArrayType、FuncType |
+| 32–34 | TYPE | ReferenceType、FuncType（ID 33 保留未使用） |
 | 35–40 | AUX | Identifier、NameSegment、Annotation、GenericParameter、Associated、CallParameter |
 | 41–46 | AUX | StaticRequire、CapabilityRequire、Field、VariantCase、EnumMember、NamedElement |
 | 47 | EXPR、TYPE | Named |
@@ -407,12 +407,6 @@ typedef struct SyntaxReferenceType {
     const SyntaxNode *referenced_type; // TYPE
 } SyntaxReferenceType;
 
-typedef struct SyntaxArrayType {
-    SyntaxNode header;
-    const SyntaxNode *length; // EXPR
-    const SyntaxNode *element_type; // TYPE
-} SyntaxArrayType;
-
 typedef struct SyntaxFuncType {
     SyntaxNode header;
     SyntaxNodeSlice parameter_types; // TYPE
@@ -530,7 +524,7 @@ typedef struct SyntaxNamedElement {
 
 typedef struct SyntaxCompositeLiteralExpr {
     SyntaxNode header;
-    const SyntaxNode *type; // SyntaxNamed 或 SyntaxArrayType
+    const SyntaxNode *type; // SyntaxNamed
     SyntaxNodeSlice elements; // 全为 SyntaxNamedElement 或全为 EXPR
 } SyntaxCompositeLiteralExpr;
 ```
@@ -576,10 +570,9 @@ typedef struct SyntaxCompositeLiteralExpr {
 | --- | --- |
 | `& func` | 读取 `FuncType` |
 | 其他 `&` | 读取 `ReferenceType` |
-| `[` | 先解析完整 `ArrayType`。后继为 `{` 时以该类型构造复合字面量，继续解析后缀和其余表达式，否则返回数组类型 |
 | 其他表达式起点 | 解析完整 `Expr`。独立路径保留为 `Named` |
 
-例如 `@f([4]T{}[0] == x)` 的实参根是比较表达式。若仅解析到 `}` 或 `]` 就返回，会错误地把后续运算符当作列表分隔符。
+例如 `@f(Array$[T, 4u]{}[0] == x)` 的实参根是比较表达式。若仅解析到 `}` 或 `]` 就返回，会错误地把后续运算符当作列表分隔符。
 
 ### 声明与约束
 
@@ -601,7 +594,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 ### 类型与表达式
 
-`Type` 仅允许 `Named`、`ReferenceType`、`ArrayType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。数组保留长度表达式和元素类型。`&func()` 直接生成函数引用类型，`& &func()` 才有外层数据引用。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
+`Type` 仅允许 `Named`、`ReferenceType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。`&func()` 直接生成函数引用类型，`& &func()` 才有外层数据引用。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
 
 表达式层次以[语法规范的优先级表](../spec/syntax.md#优先级与结合性)为准。`is` 与 `as` 使用独立节点。
 
@@ -611,7 +604,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `f(x).a[i]` | 后缀从左到右包裹前一节点，依次生成 `CallExpr`、`DotExpr`、`IndexExpr` |
 | `*p is V::A`、`x as A is B` | 左操作数从一元层起，目标只接受 `Named`，同层左嵌套。提取后访问成员须写 `(x as A).m` |
 | `a-b-c`、`a < b < c` | 普通二元层左结合，比较层至多一次。显式分组产生独立的 `ParenthesizedExpr` |
-| `T{x=1}`、`[2]T{a,b,}` | `CompositeLiteralExpr.type` 为名称或数组类型。首项以 `identifier =` 开始则全为 `NamedElement`，否则全为表达式。`==` 不引出具名元素 |
+| `T{x=1}`、`Array$[T, 2u]{a,b,}` | `CompositeLiteralExpr.type` 为 `Named`。首项以 `identifier =` 开始则全为 `NamedElement`，否则全为表达式。`==` 不引出具名元素 |
 
 仅字段、分支、枚举成员和复合字面量元素允许尾逗号。语法允许空复合字面量，完整性由语义阶段检查。
 
@@ -897,7 +890,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-DECL-027` | `"func f![T]();"` | 错误 `307 [6,6)` |
 | `SYNTAX-DECL-028` | `"variant V { A }"` | 错误 `304 [10,10)` |
 | `SYNTAX-DECL-029` | `"variant V$[T]:u8 require (true) {A,B:T,}"` | 成功 · tag_type=u8，静态约束一条，两个分支 |
-| `SYNTAX-DECL-030` | `"struct S$[N:usize] require (N>0u) {v:[N]u8}"` | 成功 · StaticRequire.condition=GREATER(N,0u) |
+| `SYNTAX-DECL-030` | `"struct S$[N:usize] require (N>0u) {v:Array$[u8, N]}"` | 成功 · StaticRequire.condition=GREATER(N,0u) |
 | `SYNTAX-DECL-031` | `"union U$[T] require (@is_type(T,u8)) {x:T}"` | 成功 · 静态条件为 BuiltinExpr |
 | `SYNTAX-DECL-032` | `"func f$[T]() require (true) require T::g() system:never require (false);"` | 成功 · 依次为 StaticRequire、CapabilityRequire、StaticRequire，中间项 `return_kind=SYNTAX_RETURN_NEVER` |
 | `SYNTAX-DECL-033` | `"func f() require ();"` | 错误 `600 [18,18)` |
@@ -922,13 +915,13 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-NAME-010` | `"let x: T = @foo(x)(y);"` | 成功 · `CallExpr(BuiltinExpr(foo,[x]),[y])` |
 | `SYNTAX-NAME-011` | `"let x: T = @foo(A::B);"` | 成功 · 首参 `Named`，2 段 |
 | `SYNTAX-NAME-012` | `"let x: T = @foo(&T);"` | 成功 · 首参 `ReferenceType` |
-| `SYNTAX-NAME-013` | `"let x: T = @foo([4]T);"` | 成功 · 首参 `ArrayType` |
-| `SYNTAX-NAME-014` | `"let x: T = @foo([4]T{});"` | 成功 · 首参 `CompositeLiteralExpr`，类型 `ArrayType` |
+| `SYNTAX-NAME-013` | `"let x: T = @foo(Array$[T, 4u]);"` | 成功 · 首参 `Named` |
+| `SYNTAX-NAME-014` | `"let x: T = @foo(Array$[T, 4u]{});"` | 成功 · 首参 `CompositeLiteralExpr`，类型 `Named` |
 | `SYNTAX-NAME-015` | `"let x: T = @foo(&func());"` | 成功 · 首参 `FuncType` |
 | `SYNTAX-NAME-016` | `"let x: T = A$[T,1+2,&U];"` | 成功 · 一段，实参依次 `Named`、`BinaryExpr`、`ReferenceType` |
 | `SYNTAX-NAME-017` | `"let x: T = @unknown(1,2);"` | 成功 · `BuiltinExpr`，保留未知名称与两个实参 |
-| `SYNTAX-NAME-018` | `"let x: T = @foo([4]T{}[0]);"` | 成功 · 首参 `IndexExpr(CompositeLiteralExpr(ArrayType(4,T),[]),0)` |
-| `SYNTAX-NAME-019` | `"let x: T = @foo([4]T{} == a);"` | 成功 · 首参 `BinaryExpr EQUAL(CompositeLiteralExpr(ArrayType(4,T),[]),a)` |
+| `SYNTAX-NAME-018` | `"let x: T = @foo(Array$[T, 4u]{}[0]);"` | 成功 · 首参 `IndexExpr(CompositeLiteralExpr(Named(Array$[T, 4u]),[]),0)` |
+| `SYNTAX-NAME-019` | `"let x: T = @foo(Array$[T, 4u]{} == a);"` | 成功 · 首参 `BinaryExpr EQUAL(CompositeLiteralExpr(Named(Array$[T, 4u]),[]),a)` |
 | `SYNTAX-NAME-020` | `"let x:T=A$[U,];"` | 错误 `603 [12,13)` |
 
 ### 类型（20）
@@ -942,15 +935,15 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-TYPE-005` | `"let x:&writeonly T;"` | 成功 · `ReferenceType WRITEONLY` |
 | `SYNTAX-TYPE-006` | `"let x:&noaccess T;"` | 成功 · `ReferenceType NOACCESS` |
 | `SYNTAX-TYPE-007` | `"let x:& &T;"` | 成功 · 两层 `ReferenceType` |
-| `SYNTAX-TYPE-008` | `"let x:[4]T;"` | 成功 · `ArrayType(4,T)` |
-| `SYNTAX-TYPE-009` | `"let x:[N+1]T;"` | 成功 · `ArrayType`，`length=ADD(N,1)` |
-| `SYNTAX-TYPE-010` | `"let x:[0]T;"` | 成功 · `ArrayType`，`length` 原文 `0` |
-| `SYNTAX-TYPE-011` | `"let x:[2][3]T;"` | 成功 · `ArrayType(2,ArrayType(3,T))` |
+| `SYNTAX-TYPE-008` | `"let x:Array$[T, 4u];"` | 成功 · `Named(Array$[T, 4u])` |
+| `SYNTAX-TYPE-009` | `"let x:Array$[T, N+1];"` | 成功 · `Named`，第二实参 `ADD(N,1)` |
+| `SYNTAX-TYPE-010` | `"let x:Array$[Array$[T, 3u], 2u];"` | 成功 · 嵌套泛型 `Named` |
+| `SYNTAX-TYPE-011` | `"let x:[4]T;"` | 错误 `500 [6,6)`（无 `[N]T` 类型语法） |
 | `SYNTAX-TYPE-012` | `"let x:&func();"` | 成功 · `FuncType`，空参数、无约定、无返回类型 |
 | `SYNTAX-TYPE-013` | `"let x:&func(T,U)c:V;"` | 成功 · `FuncType`，参数 `T`、`U`，约定 `c`，返回 `V` |
 | `SYNTAX-TYPE-014` | `"let x:& &func();"` | 成功 · `ReferenceType(FuncType)` |
 | `SYNTAX-TYPE-015` | `"let x:&func():&T;"` | 成功 · `FuncType`，返回 `ReferenceType` |
-| `SYNTAX-TYPE-016` | `"let x:&readonly [4]T;"` | 成功 · `READONLY` 引用的目标为 `ArrayType` |
+| `SYNTAX-TYPE-016` | `"let x:&readonly Array$[T, 4u];"` | 成功 · `READONLY` 引用的目标为 `Named` |
 | `SYNTAX-TYPE-017` | `"let x:&&T;"` | 错误 `500 [6,6)` |
 | `SYNTAX-TYPE-018` | `"let f:&func() cdecl:never;"` | 成功 · FuncType，calling_convention=cdecl，`return_kind=SYNTAX_RETURN_NEVER` |
 | `SYNTAX-TYPE-019` | `"func f():&func():never;"` | 成功 · 外层返回 FuncType，内层 `return_kind=SYNTAX_RETURN_NEVER` |
@@ -995,7 +988,7 @@ typedef struct SyntaxCompositeLiteralExpr {
 | `SYNTAX-EXPR-033` | `"let x: T = T{};"` | 成功 · `CompositeLiteralExpr`，空序列 |
 | `SYNTAX-EXPR-034` | `"let x: T = T{1,2,};"` | 成功 · 两个位置元素 `1`、`2` |
 | `SYNTAX-EXPR-035` | `"let x: T = T{x=1,y=2,};"` | 成功 · 两个 `NamedElement`，顺序 `x`、`y` |
-| `SYNTAX-EXPR-036` | `"let x: T = [2]T{1,2};"` | 成功 · `CompositeLiteralExpr`，类型 `ArrayType`，两个位置元素 |
+| `SYNTAX-EXPR-036` | `"let x: T = Array$[T, 2u]{1,2};"` | 成功 · `CompositeLiteralExpr`，类型 `Named`，两个位置元素 |
 | `SYNTAX-EXPR-037` | `"let x: T = a+a;"` | 成功 · 两个独立 `Named`，两个 `Identifier` 的 `Span` 不同 |
 | `SYNTAX-EXPR-038` | `"let x: T = f();"` | 成功 · `CallExpr`，空 `arguments` |
 | `SYNTAX-EXPR-039` | `"let x: T = !-a;"` | 成功 · `LOGICAL_NOT(NEGATIVE(a))` |

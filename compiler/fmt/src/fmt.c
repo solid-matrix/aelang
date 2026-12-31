@@ -514,15 +514,6 @@ static void fmt_type(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
         break;
     }
 
-    case SYNTAX_KIND_ARRAY_TYPE: {
-        const SyntaxArrayType *at = (const SyntaxArrayType *)node;
-        buf_putc(&f->out, '[');
-        fmt_expr(f, at->length, indent, indent + 1u, false);
-        buf_putc(&f->out, ']');
-        fmt_type(f, at->element_type, indent);
-        break;
-    }
-
     case SYNTAX_KIND_FUNC_TYPE: {
         const SyntaxFuncType *ft = (const SyntaxFuncType *)node;
         buf_puts(&f->out, "&func");
@@ -1272,7 +1263,6 @@ static void fmt_node(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
     }
 
     case SYNTAX_KIND_REFERENCE_TYPE:
-    case SYNTAX_KIND_ARRAY_TYPE:
     case SYNTAX_KIND_FUNC_TYPE:
         fmt_type(f, node, indent);
         break;
@@ -1429,7 +1419,6 @@ static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
     case SYNTAX_KIND_STRING_LITERAL_EXPR:
     case SYNTAX_KIND_NAMED:
     case SYNTAX_KIND_REFERENCE_TYPE:
-    case SYNTAX_KIND_ARRAY_TYPE:
     case SYNTAX_KIND_FUNC_TYPE:
         return true;
 

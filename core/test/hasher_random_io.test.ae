@@ -40,10 +40,10 @@ func test_hasher_streaming_and_keys() {
     Hasher::write_usize(ha, 0x42u);
 
     let hb = var Hasher::make_default();
-    let b8 = var [1u]u8{ 0x12_u8 };
+    let b8 = var Array$[u8, 1u]{ 0x12_u8 };
     let b16 = var u16::to_le_bytes(0x3456_u16);
     let b32 = var u32::to_le_bytes(0x789A_BCDE_u32);
-    let bus = var @bitcast([@sizeof(usize)]u8, 0x42u);
+    let bus = var @bitcast(Array$[u8, @sizeof(usize)], 0x42u);
     Hasher::write(hb, View$[u8]::from_array$[1u](b8));
     Hasher::write(hb, View$[u8]::from_array$[2u](b16));
     Hasher::write(hb, View$[u8]::from_array$[4u](b32));
@@ -51,7 +51,7 @@ func test_hasher_streaming_and_keys() {
     t_assert_eq$[u64](Hasher::finish(ha), Hasher::finish(hb), "Hasher write_u* matches LE bytes");
 
     // STD-19e: exhaustive write_u8/u16/u32/u64/usize across every initial tail alignment 0..=7
-    let pad = var [7u]u8{ 0xA1_u8, 0xB2_u8, 0xC3_u8, 0xD4_u8, 0xE5_u8, 0xF6_u8, 0x07_u8 };
+    let pad = var Array$[u8, 7u]{ 0xA1_u8, 0xB2_u8, 0xC3_u8, 0xD4_u8, 0xE5_u8, 0xF6_u8, 0x07_u8 };
     let align = var 0u;
     while (*align < 8u) {
         let prefix = View$[u8]{ data = pad[0u], len = *align };
@@ -76,8 +76,8 @@ func test_hasher_streaming_and_keys() {
         let r64b = var u64::to_le_bytes(v64b);
         let r32 = var u32::to_le_bytes(v32);
         let r16 = var u16::to_le_bytes(v16);
-        let r8 = var [1u]u8{ v8 };
-        let rus = var @bitcast([@sizeof(usize)]u8, 0x1357_2468u);
+        let r8 = var Array$[u8, 1u]{ v8 };
+        let rus = var @bitcast(Array$[u8, @sizeof(usize)], 0x1357_2468u);
         Hasher::write(h_ref, View$[u8]::from_array$[8u](r64a));
         Hasher::write(h_ref, View$[u8]::from_array$[8u](r64b));
         Hasher::write(h_ref, View$[u8]::from_array$[4u](r32));
@@ -95,7 +95,7 @@ func test_random_and_ranges() {
     let r = var test_rng_as_random(rng);
 
     // Random::fill deterministic non-zero output
-    let rbuf = var [16u]u8{ 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8 };
+    let rbuf = var Array$[u8, 16u]{ 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8 };
     Random::fill(r, Slice$[u8]::from_array$[16u](rbuf));
     let any_nz = var false;
     let fi = var 0u;
@@ -139,7 +139,7 @@ func test_random_and_ranges() {
     }
 
     // shuffle preserves multiset & choose returns element or None
-    let deck = var [8u]u32{ 0_u32, 1_u32, 2_u32, 3_u32, 4_u32, 5_u32, 6_u32, 7_u32 };
+    let deck = var Array$[u32, 8u]{ 0_u32, 1_u32, 2_u32, 3_u32, 4_u32, 5_u32, 6_u32, 7_u32 };
     let ds = Slice$[u32]::from_array$[8u](deck);
     Random::shuffle$[u32](r, ds);
     let mask = var 0_u32;
@@ -167,7 +167,7 @@ func test_random_chance_bad_args_trap() {
 // Custom sink for Writer::make verification
 @internal
 struct CountingSink {
-    out: [32u]u8,
+    out: Array$[u8, 32u],
     len: usize,
     drains: usize,
 }
@@ -195,7 +195,7 @@ func counting_sink_drain(ctx: &Opaque, w: &Writer, data: View$[u8]): Status {
 @test
 func test_writer_modes() {
     // from_array / from_slice / write: returns BufferTooSmall on overflow
-    let buf = var @uninit([8u]u8);
+    let buf = var @uninit(Array$[u8, 8u]);
     let w = var Writer::from_array$[8u](buf);
     t_assert_eq$[usize](Writer::cap(w), 8u, "writer cap");
     t_assert(Writer::write(w, String::as_view("ab")) is ::Success, "writer write");
@@ -217,7 +217,7 @@ func test_writer_modes() {
     t_assert_eq$[String](Writer::buffered_string(w), "中", "writer rune val");
 
     // Writer::from_slice direct
-    let sbuf = var @uninit([6u]u8);
+    let sbuf = var @uninit(Array$[u8, 6u]);
     let sw = var Writer::from_slice(Slice$[u8]::from_array$[6u](sbuf));
     t_assert(Writer::write_string(sw, "slice!") is ::Success, "from_slice write");
     t_assert_eq$[String](Writer::buffered_string(sw), "slice!", "from_slice content");
@@ -226,7 +226,7 @@ func test_writer_modes() {
     let sink = var @uninit(CountingSink);
     set sink.len = 0u;
     set sink.drains = 0u;
-    let stage = var @uninit([4u]u8);
+    let stage = var @uninit(Array$[u8, 4u]);
     let cw = var Writer::make(@bitcast(&Opaque, sink), counting_sink_drain, Slice$[u8]::from_array$[4u](stage));
     t_assert(Writer::write_string(cw, "hi") is ::Success, "custom small write");
     t_assert_eq$[usize](*(sink.drains), 0u, "staged without drain");
@@ -236,7 +236,7 @@ func test_writer_modes() {
     t_assert_eq$[String](String::from_view(View$[u8]{ data = sink.out[0u], len = *(sink.len) }), "hi world!", "custom sink full output");
 
     // Writer::truncating: keeps prefix & silently drops overflow
-    let tbuf = var @uninit([5u]u8);
+    let tbuf = var @uninit(Array$[u8, 5u]);
     let tw = var Writer::truncating(Slice$[u8]::from_array$[5u](tbuf));
     t_assert(Writer::write_string(tw, "hello world") is ::Success, "truncating ok");
     t_assert(Writer::write_string(tw, " more") is ::Success, "truncating more ok");
@@ -284,7 +284,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     t_assert(re_b is ::Error && (re_b as ::Error).kind == ErrorKind::EndOfStream, "empty reader EOF");
 
     // from_array + buffered + peek + consume + take_until + read
-    let raw_in = var [9u]u8{ b'k', b'=', b'v', b';', b'a', b'b', b'c', b'd', b'e' };
+    let raw_in = var Array$[u8, 9u]{ b'k', b'=', b'v', b';', b'a', b'b', b'c', b'd', b'e' };
     let ra = var Reader::from_array$[9u](raw_in);
     t_assert_eq$[usize](Reader::buffered(ra).len, 9u, "from_array buffered len");
     let pk = Reader::peek(ra);
@@ -294,14 +294,14 @@ func test_reader_memory_buffered_and_unbuffered() {
     let val = Reader::take_until(ra, b';');
     t_assert(val is ::Value && String::equal(String::from_view(val as ::Value), "v"), "take_until ;");
     Reader::consume(ra, 2u); // skip "ab"
-    let rd_dst = var @uninit([8u]u8);
+    let rd_dst = var @uninit(Array$[u8, 8u]);
     let rd_n = Reader::read(ra, Slice$[u8]::from_array$[8u](rd_dst));
     t_assert(rd_n is ::Value && (rd_n as ::Value) == 3u, "read remaining 3");
     t_assert_eq$[String](String::from_view(View$[u8]{ data = rd_dst[0u], len = 3u }), "cde", "read remaining val");
 
     // from_view + copy_to
     let rv = var Reader::from_view(String::as_view("copy_via_view"));
-    let copy_buf = var @uninit([32u]u8);
+    let copy_buf = var @uninit(Array$[u8, 32u]);
     let copy_w = var Writer::from_array$[32u](copy_buf);
     let copied = Reader::copy_to(rv, copy_w);
     t_assert(copied is ::Value && (copied as ::Value) == 13_u64, "copy_to count");
@@ -326,7 +326,7 @@ func test_reader_memory_buffered_and_unbuffered() {
         interrupt_every = 3u,
         calls = 0u,
     };
-    let rbuf = var @uninit([12u]u8);
+    let rbuf = var @uninit(Array$[u8, 12u]);
     let r = var Reader::make(@bitcast(&Opaque, src), chunked_fill, Slice$[u8]::from_array$[12u](rbuf));
     t_assert_eq$[usize](Reader::cap(r), 12u, "reader cap");
 
@@ -346,7 +346,7 @@ func test_reader_memory_buffered_and_unbuffered() {
 
     // skip + read_exact
     t_assert(Reader::skip(r, 6u) is ::Success, "reader skip SKIPME");
-    let tail_arr = var @uninit([4u]u8);
+    let tail_arr = var @uninit(Array$[u8, 4u]);
     t_assert(Reader::read_exact(r, Slice$[u8]::from_array$[4u](tail_arr)) is ::Success, "reader read_exact tail");
     t_assert_eq$[String](String::from_view(View$[u8]::from_array$[4u](tail_arr)), "tail", "tail value");
     let eof_ex = Reader::read_exact(r, Slice$[u8]::from_array$[4u](tail_arr));
@@ -365,7 +365,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     t_assert(fb is ::Value && (fb as ::Value) == b's', "unbuffered read_byte s");
     t_assert(Reader::skip(ur, 9u) is ::Success, "unbuffered skip");
 
-    let amem = var @uninit([1024u]u8);
+    let amem = var @uninit(Array$[u8, 1024u]);
     let arena = var FixedArena::from_array$[1024u](amem);
     let tracker = var tracking_alloc_make(FixedArena::as_allocator(arena));
     let out_buf = var Buffer::new(tracking_alloc_as_allocator(tracker));

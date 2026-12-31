@@ -169,13 +169,13 @@ static void test_names(void) {
         "let x: T = @foo(x)(y);",
         "let x: T = @foo(A::B);",
         "let x: T = @foo(&T);",
-        "let x: T = @foo([4]T);",
-        "let x: T = @foo([4]T{});",
+        "let x: T = @foo(Array$[T, 4u]);",
+        "let x: T = @foo(Array$[T, 4u]{});",
         "let x: T = @foo(&func());",
         "let x: T = A$[T,1+2,&U];",
         "let x: T = @unknown(1,2);",
-        "let x: T = @foo([4]T{}[0]);",
-        "let x: T = @foo([4]T{} == a);",
+        "let x: T = @foo(Array$[T, 4u]{}[0]);",
+        "let x: T = @foo(Array$[T, 4u]{} == a);",
     };
     const SyntaxKind expected_root_kinds[] = {
         SYNTAX_KIND_NAMED,
@@ -211,7 +211,7 @@ static void test_names(void) {
         } else if (i == 11) {
             TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_REFERENCE_TYPE, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
         } else if (i == 12) {
-            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_ARRAY_TYPE, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
+            TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
         } else if (i == 13) {
             TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_COMPOSITE_LITERAL_EXPR, ((const SyntaxBuiltinExpr *)d->initializer)->arguments.data[0]->kind);
         } else if (i == 14) {
@@ -240,15 +240,14 @@ static void test_types(void) {
         {"let x:&writeonly T;", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:&noaccess T;", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:& &T;", SYNTAX_KIND_REFERENCE_TYPE},
-        {"let x:[4]T;", SYNTAX_KIND_ARRAY_TYPE},
-        {"let x:[N+1]T;", SYNTAX_KIND_ARRAY_TYPE},
-        {"let x:[0]T;", SYNTAX_KIND_ARRAY_TYPE},
-        {"let x:[2][3]T;", SYNTAX_KIND_ARRAY_TYPE},
+        {"let x:Array$[T, 4u];", SYNTAX_KIND_NAMED},
+        {"let x:Array$[T, N+1];", SYNTAX_KIND_NAMED},
+        {"let x:Array$[Array$[T, 3u], 2u];", SYNTAX_KIND_NAMED},
         {"let x:&func();", SYNTAX_KIND_FUNC_TYPE},
         {"let x:&func(T,U)c:V;", SYNTAX_KIND_FUNC_TYPE},
         {"let x:& &func();", SYNTAX_KIND_REFERENCE_TYPE},
         {"let x:&func():&T;", SYNTAX_KIND_FUNC_TYPE},
-        {"let x:&readonly [4]T;", SYNTAX_KIND_REFERENCE_TYPE},
+        {"let x:&readonly Array$[T, 4u];", SYNTAX_KIND_REFERENCE_TYPE},
     };
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
@@ -263,12 +262,14 @@ static void test_types(void) {
         if (i == 3) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_READONLY, ((const SyntaxReferenceType *)d->type)->modifier);
         if (i == 4) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_WRITEONLY, ((const SyntaxReferenceType *)d->type)->modifier);
         if (i == 5) TEST_ASSERT_EQUAL_INT(SYNTAX_REFERENCE_MODIFIER_NOACCESS, ((const SyntaxReferenceType *)d->type)->modifier);
-        if (i == 13) TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxReferenceType *)d->type)->referenced_type->kind);
+        if (i == 12) TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_FUNC_TYPE, ((const SyntaxReferenceType *)d->type)->referenced_type->kind);
     }
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 
     test_assert_err_str("let x:&&T;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
+    test_assert_err_str("let x:[4]T;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
+    test_assert_err_str("let x:T=[4]T{};", SYNTAX_ERROR_EXPECTED_EXPRESSION, 8, 8);
 }
 
 /* Expressions (43) */
@@ -333,7 +334,7 @@ static void test_exprs(void) {
     test_assert_ok_str("let x: T = T{};");
     test_assert_ok_str("let x: T = T{1,2,};");
     test_assert_ok_str("let x: T = T{x=1,y=2,};");
-    test_assert_ok_str("let x: T = [2]T{1,2};");
+    test_assert_ok_str("let x: T = Array$[T, 2u]{1,2};");
     test_assert_ok_str("let x: T = f();");
     test_assert_ok_str("let x: T = !-a;");
 
@@ -638,7 +639,7 @@ static void test_generic_constraints(void) {
     test_assert_span(v->require_clauses.data[0]->span, 17, 31, "static condition");
 
     const SyntaxStructDecl *s = (const SyntaxStructDecl *)parse_single_decl(
-        sm, arena, "size.ae", "struct S$[N:usize] require (N>0u) {v:[N]u8}", SYNTAX_KIND_STRUCT_DECL
+        sm, arena, "size.ae", "struct S$[N:usize] require (N>0u) {v:Array$[u8, N]}", SYNTAX_KIND_STRUCT_DECL
     );
     TEST_ASSERT_EQUAL_size_t(1, s->require_clauses.count);
     const SyntaxStaticRequire *req = (const SyntaxStaticRequire *)s->require_clauses.data[0];
@@ -866,15 +867,15 @@ static void test_precedence_and_disambiguation_edges(void) {
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_DEREFERENCE, u3->op);
     }
 
-    /* Array composite literal as TypeOrExpr inside generic args and annotations */
+    /* Generic Array composite literal as TypeOrExpr inside generic args */
     {
         const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
-            sm, arena, "arr_arg.ae", "let x: A$[[2u]u8, [2u]u8{1u8, 2u8}[0u] + 1u8];", SYNTAX_KIND_LET_DECL
+            sm, arena, "arr_arg.ae", "let x: A$[Array$[u8, 2u], Array$[u8, 2u]{1u8, 2u8}[0u] + 1u8];", SYNTAX_KIND_LET_DECL
         );
         const SyntaxNamed *nm = (const SyntaxNamed *)d->type;
         const SyntaxNameSegment *seg = (const SyntaxNameSegment *)nm->segments.data[0];
         TEST_ASSERT_EQUAL_size_t(2u, seg->generic_arguments.count);
-        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_ARRAY_TYPE, seg->generic_arguments.data[0]->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, seg->generic_arguments.data[0]->kind);
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, seg->generic_arguments.data[1]->kind);
     }
 

@@ -617,8 +617,13 @@ static bool verify_simd_assoc_intrinsic_signature(
         args[1],
     };
     SemanticTypeId simd_u8 = sema_intern_sym_generic_app(ctx, ctx->core_simd_sym, u8_args, 2u);
-    SemanticTypeId arr_t = sema_intern_sym_array(ctx, tparam, &gp1->header);
-    SemanticTypeId arr_bool = sema_intern_sym_array(ctx, ctx->core_types.type_bool, &gp1->header);
+    if (ctx->core_array_sym == NULL) return false;
+    SemanticTypeId arr_t = sema_intern_sym_generic_app(ctx, ctx->core_array_sym, args, 2u);
+    SemaGenericArg bool_args[2] = {
+        {.is_const = false, .type_id = ctx->core_types.type_bool},
+        args[1],
+    };
+    SemanticTypeId arr_bool = sema_intern_sym_generic_app(ctx, ctx->core_array_sym, bool_args, 2u);
     SemanticTypeId ro_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, tparam);
     SemanticTypeId wo_t = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_WRITEONLY, tparam);
     SemanticTypeId usize_t = ctx->core_types.type_usize;
@@ -1107,7 +1112,32 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         }
     }
 
-    /* 5. Simd$[T, N] (62 intrinsics) & SimdMask$[T, N] (18 intrinsics) */
+    /* 5. Array$[T, N], Simd$[T, N] (62 intrinsics) & SimdMask$[T, N] (18 intrinsics) */
+    bool array_ok = false;
+    if (ctx->core_array_sym != NULL && ctx->core_array_sym->kind == SEMA_SYM_TYPE &&
+        ctx->core_array_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_array_sym->is_generic &&
+        ctx->core_array_sym->anns.is_intrinsic && !ctx->core_array_sym->anns.has_align &&
+        ctx->core_array_sym->ast_decl->kind == SYNTAX_KIND_STRUCT_DECL) {
+        const SyntaxStructDecl *asd = (const SyntaxStructDecl *)ctx->core_array_sym->ast_decl;
+        if (!asd->has_body && asd->generic_parameters.count == 2u && asd->require_clauses.count > 0u) {
+            const SyntaxGenericParameter *gp0 = (const SyntaxGenericParameter *)asd->generic_parameters.data[0];
+            const SyntaxGenericParameter *gp1 = (const SyntaxGenericParameter *)asd->generic_parameters.data[1];
+            if (gp0->type == NULL && gp1->type != NULL) {
+                SemanticTypeId len_tid = sema_resolve_type(
+                    ctx, ctx->core_array_sym->project_id, ctx->core_array_sym->unit_index,
+                    ctx->core_array_sym->owner_ns, ctx->core_array_sym->source, gp1->type, false, NULL, NULL
+                );
+                array_ok = (len_tid == ctx->core_types.type_usize);
+            }
+        }
+    }
+    if (!array_ok) {
+        sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ctx->core_project_id, 0,
+            ctx->core_array_sym ? ctx->core_array_sym->source : NULL,
+            ctx->core_array_sym ? ctx->core_array_sym->span : (Span){0, 0},
+            "missing or invalid core::Array$[T, N: usize] @intrinsic struct");
+    }
+
     bool simd_ok = (ctx->core_simd_sym != NULL && ctx->core_simd_sym->kind == SEMA_SYM_TYPE &&
                     ctx->core_simd_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_simd_sym->is_generic &&
                     ctx->core_simd_sym->anns.is_intrinsic && !ctx->core_simd_sym->anns.has_align &&
@@ -1237,7 +1267,7 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
                 sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
             }
             if (sym->kind == SEMA_SYM_TYPE) {
-                bool is_known_prim = (sym == ctx->core_simd_sym || sym == ctx->core_simd_mask_sym);
+                bool is_known_prim = (sym == ctx->core_array_sym || sym == ctx->core_simd_sym || sym == ctx->core_simd_mask_sym);
                 for (size_t p = 0; p < 13; ++p) {
                     if (ctx->core_prim_syms[p] == sym) is_known_prim = true;
                 }

@@ -21,7 +21,7 @@ func View$[T]::make(data: &readonly T, len: usize): View$[T] {
 }
 
 @public
-func View$[T]::from_array$[N: usize](arr: &readonly [N]T): View$[T] {
+func View$[T]::from_array$[N: usize](arr: &readonly Array$[T, N]): View$[T] {
     return View$[T]{ data = arr[0u], len = N };
 }
 

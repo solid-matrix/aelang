@@ -517,7 +517,7 @@ struct SemanticExpr {
         struct {
             const SemanticExpr *base;
             const SemanticExpr *index;
-            bool is_ref_projection; /* true when base is &[mod] [N]T, false when array value */
+            bool is_ref_projection; /* true when base is &[mod] Array$[T, N], false when array value */
             Span op_span;
         } index_expr;
         struct {
@@ -840,16 +840,16 @@ SemanticAnalyzeResult ae_semantic_analyze(
    - 校验全部声明注解的名称、实参形态、合法位置、重复与互斥约束，以及 `@intrinsic` 仅限 `core`；
    - 对 `@test` 与 `@expect_trap` / `@expect_trap("...")` 执行声明级注解与签名校验（仅限命名空间级非泛型无参无返回值默认调用约定有体函数，禁止与 `@public` 及 `@entry`/`@import`/`@export`/`@intrinsic` 混用，`@expect_trap` 仅允许附于 `@test` 且带参时须为非空单字符串字面量）；若当前构建为非测试构建或所属项目非入口项目，完成上述声明校验后直接忽略该 `@test` 声明，不登记入命名空间且不检查其函数体。
 2. **Stage 2 — `core` 契约校验与非泛型类型骨架 / 布局**
-   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`true`/`false`、`trap`、`String`/`View$[T]`/`StatusWith$[E]` 默认布局与字段/分支、19 个无符号位操作、1 个 `u64::mul_high`、2 个浮点 `sqrt`、7 个 `Memory` 非对齐/易失/块拷贝与填充内建、9 个 `Atomic` 屏障与自旋提示、54 个泛型 `Atomic` 原子访问内建，共 93 项 `@intrinsic` 函数）；
+   - 识别并验证 `core` 全部必需受信任声明（13 个基础 `@intrinsic struct`、`Array$[T, N: usize]`、`Simd$[T, N: usize]`、`SimdMask$[T, N: usize]`、`true`/`false`、`trap`、`String`/`View$[T]`/`StatusWith$[E]` 默认布局与字段/分支及各内建函数）；
    - 解析所有非泛型类型定义、字段/分支/枚举底层类型、`@align(N)` 与顶层声明签名；
    - 计算非泛型完整类型布局（检查按值包含环、`variant` 标签越界、`isize::MAX` 溢出与 `target.max_align` 上限），校验 `@public` 接口不泄露 `@internal` 名义类型与字段/关联声明可见性不宽于所属类型。
 3. **Stage 3 — 顶层常量求值、静态初值与 FFI 符号表**
    - 按需记忆化求值枚举成员、数组长度、顶层/关联普通 `let`、以及 `@static`/`@const`/`@thread_local` 初值（含三色依赖环检测，允许静态对象与函数相互取址）；
    - 校验单参 `@import("sym")` 与双参 `@import(lib_key, "sym")`（`lib_key` 仅在本项目生效 `libraries` 表查找，不参与普通作用域）；建立跨项目全局 C 逻辑符号表，统一在三平台校验：`@export` 唯一、`__ae_` 保留前缀、同符号声明种类一致（`func` vs `let`）、链接形态一致（`static` vs `dynamic`/`framework`）、禁止动态导入本构建 `@export`、禁止 `dynamic`/`framework` 符号参与编译期求值或任何静态初值；
-   - 校验所有显式 `cdecl` / `system` 声明与函数引用类型的 C ABI 合法性（禁直接 `[N]T`、递归禁 `variant`、递归禁默认调用约定 `&func`）。
+   - 校验所有显式 `cdecl` / `system` 声明与函数引用类型的 C ABI 合法性（禁直接 `Array$[T, N]`、递归禁 `variant`、递归禁默认调用约定 `&func`）。
 4. **Stage 4 — 泛型定义阶段检查（全量模板静态验证）**
    - 对全部泛型类型、泛型函数、泛型关联绑定与泛型关联函数执行不依赖具体实参的定义阶段检查（即使从未实例化也必须通过）；
-   - 符号化泛型类型/常量形参：不依赖泛型形参的静态约束与类型组成立即求值比对；含依赖常量表达式（如 `[N + 1u]u8` 与 `[1u + N]u8`）在结构框架相符时放行至实例化阶段；
+   - 符号化泛型类型/常量形参：不依赖泛型形参的静态约束与类型组成立即求值比对；含依赖常量表达式（如 `Array$[u8, N + 1u]` 与 `Array$[u8, 1u + N]`）在结构框架相符时放行至实例化阶段；
    - 校验能力约束 `require T::name(...)`（含对已知所属类型关联声明的递归能力约束与环检测）、定义处可见性、以及被必需编译期求值引用的局部 `let` 依赖链（遇运行期形参/局部依赖即报错）。
 5. **Stage 5 — 函数体检查、控制流与按需泛型单态化**
    - 检查所有非泛型函数体（按自底向上单遍定型、严格禁止遮蔽外层可见普通名、局部 `let` 惰性常量求值、`set`/`defer` 校验、结构化返回完备性与每块首条不可达语句 `SEMANTIC_INFO_UNREACHABLE_CODE`）；
@@ -897,14 +897,14 @@ SemanticAnalyzeResult ae_semantic_analyze(
 | `SEMANTIC-API-02` | 空指针、非法枚举、不支持的三元组（如 `macos-x86-msvc`）、缺少 `is_core`/`is_entry`、`project_id` 错位、非测试构建传 `is_test_unit = true`、空/重复 `library`/`embed` 键 | Debug 与 Release 均触发 `abort()` |
 | `SEMANTIC-NS-01` | 目录命名空间、`core` 仅挂载含公开后代子命名空间、生产与测试源码共享命名空间、`@public`/`@internal` 跨项目边界、非传递类型值允许访问公开字段但禁止直接命名类型 | 合法访问通过；越权访问报 `103`；直接命名未依赖类型报 `102` |
 | `SEMANTIC-NS-02` | 同作用域重名、依赖键/根子目录/`core` 挂载名冲突、局部/形参/子命名空间遮蔽根级或外层可见名称、`@public` 签名泄露 `@internal` 类型 | 分别报 `100`、`101`、`104` |
-| `SEMANTIC-TYPE-01` | `linux-x86-gnu`（`i64` 4B 对齐）、`windows-x86-msvc`（`i64` 8B 对齐）、`linux-x86_64-gnu` 下 `struct`/`union`/`variant`/`enum`/`[N]T` 布局；`@align(N)` 合法与超 Windows PE `4096` / Mach-O `32768` 上限 | 布局字段与目标表完全一致；超目标对齐报 `211`；超 `isize::MAX` 报 `212` |
+| `SEMANTIC-TYPE-01` | `linux-x86-gnu`（`i64` 4B 对齐）、`windows-x86-msvc`（`i64` 8B 对齐）、`linux-x86_64-gnu` 下 `struct`/`union`/`variant`/`enum`/`Array$[T, N]` 布局；`@align(N)` 合法与超 Windows PE `4096` / Mach-O `32768` 上限 | 布局字段与目标表完全一致；超目标对齐报 `211`；超 `isize::MAX` 报 `212` |
 | `SEMANTIC-TYPE-02` | 空 `struct {}`/`union {}`/`variant {}`、无定义体 `union U;`/`variant V: u8;`/`enum E: u32;`、不完整 `struct` 误用与作泛型实参、按值包含环、`variant` 标签溢出 | 分别报 `200`、`201`、`202`、`203`、`204`、`206`（`enum E: u32 {}` 与 `Option$[&Opaque]` 合法） |
 | `SEMANTIC-CONST-01` | 顶层/关联常量、枚举前向引用与依赖环、静态对象相互取址、`@thread_local` 地址禁入静态初值、局部 `let` 常量链与短路右侧非法构成、非零 `@bitcast` MMIO 地址与零地址投影禁令 | 合法场景通过且纯值绑定不入 `globals`；环报 `301`；零地址投影报 `302`；非法静初值报 `303` |
 | `SEMANTIC-CONST-02` | 精确十进制浮点舍入（次正规数、溢出无穷、非零下溢零）、算术 NaN 标为位未确定、`@bitcast` 与 `union` 字节序列化、`@zeroed(Padded)` 直接 `@bitcast` 合法但绑定至 `let` 后填充未确定报 `309` | 精确命中 `402` 与 `309`，`float_bits` 无损保留确定位模式 |
 | `SEMANTIC-CONST-03` | `@target_os`/`@target_arch`/`@target_abi`/`@build_mode`、`@line`/`@column`/`@function`/`@location`（含泛型实例化取书写位置与非字面量报错）、`@embed("key")` 跨项目按定义所属项目查找与 `rodata` 去重 | 合法结果折叠入 `rodata` 与 `SEMANTIC_EXPR_CONST`；缺失键报 `307`；非法参数报 `306` |
 | `SEMANTIC-EXPR-01` | 无后缀整数字面量与 `-128i8`/`-(128i8)`、复合字面量乱序字段保留源码求值序、`&T` 权限收窄显式生成 `REF_NARROW`、`set` 校验可写数据引用、`is`/`as`、`debug` 投影标记 `is_ref_projection` | 精确产出预期 Typed HIR，越界字面量报 `402`，写只读引用报 `407`/`408` |
 | `SEMANTIC-STMT-01` | 局部 `let` 省略 `: Type`（字面量/表达式/`var`/`var @uninit`/`@filled`/泛型/常量链/显式权限收窄/无返回值报错）、返回完备性、`: never` 函数禁 `return`、循环外 `break`/`continue`、`defer` 禁嵌套与逃逸、`if (false)` 不剪枝且不报不可达、`return` 后首条不可达报 `SEMANTIC_INFO_UNREACHABLE_CODE`（不阻断 `program` 产出）、返回局部地址合法 | 精确匹配预期类型与 `500`–`504`、`550`（`INFO`） |
-| `SEMANTIC-GEN-01` | 泛型定义阶段全检（含未实例化错误、局部 `let` 依赖运行期形参报错、`[N+1u]u8` 与 `[1u+N]u8` 定义期放行与实例化精确校验、泛型类型递归实例化同参合法/异参报 `607`、无限递归函数实例化触上限报 `608`） | 精准捕获所有定义期与实例化期错误 |
+| `SEMANTIC-GEN-01` | 泛型定义阶段全检（含未实例化错误、局部 `let` 依赖运行期形参报错、`Array$[u8, N+1u]` 与 `Array$[u8, 1u+N]` 定义期放行与实例化精确校验、泛型类型递归实例化同参合法/异参报 `607`、无限递归函数实例化触上限报 `608`） | 精准捕获所有定义期与实例化期错误 |
 | `SEMANTIC-GEN-02` | `require (条件)`、`require T::name(...)`（含关联函数自身无泛型形参但属泛型类型、直接调用点所属项目可见性不穿透外层调用方、定义期与实例化期约束环检测） | 合法实例化通过；违规分别报 `603`–`606` |
 | `SEMANTIC-FFI-01` | 单参 `@import("sym")`（`IMPORT_STATIC`）、双参 `@import(lib_key, "sym")`（按 `[library]` 精确区分 `IMPORT_STATIC`/`IMPORT_DYNAMIC` 且 `lib_key` 不受普通作用域遮蔽）、`@export` 仅入口项目置 `is_entry_project = true` | 准确生成链接属性；未生效库键报 `701`；动态导入符号入静初值报 `303` |
 | `SEMANTIC-FFI-02` | 跨项目重复 `@export`（`704`）、`__ae_` 导出禁止（`700`）、同符号 `func`/`let` 冲突与静/动态形态冲突及动态导入本构建 `@export`（`705`）、C ABI 直接数组/递归 `variant`/递归默认调用约定 `&func`（`703`）、入口与测试构建 `@entry` 规则 | 三平台统一精准拦截 |

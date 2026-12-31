@@ -26,7 +26,9 @@ static bool is_record_type_any(const SemaContext *ctx, SemanticTypeId tid, bool 
     if (sema_tid_is_symbolic(tid)) {
         const SemaSymType *st = sema_get_sym_type(ctx, tid);
         if (st != NULL && st->kind == SEMA_SYMTYPE_GENERIC_APP) {
-            SyntaxKind k = st->data.generic_app.template_sym->ast_decl->kind;
+            const SemaSymbol *tsym = st->data.generic_app.template_sym;
+            if (tsym->anns.is_intrinsic) return false;
+            SyntaxKind k = tsym->ast_decl->kind;
             if (k == SYNTAX_KIND_STRUCT_DECL) return true;
             if (k == SYNTAX_KIND_UNION_DECL) {
                 if (out_is_union != NULL) *out_is_union = true;

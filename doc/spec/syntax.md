@@ -176,29 +176,26 @@ AtArguments = "(" [ TypeOrExpr { "," TypeOrExpr } ] ")" .
 ### 类型与表达式的消歧
 
 ```ebnf
-TypeOrExpr = ReferenceType | ArrayType | FuncType | Expr .
+TypeOrExpr = ReferenceType | FuncType | Expr .
 ```
 
-泛型实参与 `AtArguments` 中的实参共用 `TypeOrExpr`。独立名称路径按 `Expr` 解析为 `Named`，其含义由语义分析确定。
-
-对于以数组类型开头的实参，若该类型的后继记号为 `{`，则整个实参按以数组复合字面量开头的表达式解析。否则，该数组类型本身构成实参。
+泛型实参与 `AtArguments` 中的实参共用 `TypeOrExpr`。独立名称路径按 `Expr` 解析为 `Named`（含 `Array$[T, N]` 等泛型类型及其复合字面量 `Array$[T, N]{ ... }`），其含义由语义分析确定。
 
 | 实参 | 语法结构 |
 | --- | --- |
 | `T` | 名称路径 |
 | `&T` | 数据引用类型 |
 | `&func(T): T` | 函数引用类型 |
-| `[4u]T` | 数组类型 |
-| `[1u]T{ x }` | 数组复合字面量 |
-| `[1u]T{ x }[0u]` | 下标表达式 |
+| `Array$[T, 4u]` | 名称路径（泛型固定数组类型） |
+| `Array$[T, 1u]{ x }` | 复合字面量 |
+| `Array$[T, 1u]{ x }[0u]` | 下标表达式 |
 
 ## 类型
 
 ```ebnf
-Type          = Named | ReferenceType | ArrayType | FuncType .
+Type          = Named | ReferenceType | FuncType .
 
 ReferenceType = "&" [ "readonly" | "writeonly" | "noaccess" ] Type .
-ArrayType     = "[" Expr "]" Type .
 FuncType      = "&" "func" "(" [ Type { "," Type } ] ")" [ CallConv ] [ ":" ( Type | "never" ) ] .
 ```
 
@@ -343,7 +340,7 @@ PostfixCall        = "(" [ Expr { "," Expr } ] ")" .
 PrimaryExpr        = LitExpr | Named | BuiltinExpr | "(" Expr ")" .
 LitExpr            = int_lit | float_lit | byte_lit | rune_lit | string_lit | CompositeLit .
 
-CompositeLit       = ( Named | ArrayType ) "{" [ NamedElements | PositionalElements ] "}" .
+CompositeLit       = Named "{" [ NamedElements | PositionalElements ] "}" .
 NamedElements      = NamedElement { "," NamedElement } [ "," ] .
 NamedElement       = identifier "=" Expr .
 PositionalElements = Expr { "," Expr } [ "," ] .

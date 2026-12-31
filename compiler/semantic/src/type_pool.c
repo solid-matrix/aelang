@@ -201,10 +201,17 @@ bool sema_unpack_array_type(
 ) {
     if (sema_tid_is_symbolic(tid)) {
         const SemaSymType *st = sema_get_sym_type(ctx, tid);
-        if (st != NULL && st->kind == SEMA_SYMTYPE_ARRAY) {
-            *out_elem = st->data.array_info.elem_tid;
-            *out_has_len = st->data.array_info.has_concrete_len;
-            *out_len = st->data.array_info.concrete_len;
+        if (st != NULL && st->kind == SEMA_SYMTYPE_GENERIC_APP &&
+            ctx->core_array_sym != NULL &&
+            st->data.generic_app.template_sym == ctx->core_array_sym &&
+            st->data.generic_app.arg_count == 2u &&
+            !st->data.generic_app.args[0].is_const &&
+            st->data.generic_app.args[1].is_const) {
+            *out_elem = st->data.generic_app.args[0].type_id;
+            *out_has_len = !st->data.generic_app.args[1].is_dependent;
+            *out_len = st->data.generic_app.args[1].is_dependent
+                           ? 0u
+                           : st->data.generic_app.args[1].const_usize;
             return true;
         }
         return false;
@@ -393,15 +400,6 @@ static uint64_t hash_sym_type(const SemaSymType *st) {
             }
         }
         break;
-    case SEMA_SYMTYPE_ARRAY:
-        h = ae_hash_u32(h, st->data.array_info.elem_tid);
-        h = ae_hash_u32(h, st->data.array_info.has_concrete_len ? 1u : 0u);
-        if (st->data.array_info.has_concrete_len) {
-            h = ae_hash_u64(h, st->data.array_info.concrete_len);
-        } else {
-            h = ae_hash_ptr(h, st->data.array_info.len_expr);
-        }
-        break;
     case SEMA_SYMTYPE_REFERENCE:
         h = ae_hash_u32(h, (uint32_t)st->data.ref_info.modifier);
         h = ae_hash_u32(h, st->data.ref_info.pointee_tid);
@@ -449,15 +447,6 @@ static bool sym_type_eq(const void *eq_ctx, uint32_t existing_idx, const void *k
             }
         }
         return true;
-    case SEMA_SYMTYPE_ARRAY:
-        if (a->data.array_info.elem_tid != b->data.array_info.elem_tid ||
-            a->data.array_info.has_concrete_len != b->data.array_info.has_concrete_len) {
-            return false;
-        }
-        if (a->data.array_info.has_concrete_len) {
-            return a->data.array_info.concrete_len == b->data.array_info.concrete_len;
-        }
-        return a->data.array_info.len_expr == b->data.array_info.len_expr;
     case SEMA_SYMTYPE_REFERENCE:
         return a->data.ref_info.modifier == b->data.ref_info.modifier &&
                a->data.ref_info.pointee_tid == b->data.ref_info.pointee_tid;
@@ -484,10 +473,6 @@ typedef struct SemaTypeInternKey {
             SemanticTypeId pointee;
         } ref_info;
         struct {
-            SemanticTypeId elem_tid;
-            uint64_t length;
-        } array_info;
-        struct {
             const SemanticTypeId *params;
             size_t param_count;
             SemanticCallConv cc;
@@ -502,9 +487,6 @@ static uint64_t hash_type_intern_key(const SemaTypeInternKey *k) {
     if (k->kind == SEMANTIC_TYPE_REFERENCE) {
         h = ae_hash_u32(h, (uint32_t)k->data.ref_info.modifier);
         h = ae_hash_u32(h, k->data.ref_info.pointee);
-    } else if (k->kind == SEMANTIC_TYPE_ARRAY) {
-        h = ae_hash_u32(h, k->data.array_info.elem_tid);
-        h = ae_hash_u64(h, k->data.array_info.length);
     } else if (k->kind == SEMANTIC_TYPE_FUNCTION) {
         h = ae_hash_u32(h, (uint32_t)k->data.func_info.cc);
         h = ae_hash_u32(h, (uint32_t)k->data.func_info.ret_kind);
@@ -525,10 +507,6 @@ static bool type_intern_eq(const void *eq_ctx, uint32_t existing_idx, const void
     if (k->kind == SEMANTIC_TYPE_REFERENCE) {
         return t->data.ref_info.modifier == k->data.ref_info.modifier &&
                t->data.ref_info.pointee_type_id == k->data.ref_info.pointee;
-    }
-    if (k->kind == SEMANTIC_TYPE_ARRAY) {
-        return t->data.array_info.element_type_id == k->data.array_info.elem_tid &&
-               t->data.array_info.length == k->data.array_info.length;
     }
     if (k->kind == SEMANTIC_TYPE_FUNCTION) {
         if (t->data.func_info.call_conv != k->data.func_info.cc ||
@@ -597,29 +575,6 @@ SemanticTypeId sema_intern_sym_generic_app(
     return sema_make_sym_tid(idx);
 }
 
-SemanticTypeId sema_intern_sym_array(
-    SemaContext *ctx,
-    SemanticTypeId elem_tid,
-    const SyntaxNode *len_expr
-) {
-    SemaSymType st;
-    memset(&st, 0, sizeof(st));
-    st.kind = SEMA_SYMTYPE_ARRAY;
-    st.data.array_info.elem_tid = elem_tid;
-    st.data.array_info.has_concrete_len = false;
-    st.data.array_info.concrete_len = 0;
-    st.data.array_info.len_expr = len_expr;
-    uint64_t h = hash_sym_type(&st);
-    uint32_t found = ae_hash_index_find(&ctx->sym_type_index, h, &st, sym_type_eq, ctx);
-    if (found != AE_HASH_INDEX_EMPTY) {
-        return sema_make_sym_tid(found);
-    }
-    uint32_t idx = (uint32_t)ctx->sym_types.count;
-    sema_symtype_vec_push(&ctx->sym_types, st);
-    ae_hash_index_insert_unique(&ctx->sym_type_index, h, idx);
-    return sema_make_sym_tid(idx);
-}
-
 SemanticTypeId sema_intern_ref(
     SemaContext *ctx,
     SyntaxReferenceModifier mod,
@@ -674,83 +629,6 @@ SemanticTypeId sema_intern_ref(
         mp,
         (int)(pt != NULL ? pt->debug_name.length : 1),
         pt != NULL ? (const char *)pt->debug_name.data : "?"
-    );
-    sema_type_vec_push(&ctx->types, t);
-    ae_hash_index_insert_unique(&ctx->type_intern_index, h, (uint32_t)t.id);
-    return t.id;
-}
-
-SemanticTypeId sema_intern_array(
-    SemaContext *ctx,
-    SemanticTypeId elem_tid,
-    uint64_t length,
-    const Source *src,
-    uint32_t project_id,
-    uint32_t unit_index,
-    Span span
-) {
-    if (!sema_tid_is_valid(elem_tid)) return SEMANTIC_INVALID_ID;
-    if (length == 0u) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ARRAY_LENGTH, project_id, unit_index, src, span);
-        return SEMANTIC_INVALID_ID;
-    }
-    if (sema_tid_is_symbolic(elem_tid)) {
-        SemaSymType st;
-        memset(&st, 0, sizeof(st));
-        st.kind = SEMA_SYMTYPE_ARRAY;
-        st.data.array_info.elem_tid = elem_tid;
-        st.data.array_info.has_concrete_len = true;
-        st.data.array_info.concrete_len = length;
-        uint64_t h = hash_sym_type(&st);
-        uint32_t found = ae_hash_index_find(&ctx->sym_type_index, h, &st, sym_type_eq, ctx);
-        if (found != AE_HASH_INDEX_EMPTY) {
-            return sema_make_sym_tid(found);
-        }
-        uint32_t idx = (uint32_t)ctx->sym_types.count;
-        sema_symtype_vec_push(&ctx->sym_types, st);
-        ae_hash_index_insert_unique(&ctx->sym_type_index, h, idx);
-        return sema_make_sym_tid(idx);
-    }
-
-    const SemanticType *et = sema_get_type(ctx, elem_tid);
-    if (et == NULL || !et->is_complete) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, project_id, unit_index, src, span);
-        return SEMANTIC_INVALID_ID;
-    }
-    if (et->size == 0u) return SEMANTIC_INVALID_ID;
-
-    if (length > ctx->target.max_type_size / et->size) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_LAYOUT_SIZE_OVERFLOW, project_id, unit_index, src, span);
-        return SEMANTIC_INVALID_ID;
-    }
-    uint64_t total_size = length * et->size;
-
-    SemaTypeInternKey key;
-    memset(&key, 0, sizeof(key));
-    key.kind = SEMANTIC_TYPE_ARRAY;
-    key.data.array_info.elem_tid = elem_tid;
-    key.data.array_info.length = length;
-    uint64_t h = hash_type_intern_key(&key);
-    uint32_t found = ae_hash_index_find(&ctx->type_intern_index, h, &key, type_intern_eq, ctx);
-    if (found != AE_HASH_INDEX_EMPTY) {
-        return ctx->types.data[found].id;
-    }
-
-    SemanticType t;
-    memset(&t, 0, sizeof(t));
-    t.id = (SemanticTypeId)ctx->types.count;
-    t.kind = SEMANTIC_TYPE_ARRAY;
-    t.size = total_size;
-    t.align = et->align;
-    t.is_complete = true;
-    t.data.array_info.element_type_id = elem_tid;
-    t.data.array_info.length = length;
-    t.debug_name = sema_arena_printf(
-        ctx->result_arena,
-        "[%llu]%.*s",
-        (unsigned long long)length,
-        (int)et->debug_name.length,
-        et->debug_name.data
     );
     sema_type_vec_push(&ctx->types, t);
     ae_hash_index_insert_unique(&ctx->type_intern_index, h, (uint32_t)t.id);

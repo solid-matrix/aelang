@@ -4,7 +4,7 @@
 @internal @const
 let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = var @bitcast(
     Simd$[u8, 16u],
-    [16u]u8{
+    Array$[u8, 16u]{
         10_u8,
         11_u8,
         12_u8,
@@ -27,7 +27,7 @@ let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = var @bitcast(
 @internal @const
 let CONST_MASK_U32_4: &readonly SimdMask$[u32, 4u] = var @bitcast(
     SimdMask$[u32, 4u],
-    [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0xFFFF_FFFF_u32, 0_u32 }
+    Array$[u32, 4u]{ 0xFFFF_FFFF_u32, 0_u32, 0xFFFF_FFFF_u32, 0_u32 }
 );
 
 @internal
@@ -80,7 +80,7 @@ func test_simd_layout_and_const() {
 @test
 func test_simd_load_store_array_bitcast() {
     // 128-bit aligned & unaligned load/store
-    let raw = var [20u]u8{
+    let raw = var Array$[u8, 20u]{
         0_u8,
         1_u8,
         2_u8,
@@ -107,7 +107,7 @@ func test_simd_load_store_array_bitcast() {
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 0u), 3_u8, "uload[0]");
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(vu, 15u), 18_u8, "uload[15]");
 
-    let out_buf = var [20u]u8{
+    let out_buf = var Array$[u8, 20u]{
         0_u8,
         0_u8,
         0_u8,
@@ -136,7 +136,7 @@ func test_simd_load_store_array_bitcast() {
     t_assert_eq$[u8](*out_buf[17u], 0_u8, "ustore guard[17]");
 
     // Aligned load/store via `var Simd` backing
-    let aligned_slot = var Simd$[f32, 8u]::from_array([8u]f32{
+    let aligned_slot = var Simd$[f32, 8u]::from_array(Array$[f32, 8u]{
         1.0_f32,
         2.0_f32,
         3.0_f32,
@@ -156,7 +156,7 @@ func test_simd_load_store_array_bitcast() {
     t_assert(Simd$[f32, 8u]::equal(*dst_slot, loaded), "256b aligned store");
 
     // 512-bit from_array / to_array & mem_agg <-> vector @bitcast
-    let a16 = [16u]i32{
+    let a16 = Array$[i32, 16u]{
         1,
         2,
         3,
@@ -177,7 +177,7 @@ func test_simd_load_store_array_bitcast() {
     let v16 = Simd$[i32, 16u]::from_array(a16);
     let v16_bc = @bitcast(Simd$[i32, 16u], a16);
     t_assert(Simd$[i32, 16u]::equal(v16, v16_bc), "512b array->simd bitcast");
-    let a16_back = @bitcast([16u]i32, v16);
+    let a16_back = @bitcast(Array$[i32, 16u], v16);
     t_assert_eq$[i32](a16_back[0u], 1, "512b simd->array bitcast[0]");
     t_assert_eq$[i32](a16_back[15u], 16, "512b simd->array bitcast[15]");
 
@@ -190,8 +190,8 @@ func test_simd_load_store_array_bitcast() {
 @test
 func test_simd_int_arith_bitwise_shifts() {
     // Signed i32x4 arithmetic, wrapping, saturating, bitwise, shifts
-    let a = Simd$[i32, 4u]::from_array([4u]i32{ -10, 0, 10, i32::MIN });
-    let b = Simd$[i32, 4u]::from_array([4u]i32{ 3, -5, 20, -1 });
+    let a = Simd$[i32, 4u]::from_array(Array$[i32, 4u]{ -10, 0, 10, i32::MIN });
+    let b = Simd$[i32, 4u]::from_array(Array$[i32, 4u]{ 3, -5, 20, -1 });
 
     let sum = Simd$[i32, 4u]::add(a, b);
     t_assert_eq$[i32](Simd$[i32, 4u]::extract(sum, 0u), -7, "i32 add[0]");
@@ -226,8 +226,8 @@ func test_simd_int_arith_bitwise_shifts() {
     t_assert_eq$[u32](Simd$[u32, 4u]::extract(lsr, 0u), 0x4000_0000_u32, "u32 lshr");
 
     // Lane-varying shifts mask by BITS - 1 (no UB for counts >= BITS)
-    let lv = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 1_u32, 0x80_u32, 0x80_u32 });
-    let cnt = Simd$[u32, 4u]::from_array([4u]u32{ 4_u32, 33_u32, 3_u32, 34_u32 });
+    let lv = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 1_u32, 1_u32, 0x80_u32, 0x80_u32 });
+    let cnt = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 4_u32, 33_u32, 3_u32, 34_u32 });
     let shl_l = Simd$[u32, 4u]::shift_left_lanes(lv, cnt);
     let shr_l = Simd$[u32, 4u]::shift_right_lanes(lv, cnt);
     t_assert_eq$[u32](Simd$[u32, 4u]::extract(shl_l, 0u), 16_u32, "shl_lanes[0]");
@@ -254,7 +254,7 @@ func test_simd_int_arith_bitwise_shifts() {
 
 @test
 func test_simd_float_ieee_semantics() {
-    let a = Simd$[f32, 4u]::from_array([4u]f32{ 4.0_f32, 9.0_f32, 16.0_f32, 25.0_f32 });
+    let a = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 4.0_f32, 9.0_f32, 16.0_f32, 25.0_f32 });
     let s = Simd$[f32, 4u]::sqrt(a);
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 0u), 2.0_f32, "sqrt[0]");
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 3u), 5.0_f32, "sqrt[3]");
@@ -263,16 +263,16 @@ func test_simd_float_ieee_semantics() {
     t_assert(Simd$[f32, 4u]::equal(q, s), "div exact");
 
     let fma = Simd$[f32, 4u]::mul_add(
-        Simd$[f32, 4u]::from_array([4u]f32{ 2.0_f32, 3.0_f32, 4.0_f32, 5.0_f32 }),
-        Simd$[f32, 4u]::from_array([4u]f32{ 10.0_f32, 20.0_f32, 30.0_f32, 40.0_f32 }),
+        Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 2.0_f32, 3.0_f32, 4.0_f32, 5.0_f32 }),
+        Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 10.0_f32, 20.0_f32, 30.0_f32, 40.0_f32 }),
         Simd$[f32, 4u]::splat(1.0_f32)
     );
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(fma, 0u), 21.0_f32, "mul_add[0]");
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(fma, 3u), 201.0_f32, "mul_add[3]");
 
     // NaN, INF, -0.0 / +0.0 semantics for min/max/predicates/comparisons
-    let lhs = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, 3.0_f32, -0.0_f32, f32::INF });
-    let rhs = Simd$[f32, 4u]::from_array([4u]f32{ 5.0_f32, f32::NAN, 0.0_f32, -2.0_f32 });
+    let lhs = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ f32::NAN, 3.0_f32, -0.0_f32, f32::INF });
+    let rhs = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 5.0_f32, f32::NAN, 0.0_f32, -2.0_f32 });
 
     let mn = Simd$[f32, 4u]::min(lhs, rhs);
     let mx = Simd$[f32, 4u]::max(lhs, rhs);
@@ -296,7 +296,7 @@ func test_simd_float_ieee_semantics() {
     t_assert_eq$[u64](SimdMask$[f32, 4u]::to_bitmask(ne_self), 0b0001_u64, "NaN != NaN true");
 
     // Clamp & f64x4 (256-bit)
-    let d = Simd$[f64, 4u]::from_array([4u]f64{ -5.0_f64, 0.5_f64, 1.5_f64, 10.0_f64 });
+    let d = Simd$[f64, 4u]::from_array(Array$[f64, 4u]{ -5.0_f64, 0.5_f64, 1.5_f64, 10.0_f64 });
     let dc = Simd$[f64, 4u]::clamp(d, Simd$[f64, 4u]::splat(0.0_f64), Simd$[f64, 4u]::splat(2.0_f64));
     t_assert_eq$[f64](Simd$[f64, 4u]::extract(dc, 0u), 0.0_f64, "f64 clamp[0]");
     t_assert_eq$[f64](Simd$[f64, 4u]::extract(dc, 1u), 0.5_f64, "f64 clamp[1]");
@@ -305,8 +305,8 @@ func test_simd_float_ieee_semantics() {
 
 @test
 func test_simd_masks_and_select() {
-    let a = Simd$[i32, 4u]::from_array([4u]i32{ 1, 5, 3, 8 });
-    let b = Simd$[i32, 4u]::from_array([4u]i32{ 2, 5, 1, 9 });
+    let a = Simd$[i32, 4u]::from_array(Array$[i32, 4u]{ 1, 5, 3, 8 });
+    let b = Simd$[i32, 4u]::from_array(Array$[i32, 4u]{ 2, 5, 1, 9 });
     let m_lt = Simd$[i32, 4u]::lanes_less_than(a, b);
     let m_le = Simd$[i32, 4u]::lanes_less_equal(a, b);
     let m_gt = Simd$[i32, 4u]::lanes_greater_than(a, b);
@@ -337,7 +337,7 @@ func test_simd_masks_and_select() {
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(sel, 3u), 100.0_f32, "select[3]");
 
     // Mask array round-trip for small (N=2) and 512-bit (N=64, >16B sret!)
-    let m2 = SimdMask$[f64, 2u]::from_array([2u]bool{ true, false });
+    let m2 = SimdMask$[f64, 2u]::from_array(Array$[bool, 2u]{ true, false });
     let m2_arr = SimdMask$[f64, 2u]::to_array(m2);
     t_assert(m2_arr[0u] && !m2_arr[1u], "m2 array roundtrip");
 
@@ -371,30 +371,30 @@ func test_simd_masks_and_select() {
 @test
 func test_simd_reductions_shuffles_swizzle_halves() {
     // Reductions
-    let vi = Simd$[i32, 8u]::from_array([8u]i32{ 1, -2, 3, -4, 5, -6, 7, 8 });
+    let vi = Simd$[i32, 8u]::from_array(Array$[i32, 8u]{ 1, -2, 3, -4, 5, -6, 7, 8 });
     t_assert_eq$[i32](Simd$[i32, 8u]::reduce_add(vi), 12, "i32x8 reduce_add");
     t_assert_eq$[i32](Simd$[i32, 8u]::reduce_min(vi), -6, "i32x8 reduce_min");
     t_assert_eq$[i32](Simd$[i32, 8u]::reduce_max(vi), 8, "i32x8 reduce_max");
 
-    let vb = Simd$[u32, 4u]::from_array([4u]u32{ 0b1110_u32, 0b1101_u32, 0b1011_u32, 0b0111_u32 });
+    let vb = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 0b1110_u32, 0b1101_u32, 0b1011_u32, 0b0111_u32 });
     t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_and(vb), 0b0000_u32, "reduce_bit_and");
     t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_or(vb), 0b1111_u32, "reduce_bit_or");
     t_assert_eq$[u32](Simd$[u32, 4u]::reduce_bit_xor(vb), 0b1111_u32, "reduce_bit_xor");
 
-    let vf = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, -0.0_f32, 0.0_f32, 4.5_f32 });
+    let vf = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ f32::NAN, -0.0_f32, 0.0_f32, 4.5_f32 });
     t_assert_eq$[u32](@bitcast(u32, Simd$[f32, 4u]::reduce_min(vf)), 0x8000_0000_u32, "f32 reduce_min -0.0");
     t_assert_eq$[f32](Simd$[f32, 4u]::reduce_max(vf), 4.5_f32, "f32 reduce_max");
-    let vf_sum = Simd$[f32, 4u]::from_array([4u]f32{ 1.5_f32, 2.5_f32, 3.0_f32, 4.0_f32 });
+    let vf_sum = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 1.5_f32, 2.5_f32, 3.0_f32, 4.0_f32 });
     t_assert_eq$[f32](Simd$[f32, 4u]::reduce_add(vf_sum), 11.0_f32, "f32 reduce_add");
 
     // Shuffles
-    let x = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
-    let y = Simd$[u32, 4u]::from_array([4u]u32{ 10_u32, 20_u32, 30_u32, 40_u32 });
+    let x = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 1_u32, 2_u32, 3_u32, 4_u32 });
+    let y = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 10_u32, 20_u32, 30_u32, 40_u32 });
 
     let il = Simd$[u32, 4u]::interleave_low(x, y);
     let ih = Simd$[u32, 4u]::interleave_high(x, y);
-    t_assert(Simd$[u32, 4u]::equal(il, Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 10_u32, 2_u32, 20_u32 })), "interleave_low");
-    t_assert(Simd$[u32, 4u]::equal(ih, Simd$[u32, 4u]::from_array([4u]u32{ 3_u32, 30_u32, 4_u32, 40_u32 })), "interleave_high");
+    t_assert(Simd$[u32, 4u]::equal(il, Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 1_u32, 10_u32, 2_u32, 20_u32 })), "interleave_low");
+    t_assert(Simd$[u32, 4u]::equal(ih, Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 3_u32, 30_u32, 4_u32, 40_u32 })), "interleave_high");
 
     let de = Simd$[u32, 4u]::deinterleave_even(il, ih);
     let do_ = Simd$[u32, 4u]::deinterleave_odd(il, ih);
@@ -402,17 +402,17 @@ func test_simd_reductions_shuffles_swizzle_halves() {
     t_assert(Simd$[u32, 4u]::equal(do_, y), "deinterleave_odd");
 
     let rev = Simd$[u32, 4u]::reverse(x);
-    t_assert(Simd$[u32, 4u]::equal(rev, Simd$[u32, 4u]::from_array([4u]u32{ 4_u32, 3_u32, 2_u32, 1_u32 })), "reverse");
+    t_assert(Simd$[u32, 4u]::equal(rev, Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 4_u32, 3_u32, 2_u32, 1_u32 })), "reverse");
 
     let sl = Simd$[u32, 4u]::splat_lane$[2u](x);
     t_assert(Simd$[u32, 4u]::equal(sl, Simd$[u32, 4u]::splat(3_u32)), "splat_lane");
 
     let rot = Simd$[u32, 4u]::rotate_left$[1u](x);
-    t_assert(Simd$[u32, 4u]::equal(rot, Simd$[u32, 4u]::from_array([4u]u32{ 2_u32, 3_u32, 4_u32, 1_u32 })), "rotate_left");
+    t_assert(Simd$[u32, 4u]::equal(rot, Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 2_u32, 3_u32, 4_u32, 1_u32 })), "rotate_left");
 
     // 16-byte swizzle (including >= 16 -> 0 across 16, 127, 128, 255)
     let tbl = *CONST_LUT_U8_16;
-    let idx = Simd$[u8, 16u]::from_array([16u]u8{
+    let idx = Simd$[u8, 16u]::from_array(Array$[u8, 16u]{
         15_u8,
         0_u8,
         5_u8,
@@ -442,7 +442,7 @@ func test_simd_reductions_shuffles_swizzle_halves() {
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(sw, 15u), 0_u8, "swizzle idx=200 -> 0");
 
     // STD-19g: exhaustive swizzle across all 256 index byte values 0..=255
-    let sw_tbl = Simd$[u8, 16u]::from_array([16u]u8{
+    let sw_tbl = Simd$[u8, 16u]::from_array(Array$[u8, 16u]{
         101_u8,
         102_u8,
         103_u8,
@@ -462,7 +462,7 @@ func test_simd_reductions_shuffles_swizzle_halves() {
     });
     let batch = var 0u;
     while (*batch < 16u) {
-        let idxs = var @uninit([16u]u8);
+        let idxs = var @uninit(Array$[u8, 16u]);
         let lane = var 0u;
         while (*lane < 16u) {
             set idxs[*lane] = @itoi(u8, *batch * 16u + *lane);
@@ -496,7 +496,7 @@ func test_simd_reductions_shuffles_swizzle_halves() {
 @test
 func test_simd_cast_and_generics() {
     // Float -> Int saturating casts (UB-free on NaN, INF, out-of-range)
-    let fv = Simd$[f32, 4u]::from_array([4u]f32{ f32::NAN, f32::INF, f32::NEG_INF, -42.75_f32 });
+    let fv = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ f32::NAN, f32::INF, f32::NEG_INF, -42.75_f32 });
     let iv = Simd$[f32, 4u]::cast$[i32](fv);
     t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 0u), 0, "f32->i32 NaN -> 0");
     t_assert_eq$[i32](Simd$[i32, 4u]::extract(iv, 1u), i32::MAX, "f32->i32 +INF -> MAX");
@@ -510,7 +510,7 @@ func test_simd_cast_and_generics() {
     t_assert_eq$[u32](Simd$[u32, 4u]::extract(uv, 3u), 0_u32, "f32->u32 neg -> 0");
 
     // Widening & narrowing casts across widths (128b -> 256b -> 512b -> 128b)
-    let f64v = Simd$[f32, 4u]::cast$[f64](Simd$[f32, 4u]::from_array([4u]f32{ 1.5_f32, -2.5_f32, 3.25_f32, 0.0_f32 }));
+    let f64v = Simd$[f32, 4u]::cast$[f64](Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 1.5_f32, -2.5_f32, 3.25_f32, 0.0_f32 }));
     t_assert_eq$[f64](Simd$[f64, 4u]::extract(f64v, 2u), 3.25_f64, "f32x4 -> f64x4 widen");
 
     let b16 = *CONST_LUT_U8_16;
@@ -535,7 +535,7 @@ func test_simd_cast_and_generics() {
 @test
 func test_intrinsics_hw_vs_soft_exact() {
     // 1. sqrt_f32 / sqrt_f64: hardware vs pure-ae *_soft bit-exact cross-check
-    let f32_cases = [18u]f32{
+    let f32_cases = Array$[f32, 18u]{
         0.0_f32,
         -0.0_f32,
         1.0_f32,
@@ -570,7 +570,7 @@ func test_intrinsics_hw_vs_soft_exact() {
     t_assert(f32::is_nan(Intrinsics::sqrt_f32_soft(f32::NEG_INF)), "sqrt_f32_soft(-Inf) NaN");
     t_assert(f32::is_nan(Intrinsics::sqrt_f32_soft(f32::NAN)), "sqrt_f32_soft(NaN) NaN");
 
-    let f64_cases = [18u]f64{
+    let f64_cases = Array$[f64, 18u]{
         0.0_f64,
         -0.0_f64,
         1.0_f64,
@@ -606,7 +606,7 @@ func test_intrinsics_hw_vs_soft_exact() {
     t_assert(f64::is_nan(Intrinsics::sqrt_f64_soft(f64::NAN)), "sqrt_f64_soft(NaN) NaN");
 
     // 2. floor / ceil / trunc / round_even: hardware vs *_soft bit-exact cross-check
-    let r64_cases = [16u]f64{
+    let r64_cases = Array$[f64, 16u]{
         0.0_f64,
         -0.0_f64,
         0.5_f64,
@@ -634,7 +634,7 @@ func test_intrinsics_hw_vs_soft_exact() {
         set i = *i + 1u;
     }
 
-    let r32_cases = [14u]f32{
+    let r32_cases = Array$[f32, 14u]{
         0.0_f32,
         -0.0_f32,
         0.5_f32,
@@ -732,7 +732,7 @@ func test_intrinsics_hw_vs_soft_exact() {
     );
 
     // STD-12: Subnormal & underflow f32 double-rounding regressions (baseline soft == exact == hw FMA3)
-    let sub_a = [8u]u32{
+    let sub_a = Array$[u32, 8u]{
         0x1A00_0020_u32,
         0x9A00_0020_u32,
         0x1A00_0000_u32,
@@ -742,7 +742,7 @@ func test_intrinsics_hw_vs_soft_exact() {
         0x1A00_0020_u32,
         0x9A00_0020_u32,
     };
-    let sub_b = [8u]u32{
+    let sub_b = Array$[u32, 8u]{
         0x19FF_FFC0_u32,
         0x19FF_FFC0_u32,
         0x1A00_0000_u32,
@@ -752,7 +752,7 @@ func test_intrinsics_hw_vs_soft_exact() {
         0x1A00_0020_u32,
         0x19FF_FFC0_u32,
     };
-    let sub_c = [8u]u32{
+    let sub_c = Array$[u32, 8u]{
         0x0040_0001_u32,
         0x8040_0001_u32,
         0x0040_0001_u32,
@@ -762,7 +762,7 @@ func test_intrinsics_hw_vs_soft_exact() {
         0x0000_0000_u32,
         0x8000_0000_u32,
     };
-    let sub_exp = [8u]u32{
+    let sub_exp = Array$[u32, 8u]{
         0x0040_0001_u32,
         0x8040_0001_u32,
         0x0040_0002_u32,
@@ -858,7 +858,7 @@ func test_float_fma_and_rounding_scalar_and_simd() {
     t_assert_eq$[u32](f32::to_bits(Simd$[f32, 4u]::extract(verr32, 2u)), f32::to_bits(f32::EPSILON * f32::EPSILON), "Simd f32x4::fma exact");
 
     // Vector rounding (256-bit f32x8 + 128-bit f64x2)
-    let v8 = Simd$[f32, 8u]::from_array([8u]f32{
+    let v8 = Simd$[f32, 8u]::from_array(Array$[f32, 8u]{
         -2.5_f32,
         -1.5_f32,
         -0.5_f32,

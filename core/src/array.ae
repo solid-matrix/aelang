@@ -1,0 +1,56 @@
+@public @intrinsic
+struct Array$[T, N: usize]
+    require (N >= 1u);
+
+@public
+let Array$[T, N]::LEN: usize = N;
+
+@public
+func Array$[T, N]::len(a: &readonly Array$[T, N]): usize {
+    let _a = a;
+    return N;
+}
+
+@public
+func Array$[T, N]::as_view(a: &readonly Array$[T, N]): View$[T] {
+    return View$[T]{ data = a[0u], len = N };
+}
+
+@public
+func Array$[T, N]::as_slice(a: &Array$[T, N]): Slice$[T] {
+    return Slice$[T]{ data = a[0u], len = N };
+}
+
+@public
+func Array$[T, N]::equal(left: Array$[T, N], right: Array$[T, N]): bool
+    require T::equal(T, T): bool
+{
+    let l = var left;
+    let r = var right;
+    return l->as_view()->equal(r->as_view());
+}
+
+@public
+func Array$[T, N]::compare(left: Array$[T, N], right: Array$[T, N]): Ordering
+    require T::compare(T, T): Ordering
+{
+    let l = var left;
+    let r = var right;
+    return l->as_view()->compare(r->as_view());
+}
+
+@public
+func Array$[T, N]::hash(h: &Hasher, a: Array$[T, N])
+    require T::hash(&Hasher, T)
+{
+    let s = var a;
+    View$[T]::hash(h, s->as_view());
+}
+
+@public
+func Array$[T, N]::format(w: &Writer, a: Array$[T, N], spec: String): Status
+    require T::format(&Writer, T, String): Status
+{
+    let s = var a;
+    return View$[T]::format(w, s->as_view(), spec);
+}

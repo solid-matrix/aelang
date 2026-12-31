@@ -107,7 +107,7 @@ func test_error_kind_and_error() {
     t_assert(t_hash_of$[Error](e2) != t_hash_of$[Error](e3), "error hash");
 
     // format_parts with empty domain & non-empty message
-    let buf = var @uninit([64u]u8);
+    let buf = var @uninit(Array$[u8, 64u]);
     let w = var Writer::from_array$[64u](buf);
     let st = Error::format_parts(w, "", ErrorKind::InvalidSyntax, "bad token");
     t_assert(st is ::Success, "format_parts ok");

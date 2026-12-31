@@ -383,7 +383,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 - 普通不可变 `let` 与形参直接保存 SSA `LLVMValueRef`（不分配多余 `alloca`）；仅 `local.is_stack_storage == true`（`let x = var init;`）在函数 `entry` 块头部按 `storage_type.align` 发射 `alloca` 并将地址存入 `local_vals[id]`。
 - **直接 `@zeroed(T)` 全字节清零保证**：当 `SEMANTIC_STMT_LOCAL_INIT`（`is_stack_storage == true`）、`SEMANTIC_STMT_SET`、`@bitcast` 源操作数、`union` 复合字面量字段值、或 C ABI `sret`/`byval`/`indirect`/`coerced` 传参与返回直接接收 `SEMANTIC_EXPR_CONST` 且 `const_val.kind == SEMANTIC_CONST_ZERO` 时，统一通过 `LLVMBuildMemSet(builder, dst_ptr, i8 0, usize type.size, type.align)`（或打包后的全零标量常量）保证填充字节与非活动载荷字节全部清零。
 - **`@uninit(T)`（`SEMANTIC_EXPR_UNINIT`）零冗余写入保证**：直接初始化局部 `var` 槽位或 `lower_expr_into` 就地构造复合字面量成员（如结构体大数组字段）时跳过写入指令；作为一般 SSA 值降低为 `LLVMGetPoison(ty)`；作为大聚合临时值仅发射 `alloca` + `lifetime.start`。
-- **`@filled([N]T, elem)`（`SEMANTIC_EXPR_ARRAY_FILL`）单次求值与就地填充**：`elem` 严格仅求值一次；目标写入槽位时，对 `@uninit` 跳过、对 `@zeroed` 发 `memset 0`、对 1 字节 `i8` 元素发单次 `llvm.memset`、其余 `N <= 8` 展开写入、`N > 8` 发射计数循环就地写入，避免大数组临时拷贝。
+- **`@filled(Array$[T, N], elem)`（`SEMANTIC_EXPR_ARRAY_FILL`）单次求值与就地填充**：`elem` 严格仅求值一次；目标写入槽位时，对 `@uninit` 跳过、对 `@zeroed` 发 `memset 0`、对 1 字节 `i8` 元素发单次 `llvm.memset`、其余 `N <= 8` 展开写入、`N > 8` 发射计数循环就地写入，避免大数组临时拷贝。
 - **复合字面量严格源码求值序**：遍历 `SEMANTIC_EXPR_COMPOSITE.items` 按下标 `0..count-1` 依次求值保存至临时数组，全部求值完成后再按 `item.target_index` 写入目标聚合值/临时 `alloca`（禁止按字段声明顺序重排求值）。
 - **`SEMANTIC_STMT_SET`**：先求值 `lhs`（得目标 `ptr`），再求值 `rhs`，在 `DEBUG` 模式下检查 `lhs != null`（失败以 `set_stmt.op_span` 触发 `trap`），最后按目标类型对齐执行 `store`（或上述 `memset 0`）。
 
@@ -515,7 +515,7 @@ compiler/ir/
 | 用例编号 | 覆盖场景与输入 | 预期结果 |
 | --- | --- | --- |
 | `IR-API-01` | 独立与重复包含 `<ae/ir/ir.h>`（不引入 LLVM 头文件）；空指针、`emit_flags == 0`、非法枚举触发 `abort()` | C17 编译通过；死亡测试全部中止 |
-| `IR-TYPE-01` | 覆盖 `linux-x86-gnu`、`windows-x86-msvc`、`linux-x86_64-gnu`、`windows-x86_64-msvc`、`macos-aarch64-darwin` 下嵌套 `struct`、`@align`、`union`、`variant`、`enum`、`[N]T`、不完整 `&Opaque` | 全部 `LLVMVerifyModule` 通过且零 `IR_ERROR_LAYOUT_MISMATCH` |
+| `IR-TYPE-01` | 覆盖 `linux-x86-gnu`、`windows-x86-msvc`、`linux-x86_64-gnu`、`windows-x86_64-msvc`、`macos-aarch64-darwin` 下嵌套 `struct`、`@align`、`union`、`variant`、`enum`、`Array$[T, N]`、不完整 `&Opaque` | 全部 `LLVMVerifyModule` 通过且零 `IR_ERROR_LAYOUT_MISMATCH` |
 | `IR-ABI-01` | 跨 4 套目标三元组（SysV AMD64 / Win64 / AAPCS64+Darwin64 / x86-32 Linux+Windows）检查生成的 LLVM IR 函数签名：1–24B 结构体、`{ f32, f32 }`、`union`、HFA `[1..4 x f32/f64]`、窄整数 `signext`/`zeroext`、MSVC x86 过对齐间接指针、寄存器耗尽回退 `byval`、`system`（Windows x86 `x86_stdcallcc`） | 精准命中 `<2 x float>`、`i64`/`i24`、`[k x float]` + Linux `alignstack(8)`、`signext`/`zeroext`、`byval`、`sret` 与非 `byval` 间接 `ptr` 形态 |
 | `IR-ABI-02` | 与宿主机 Clang 编译的 `c_abi_interop.c` 链接并执行双向互调（aelang 调 C 与 C 回调 aelang），覆盖 1–24B 边界结构体、`union`、`@align`、HFA 与多参数溢栈 | 全部按值传参与返回值逐字段精确一致 |
 | `IR-OP-01` | 整数回绕无 `nsw`/`nuw`；除零与有符号 `MIN / -1` 在 `debug` 与 `release` 均调 `@__ae_trap`；移位生成 `rhs & (W - 1)` 无分支掩码；浮点无 fast-math/FMA；`@ftoi` 生成饱和内建；`@offset` 与 `@bitcast` 正确降低 | IR 形态与语义规范 100% 一致 |

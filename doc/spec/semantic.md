@@ -175,14 +175,14 @@ union FloatBits {
 
 推荐使用 `union` 处理 FFI 布局与底层存储操作。常规互斥数据推荐使用 `variant`。
 
-#### `[N]T` 固定数组
+#### `Array$[T, N]` 固定数组
 
-固定数组 `[N]T` 由 `N` 个 `T` 类型元素组成。`T` 须为完整类型，`N` 须为严格大于零的编译期 `usize` 常量。
+固定数组由 `core` 的泛型内建名义类型 `Array$[T, N: usize]`（`require (N >= 1u)`）表示，由 `N` 个 `T` 类型元素组成。`T` 须为完整类型，`N` 须为严格大于零的编译期 `usize` 常量。作为 `core` 名义类型，`Array$[T, N]` 拥有内建下标 `[]`、按位置复合字面量 `Array$[T, N]{ ... }`、`@filled` 值构造，以及关联常量与关联函数（如 `LEN`、`len`、`as_view`、`as_slice`、`equal`、`compare`、`hash`、`format`），并可直接参与接收器方法调用（`->`）与 `require T::...` 能力约束。
 
 ```aelang
-let four_i32: [4u]i32 = [4u]i32{ 1, 2, 3, 4 };
-// [0u]i32  非法，长度为零
-// [4]i32   非法，长度类型为 i32
+let four_i32: Array$[i32, 4u] = Array$[i32, 4u]{ 1, 2, 3, 4 };
+// Array$[i32, 0u]  非法，不满足 require (N >= 1u)
+// Array$[i32, 4]   非法，长度类型为 i32
 ```
 
 ### 引用类型
@@ -224,12 +224,12 @@ let four_i32: [4u]i32 = [4u]i32{ 1, 2, 3, 4 };
 struct Buffer$[T, N: usize]
     require (N >= 1u && N <= 4096u)
 {
-    data: [N]T,
+    data: Array$[T, N],
 }
 
 func main() {
     let buffer: Buffer$[i32, 4u] = Buffer$[i32, 4u]{
-        data = [4u]i32{ 0, 1, 2, 3 },
+        data = Array$[i32, 4u]{ 0, 1, 2, 3 },
     };
 }
 ```
@@ -314,7 +314,7 @@ func main() {
 
 不允许递归收窄引用目标内部的权限，也不允许对既有复合值整体转换其成员类型。泛型类型实参、函数引用签名和 `require` 签名须严格同型。
 
-例如，`[2u]&i32` 不能隐式转换为 `[2u]&readonly i32`，`& &i32` 不能隐式转换为 `& &readonly i32`。
+例如，`Array$[&i32, 2u]` 不能隐式转换为 `Array$[&readonly i32, 2u]`，`& &i32` 不能隐式转换为 `& &readonly i32`。
 
 ### 内存布局
 
@@ -438,7 +438,7 @@ enum UserId: u32 {}
 
 **固定数组**
 
-固定数组 `[N]T` 的元素按下标顺序连续存储，元素之间不插入额外填充。
+固定数组 `Array$[T, N]` 的元素按下标顺序连续存储，元素之间不插入额外填充。
 
 - 整体大小为 `N * @sizeof(T)`。
 - 整体对齐值为 `@alignof(T)`。
@@ -596,7 +596,7 @@ aelang 保证所有完整值类型的全零位模式均为有效表示。
 func example() {
     let p = var 42;                     // 省略类型，绑定类型为 &i32
     let q: &readonly u8 = var 0u8;      // 显式类型可用于权限收窄
-    let buf = var @uninit([64u]u8);     // 未初始化局部数组对象，绑定类型为 &[64u]u8
+    let buf = var @uninit(Array$[u8, 64u]); // 未初始化局部数组对象，绑定类型为 &Array$[u8, 64u]
 
     // let bad: &u8 = var 0;            // 初值类型为 i32
     // let bad: &i32 = (var 42);        // 语法错误：`var` 不是普通表达式
@@ -855,7 +855,7 @@ let D: f32 = -0.0f32;  // 负零
 | --- | --- |
 | 完整 `struct` | 按名称提供全部字段，各一次，顺序任意 |
 | `union` | 按名称提供一个字段 |
-| 固定数组 `[N]T` | 按位置提供恰好 `N` 个元素 |
+| 固定数组 `Array$[T, N]` | 按位置提供恰好 `N` 个元素 |
 | `variant` 有载荷分支 | 按位置提供一个载荷 |
 
 无载荷分支直接以分支名取值，不加花括号。有载荷分支名不能单独作为值或函数引用。
@@ -866,7 +866,7 @@ variant Item: u8 { Empty, Number: i32 }
 
 func example() {
     let p: Point = Point{ y = 2, x = 1 };
-    let a: [2u]i32 = [2u]i32{ p.x, p.y };
+    let a: Array$[i32, 2u] = Array$[i32, 2u]{ p.x, p.y };
     let v: Item = Item::Number{ a[0u] };
     let e: Item = Item::Empty;
 }
@@ -897,7 +897,7 @@ func read_record(p: &readonly Record): u32 {
 
 前者只要求所读字段满足访问条件，后者要求整个对象具有有效表示。
 
-下标操作先求值 `e`，再求值 `i`；若 `e` 为数据引用，`debug` 模式下先检查基址引用非空，再执行数组边界检查，全部通过后才提取元素或形成元素引用。多维数组逐层检查。例如对 `[2u][3u]i32` 执行 `a[0u][3u]` 时，第二层下标越界。
+下标操作先求值 `e`，再求值 `i`；若 `e` 为数据引用，`debug` 模式下先检查基址引用非空，再执行数组边界检查，全部通过后才提取元素或形成元素引用。多维数组逐层检查。例如对 `Array$[Array$[i32, 3u], 2u]` 执行 `a[0u][3u]` 时，第二层下标越界。
 
 ### 分支操作
 
@@ -1018,7 +1018,7 @@ func run(f: &func(), p: &readonly &func()) {
 接收器调用 `e->method[$[FnArgs]](args...)` 属于纯静态展开，规则如下：
 
 1. 先对 `e` 按值表达式求值（设其类型为 `E`），再循环剥离 `E` 的全部外层数据引用修饰（`&`、`&readonly`、`&writeonly`、`&noaccess`），得到最内层基础类型 `B`。此剥离仅用于编译期查表，不执行任何解引用或取址。
-2. `B` 须为名义类型或当前可见的泛型类型形参；函数引用与定长数组不具备关联函数，不能作为接收器目标。
+2. `B` 须为名义类型（含 `core::Array$[T, N]`）或当前可见的泛型类型形参；函数引用不具备关联函数，不能作为接收器目标。
 3. 在 `B` 上仅查找**关联函数** `B::method`（若 `B` 为泛型类型形参，则匹配当前声明的 `require B::method(...)` 能力约束，且不得提供函数泛型实参）。枚举成员、标签联合分支及关联 `let` 绑定不可通过 `->` 调用。
 4. 静态等价改写为 `B::method[$[FnArgs]](e, args...)`，将原类型的 `e` 作为第 0 个实参与第 0 个形参按常规「类型兼容性」检查（仅适用既有的最外层数据引用权限收窄，不进行隐式取址或隐式解引用）。求值次序从左到右：先 `e`，再依次求值 `args...`。
 5. 接收器调用不可出现在编译期常量表达式中；允许作为表达式语句（含 `defer`）执行，丢弃返回值或允许无返回 / `: never`。
@@ -1127,7 +1127,7 @@ func forward$[N: usize](): usize {
     return positive$[N](); // forward$[4u]() 合法，forward$[0u]() 实例化时报错
 }
 
-func copy$[N: usize](a: [N + 1u]u8): [1u + N]u8 {
+func copy$[N: usize](a: Array$[u8, N + 1u]): Array$[u8, 1u + N] {
     return a; // 实例化后按两个数组长度的求值结果判定同型
 }
 ```
@@ -1175,7 +1175,7 @@ func read_or_fail(ok: bool, fail: &func(String): never): i32 {
 
 ```aelang
 struct Buffer$[T, N: usize] {
-    data: [N]T,
+    data: Array$[T, N],
 }
 
 let Buffer$[T, N]::LENGTH: usize = N;
@@ -1209,7 +1209,7 @@ let Buffer$[T, N]::COUNT: &u32 = var 0u32;
 先求值 `r`，再求值 `v`，最后通过所得引用写入所得值。两侧各求值一次，任一步未正常完成时不再执行后续步骤。`debug` 模式在实际写入前检查目标引用是否为空，访问条件及重叠写入规则见「存储」。
 
 ```aelang
-func write(a: &[4u]i32, i: usize, p: &i32) {
+func write(a: &Array$[i32, 4u], i: usize, p: &i32) {
     set a[i] = compute(); // 下标越界或 debug 下 a 为空时，不调用 compute
     set p = compute();    // debug 下即使 p 为空，也先调用 compute
 }
@@ -1328,19 +1328,19 @@ func example() {
 - **`@zeroed(T)`**：构造类型 `T` 的全零值，全部位均为零，包括填充和非活动载荷区域。`T` 可以是任意可见的完整值类型，包括含不可见字段的类型和满足完整性要求的泛型类型形参。
   直接用 `@zeroed(T)` 初始化对象或作为 `set` 的右侧时，目标对象的全部字节均置零。外层分组括号不影响此保证。后续普通按值复制遵循「值复制」的规则。
 - **`@uninit(T)`**：一等运行期值表达式，产出类型 `T` 的未初始化值，全部表示字节处于未确定状态（对应 LLVM `poison` 语义）。`T` 可以是任意可见的完整值类型（含泛型类型形参）。`@uninit(T)` 可直接用于 `let x = var @uninit(T);` 或作为结构体/数组/变体等复合字面量的字段初值（支持部分字段跳过写入的零拷贝初始化）；在将其作为有效值读取或运算前须写入合法位模式，否则产生未定义行为。`@uninit(T)` 不得用于编译期常量求值或静态/线程局部对象初值。
-- **`@filled([N]T, elem)`**：构造固定长度数组类型 `[N]T` 的纯值。第一实参须为固定长度数组类型 `[N]T`（支持泛型 `[N]T`），第二实参 `elem` 的类型须与 `T` 兼容（允许最外层数据引用权限收窄）。`elem` 仅求值一次，其结果按值复制填充至全部 `N` 个元素。`@filled` 既可用于运行期表达式，也可用于编译期常量及静态初值。
+- **`@filled(Array$[T, N], elem)`**：构造固定长度数组类型 `Array$[T, N]` 的纯值。第一实参须为固定长度数组类型 `Array$[T, N]`（支持泛型 `Array$[T, N]`），第二实参 `elem` 的类型须与 `T` 兼容（允许最外层数据引用权限收窄）。`elem` 仅求值一次，其结果按值复制填充至全部 `N` 个元素。`@filled` 既可用于运行期表达式，也可用于编译期常量及静态初值。
 
 ```aelang
 struct Data { flag: u8, count: u32 }
-struct PathBuf { buf: [1024u]u8, len: usize }
+struct PathBuf { buf: Array$[u8, 1024u], len: usize }
 
 func clear() {
     let p: &Data = var @zeroed(Data);
     set p.count = 42u32;
     set p = @zeroed(Data); // 包括填充字节在内，全部清零
 
-    let path = var PathBuf{ buf = @uninit([1024u]u8), len = 0u }; // 跳过 1024 字节缓冲区初始化
-    let ones = var @filled([256u]u8, 0xFF_u8);                    // 重复填充数组
+    let path = var PathBuf{ buf = @uninit(Array$[u8, 1024u]), len = 0u }; // 跳过 1024 字节缓冲区初始化
+    let ones = var @filled(Array$[u8, 256u], 0xFF_u8);                    // 重复填充数组
 }
 ```
 
@@ -1493,8 +1493,8 @@ trap(@location("invalid input"));
 func example(n: usize) {
     let rows: usize = 4u;
     let size: usize = rows * 8u;
-    let buffer: &[size]u8 = var @uninit([size]u8);
-    // let other: &[n]u8 = var @uninit([n]u8); // 函数形参不是编译期常量
+    let buffer: &Array$[u8, size] = var @uninit(Array$[u8, size]);
+    // let other: &Array$[u8, n] = var @uninit(Array$[u8, n]); // 函数形参不是编译期常量
 }
 ```
 
@@ -1567,9 +1567,9 @@ let FULL: Data = @zeroed(Data);
 let WORD: u32 = FULL.large;     // 0u32
 // let FLAG: bool = @bitcast(bool, 2u8); // 无效的 bool 表示
 
-let DIRECT_BYTES: [8u]u8 = @bitcast([8u]u8, @zeroed(Padded)); // 合法，全零确定
+let DIRECT_BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], @zeroed(Padded)); // 合法，全零确定
 let BOUND: Padded = @zeroed(Padded);
-// let BOUND_BYTES: [8u]u8 = @bitcast([8u]u8, BOUND);         // 编译错误，填充字节未确定
+// let BOUND_BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], BOUND);         // 编译错误，填充字节未确定
 ```
 
 二元浮点算术或跨格式 `@ftof` 产生的 NaN 可作为浮点常量使用，但其整个浮点表示按未确定处理。由确定位模式构造的 NaN 保留该表示。浮点值复制、同型 `@ftof` 和一元负号均保持原有的表示确定性，一元负号仅翻转符号位。
@@ -1595,7 +1595,7 @@ let A: &i32 = B;
 let B: &i32 = A; // 普通绑定相互依赖，未提供独立的对象地址
 
 let N: usize = @sizeof(Buffer);
-struct Buffer { data: [N]u8 } // 计算 N 需要先确定 Buffer 的布局
+struct Buffer { data: Array$[u8, N] } // 计算 N 需要先确定 Buffer 的布局
 ```
 
 ## 项目、命名空间与可见性
@@ -1709,12 +1709,12 @@ struct State { value: i32 }
 
 @public
 struct Context {
-    data: [SIZE]u8,
+    data: Array$[u8, SIZE],
     @internal state: State,
 }
 ```
 
-`Context` 的公开字段类型为 `[16u]u8`。若省略 `state` 的 `@internal`，该字段将公开内部类型 `State`，报编译错误。
+`Context` 的公开字段类型为 `Array$[u8, 16u]`。若省略 `state` 的 `@internal`，该字段将公开内部类型 `State`，报编译错误。
 
 #### 名称路径与字段访问
 
@@ -2003,7 +2003,7 @@ func scale(p: Point, k: f32) cdecl: Point;
 
 - 固定数组不得直接作为形参或返回类型，不自动退化为指针。聚合类型可以按值包含固定数组。
 - `variant` 及直接或间接按值包含 `variant` 的聚合类型不得按值传参或返回。检查沿字段、联合体成员和数组元素递归进行，包括不可见字段，遇到引用即停止。允许通过数据引用传递 `variant`。
-- `Simd$[T, N]`、`SimdMask$[T, N]` 及直接或间接按值包含它们的聚合类型不得按值传参或返回。允许通过数据引用或同布局固定数组 `[N]T` 跨外部 ABI 传递。
+- `Simd$[T, N]`、`SimdMask$[T, N]` 及直接或间接按值包含它们的聚合类型不得按值传参或返回。允许通过数据引用或同布局固定数组 `Array$[T, N]` 跨外部 ABI 传递。
 - 默认内部调用约定的函数引用，以及直接或间接按值包含该类函数引用的聚合类型，均不得作为外部回调参数或返回类型。检查沿字段、联合体成员和数组元素递归进行，包括不可见字段，遇到数据引用即停止。
 
 不支持 C 可变参数函数。语言不执行隐式字符串转换。调用要求零字节结尾的接口时，调用方须显式提供符合要求的缓冲区。
@@ -2041,7 +2041,7 @@ func setup() {
 
 核心库 `core` 由工具链隐式加载并挂载至所有项目的根命名空间，不得声明外部依赖。仅 `core` 可使用 `@intrinsic` 注解。编译器按项目身份、限定名称、声明类别与完整签名/约束识别受信任声明；缺失、篡改或出现未知 `@intrinsic` 均报编译错误。
 
-1. **基础类型、SIMD 类型与布尔常量**：`core` 根命名空间以无定义体 `@public @intrinsic struct` 声明 13 种标量基础类型（`bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`）与 2 种泛型向量基础类型（`Simd$[T, N: usize]` 与 `SimdMask$[T, N: usize]`，均须满足 `@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64)`、`N` 为 2 的幂且 `@sizeof(T) * N` 为 16、32 或 64 字节，均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。`Simd$[T, N]` 接受全部位模式；`SimdMask$[T, N]` 每个通道须为全 0（`false`）或全 1（`true`）位模式。两者不支持内置运算符，全部向量操作通过关联函数显式表达。
+1. **基础类型、固定数组、SIMD 类型与布尔常量**：`core` 根命名空间以无定义体 `@public @intrinsic struct` 声明 13 种标量基础类型（`bool`、`i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64`、`usize`、`f32`、`f64`）、泛型固定数组类型 `Array$[T, N: usize]`（须声明 `require (N >= 1u)`，完整类型）与 2 种泛型向量基础类型（`Simd$[T, N: usize]` 与 `SimdMask$[T, N: usize]`，均须满足 `@is_type(T, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64)`、`N` 为 2 的幂且 `@sizeof(T) * N` 为 16、32 或 64 字节，均为完整类型），并以无初值 `@public @intrinsic let` 声明 `true: bool` 与 `false: bool`。`Simd$[T, N]` 接受全部位模式；`SimdMask$[T, N]` 每个通道须为全 0（`false`）或全 1（`true`）位模式。两者不支持内置运算符，全部向量操作通过关联函数显式表达。
 2. **终止原语**：`@public @intrinsic func trap(message: String): never;`。求值 `message` 一次后立即触发不可恢复终止（行为见「不可恢复终止」）。
 3. **语言识别的布局契约**（普通名义类型，不标注 `@intrinsic`，字段/分支顺序与类型须严格匹配）：
    ```aelang

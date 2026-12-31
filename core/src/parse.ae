@@ -81,7 +81,7 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
 // =========================================================================
 
 @internal @const
-let PARSE_POW10_F64: &readonly [23u]f64 = var [23u]f64{
+let PARSE_POW10_F64: &readonly Array$[f64, 23u] = var Array$[f64, 23u]{
     1.0e0_f64,
     1.0e1_f64,
     1.0e2_f64,
@@ -108,7 +108,7 @@ let PARSE_POW10_F64: &readonly [23u]f64 = var [23u]f64{
 };
 
 @internal @const
-let PARSE_POW10_F32: &readonly [11u]f32 = var [11u]f32{
+let PARSE_POW10_F32: &readonly Array$[f32, 11u] = var Array$[f32, 11u]{
     1.0e0_f32,
     1.0e1_f32,
     1.0e2_f32,
@@ -228,7 +228,7 @@ func parse_eisel_lemire(w: u64, q: i32, is_f32: bool): Option$[u64] {
 
 @internal
 struct ParseDecimal {
-    digits: [800u]u8,
+    digits: Array$[u8, 800u],
     num_digits: usize,
     dp: i32,
     truncated: bool,
@@ -250,7 +250,7 @@ func parse_dec_left_shift(d: &ParseDecimal, shift: usize) {
     if (cur_n == 0u) {
         return;
     }
-    let p5_buf = var @uninit([21u]u8);
+    let p5_buf = var @uninit(Array$[u8, 21u]);
     let p5_start = fmt_u64_to_buf(p5_buf, *(POW5_SMALL[shift]));
     let p5_len = 21u - p5_start;
     let ge = var true;

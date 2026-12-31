@@ -554,7 +554,7 @@ static void test_semantic_type_01_layouts_and_align(void) {
         "variant V: u8 { None, Big: i64 }\n"
         "enum E: i16 { A = 1i16 }\n"
         "@align(64u) struct Aligned { x: u32 }\n"
-        "let ARR: [3u]u16 = [3u]u16{ 1u16, 2u16, 3u16 };\n";
+        "let ARR: Array$[u16, 3u] = Array$[u16, 3u]{ 1u16, 2u16, 3u16 };\n";
 
     /* linux-x86-gnu: i64 align is 4! */
     {
@@ -654,7 +654,7 @@ static void test_semantic_type_01_layouts_and_align(void) {
             SEMANTIC_ERROR_INVALID_ALIGN_VALUE, "TYPE-01 Mach-O align limit"
         );
         assert_err_res(
-            run_single_app(sm, ast, out, "struct Huge { buf: [0x7FFF_FFFFu]u32 }\n",
+            run_single_app(sm, ast, out, "struct Huge { buf: Array$[u32, 0x7FFF_FFFFu] }\n",
                            make_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG, SEMANTIC_BUILD_KIND_NORMAL)),
             SEMANTIC_ERROR_LAYOUT_SIZE_OVERFLOW, "TYPE-01 x86 size overflow"
         );
@@ -738,8 +738,8 @@ static void test_semantic_const_01_consts_static_init_local_chain(void) {
         "func local_chain(): usize {\n"
         "    let rows: usize = 4u;\n"
         "    let size: usize = rows * 8u;\n"
-        "    let buf: &[size]u8 = var @uninit([size]u8);\n"
-        "    return @sizeof([size]u8);\n"
+        "    let buf: &Array$[u8, size] = var @uninit(Array$[u8, size]);\n"
+        "    return @sizeof(Array$[u8, size]);\n"
         "}\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
     assert_ok_res(r, "CONST-01 valid");
@@ -789,7 +789,7 @@ static void test_semantic_const_02_floats_bitcast_union_zeroed(void) {
         "let SUB: f32 = 1e-45f32;\n"
         "let NZ: f32 = -0.0f32;\n"
         "let ONE_BITS: u32 = @bitcast(u32, 1.0f32);\n"
-        "let ZERO_BYTES: [8u]u8 = @bitcast([8u]u8, @zeroed(Padded));\n"
+        "let ZERO_BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], @zeroed(Padded));\n"
         "@const let NZ_STORE: &readonly f32 = var NZ;\n"
         "@const let OB_STORE: &readonly u32 = var ONE_BITS;\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
@@ -814,7 +814,7 @@ static void test_semantic_const_02_floats_bitcast_union_zeroed(void) {
 
     /* B4: @zeroed(Padded) stored in let loses padding determinism -> 309 */
     assert_err_res(
-        run_single_app(sm, ast, out, "struct Padded { a: u8, b: u32 }\nlet P: Padded = @zeroed(Padded);\nlet B: [8u]u8 = @bitcast([8u]u8, P);\n", default_opts()),
+        run_single_app(sm, ast, out, "struct Padded { a: u8, b: u32 }\nlet P: Padded = @zeroed(Padded);\nlet B: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], P);\n", default_opts()),
         SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "CONST-02 B4 bound zeroed padding"
     );
 
@@ -1000,7 +1000,7 @@ static void test_semantic_stmt_01_control_flow_defer_reachability(void) {
             "@entry func main() {\n"
             "    let a = 42;\n"
             "    let b = 4u;\n"
-            "    let arr = var @uninit([b]u8);\n"
+            "    let arr = var @uninit(Array$[u8, b]);\n"
             "    set arr[0u] = 7_u8;\n"
             "    let p = var 10_u32;\n"
             "    set p = helper(*p);\n"
@@ -1059,9 +1059,9 @@ static void test_semantic_gen_01_def_check_and_instantiation(void) {
        same-arg recursive generic struct &Node$[T] valid; monomorphized func owned by entry project */
     const char *good =
         "struct Node$[T] { val: T, next: &Node$[T] }\n"
-        "func copy_arr$[N: usize](a: [N + 1u]u8): [1u + N]u8 { return a; }\n"
-        "func use_it(): [4u]u8 {\n"
-        "    let a: [4u]u8 = @zeroed([4u]u8);\n"
+        "func copy_arr$[N: usize](a: Array$[u8, N + 1u]): Array$[u8, 1u + N] { return a; }\n"
+        "func use_it(): Array$[u8, 4u] {\n"
+        "    let a: Array$[u8, 4u] = @zeroed(Array$[u8, 4u]);\n"
         "    let n: Node$[u8] = Node$[u8]{ val = 1u8, next = @null(&Node$[u8]) };\n"
         "    return copy_arr$[3u](a);\n"
         "}\n";
@@ -1076,7 +1076,7 @@ static void test_semantic_gen_01_def_check_and_instantiation(void) {
 
     /* B2: local let inside generic depending on runtime param -> 300 at def-time */
     assert_err_res(
-        run_single_app(sm, ast, out, "func bad$[T](n: usize) { let k: usize = n + 1u; let b: &[k]u8 = var @uninit([k]u8); }\n", default_opts()),
+        run_single_app(sm, ast, out, "func bad$[T](n: usize) { let k: usize = n + 1u; let b: &Array$[u8, k] = var @uninit(Array$[u8, k]); }\n", default_opts()),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "GEN-01 generic local param const"
     );
 
@@ -1366,7 +1366,7 @@ static void test_semantic_ffi_02_conflicts_c_abi_entry(void) {
     }
 
     /* C ABI checks (B5): direct [4u]u8, recursive variant, recursive default-cc &func -> 703 */
-    assert_err_res(run_single_app(sm, ast, out, "func f(a: [4u]u8) cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "FFI-02 C ABI direct array");
+    assert_err_res(run_single_app(sm, ast, out, "func f(a: Array$[u8, 4u]) cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "FFI-02 C ABI direct array");
     assert_err_res(run_single_app(sm, ast, out, "variant V: u8 { A }\nstruct S { v: V }\nfunc f(s: S) cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "FFI-02 C ABI recursive variant");
     assert_err_res(run_single_app(sm, ast, out, "struct Cb { cb: &func() }\nfunc f(c: Cb) cdecl {}\n", default_opts()), SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "FFI-02 C ABI recursive default func ptr");
     /* Allowed: &func() cdecl inside struct in C ABI! */
@@ -1435,7 +1435,7 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             "    let b: u32 = Memory::volatile_load$[u32](v);\n"
             "    let raw: &readonly u8 = @bitcast(&readonly u8, v);\n"
             "    let c: u32 = Memory::unaligned_load$[u32](raw);\n"
-            "    let dst_buf: &[4u]u8 = var @uninit([4u]u8);\n"
+            "    let dst_buf: &Array$[u8, 4u] = var @uninit(Array$[u8, 4u]);\n"
             "    Memory::copy_bytes(dst_buf[0u], raw, 4u);\n"
             "    Memory::move_bytes(dst_buf[0u], dst_buf[0u], 4u);\n"
             "    Memory::fill_bytes(dst_buf[0u], 0_u8, 4u);\n"
@@ -1676,6 +1676,38 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
             assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered Intrinsics::mul_high_u64 sig");
         }
 
+        /* Tampered core (array.ae missing require (N >= 1u)) -> 11 */
+        {
+            ensure_real_core_loaded();
+            size_t arr_idx = ae_test_find_core_unit(g_real_core_units, "array.ae");
+            TEST_ASSERT_NOT_EQUAL_UINT(SIZE_MAX, arr_idx);
+            SemanticUnitInput *tampered_units = (SemanticUnitInput *)ae_arena_calloc(
+                ast, g_real_core_units.count, sizeof(SemanticUnitInput)
+            );
+            TEST_ASSERT_NOT_NULL(tampered_units);
+            for (size_t i = 0; i < g_real_core_units.count; ++i) {
+                tampered_units[i] = g_real_core_units.data[i];
+            }
+            const char *bad_arr =
+                "@public @intrinsic\n"
+                "struct Array$[T, N: usize];\n";
+            const Source *bu_src = ae_source_manager_add_buffer(sm, "tampered/array_noreq.ae", ae_string_view_from_cstr(bad_arr));
+            SyntaxParseResult bu_pr = ae_syntax_parse(bu_src, ast);
+            TEST_ASSERT_NOT_NULL(bu_pr.program);
+            tampered_units[arr_idx] = (SemanticUnitInput){bu_src, bu_pr.program, AE_STRING_VIEW_LIT("array.ae"), false};
+
+            SemanticProjectInput tproj;
+            memset(&tproj, 0, sizeof(tproj));
+            tproj.project_id = 0;
+            tproj.project_key = AE_STRING_VIEW_LIT("core");
+            tproj.is_core = true;
+            tproj.is_entry = true;
+            tproj.units = ae_semantic_unit_input_slice_make(tampered_units, g_real_core_units.count);
+            SemanticInput tin = {ae_semantic_proj_input_slice_make(&tproj, 1)};
+            SemanticOptions topts = default_opts();
+            assert_err_res(ae_semantic_analyze(&tin, &topts, out), SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, "CORE-01 tampered Array contract");
+        }
+
         ae_arena_destroy(out);
         ae_arena_destroy(ast);
         ae_source_manager_destroy(sm);
@@ -1693,9 +1725,9 @@ static void test_semantic_audit_regressions(void) {
     /* IMPL-1: Stage 2 forward references to top-level let, enum, and @offsetof */
     {
         const char *fwd =
-            "struct S1 { buf: [SIZE]u8 }\n"
-            "struct S2 { buf: [@itoi(usize, @etoi(Kind::A))]u8 }\n"
-            "struct S3 { buf: [@offsetof(Late, b)]u8 }\n"
+            "struct S1 { buf: Array$[u8, SIZE] }\n"
+            "struct S2 { buf: Array$[u8, @itoi(usize, @etoi(Kind::A))] }\n"
+            "struct S3 { buf: Array$[u8, @offsetof(Late, b)] }\n"
             "let SIZE: usize = 16u;\n"
             "enum Kind: u8 { A = 4u8 }\n"
             "struct Late { a: u8, b: u32 }\n";
@@ -1710,12 +1742,12 @@ static void test_semantic_audit_regressions(void) {
     {
         const char *reloc_field =
             "let MSG: String = \"hello\";\n"
-            "let BUF: [MSG.len]u8 = @zeroed([5u]u8);\n"
+            "let BUF: Array$[u8, MSG.len] = @zeroed(Array$[u8, 5u]);\n"
             "func local_str_len(): usize {\n"
             "    let s: String = \"abc\";\n"
             "    let n: usize = s.len;\n"
-            "    let b: &[n]u8 = var @uninit([n]u8);\n"
-            "    return @sizeof([n]u8);\n"
+            "    let b: &Array$[u8, n] = var @uninit(Array$[u8, n]);\n"
+            "    return @sizeof(Array$[u8, n]);\n"
             "}\n";
         assert_ok_res(run_single_app(sm, ast, out, reloc_field, default_opts()), "IMPL-2 relocatable field extraction");
     }
@@ -1814,7 +1846,7 @@ static void test_semantic_audit_regressions(void) {
         SEMANTIC_ERROR_INVALID_ANNOTATION_TARGET, "IMPL-9 generic @entry in TEST build"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "func g$[T](a: [4u]u8) cdecl {}\n", default_opts()),
+        run_single_app(sm, ast, out, "func g$[T](a: Array$[u8, 4u]) cdecl {}\n", default_opts()),
         SEMANTIC_ERROR_INVALID_C_ABI_TYPE, "IMPL-9 generic cdecl def-time C ABI"
     );
 
@@ -2080,8 +2112,8 @@ static void test_semantic_simd_and_mask(void) {
     /* Valid 128b/256b/512b SIMD + const bitcast + capability require */
     {
         const char *ok_src =
-            "@const let C_VEC: &readonly Simd$[u8, 16u] = var @bitcast(Simd$[u8, 16u], @zeroed([16u]u8));\n"
-            "@const let C_MASK: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], [4u]u32{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 });\n"
+            "@const let C_VEC: &readonly Simd$[u8, 16u] = var @bitcast(Simd$[u8, 16u], @zeroed(Array$[u8, 16u]));\n"
+            "@const let C_MASK: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], Array$[u32, 4u]{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 });\n"
             "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
             "func demo(a: Simd$[f32, 8u], b: Simd$[f32, 8u]): f32 {\n"
             "    let c = Simd$[f32, 8u]::mul_add(a, b, Simd$[f32, 8u]::splat(1.0_f32));\n"
@@ -2155,7 +2187,7 @@ static void test_semantic_simd_and_mask(void) {
 
     /* Invalid SimdMask lane bit pattern in const @bitcast rejected */
     assert_err_res(
-        run_single_app(sm, ast, out, "@const let BAD_M: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], [4u]u32{ 1_u32, 0_u32, 0_u32, 0_u32 });\n", opts),
+        run_single_app(sm, ast, out, "@const let BAD_M: &readonly SimdMask$[u32, 4u] = var @bitcast(SimdMask$[u32, 4u], Array$[u32, 4u]{ 1_u32, 0_u32, 0_u32, 0_u32 });\n", opts),
         SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, "SimdMask const bitcast invalid lane rejected"
     );
 
@@ -2202,7 +2234,7 @@ static void test_semantic_generic_error_dedup_and_scale(void) {
         const char *src =
             "func zero_arr$[T, N: usize](x: T): usize {\n"
             "    let _u: T = x;\n"
-            "    return @sizeof([N]T);\n"
+            "    return @sizeof(Array$[T, N]);\n"
             "}\n"
             "func caller(): usize {\n"
             "    let a = zero_arr$[i32, 0u](1);\n"
@@ -2213,7 +2245,7 @@ static void test_semantic_generic_error_dedup_and_scale(void) {
         SemanticAnalyzeResult res = run_single_app(sm, ast, out, src, opts);
         TEST_ASSERT_NULL(res.program);
         TEST_ASSERT_EQUAL_UINT64(1u, (uint64_t)res.diagnostics.count);
-        TEST_ASSERT_EQUAL_INT(SEMANTIC_ERROR_INVALID_ARRAY_LENGTH, (int)res.diagnostics.data[0].code);
+        TEST_ASSERT_EQUAL_INT(SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, (int)res.diagnostics.data[0].code);
     }
 
     /* 3. Distinct call-site require failures keep distinct diagnostics (not over-deduplicated) */
@@ -2244,15 +2276,15 @@ static void test_semantic_generic_error_dedup_and_scale(void) {
             "func sym_heavy$[T, U, N: usize](\n"
             "    p1: Pair$[T, U],\n"
             "    p2: &readonly Pair$[T, U],\n"
-            "    p3: &readonly [4u]Pair$[T, U],\n"
-            "    p4: &readonly [N]T,\n"
-            "    cb: &func(Pair$[T, U], &readonly [N]T): Pair$[U, T]\n"
+            "    p3: &readonly Array$[Pair$[T, U], 4u],\n"
+            "    p4: &readonly Array$[T, N],\n"
+            "    cb: &func(Pair$[T, U], &readonly Array$[T, N]): Pair$[U, T]\n"
             "): Pair$[U, T] {\n"
             "    let _q1: Pair$[T, U] = p1;\n"
             "    let _q2: &readonly Pair$[T, U] = p2;\n"
-            "    let _q3: &readonly [4u]Pair$[T, U] = p3;\n"
-            "    let _q4: &readonly [N]T = p4;\n"
-            "    let _cb2: &func(Pair$[T, U], &readonly [N]T): Pair$[U, T] = cb;\n"
+            "    let _q3: &readonly Array$[Pair$[T, U], 4u] = p3;\n"
+            "    let _q4: &readonly Array$[T, N] = p4;\n"
+            "    let _cb2: &func(Pair$[T, U], &readonly Array$[T, N]): Pair$[U, T] = cb;\n"
             "    return _cb2(_q1, _q4);\n"
             "}\n"
             "func id_const$[N: usize](): usize { return N; }\n"
@@ -2540,7 +2572,7 @@ static void test_semantic_edge_comprehensive_pass(void) {
         assert_err_res(run_single_app(sm, ast, out, "func f(wo: &writeonly i32) { let ro: &readonly i32 = wo; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "wo->ro");
         assert_err_res(run_single_app(sm, ast, out, "func f(na: &noaccess i32) { let ro: &readonly i32 = na; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "na->ro");
         assert_err_res(run_single_app(sm, ast, out, "func f(pp: & &i32) { let q: & &readonly i32 = pp; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "nested ref invariant");
-        assert_err_res(run_single_app(sm, ast, out, "func f(a: [2u]&i32) { let b: [2u]&readonly i32 = a; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array ref invariant");
+        assert_err_res(run_single_app(sm, ast, out, "func f(a: Array$[&i32, 2u]) { let b: Array$[&readonly i32, 2u] = a; }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array ref invariant");
     }
 
     /* 3. Defer control-flow edges */
@@ -2694,11 +2726,11 @@ static void test_semantic_zeroed_scalar_and_neg_float(void) {
         SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
         "require @zeroed(bool)"
     );
-    /* [@zeroed(usize)]u8 must fail INVALID_ARRAY_LENGTH, not TYPE_MISMATCH */
+    /* Array$[u8, @zeroed(usize)] must fail STATIC_REQUIRE_FAILED (require N >= 1u), not TYPE_MISMATCH */
     assert_err_res(
-        run_single_app(sm, ast, out, "struct BadArr { a: [@zeroed(usize)]u8 }\n", opts),
-        SEMANTIC_ERROR_INVALID_ARRAY_LENGTH,
-        "[@zeroed(usize)]u8"
+        run_single_app(sm, ast, out, "struct BadArr { a: Array$[u8, @zeroed(usize)] }\n", opts),
+        SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
+        "Array$[u8, @zeroed(usize)]"
     );
 
     ae_arena_destroy(out);
@@ -2717,10 +2749,10 @@ static void test_semantic_stage2_forward_const_types(void) {
         "@align(@bitcast(Wrap, 16u).v)\n"
         "struct AlignedFwd { x: u8 }\n"
         "struct Holder {\n"
-        "    a: [Pair{ x = 2u, y = 3u }.x]u8,\n"
-        "    b: [@bitcast(Wrap, 4u).v]u8,\n"
-        "    c: [U{ n = 5u }.n]u8,\n"
-        "    d: [(V::Val{ 6u } as ::Val)]u8,\n"
+        "    a: Array$[u8, Pair{ x = 2u, y = 3u }.x],\n"
+        "    b: Array$[u8, @bitcast(Wrap, 4u).v],\n"
+        "    c: Array$[u8, U{ n = 5u }.n],\n"
+        "    d: Array$[u8, (V::Val{ 6u } as ::Val)],\n"
         "}\n"
         "struct Pair { x: usize, y: usize }\n"
         "struct Wrap { v: usize }\n"
@@ -2753,7 +2785,7 @@ static void test_semantic_generic_def_check_dependent_types(void) {
     assert_err_res(run_single_app(sm, ast, out, "struct B3$[N: usize] require (!N) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "!N");
     assert_err_res(run_single_app(sm, ast, out, "struct B4$[N: usize] require (N << 1 == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "N << 1i32");
     assert_err_res(run_single_app(sm, ast, out, "struct B5$[N: usize] require (N + 1u) { x: u8 }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "require non-bool usize");
-    assert_err_res(run_single_app(sm, ast, out, "struct B6$[N: usize] { a: [N == 1u]u8 }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array len bool");
+    assert_err_res(run_single_app(sm, ast, out, "struct B6$[N: usize] { a: Array$[u8, N == 1u] }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "array len bool");
     assert_err_res(run_single_app(sm, ast, out, "struct B7$[N: usize] require (@itoi(bool, N) == false) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@itoi(bool, N)");
     assert_err_res(run_single_app(sm, ast, out, "struct B8$[N: usize] require (@ftoi(usize, N) == 0u) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@ftoi(usize, N)");
     assert_err_res(run_single_app(sm, ast, out, "struct B9$[N: usize] require ((N + 1u) && true) { x: u8 }\n", opts), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "(N+1) && true");
@@ -2761,13 +2793,13 @@ static void test_semantic_generic_def_check_dependent_types(void) {
 
     /* Valid dependent array length equivalence & mismatch at instantiation */
     const char *ok_dep_arr =
-        "func copy$[N: usize](a: [N + 1u]u8): [1u + N]u8 { return a; }\n"
-        "func use(): [4u]u8 { return copy$[3u]([4u]u8{ 1u8, 2u8, 3u8, 4u8 }); }\n";
+        "func copy$[N: usize](a: Array$[u8, N + 1u]): Array$[u8, 1u + N] { return a; }\n"
+        "func use(): Array$[u8, 4u] { return copy$[3u](Array$[u8, 4u]{ 1u8, 2u8, 3u8, 4u8 }); }\n";
     assert_ok_res(run_single_app(sm, ast, out, ok_dep_arr, opts), "dependent [N+1] == [1+N]");
 
     const char *bad_dep_arr =
-        "func bad$[N: usize](a: [N + 1u]u8): [N + 2u]u8 { return a; }\n"
-        "func use(): [5u]u8 { return bad$[3u]([4u]u8{ 1u8, 2u8, 3u8, 4u8 }); }\n";
+        "func bad$[N: usize](a: Array$[u8, N + 1u]): Array$[u8, N + 2u] { return a; }\n"
+        "func use(): Array$[u8, 5u] { return bad$[3u](Array$[u8, 4u]{ 1u8, 2u8, 3u8, 4u8 }); }\n";
     assert_err_res(run_single_app(sm, ast, out, bad_dep_arr, opts), SEMANTIC_ERROR_TYPE_MISMATCH, "dependent [N+1] != [N+2] on inst");
 
     ae_arena_destroy(out);
@@ -2829,7 +2861,7 @@ static void test_semantic_stage2_func_and_import_edges(void) {
     const char *fn_code =
         "func foo() {}\n"
         "struct Pair { f: &func(), n: usize }\n"
-        "struct S { a: [Pair{ f = foo, n = 4u }.n]u8 }\n";
+        "struct S { a: Array$[u8, Pair{ f = foo, n = 4u }.n] }\n";
     SemanticAnalyzeResult rf = run_single_app(sm, ast, out, fn_code, opts);
     assert_ok_res(rf, "Stage 2 Pair{f=foo, n=4u}.n");
     const SemanticType *st = find_type_by_name(rf.program, "S");
@@ -2838,8 +2870,8 @@ static void test_semantic_stage2_func_and_import_edges(void) {
 
     /* 2. Cyclic Stage 2 func sig dependency must report STATIC_DEPENDENCY_CYCLE */
     const char *cyc_code =
-        "struct Pair { f: &func([4u]u8), n: usize }\n"
-        "func foo(x: [Pair{ f = foo, n = 4u }.n]u8) {}\n";
+        "struct Pair { f: &func(Array$[u8, 4u]), n: usize }\n"
+        "func foo(x: Array$[u8, Pair{ f = foo, n = 4u }.n]) {}\n";
     assert_err_res(
         run_single_app(sm, ast, out, cyc_code, opts),
         SEMANTIC_ERROR_STATIC_DEPENDENCY_CYCLE,
@@ -2853,7 +2885,7 @@ static void test_semantic_stage2_func_and_import_edges(void) {
             "main.ae",
             "@import(dynlib, \"dyn_fn\") func dyn_fn() cdecl;\n"
             "struct Pair { f: &func() cdecl, n: usize }\n"
-            "struct S { a: [Pair{ f = dyn_fn, n = 4u }.n]u8 }\n",
+            "struct S { a: Array$[u8, Pair{ f = dyn_fn, n = 4u }.n] }\n",
             false
         }};
         SemanticLibraryInput libs[1] = {{AE_STRING_VIEW_LIT("dynlib"), SEMANTIC_LIBRARY_DYNAMIC}};
@@ -2871,7 +2903,7 @@ static void test_semantic_stage2_func_and_import_edges(void) {
     /* 4. Referencing an @import let in Stage 2 must report NOT_CONSTANT_EXPRESSION, NOT segfault! */
     const char *imp_code =
         "@import(\"ext_x\") let EXT: &i32;\n"
-        "struct S { a: [@bitcast(usize, EXT)]u8 }\n";
+        "struct S { a: Array$[u8, @bitcast(usize, EXT)] }\n";
     assert_err_res(
         run_single_app(sm, ast, out, imp_code, opts),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION,
@@ -2919,7 +2951,7 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
         const char *ok_local =
             "func f$[N: usize]() require (N >= 1u) {\n"
             "    let m = N * 2u;\n"
-            "    let p = var @uninit([m]u8);\n"
+            "    let p = var @uninit(Array$[u8, m]);\n"
             "    let q = var 1u16;\n"
             "    set q = 2u16;\n"
             "}\n"
@@ -2937,7 +2969,7 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
             "let x = never_call()"
         );
         assert_err_res(
-            run_single_app(sm, ast, out, "func f$[T](n: usize) { let k = n + 1u; let a: [k]u8 = @zeroed([k]u8); }\n", opts),
+            run_single_app(sm, ast, out, "func f$[T](n: usize) { let k = n + 1u; let a: Array$[u8, k] = @zeroed(Array$[u8, k]); }\n", opts),
             SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION,
             "generic def-check local let depending on runtime param"
         );
@@ -3071,7 +3103,7 @@ static void test_semantic_offset_usize_and_isize(void) {
         assert_err_res(
             run_single_app(
                 sm, ast, out,
-                "@static let ARR: &[4u]u8 = var @zeroed([4u]u8);\n"
+                "@static let ARR: &Array$[u8, 4u] = var @zeroed(Array$[u8, 4u]);\n"
                 "let BAD: &u8 = @offset(ARR[0u], 1u);\n",
                 opts64
             ),
@@ -3093,7 +3125,7 @@ static void test_semantic_ascii_byte_literal(void) {
     /* Positive: u8 typing, const_eval, enum, @const arrays, require, and 'b' identifier coexistence */
     {
         const char *ok_src =
-            "@const let MAGIC: &readonly [4u]u8 = var [4u]u8{ b'A', b'E', b'K', b'V' };\n"
+            "@const let MAGIC: &readonly Array$[u8, 4u] = var Array$[u8, 4u]{ b'A', b'E', b'K', b'V' };\n"
             "enum AsciiTok: u8 {\n"
             "    Nul = b'\\0',\n"
             "    Tab = b'\\t',\n"
@@ -3277,7 +3309,7 @@ static void test_semantic_match_and_variant_shorthand(void) {
         SEMANTIC_ERROR_SHADOWING_FORBIDDEN, "arm let shadows match binding"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "variant V: u8 { A: usize, B }\nfunc f(v: V) { match (v) ::A as n { let _a = var @uninit([n]u8); } ::B {} }\n", opts),
+        run_single_app(sm, ast, out, "variant V: u8 { A: usize, B }\nfunc f(v: V) { match (v) ::A as n { let _a = var @uninit(Array$[u8, n]); } ::B {} }\n", opts),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "match binding not compile-time constant"
     );
     assert_err_res(
@@ -3313,30 +3345,30 @@ static void test_semantic_storage_var_uninit_and_filled(void) {
     /* 1. Positive: top-level/assoc @static/@const/@thread_local + @export + local var + @uninit + @filled */
     {
         const char *ok_src =
-            "struct Partial { buf: [64u]u8, len: usize }\n"
+            "struct Partial { buf: Array$[u8, 64u], len: usize }\n"
             "struct Box$[T] { v: T }\n"
             "@static let Box$[T]::SLOT: &T = var @zeroed(T);\n"
             "@export(\"g_cnt\") @static let G_CNT: &i32 = var 10;\n"
             "@export(\"g_ro\") @const let G_RO: &readonly i32 = var 42;\n"
             "@thread_local let G_TLS: &u64 = var 0_u64;\n"
-            "let CONST_FILL: [4u]i32 = @filled([4u]i32, 7);\n"
-            "@const let BIG_ZERO_FILL: &readonly [4096u]u8 = var @filled([4096u]u8, 0_u8);\n"
-            "@const let PTR_FILL: &readonly [4u]&readonly i32 = var @filled([4u]&readonly i32, G_CNT);\n"
-            "func fill_gen$[T, N: usize](x: T): [N]T\n"
+            "let CONST_FILL: Array$[i32, 4u] = @filled(Array$[i32, 4u], 7);\n"
+            "@const let BIG_ZERO_FILL: &readonly Array$[u8, 4096u] = var @filled(Array$[u8, 4096u], 0_u8);\n"
+            "@const let PTR_FILL: &readonly Array$[&readonly i32, 4u] = var @filled(Array$[&readonly i32, 4u], G_CNT);\n"
+            "func fill_gen$[T, N: usize](x: T): Array$[T, N]\n"
             "    require (N >= 1u)\n"
-            "    require ((@filled([4u]i32, 9))[2u] == 9)\n"
+            "    require ((@filled(Array$[i32, 4u], 9))[2u] == 9)\n"
             "{\n"
-            "    let a = var @filled([N]T, x);\n"
+            "    let a = var @filled(Array$[T, N], x);\n"
             "    let _u: T = @uninit(T);\n"
             "    return *a;\n"
             "}\n"
             "func run(): i32 {\n"
-            "    let p = var Partial{ buf = @uninit([64u]u8), len = 0u };\n"
+            "    let p = var Partial{ buf = @uninit(Array$[u8, 64u]), len = 0u };\n"
             "    set p.buf[0u] = 1_u8;\n"
             "    let raw_u = @uninit(i32);\n"
             "    let _discard = raw_u;\n"
-            "    let arr = var @filled([4u]i32, *G_RO);\n"
-            "    let ro_arr = var @filled([2u]&readonly i32, G_CNT);\n"
+            "    let arr = var @filled(Array$[i32, 4u], *G_RO);\n"
+            "    let ro_arr = var @filled(Array$[&readonly i32, 2u], G_CNT);\n"
             "    let g = fill_gen$[i32, 3u](5);\n"
             "    let s = Box$[i32]::SLOT;\n"
             "    return (*arr)[0u] + *((*ro_arr)[1u]) + g[2u] + CONST_FILL[3u] + *s + @itoi(i32, (*BIG_ZERO_FILL)[0u]) + *((*PTR_FILL)[0u]);\n"
@@ -3378,16 +3410,16 @@ static void test_semantic_storage_var_uninit_and_filled(void) {
     /* 4. Negative: @uninit(T) rules */
     assert_err_res(run_single_app(sm, ast, out, "let BAD: i32 = @uninit(i32);\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in top-level const");
     assert_err_res(run_single_app(sm, ast, out, "@static let BAD: &i32 = var @uninit(i32);\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in @static init");
-    assert_err_res(run_single_app(sm, ast, out, "func f() { let n: usize = @uninit(usize); let a = var @uninit([n]u8); }\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in array length");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let n: usize = @uninit(usize); let a = var @uninit(Array$[u8, n]); }\n", opts), SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "@uninit in array length");
     assert_err_res(run_single_app(sm, ast, out, "struct Inc;\nfunc f() { let x = @uninit(Inc); }\n", opts), SEMANTIC_ERROR_INCOMPLETE_TYPE_MISUSE, "@uninit incomplete type");
     assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @uninit(i32, i32); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@uninit bad arity");
 
     /* 5. Negative: @filled([N]T, elem) rules */
     assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled(i32, 0); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@filled non-array type");
-    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled([4u]i32); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@filled missing elem");
-    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled([4u]i32, 1_u8); }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled elem type mismatch");
-    assert_err_res(run_single_app(sm, ast, out, "let BAD: [4u]i32 = @filled([4u]i32, 1_u8);\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled const elem type mismatch");
-    assert_err_res(run_single_app(sm, ast, out, "struct Secret { x: i32 }\n@public func f$[T]() require (@sizeof([1u]u8) == (@filled([1u]Secret, @zeroed(Secret)))[0u].x) {}\n", opts), SEMANTIC_ERROR_PUBLIC_EXPOSES_INTERNAL, "@filled public require exposure");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled(Array$[i32, 4u]); }\n", opts), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "@filled missing elem");
+    assert_err_res(run_single_app(sm, ast, out, "func f() { let x = @filled(Array$[i32, 4u], 1_u8); }\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled elem type mismatch");
+    assert_err_res(run_single_app(sm, ast, out, "let BAD: Array$[i32, 4u] = @filled(Array$[i32, 4u], 1_u8);\n", opts), SEMANTIC_ERROR_TYPE_MISMATCH, "@filled const elem type mismatch");
+    assert_err_res(run_single_app(sm, ast, out, "struct Secret { x: i32 }\n@public func f$[T]() require (@sizeof(Array$[u8, 1u]) == (@filled(Array$[Secret, 1u], @zeroed(Secret)))[0u].x) {}\n", opts), SEMANTIC_ERROR_PUBLIC_EXPOSES_INTERNAL, "@filled public require exposure");
 
     ae_arena_destroy(out);
     ae_arena_destroy(ast);
@@ -3448,7 +3480,7 @@ static void test_semantic_receiver_method_call(void) {
             "    let pr = bx->pair$[i32](12);\n"
             "    let hd = var Holder{ pt = Point{ x = 1, y = 2 } };\n"
             "    let hx = hd.pt->read_x();\n"
-            "    let arr = var [2u]Point{ Point{ x = 1, y = 1 }, Point{ x = 2, y = 2 } };\n"
+            "    let arr = var Array$[Point, 2u]{ Point{ x = 1, y = 1 }, Point{ x = 2, y = 2 } };\n"
             "    let ax = arr[1u]->read_x();\n"
             "    let tz = u32::MAX->trailing_zeros();\n"
             "    let sl = \"hello\"->sub(1u, 3u);\n"
@@ -3530,8 +3562,11 @@ static void test_semantic_receiver_method_call(void) {
         "variant Opt: u8 { None, Some: i32 }\nfunc f() { let o = Opt::None; let _x = o->None(); }\n", opts),
         SEMANTIC_ERROR_UNRESOLVED_NAME, "variant case not callable via ->");
     assert_err_res(run_single_app(sm, ast, out,
-        "func f() { let a = [2u]i32{ 1, 2 }; let _x = a->len(); }\n", opts),
-        SEMANTIC_ERROR_NOT_CALLABLE, "array has no assoc methods");
+        "func f() { let a = Array$[i32, 2u]{ 1, 2 }; let _x = a->len(); }\n", opts),
+        SEMANTIC_ERROR_TYPE_MISMATCH, "array value receiver does not auto-ref to &readonly Array");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func f() { let a = var Array$[i32, 2u]{ 1, 2 }; let _x = a->missing_method(); }\n", opts),
+        SEMANTIC_ERROR_UNRESOLVED_NAME, "array unknown assoc method");
     assert_err_res(run_single_app(sm, ast, out,
         "func cb() {}\nfunc f() { let fp: &func() = cb; let _x = fp->run(); }\n", opts),
         SEMANTIC_ERROR_NOT_CALLABLE, "func ref has no assoc methods");
@@ -3547,6 +3582,87 @@ static void test_semantic_receiver_method_call(void) {
     assert_err_res(run_single_app(sm, ast, out,
         "let BAD: u32 = 1_u32->add(2_u32);\n", opts),
         SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "receiver method call in const expr forbidden");
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
+static void test_semantic_array_generic_type(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Nested struct arrays (must NOT trigger false 607 generic recursive instantiation),
+          deferred pointer recursion, receiver methods, and standard contracts */
+    {
+        const char *ok_code =
+            "struct Row { cells: Array$[u8, 16u] }\n"
+            "struct Table { rows: Array$[Row, 7u] }\n"
+            "struct Node { next: &Array$[Node, 4u], val: u64 }\n"
+            "struct CWrap { data: Array$[i32, 4u] }\n"
+            "func c_wrap(w: CWrap) cdecl: CWrap { return w; }\n"
+            "func check_eq$[T](a: T, b: T): bool require T::equal(T, T): bool { return T::equal(a, b); }\n"
+            "func check_hash$[T](h: &Hasher, x: T) require T::hash(&Hasher, T) { T::hash(h, x); }\n"
+            "func check_fmt$[T](w: &Writer, x: T): Status require T::format(&Writer, T, String): Status {\n"
+            "    return T::format(w, x, \"\");\n"
+            "}\n"
+            "func use_arrays(h: &Hasher, w: &Writer): usize {\n"
+            "    let a = var Array$[u8, 4u]{ 1_u8, 2_u8, 3_u8, 4_u8 };\n"
+            "    let b = var Array$[u8, 4u]{ 1_u8, 2_u8, 3_u8, 4_u8 };\n"
+            "    let v = a->as_view();\n"
+            "    let s = a->as_slice();\n"
+            "    s->reverse();\n"
+            "    let _eq = check_eq$[Array$[u8, 4u]](*a, *b);\n"
+            "    check_hash$[Array$[u8, 4u]](h, *a);\n"
+            "    let _st = check_fmt$[Array$[u8, 4u]](w, *a);\n"
+            "    return Array$[u8, 4u]::LEN + a->len() + v.len;\n"
+            "}\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_code, opts);
+        assert_ok_res(r, "Array$[T, N] nested struct, deferred ref recursion, contracts, receiver methods");
+        const SemanticType *tbl = find_type_by_name(r.program, "Table");
+        TEST_ASSERT_NOT_NULL(tbl);
+        TEST_ASSERT_EQUAL_UINT64(112u, tbl->size);
+        TEST_ASSERT_EQUAL_UINT64(1u, tbl->align);
+        const SemanticType *node = find_type_by_name(r.program, "Node");
+        TEST_ASSERT_NOT_NULL(node);
+        TEST_ASSERT_EQUAL_UINT64(16u, node->size);
+        TEST_ASSERT_EQUAL_UINT64(8u, node->align);
+    }
+
+    /* 2. Direct and mutual by-value layout cycles through Array$[T, N] */
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct Bad { a: Array$[Bad, 2u] }\n", opts),
+        SEMANTIC_ERROR_RECURSIVE_TYPE_LAYOUT,
+        "direct Array by-value cycle"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct A { b: Array$[B, 2u] }\nstruct B { a: Array$[A, 2u] }\n", opts),
+        SEMANTIC_ERROR_RECURSIVE_TYPE_LAYOUT,
+        "mutual Array by-value cycle"
+    );
+
+    /* 3. Incomplete element type rejected in generic arg */
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f(p: &Array$[Opaque, 4u]) { let _p = p; }\n", opts),
+        SEMANTIC_ERROR_INCOMPLETE_TYPE_IN_GENERIC_ARG,
+        "Array$[Opaque, 4u] rejected"
+    );
+
+    /* 4. Zero-length array rejected by require (N >= 1u) */
+    assert_err_res(
+        run_single_app(sm, ast, out, "struct Z { a: Array$[u8, 0u] }\n", opts),
+        SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
+        "Array$[u8, 0u] rejected"
+    );
+
+    /* 5. Direct C ABI return of Array$[T, N] rejected */
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f() cdecl: Array$[i32, 4u] { return @zeroed(Array$[i32, 4u]); }\n", opts),
+        SEMANTIC_ERROR_INVALID_C_ABI_TYPE,
+        "C ABI direct Array return rejected"
+    );
 
     ae_arena_destroy(out);
     ae_arena_destroy(ast);
@@ -3597,6 +3713,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_match_and_variant_shorthand);
     RUN_TEST(test_semantic_storage_var_uninit_and_filled);
     RUN_TEST(test_semantic_receiver_method_call);
+    RUN_TEST(test_semantic_array_generic_type);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

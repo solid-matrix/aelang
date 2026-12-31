@@ -488,7 +488,7 @@ func test_f64_clamp_nan_bounds() {
 }
 
 @const
-let ASCII_MAGIC_BYTES: &readonly [4u]u8 = var [4u]u8{ b'A', b'E', b'K', b'V' };
+let ASCII_MAGIC_BYTES: &readonly Array$[u8, 4u] = var Array$[u8, 4u]{ b'A', b'E', b'K', b'V' };
 
 enum AsciiByteEnum: u8 {
     Nul = b'\0',

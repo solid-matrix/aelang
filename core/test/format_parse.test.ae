@@ -88,7 +88,7 @@ func test_format_parse_f64_exact_and_roundtrip() {
 
     // 4,000 random f64 bit patterns: 100% bit-exact round-trip
     let rng = var TestRng{ state = 0x1234_5678_9ABC_DEF0_u64 };
-    let buf = var @uninit([64u]u8);
+    let buf = var @uninit(Array$[u8, 64u]);
     let i = var 0u;
     while (*i < 4000u) {
         let bits = test_rng_next_u64(rng);
@@ -127,7 +127,7 @@ func test_format_parse_f32_exact_and_roundtrip() {
 
     // 4,000 random f32 bit patterns: 100% bit-exact round-trip
     let rng = var TestRng{ state = 0xDEAD_BEEF_CAFE_BABE_u64 };
-    let buf = var @uninit([64u]u8);
+    let buf = var @uninit(Array$[u8, 64u]);
     let i = var 0u;
     while (*i < 4000u) {
         let bits = @itoi(u32, test_rng_next_u64(rng));

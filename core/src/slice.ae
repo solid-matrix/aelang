@@ -21,7 +21,7 @@ func Slice$[T]::make(data: &T, len: usize): Slice$[T] {
 }
 
 @public
-func Slice$[T]::from_array$[N: usize](arr: &[N]T): Slice$[T] {
+func Slice$[T]::from_array$[N: usize](arr: &Array$[T, N]): Slice$[T] {
     return Slice$[T]{ data = arr[0u], len = N };
 }
 

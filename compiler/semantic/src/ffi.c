@@ -16,12 +16,15 @@ static bool check_c_abi_type_recursive(
             return true;
         case SEMA_SYMTYPE_FUNCTION:
             return st->data.func_info.call_conv != SEMANTIC_CALL_CONV_DEFAULT;
-        case SEMA_SYMTYPE_ARRAY:
-            if (is_direct) return false;
-            return check_c_abi_type_recursive(ctx, st->data.array_info.elem_tid, false);
         case SEMA_SYMTYPE_GENERIC_APP: {
             const SemaSymbol *tsym = st->data.generic_app.template_sym;
             if (tsym == ctx->core_simd_sym || tsym == ctx->core_simd_mask_sym) return false;
+            if (tsym == ctx->core_array_sym) {
+                if (is_direct) return false;
+                return st->data.generic_app.arg_count >= 1u &&
+                       !st->data.generic_app.args[0].is_const &&
+                       check_c_abi_type_recursive(ctx, st->data.generic_app.args[0].type_id, false);
+            }
             const SyntaxNode *d = tsym->ast_decl;
             if (d->kind == SYNTAX_KIND_VARIANT_DECL) return false;
             return true; /* Generic struct/union fields checked completely on instantiation */

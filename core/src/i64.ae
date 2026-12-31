@@ -301,22 +301,22 @@ func i64::rotate_right(value: i64, shift: usize): i64 {
 }
 
 @public
-func i64::from_le_bytes(bytes: [8u]u8): i64 {
+func i64::from_le_bytes(bytes: Array$[u8, 8u]): i64 {
     return @bitcast(i64, u64::from_le_bytes(bytes));
 }
 
 @public
-func i64::to_le_bytes(value: i64): [8u]u8 {
+func i64::to_le_bytes(value: i64): Array$[u8, 8u] {
     return u64::to_le_bytes(@bitcast(u64, value));
 }
 
 @public
-func i64::from_be_bytes(bytes: [8u]u8): i64 {
+func i64::from_be_bytes(bytes: Array$[u8, 8u]): i64 {
     return @bitcast(i64, u64::from_be_bytes(bytes));
 }
 
 @public
-func i64::to_be_bytes(value: i64): [8u]u8 {
+func i64::to_be_bytes(value: i64): Array$[u8, 8u] {
     return u64::to_be_bytes(@bitcast(u64, value));
 }
 

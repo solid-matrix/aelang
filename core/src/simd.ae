@@ -40,10 +40,10 @@ func Simd$[T, N]::equal(left: Simd$[T, N], right: Simd$[T, N]): bool {
 func Simd$[T, N]::splat(value: T): Simd$[T, N];
 
 @public @intrinsic
-func Simd$[T, N]::from_array(values: [N]T): Simd$[T, N];
+func Simd$[T, N]::from_array(values: Array$[T, N]): Simd$[T, N];
 
 @public @intrinsic
-func Simd$[T, N]::to_array(value: Simd$[T, N]): [N]T;
+func Simd$[T, N]::to_array(value: Simd$[T, N]): Array$[T, N];
 
 @public @intrinsic
 func Simd$[T, N]::load(ptr: &readonly T): Simd$[T, N];
@@ -315,10 +315,10 @@ func SimdMask$[T, N]::equal(left: SimdMask$[T, N], right: SimdMask$[T, N]): bool
 func SimdMask$[T, N]::splat(value: bool): SimdMask$[T, N];
 
 @public @intrinsic
-func SimdMask$[T, N]::from_array(values: [N]bool): SimdMask$[T, N];
+func SimdMask$[T, N]::from_array(values: Array$[bool, N]): SimdMask$[T, N];
 
 @public @intrinsic
-func SimdMask$[T, N]::to_array(mask: SimdMask$[T, N]): [N]bool;
+func SimdMask$[T, N]::to_array(mask: SimdMask$[T, N]): Array$[bool, N];
 
 @public @intrinsic
 func SimdMask$[T, N]::from_bitmask(bits: u64): SimdMask$[T, N];

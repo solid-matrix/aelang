@@ -13,7 +13,7 @@ struct FmtU128 {
 
 // Coarse floor(5^(27*c) * 2^s) normalized to [2^127, 2^128) for c in [-13, 12]
 @internal @const
-let POW5_COARSE_HI: &readonly [26u]u64 = var [26u]u64{
+let POW5_COARSE_HI: &readonly Array$[u64, 26u] = var Array$[u64, 26u]{
     0x8049_A4AC_0C58_11AE_u64,
     0xCF42_894A_5DCE_35EA_u64,
     0xA76C_5823_38ED_2621_u64,
@@ -43,7 +43,7 @@ let POW5_COARSE_HI: &readonly [26u]u64 = var [26u]u64{
 };
 
 @internal @const
-let POW5_COARSE_LO: &readonly [26u]u64 = var [26u]u64{
+let POW5_COARSE_LO: &readonly Array$[u64, 26u] = var Array$[u64, 26u]{
     0x205B_896D_777D_6278_u64,
     0x5206_4CAC_8286_75B9_u64,
     0xAF2A_F2B8_0AF6_F24E_u64,
@@ -74,7 +74,7 @@ let POW5_COARSE_LO: &readonly [26u]u64 = var [26u]u64{
 
 // Exact small powers 5^0..5^26 (shared with parse.ae decimal left shift)
 @internal @const
-let POW5_SMALL: &readonly [27u]u64 = var [27u]u64{
+let POW5_SMALL: &readonly Array$[u64, 27u] = var Array$[u64, 27u]{
     1_u64,
     5_u64,
     25_u64,
@@ -106,7 +106,7 @@ let POW5_SMALL: &readonly [27u]u64 = var [27u]u64{
 
 // 2-bit exactness corrections in {0, 1, 2} for all 668 exponents q in [-342, 325]
 @internal @const
-let POW5_CORR: &readonly [21u]u64 = var [21u]u64{
+let POW5_CORR: &readonly Array$[u64, 21u] = var Array$[u64, 21u]{
     0x1501_0004_5555_5551_u64,
     0x0001_4000_4145_0500_u64,
     0x9565_5559_4454_1005_u64,
@@ -181,7 +181,7 @@ func pow5_128(q: i32): FmtU128 {
 let FMT_DIGITS_200: String = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 
 @internal
-func fmt_u64_to_buf(buf: &[21u]u8, mag: u64): usize {
+func fmt_u64_to_buf(buf: &Array$[u8, 21u], mag: u64): usize {
     let pos = var 21u;
     let n = var mag;
     while (*n >= 100_u64) {
@@ -209,7 +209,7 @@ func fmt_u64_core(w: &Writer, negative: bool, mag: u64, spec: String): Status {
     if (spec.len != 0u) {
         return Status::Error{ Error::from_kind(ErrorKind::InvalidFormat) };
     }
-    let buf = var @uninit([21u]u8);
+    let buf = var @uninit(Array$[u8, 21u]);
     let start = var fmt_u64_to_buf(buf, mag);
     if (negative) {
         set start = *start - 1u;
@@ -652,7 +652,7 @@ func fmt_ryu_decimal(w: &Writer, neg: bool, dec: RyuDecimal, max_fixed_exp: i32)
             return st_neg;
         }
     }
-    let buf = var @uninit([21u]u8);
+    let buf = var @uninit(Array$[u8, 21u]);
     let start = fmt_u64_to_buf(buf, dec.mantissa);
     let dlen = 21u - start;
     let sci_exp = dec.exp10 + @itoi(i32, dlen) - 1_i32;
