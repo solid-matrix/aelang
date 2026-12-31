@@ -789,10 +789,6 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
             ctx->gglobal_insts.data[idx].eval_state = 3;
             return NULL;
         }
-        if (sema_eval_is_direct_zeroed(var_inner)) {
-            iv.kind = SEMA_EVAL_ZERO;
-            iv.is_direct_zeroed = true;
-        }
         ctx->globals.data[g.id].initializer = sema_eval_to_hir_const(ctx, &iv);
         ctx->gglobal_insts.data[idx].eval_state = 2;
         return &ctx->gglobal_insts.data[idx];
@@ -811,7 +807,6 @@ SemaGenericGlobalInst *sema_instantiate_assoc_let(
         ctx->gglobal_insts.data[idx].eval_state = 3;
         return NULL;
     }
-    val = sema_eval_copy_value(ctx, val);
     val.type_id = btid;
     SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;

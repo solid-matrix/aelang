@@ -2,33 +2,38 @@
 // across 128-bit, 256-bit, and 512-bit widths.
 
 @internal @const
-let CONST_LUT_U8_16: &readonly Simd$[u8, 16u] = var @bitcast(
-    Simd$[u8, 16u],
-    Array$[u8, 16u]{
-        10_u8,
-        11_u8,
-        12_u8,
-        13_u8,
-        14_u8,
-        15_u8,
-        16_u8,
-        17_u8,
-        18_u8,
-        19_u8,
-        20_u8,
-        21_u8,
-        22_u8,
-        23_u8,
-        24_u8,
-        25_u8,
-    }
-);
+let CONST_LUT_U8_16: &readonly Array$[u8, 16u] = var Array$[u8, 16u]{
+    10_u8,
+    11_u8,
+    12_u8,
+    13_u8,
+    14_u8,
+    15_u8,
+    16_u8,
+    17_u8,
+    18_u8,
+    19_u8,
+    20_u8,
+    21_u8,
+    22_u8,
+    23_u8,
+    24_u8,
+    25_u8,
+};
 
 @internal @const
-let CONST_MASK_U32_4: &readonly SimdMask$[u32, 4u] = var @bitcast(
-    SimdMask$[u32, 4u],
-    Array$[u32, 4u]{ 0xFFFF_FFFF_u32, 0_u32, 0xFFFF_FFFF_u32, 0_u32 }
-);
+let CONST_MASK_U32_4: &readonly Array$[u32, 4u] = var Array$[u32, 4u]{
+    0xFFFF_FFFF_u32,
+    0_u32,
+    0xFFFF_FFFF_u32,
+    0_u32,
+};
+
+@internal @const
+let CONST_ZERO_U8_16: &readonly Simd$[u8, 16u] = var @zeroed(Simd$[u8, 16u]);
+
+@internal @const
+let CONST_ZERO_MASK_U32_4: &readonly SimdMask$[u32, 4u] = var @zeroed(SimdMask$[u32, 4u]);
 
 @internal
 func simd_axpy$[N: usize](a: f32, x: Simd$[f32, N], y: Simd$[f32, N]): Simd$[f32, N] {
@@ -64,12 +69,17 @@ func test_simd_layout_and_const() {
     t_assert(!@is_scalar(Simd$[f32, 4u]), "Simd not scalar");
     t_assert(!@is_scalar(SimdMask$[f32, 4u]), "SimdMask not scalar");
 
-    let lut = *CONST_LUT_U8_16;
+    let lut = Simd$[u8, 16u]::from_array(*CONST_LUT_U8_16);
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(lut, 0u), 10_u8, "const lut[0]");
     t_assert_eq$[u8](Simd$[u8, 16u]::extract(lut, 15u), 25_u8, "const lut[15]");
 
-    let cm = *CONST_MASK_U32_4;
+    let cm = @bitcast(SimdMask$[u32, 4u], *CONST_MASK_U32_4);
     t_assert_eq$[u64](SimdMask$[u32, 4u]::to_bitmask(cm), 0b0101_u64, "const mask bitmask");
+
+    let cz = *CONST_ZERO_U8_16;
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(cz, 0u), 0_u8, "const zero vec[0]");
+    let czm = *CONST_ZERO_MASK_U32_4;
+    t_assert(SimdMask$[u32, 4u]::none(czm), "const zero mask none");
 
     let z = Simd$[i32, 8u]::zero();
     t_assert_eq$[i32](Simd$[i32, 8u]::reduce_add(z), 0_i32, "zero sum");
@@ -411,7 +421,7 @@ func test_simd_reductions_shuffles_swizzle_halves() {
     t_assert(Simd$[u32, 4u]::equal(rot, Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 2_u32, 3_u32, 4_u32, 1_u32 })), "rotate_left");
 
     // 16-byte swizzle (including >= 16 -> 0 across 16, 127, 128, 255)
-    let tbl = *CONST_LUT_U8_16;
+    let tbl = Simd$[u8, 16u]::from_array(*CONST_LUT_U8_16);
     let idx = Simd$[u8, 16u]::from_array(Array$[u8, 16u]{
         15_u8,
         0_u8,
@@ -513,7 +523,7 @@ func test_simd_cast_and_generics() {
     let f64v = Simd$[f32, 4u]::cast$[f64](Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 1.5_f32, -2.5_f32, 3.25_f32, 0.0_f32 }));
     t_assert_eq$[f64](Simd$[f64, 4u]::extract(f64v, 2u), 3.25_f64, "f32x4 -> f64x4 widen");
 
-    let b16 = *CONST_LUT_U8_16;
+    let b16 = Simd$[u8, 16u]::from_array(*CONST_LUT_U8_16);
     let w16 = Simd$[u8, 16u]::cast$[u16](b16);
     let w32 = Simd$[u16, 16u]::cast$[u32](w16);
     let back8 = Simd$[u32, 16u]::cast$[u8](w32);
@@ -921,8 +931,23 @@ func test_simd_mask_extract_oob_traps() {
     let _b = SimdMask$[u8, 16u]::extract(m, 16u);
 }
 
-@test @expect_trap
-func test_simd_shift_oob_traps() {
-    let v = Simd$[u32, 4u]::splat(1_u32);
-    let _r = Simd$[u32, 4u]::shift_left(v, 32u);
+@test
+func test_simd_shift_wraps_by_bit_width() {
+    let vu32 = Simd$[u32, 4u]::splat(1_u32);
+    let l32 = Simd$[u32, 4u]::shift_left(vu32, 32u);
+    let l33 = Simd$[u32, 4u]::shift_left(vu32, 33u);
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(l32, 0u), 1_u32, "u32 shift_left 32 wraps to 0");
+    t_assert_eq$[u32](Simd$[u32, 4u]::extract(l33, 3u), 2_u32, "u32 shift_left 33 wraps to 1");
+
+    let vi32 = Simd$[i32, 4u]::splat(-8_i32);
+    let r32 = Simd$[i32, 4u]::shift_right(vi32, 32u);
+    let r33 = Simd$[i32, 4u]::shift_right(vi32, 33u);
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(r32, 0u), -8_i32, "i32 shift_right 32 wraps to 0");
+    t_assert_eq$[i32](Simd$[i32, 4u]::extract(r33, 2u), -4_i32, "i32 shift_right 33 wraps to 1");
+
+    let vu8 = Simd$[u8, 16u]::splat(0x80_u8);
+    let u8_l8 = Simd$[u8, 16u]::shift_left(vu8, 8u);
+    let u8_r9 = Simd$[u8, 16u]::shift_right(vu8, 9u);
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(u8_l8, 0u), 0x80_u8, "u8 shift_left 8 wraps to 0");
+    t_assert_eq$[u8](Simd$[u8, 16u]::extract(u8_r9, 15u), 0x40_u8, "u8 shift_right 9 wraps to 1");
 }

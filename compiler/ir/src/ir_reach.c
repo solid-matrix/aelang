@@ -52,7 +52,6 @@ static void reach_walk_const(IrReachState *st, const SemanticConstValue *cv) {
     case SEMANTIC_CONST_NULL_REF:
     case SEMANTIC_CONST_NUMERIC_ADDR:
     case SEMANTIC_CONST_RODATA_PTR:
-    case SEMANTIC_CONST_UNION_BYTES:
         break;
     }
 }

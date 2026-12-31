@@ -416,7 +416,7 @@ static const SemanticExpr *check_named_expr(
     SemaLocalEntry *local = NULL;
 
     if (!sema_resolve_named_head(
-            ctx, fn_ctx->project_id, fn_ctx->ns, fn_ctx, seg0->identifier->value,
+            ctx, fn_ctx->project_id, fn_ctx->ns, fn_ctx, seg0->identifier->value, seg_count > 1,
             &sym, &cur_ns, &param_tid, &is_const_param, &const_param_val, &const_param_expr, &local
         )) {
         sema_emit_error(ctx, SEMANTIC_ERROR_UNRESOLVED_NAME, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, seg0->header.span);

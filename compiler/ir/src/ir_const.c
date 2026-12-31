@@ -213,15 +213,6 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
         }
         return ctx->functions[cv->data.func_id];
 
-    case SEMANTIC_CONST_UNION_BYTES: {
-        LLVMValueRef raw = ir_const_bytes(
-            ctx->llvm_ctx,
-            cv->data.union_bytes.data,
-            cv->data.union_bytes.length
-        );
-        return LLVMConstStructInContext(ctx->llvm_ctx, &raw, 1, 1);
-    }
-
     case SEMANTIC_CONST_COMPOSITE: {
         if (t->kind == SEMANTIC_TYPE_STRUCT) {
             const IrStructFieldMap *map = &ctx->struct_maps[cv->type_id];

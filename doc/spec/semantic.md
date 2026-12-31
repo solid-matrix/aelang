@@ -253,14 +253,13 @@ variant Number$[T]: u8
 
 ### 类型身份与同型判定
 
-基础类型、`struct`、`union`、`enum` 与 `variant` 为名义类型。名义类型声明的身份由所属项目及项目内的完整限定名称确定。通过不同依赖键或名称路径引用同一声明，不改变其身份。
+基础类型、固定数组 `Array$[T, N]`、向量基础类型（`Simd$[T, N]`、`SimdMask$[T, N]`）、`struct`、`union`、`enum` 与 `variant` 均为名义类型。名义类型声明的身份由所属项目及项目内的完整限定名称确定。通过不同依赖键或名称路径引用同一声明，不改变其身份。
 
-固定数组、数据引用与函数引用为构造类型。构造类型按组成部分递归判定。
+数据引用与函数引用为构造类型。构造类型按组成部分递归判定。
 
 同型判定遵循以下规则。
 
-- **名义类型**　所属项目和项目内完整限定名称相同。泛型实例还须具有逐项同型的类型实参与逐项等值的常量实参。
-- **固定数组**　长度的编译期求值结果相等，元素类型同型。
+- **名义类型**　所属项目和项目内完整限定名称相同。泛型实例（含 `Array$[T, N]`、`Simd$[T, N]`、`SimdMask$[T, N]`）还须具有逐项同型的类型实参与逐项等值的常量实参。
 - **数据引用**　访问权限相同，目标类型同型。
 - **函数引用**　调用约定相同，参数数量相同且各对应参数同型，返回形式相同（均省略、均为 `never` 或均返回同型值）。
 
@@ -468,7 +467,7 @@ struct Aligned {
 // @offsetof(Aligned, value) == 0u
 ```
 
-显式对齐不能降低类型的自然对齐要求。若目标平台或目标文件格式无法满足最终对齐要求，编译器须报告编译期错误，不得静默降低对齐值。
+显式对齐不能降低类型的自然对齐要求。各目标文件格式支持的最大对齐上限不同：Windows PE 目标为 `4096`，macOS Mach-O 目标为 `32768`，Linux ELF 目标为 $2^{29}$；跨平台可移植代码应保证最终对齐不超过 `4096`。若目标平台或目标文件格式无法满足最终对齐要求，编译器须报告编译期错误，不得静默降低对齐值。
 
 #### 填充字节
 
@@ -712,26 +711,31 @@ func example(): i32 {
 
 #### 未写入存储
 
-普通存储中未写入的字节具有未指定的位模式。即使期间没有写入，通过同一引用或不同引用多次读取这些字节，也不保证观察到相同的位模式。
+由 `@uninit(T)` 产生的字节、`struct` 填充字节、`union` 中未被写入覆盖的字节、`variant` 非活动载荷区域的字节，以及动态分配或外部存储中尚未写入的字节，统一称为**未初始化字节**。
 
-一次有效读取所得的值在绑定后保持稳定。使用该绑定不会重新读取源存储。
+未初始化字节允许合法存在于对象存储与值中，并随普通按值复制（初始化、绑定、传参、返回、`set`）以及 `Memory::copy_bytes` / `Memory::move_bytes` 按字节原样传播，仅此过程不构成未定义行为。部分写入只覆盖目标范围内的字节，不改变其余字节。
 
-部分写入不改变写入范围外的字节。对于允许改变填充或非活动载荷区域的复制操作，见「值复制」。
-
-未写入本身不构成未定义行为。读取是否合法取决于访问条件及实际位模式。通过子对象引用读取时，只检查本次读取所覆盖的区域。
+一旦对包含未初始化字节的值执行需要确定位模式的消费操作，行为未定义。需要确定位模式的消费操作包括：算术、位、移位、逻辑与数值转换运算；比较与条件分支；数组下标；解引用、`set`、函数调用与 `@offset`；`variant` 的 `is`、`as` 与 `match`；原子或易失写入；向 `trap` 传递消息；以及将含未初始化字节的逻辑字段或实参按值跨外部 C ABI 传递。通过子对象引用读取已初始化字段或元素时，只涉及本次读取覆盖的字节范围，不受对象其余未初始化字节影响。
 
 ```aelang
-func compare_reads(): bool {
-    let p: &u32 = var @uninit(u32);
-    let q: &readonly u32 = p;
-    let a: u32 = *p;
-    let b: u32 = *q;
-    let copy: u32 = a; // 复制已绑定的值，copy == a 恒为 true
-    return copy == b;  // 两次独立读取，比较结果未指定
+struct PathBuf {
+    buf: Array$[u8, 64u],
+    len: usize,
+}
+
+func make_empty_path(): PathBuf {
+    // buf 含未初始化字节，按值返回与整体复制均合法
+    return PathBuf{ buf = @uninit(Array$[u8, 64u]), len = 0u };
+}
+
+func init_first(): u8 {
+    let p = var make_empty_path();
+    set p.buf[0u] = b'/';
+    set p.len = 1u;
+    return *p.buf[0u]; // 仅读取已写入字节，合法
+    // 读取未写入的 *p.buf[1u] 并参与运算或比较属于未定义行为
 }
 ```
-
-若将未写入的字节作为 `bool` 读取，实际字节为 `0x00` 或 `0x01` 时得到对应的逻辑值，其他位模式导致未定义行为。
 
 ### 值复制
 
@@ -843,7 +847,7 @@ let D: f32 = -0.0f32;  // 负零
 
 字符串字面量的类型为 `String`。普通字符与 Unicode 转义按 UTF-8 编码，`\x00` 至 `\x7F` 各插入一个字节，`\0` 插入零字节。末尾不自动补零。例如 `"A\0中"` 的字节为 `41 00 E4 B8 AD`，长度为 `5u`。
 
-非空字面量引用在整个程序运行期间有效的静态只读存储。相同内容或共同后缀可共享存储。复制字符串值保持其 `data` 地址不变。
+非空字面量引用在整个程序运行期间有效的静态只读存储。相同内容或共同后缀可共享存储；同一字符串字面量或普通 `let` 字符串常量在不同使用处求值所得的 `data` 地址是否相同未指定（例如跨项目分模块编译时可各自持有私有只读副本）。复制已绑定的字符串值保持其 `data` 地址不变。
 
 空字面量 `""` 为全零值。其他来源的 `String` 不保证内容为有效 UTF-8，长度为零时也不能假定 `data` 为空引用。
 
@@ -906,7 +910,7 @@ func read_record(p: &readonly Record): u32 {
 - `v is ::Case` 判断当前活动分支是否为指定分支，结果为 `bool`。
 - `v as ::Case` 要求指定分支具有载荷。检查匹配后按值复制载荷，结果类型为载荷类型。提取不修改原值，也不要求先执行 `is`。
 
-`is` 不改变操作数的静态类型。`is` 与 `as` 均不对引用自动解引用，通过引用操作时须显式解引用，如 `*p is ::Case`。
+`is` 不改变操作数的静态类型。`is`、`as` 与 `match` 均仅作用于 `variant` 值而不对引用自动解引用，因此通过 `&readonly Variant` 判别或提取载荷时须显式解引用（如 `*p is ::Case`、`match (*p) ...`）；此设计避免形成指向变体内部载荷的引用，从根源杜绝因别名覆盖标签导致的载荷类型失效。
 
 ### 整数运算
 
@@ -1327,7 +1331,7 @@ func example() {
 
 - **`@zeroed(T)`**：构造类型 `T` 的全零值，全部位均为零，包括填充和非活动载荷区域。`T` 可以是任意可见的完整值类型，包括含不可见字段的类型和满足完整性要求的泛型类型形参。
   直接用 `@zeroed(T)` 初始化对象或作为 `set` 的右侧时，目标对象的全部字节均置零。外层分组括号不影响此保证。后续普通按值复制遵循「值复制」的规则。
-- **`@uninit(T)`**：一等运行期值表达式，产出类型 `T` 的未初始化值，全部表示字节处于未确定状态（对应 LLVM `poison` 语义）。`T` 可以是任意可见的完整值类型（含泛型类型形参）。`@uninit(T)` 可直接用于 `let x = var @uninit(T);` 或作为结构体/数组/变体等复合字面量的字段初值（支持部分字段跳过写入的零拷贝初始化）；在将其作为有效值读取或运算前须写入合法位模式，否则产生未定义行为。`@uninit(T)` 不得用于编译期常量求值或静态/线程局部对象初值。
+- **`@uninit(T)`**：一等运行期值表达式，产出类型 `T` 的未初始化值，全部表示字节均为未初始化字节（传播与消费规则见「存储 -> 未写入存储」）。`T` 可以是任意可见的完整值类型（含泛型类型形参）。`@uninit(T)` 可直接用于 `let x = var @uninit(T);` 或作为结构体/数组/变体等复合字面量的字段初值（支持部分字段跳过写入的零拷贝初始化）；在对其执行需要确定位模式的消费操作前须先写入合法位模式，否则属于未定义行为。`@uninit(T)` 不得用于编译期常量求值或静态/线程局部对象初值。
 - **`@filled(Array$[T, N], elem)`**：构造固定长度数组类型 `Array$[T, N]` 的纯值。第一实参须为固定长度数组类型 `Array$[T, N]`（支持泛型 `Array$[T, N]`），第二实参 `elem` 的类型须与 `T` 兼容（允许最外层数据引用权限收窄）。`elem` 仅求值一次，其结果按值复制填充至全部 `N` 个元素。`@filled` 既可用于运行期表达式，也可用于编译期常量及静态初值。
 
 ```aelang
@@ -1548,39 +1552,28 @@ let SKIP: bool = false && (1 / 0 == 0); // 合法，未执行除法
 
 ### 对象表示与位重解释
 
-实际执行 `@bitcast` 或读取 `union` 字段值时，按目标平台布局与字节序解释源值的对象表示。`@bitcast` 使用整个源表示，`union` 字段读取仅使用从起始位置开始、长度等于字段大小的字节，不追踪活动字段。
+编译期求值采用纯代数常量模型，不执行目标端序逐字节聚合序列化：
 
-按字节判定表示的确定性。目标逻辑值所需的字节须全部确定、不依赖重定位，并构成目标类型的有效表示，否则报编译错误。
-
-- 基础类型、枚举及引用检查全部表示字节。`struct` 和固定数组递归检查各字段或元素。`variant` 先检查标签，再检查对应的活动载荷。目标填充和非活动载荷区域无须确定。
-- `union` 整体保留原始表示及各字节的确定性，读取字段时再按字段类型检查。构造 `union` 时未被所选字段覆盖的字节未指定。
-- 仅当 `@zeroed(T)` 直接作为 `@bitcast` 的源表达式（忽略外层分组括号），或直接用于构造 `union`（`@zeroed(Union)` 或 `Union{ field = @zeroed(T) }`）时，其全部字节（含填充与非活动载荷）确定为零；`struct` 或 `variant` 一旦存入普通 `let` 绑定、作为 `struct`/`variant`/数组复合字面量成员或从 `union` 读出，其填充字节与非活动载荷字节均按未确定处理。具体复制保证见「值复制」。
+- **编译期 `@bitcast(T, e)`**：目标类型 `T` 与源表达式 `e` 的类型均须为标量类型（满足 `@is_scalar`，即整数、浮点、`bool`、枚举、数据引用或函数引用）且大小相等；对非标量聚合或向量执行编译期 `@bitcast` 报编译错误（运行期 `@bitcast` 仍支持全部同尺寸完整类型）。源值不得依赖重定位，且源操作数为任意浮点 NaN 时报编译错误（无论该 NaN 由算术、跨格式 `@ftof` 还是整数 `@bitcast` 构造）；目标类型为 `bool` 时，源位模式须为 `0x00` 或 `0x01`。使用整数常量经 `@bitcast` 构造浮点 NaN、无穷或特殊位模式常量仍合法。
+- **编译期 `union`**：仅支持构造（用于静态初值）与读取构造时所写入的同一字段；对 `@zeroed(Union)` 读取任一字段均得到该字段的全零值。编译期不支持跨字段位重解释——读取与构造字段不同的其他字段报编译错误（运行期 `union` 跨字段重解释保持不变）。
+- **编译期 `@zeroed(T)`**：在编译期常量模型中按类型构造对应全零代数常量，不享有绕过非标量 `@bitcast` 限制的句法特例；运行期通过 `let p = var @zeroed(T);` 或 `set p = @zeroed(T);` 写入对象时仍保证包括填充与非活动载荷在内的全部字节清零。
 
 ```aelang
 union Data { small: u8, large: u32 }
 struct Padded { a: u8, b: u32 }
 
 let PART: Data = Data{ small = 1u8 };
-let BYTE: u8 = PART.small;      // 1u8
-// let BAD: u32 = PART.large;   // 其余三个字节未确定
+let BYTE: u8 = PART.small;                 // 1u8（同字段读取，合法）
+// let BAD: u32 = PART.large;              // 编译错误，编译期禁止 union 跨字段双关
 let FULL: Data = @zeroed(Data);
-let WORD: u32 = FULL.large;     // 0u32
-// let FLAG: bool = @bitcast(bool, 2u8); // 无效的 bool 表示
+let WORD: u32 = FULL.large;                // 0u32（@zeroed 读取任意字段均为零）
+// let FLAG: bool = @bitcast(bool, 2u8);   // 编译错误，无效的 bool 表示
+// let BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], @zeroed(Padded)); // 编译错误，非标量
 
-let DIRECT_BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], @zeroed(Padded)); // 合法，全零确定
-let BOUND: Padded = @zeroed(Padded);
-// let BOUND_BYTES: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], BOUND);         // 编译错误，填充字节未确定
-```
-
-二元浮点算术或跨格式 `@ftof` 产生的 NaN 可作为浮点常量使用，但其整个浮点表示按未确定处理。由确定位模式构造的 NaN 保留该表示。浮点值复制、同型 `@ftof` 和一元负号均保持原有的表示确定性，一元负号仅翻转符号位。
-
-```aelang
-let NAN_VALUE: f32 = 0.0f32 / 0.0f32;
-let IS_NAN: bool = NAN_VALUE != NAN_VALUE; // true
-// let BITS: u32 = @bitcast(u32, NAN_VALUE); // 表示未确定
-
-let EXACT: f32 = @bitcast(f32, 0x7FC0_0000u32);
-let RAW: u32 = @bitcast(u32, EXACT); // 0x7FC0_0000u32
+let ONE_BITS: u32 = @bitcast(u32, 1.0f32);          // 0x3F80_0000u32
+let NAN_VAL: f32 = @bitcast(f32, 0x7FC0_0000u32);   // 合法，整数构造浮点 NaN 常量
+let IS_NAN: bool = NAN_VAL != NAN_VAL;              // true
+// let NAN_BITS: u32 = @bitcast(u32, NAN_VAL);      // 编译错误，源为浮点 NaN
 ```
 
 ### 静态依赖与循环依赖
@@ -1646,11 +1639,19 @@ tests/
 
 ### 名称解析
 
-未限定名称与 `::` 路径的首段按以下顺序查找，找到后停止。
+未限定名称（后未紧跟 `::`）按以下顺序查找，找到后停止。
 
-1. 由内向外的词法作用域。
+1. 由内向外的词法作用域（局部绑定、函数形参、泛型形参）。
 2. 当前命名空间的直属声明。
 3. 项目根级声明、根级子命名空间、有效直接依赖键及 `core` 挂载的根级名称。已查过的根级声明不再查找。
+
+带 `::` 路径的首段仅能解析为路径容器（命名空间、有效直接依赖键、名义类型或泛型类型形参），因函数体内的局部绑定（局部 `let`、函数形参、`match` 绑定）与路径容器分属不相交的语法位置，首段解析跳过局部绑定，按以下顺序查找：
+
+1. 泛型形参。
+2. 当前命名空间的直属声明。
+3. 项目根级声明、根级子命名空间、有效直接依赖键及 `core` 挂载的根级名称。
+
+若以上均未命中且存在同名局部绑定，则按值实体不得作为路径前缀报编译错误。
 
 不搜索中间父命名空间。命名空间路径从根开始，不尝试相对路径。例如，在 `geometry::space` 中可直接使用本级的 `Ray` 和根级的 `Config`，访问父级的 `Point` 须写 `geometry::Point`。在 `geometry` 中访问 `Ray` 须写 `geometry::space::Ray`。
 
@@ -1665,15 +1666,26 @@ tests/
 
 ### 名称唯一性与遮蔽
 
-类型、函数、绑定、泛型形参、函数形参、直接子命名空间与依赖入口共用普通名称空间。同一作用域或命名空间内不得重名。声明不得遮蔽在该位置直接可见的外层普通名称，包括当前命名空间的声明及项目根级可查找的名称。
+类型、函数、绑定、泛型形参、函数形参、直接子命名空间与依赖入口在原则上共用普通名称空间，同一作用域或命名空间内不得重名；除下述局部绑定与路径容器分离规则外，声明不得遮蔽在该位置直接可见的外层普通名称（包括当前命名空间的声明、项目根级声明、根级子命名空间、有效直接依赖键及 `core` 挂载的根级名称）。
+
+**局部绑定与路径容器分离**：函数体内的局部绑定（局部 `let`、函数形参、`match` 绑定）永远不作为 `::` 前缀出现，而根级子命名空间与有效直接依赖键只能作为 `::` 前缀出现；二者互不构成遮蔽，允许在同一函数体内自然共存（例如 `let config: config::Cfg = config::default();`）。此规则仅适用于函数体内的局部绑定对根级子命名空间与直接依赖键；以下情形仍严格禁止遮蔽：
+
+- 局部绑定遮蔽外层局部绑定、形参、泛型形参、当前命名空间或根级普通声明（函数、`let`、名义类型，含 `core` 挂载的顶层类型与常量）；
+- 子命名空间内的顶层声明或泛型形参遮蔽根级子命名空间、直接依赖键或其他根级名称。
 
 必须限定才能访问的名称不参与遮蔽检查。非根命名空间的直接子目录名仅参与所属父命名空间的同级唯一性检查。例如，`geometry::Scalar` 与 `geometry::space::Scalar` 可以共存，根级 `Scalar` 与 `geometry::Scalar` 则不能共存。
 
 ```aelang
+// 假设项目存在子目录 src/config/（命名空间 config）或依赖键 config
+func load_port(): u32 {
+    let config: config::Cfg = config::default(); // 合法：局部绑定与路径容器分离
+    return config.port;
+}
+
 func choose(flag: bool): i32 {
     if (flag) {
         let n: i32 = 1;
-        // let flag: bool = false; // 遮蔽形参
+        // let flag: bool = false; // 遮蔽形参，编译错误
         return n;
     }
     let n: i32 = 2; // 前一个 n 的作用域已结束
@@ -1716,17 +1728,19 @@ struct Context {
 
 `Context` 的公开字段类型为 `Array$[u8, 16u]`。若省略 `state` 的 `@internal`，该字段将公开内部类型 `State`，报编译错误。
 
-#### 名称路径与字段访问
+#### 名称路径与传递类型的成员操作
 
-显式命名其他项目的声明须有可用的直接依赖路径或 `core` 挂载路径。若表达式已具有确定类型，按该类型查找字段并检查字段可见性，无须额外声明对类型所属项目的直接依赖。
+显式命名其他项目的声明须有可用的直接依赖路径或 `core` 挂载路径。直接依赖键仅约束词法上的显式类型/声明命名：一旦表达式已具有确定类型，按该类型执行的公开成员操作——包括访问公开字段（`.field`）、调用公开接收器方法（`->method(...)`）、对公开 `variant` 执行 `match`/`is`/`as ::Case` 以及在局部 `let` 中省略显式类型标注——均按该类型自身与成员可见性一致放行，无须额外声明对类型所属项目的直接依赖。
 
 ```aelang
 // app 仅依赖 service，service 依赖 model。
-// create 返回公开类型 model::Item，id 是其公开字段。
+// create 返回公开类型 model::Item（含公开字段 id 与公开方法 get_id）。
 func example() {
-    service::consume(service::create());
-    let id: u32 = service::create().id;
-    // let item: model::Item = service::create(); // app 没有 model 依赖键
+    let item = service::create();           // 合法：局部 let 可省略未直接依赖的类型名
+    let id: u32 = item.id;                  // 合法：访问公开字段
+    let mid: u32 = item->get_id();          // 合法：调用公开接收器方法
+    service::consume(item);
+    // let x: model::Item = item;           // 编译错误：app 没有 model 依赖键，不能显式命名
 }
 ```
 
@@ -1868,9 +1882,9 @@ func replace(p: &u32, expected: u32, desired: u32): StatusWith$[u32] {
 
 ### 程序入口
 
-仅入口项目的普通构建启用 `@entry` 的入口语义。选中的生产源码中没有 `@entry` 时，按无入口项目处理。存在多个入口标记或唯一入口不合法时，报编译错误。产物种类见[项目规范](./project.md)。
+所有项目与所有构建（含测试构建与被依赖项目）均检查 `@entry` 注解的位置、互斥约束以及函数自身的入口签名合法性：标注 `@entry` 的函数须为命名空间级、非泛型、有函数体的函数，使用默认调用约定，不得声明形参，且须省略返回说明或标注 `: never`。签名不合法时一律报编译错误。
 
-生效的入口须为命名空间级、非泛型、有函数体的函数，使用默认调用约定，不得声明形参。入口须省略返回说明或标注 `: never`。函数名、所在命名空间层级及可见性不影响入口识别。未标注 `@entry` 的 `main` 仅为普通函数。
+入口唯一性检查与入口符号发射仅在入口项目的普通构建中启用。选中的生产源码中没有 `@entry` 时，按无入口项目处理；存在多个 `@entry` 时报编译错误。函数名、所在命名空间层级及可见性不影响入口识别。未标注 `@entry` 的 `main` 仅为普通函数。产物种类见[项目规范](./project.md)。
 
 ```aelang
 @entry
@@ -1878,7 +1892,7 @@ func main() {
 }
 ```
 
-被依赖项目及测试构建的全部源码均不启用入口语义。带 `@entry` 的函数按普通函数处理，保留签名与可见性，不生成程序入口符号，也不检查入口专用签名或入口唯一性。所有构建均检查注解的名称、实参、适用位置、重复与互斥约束。
+被依赖项目及测试构建的全部源码均不启用入口语义：其中可存在一个或多个合法签名的 `@entry` 函数，它们按普通函数处理，保留签名与可见性，不检查入口唯一性，也不生成程序入口符号。
 
 ### 初始化与启动
 
@@ -2072,5 +2086,5 @@ func setup() {
    - `Intrinsics` 标量硬件运算（15 项）：`mul_high_u64(left: u64, right: u64): u64`（返回 64×64 无符号乘积的高 64 位），以及 `{sqrt,mul_add,fma,floor,ceil,trunc,round_even}_{f32,f64}`；其中 `sqrt`（IEEE 754 0.5 ULP 精确舍入，`-0.0` 返回 `-0.0`，负数返回 `NaN`）、`fma`（严格 IEEE 754 单次舍入融合乘加）及 `floor`/`ceil`/`trunc`/`round_even`（IEEE 754 精确取整）在目标无对应硬件指令时透明回退至 `core` 内置精确软件实现（`Intrinsics::*_soft`），`mul_add` 允许硬件 FMA 或先乘后加，全目标零 `libm` 依赖。
    - `Simd$[T, N]` 向量原语（62 项）：构造与访存（`splat`、`from_array`、`to_array`、`load`、`unaligned_load`、`store`、`unaligned_store`、`extract`、`replace`）；通用算术与最值（`add`、`sub`、`mul`、`min`、`max`）；有符号与浮点算术（`negate`、`abs`）；浮点算术、取整与谓词（`div`、`sqrt`、`mul_add`、`fma`、`floor`、`ceil`、`trunc`、`round_even`、`is_nan`、`is_finite`）；整型位运算、移位与饱和算术（`bit_and`、`bit_or`、`bit_xor`、`bit_not`、`bit_and_not`、`shift_left`、`shift_right`、`shift_left_lanes`、`shift_right_lanes`、`saturating_add`、`saturating_sub`）；逐通道比较与选择（`lanes_{equal,not_equal,less_than,less_equal,greater_than,greater_equal}`、`select`）；水平归约（`reduce_{add,min,max}` 与整型 `reduce_bit_{and,or,xor}`）；重排与拆分（`interleave_{low,high}`、`deinterleave_{even,odd}`、`reverse`、`splat_lane$[IDX]`、`rotate_left$[AMOUNT]`、16 字节 `swizzle`、`low_half`、`high_half`、`from_halves`）；跨元素数值转换（`cast$[U]`，浮点转整型按饱和截断语义无 UB）。
    - `SimdMask$[T, N]` 掩码原语（18 项）：构造与位掩码互转（`splat`、`from_array`、`to_array`、`from_bitmask`、`to_bitmask`、`cast$[U]`）；通道读写（`extract`、`replace`）；按位逻辑（`bit_and`、`bit_or`、`bit_xor`、`bit_not`、`bit_and_not`）；水平谓词（`any`、`all`）；拆分与拼接（`low_half`、`high_half`、`from_halves`）。
-5. **底层访存与向量前置条件**：`Memory::unaligned_*` 与 `Simd::unaligned_{load,store}` 仅免除目标对齐要求（`Simd::load`/`store` 要求按 `@alignof(Simd$[T, N])` 对齐）；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,fill}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）；`Simd`/`SimdMask` 的 `extract`/`replace` 越界（`index >= N`）与 `Simd::shift_{left,right}` 移位量越界（`shift >= BITS`）在运行期触发 `trap`；`Simd::shift_{left,right}_lanes` 按 `BITS - 1` 掩码；`Simd::mul_add` 允许使用硬件 FMA 融合乘加或等价先乘后加，零 `libm` 依赖。违反访存对齐、有效地址或掩码位表示前置条件属于未定义行为。
+5. **底层访存与向量前置条件**：`Memory::unaligned_*` 与 `Simd::unaligned_{load,store}` 仅免除目标对齐要求（`Simd::load`/`store` 要求按 `@alignof(Simd$[T, N])` 对齐）；`Memory::volatile_*` 要求 `@alignof(T)` 对齐（可观察性见「易失访问」）；`Memory::{copy,move,fill}_bytes` 在 `len == 0` 时为空操作；`Atomic::*` 要求按 `@sizeof(T)` 对齐且满足目标无锁宽度限制（否则在实例化使用点报编译错误；内存序与同步规则见「并发模型」）；`Simd`/`SimdMask` 的 `extract`/`replace` 越界（`index >= N`）在运行期触发 `trap`；`Simd::shift_{left,right}` 与 `Simd::shift_{left,right}_lanes` 均按 `BITS - 1` 掩码（与标量 `<<`/`>>` 一致，不触发 `trap`）；`Simd::mul_add` 允许使用硬件 FMA 融合乘加或等价先乘后加，零 `libm` 依赖。违反访存对齐、有效地址或掩码位表示前置条件属于未定义行为。
 

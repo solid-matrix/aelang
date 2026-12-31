@@ -280,6 +280,12 @@ typedef struct SemaRootEntry {
     SemaNamespace *ns;
 } SemaRootEntry;
 
+static inline bool sema_root_entry_is_ns_or_dep(const SemaRootEntry *re) {
+    return re != NULL && (re->kind == SEMA_ROOT_OWN_SUBNS ||
+                          re->kind == SEMA_ROOT_CORE_SUBNS ||
+                          re->kind == SEMA_ROOT_DEP_KEY);
+}
+
 AE_VECTOR_DECLARE(SemaRootEntryVector, sema_root_entry_vec, SemaRootEntry);
 
 typedef struct SemaProject {
@@ -314,14 +320,10 @@ typedef enum SemaAddrKind {
 struct SemaEvalVal {
     SemaEvalKind kind;
     SemanticTypeId type_id;
-    bool is_direct_zeroed; /* true only on direct @zeroed(T) before struct/variant copy */
     union {
         bool bool_val;
         uint64_t int_bits;
-        struct {
-            uint64_t bits;
-            bool bits_known; /* false for arithmetic/cross-format NaN */
-        } float_val;
+        uint64_t float_bits;
         struct {
             SemaAddrKind kind;
             uint64_t target;      /* addr_bits, rodata_id, global_id, or func_id */
@@ -336,12 +338,8 @@ struct SemaEvalVal {
             SemaEvalVal *payload; /* NULL if payloadless */
         } variant;
         struct {
-            bool has_reloc;
-            uint32_t reloc_field_index;
-            SemaEvalVal *reloc_field_val;
-            uint8_t *bytes;
-            uint8_t *known_mask; /* 1 = determinate byte, 0 = indeterminate */
-            size_t size;
+            uint32_t field_index;
+            SemaEvalVal *field_val;
         } union_val;
     } data;
 };
@@ -681,6 +679,7 @@ bool sema_resolve_named_head(
     const SemaNamespace *ns,
     const SemaFnCtx *fn_ctx,
     StringView name,
+    bool prefer_path_container,
     SemaSymbol **out_sym,
     SemaNamespace **out_ns,
     SemanticTypeId *out_param_tid,
@@ -846,7 +845,7 @@ bool sema_lookup_variant_case(
 );
 
 /* ========================================================================= */
-/* const_repr.c (literal parsing, rodata, byte serialization & HIR lowering) */
+/* const_repr.c (literal parsing, rodata, zero values & HIR lowering)        */
 /* ========================================================================= */
 bool sema_parse_int_literal(
     SemaContext *ctx,
@@ -861,28 +860,13 @@ bool sema_parse_float_literal(
     SemanticTypeId *out_tid,
     uint64_t *out_bits
 );
-bool sema_eval_is_direct_zeroed(const SyntaxNode *expr);
 SemanticRodataId sema_intern_rodata(SemaContext *ctx, StringView bytes);
 bool sema_eval_has_reloc(const SemaEvalVal *v);
 SemaEvalVal sema_eval_make_zero(SemaContext *ctx, SemanticTypeId tid);
-SemaEvalVal sema_eval_copy_value(SemaContext *ctx, SemaEvalVal v);
 SemaEvalVal sema_eval_make_string_const(
     SemaContext *ctx,
     SemanticTypeId struct_tid,
     StringView bytes
-);
-bool sema_eval_serialize_bytes(
-    const SemaContext *ctx,
-    const SemaEvalVal *v,
-    uint8_t *bytes,
-    uint8_t *known
-);
-bool sema_eval_deserialize_bytes(
-    SemaContext *ctx,
-    SemanticTypeId dst_tid,
-    const uint8_t *bytes,
-    const uint8_t *known,
-    SemaEvalVal *out_val
 );
 SemanticConstValue sema_eval_to_hir_const(SemaContext *ctx, const SemaEvalVal *v);
 

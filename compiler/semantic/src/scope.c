@@ -535,9 +535,11 @@ bool sema_check_no_shadowing(
             return false;
         }
     }
-    /* 3. Project root table (own root decls, root subdirs, dep keys, core mounted names) */
+    /* 3. Project root table: forbid shadowing root decls & core decls,
+     *    but keep local bindings disjoint from path containers (root subdirs & dep keys) */
     const SemaProject *proj = &ctx->projects[project_id];
-    if (sema_lookup_root(proj, name) != NULL) {
+    const SemaRootEntry *re = sema_lookup_root(proj, name);
+    if (re != NULL && !sema_root_entry_is_ns_or_dep(re)) {
         sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, span);
         return false;
     }
@@ -550,6 +552,7 @@ bool sema_resolve_named_head(
     const SemaNamespace *ns,
     const SemaFnCtx *fn_ctx,
     StringView name,
+    bool prefer_path_container,
     SemaSymbol **out_sym,
     SemaNamespace **out_ns,
     SemanticTypeId *out_param_tid,
@@ -566,12 +569,19 @@ bool sema_resolve_named_head(
     if (out_const_param_expr != NULL) *out_const_param_expr = NULL;
     if (out_local != NULL) *out_local = NULL;
 
-    /* 1. Lexical scopes (inner to outer) */
+    /* 1. Lexical scopes (inner to outer).
+     *    When immediately followed by `::` (prefer_path_container == true), local value bindings
+     *    cannot act as path containers, so resolve generic params / current ns / root path
+     *    containers first and only fall back to local bindings for accurate error reporting. */
+    uint32_t fallback_local_idx = AE_HASH_INDEX_EMPTY;
     if (fn_ctx != NULL) {
         uint32_t lidx = ae_hash_index_find(&fn_ctx->scope_local_index, ae_hash_sv(name), &name, fn_local_eq_sv, fn_ctx);
         if (lidx != AE_HASH_INDEX_EMPTY) {
-            if (out_local != NULL) *out_local = &fn_ctx->scope_locals.data[lidx];
-            return true;
+            if (!prefer_path_container) {
+                if (out_local != NULL) *out_local = &fn_ctx->scope_locals.data[lidx];
+                return true;
+            }
+            fallback_local_idx = lidx;
         }
         if (fn_ctx->subst != NULL) {
             for (size_t i = fn_ctx->subst->count; i > 0; --i) {
@@ -620,6 +630,11 @@ bool sema_resolve_named_head(
             if (out_ns != NULL) *out_ns = ctx->projects[re->target_project_id].root_ns;
             return true;
         }
+    }
+
+    if (fallback_local_idx != AE_HASH_INDEX_EMPTY) {
+        if (out_local != NULL) *out_local = &fn_ctx->scope_locals.data[fallback_local_idx];
+        return true;
     }
 
     return false;

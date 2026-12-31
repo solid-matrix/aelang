@@ -58,7 +58,7 @@ static SemaSymbol *resolve_type_named_symbol(
 
     if (!sema_tid_is_valid(param_tid) && !is_const_param) {
         if (!sema_resolve_named_head(
-                ctx, project_id, ns, fn_ctx, first->identifier->value,
+                ctx, project_id, ns, fn_ctx, first->identifier->value, named->segments.count > 1,
                 &sym, &cur_ns, &param_tid, &is_const_param, NULL, NULL, &local
             )) {
             sema_emit_error(ctx, SEMANTIC_ERROR_UNRESOLVED_NAME, project_id, unit_index, source, first->identifier->header.span);
@@ -1235,9 +1235,12 @@ void sema_check_bodyless_func_params(
                 }
             }
         }
-        if (!shadow && ((ns != NULL && sema_lookup_in_ns(ns, pname) != NULL) ||
-                        sema_lookup_root(proj, pname) != NULL)) {
-            shadow = true;
+        if (!shadow) {
+            const SemaRootEntry *re = sema_lookup_root(proj, pname);
+            if ((ns != NULL && sema_lookup_in_ns(ns, pname) != NULL) ||
+                (re != NULL && !sema_root_entry_is_ns_or_dep(re))) {
+                shadow = true;
+            }
         }
         if (shadow) {
             sema_emit_error(ctx, SEMANTIC_ERROR_SHADOWING_FORBIDDEN, project_id, unit_index, source, pspan);

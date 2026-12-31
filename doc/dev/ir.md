@@ -372,7 +372,6 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 | `GLOBAL_ADDR` | `byte_offset == 0` 直接取 `globals[id]`；否则常量 `GEP i8, ptr @g, usize byte_offset` |
 | `FUNC_ADDR` | 直接取 `functions[id]`（`@intrinsic` 取其 `internal` 函数地址） |
 | `COMPOSITE` | `struct` → `LLVMConstNamedStruct`（尾填充为 `zeroinitializer`）；`array` → `LLVMConstArray2`；`variant` → `{ tag, [pad], payload, [tail_pad] }`；`union` → 匿名 packed 结构体 `{ active_field_const, [tail_pad x i8] }`（支持含可重定位地址的 `union` 静态初值） |
-| `UNION_BYTES` | `LLVMConstStringInContext2` / `[size x i8]` 常量字节数组直接装入 `{ [size x i8] }` |
 
 ---
 
@@ -423,7 +422,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
     - **链接与可见性**：全程序单模块（`emit_project_id == SEMANTIC_INVALID_ID`，如 `STATIC_LIB`）标记为 `internal`；分项目入口模块（`EXE`/`DYLIB`）标记为 `external`（ELF/Mach-O 置 `hidden`，Windows 不加 `dllexport`），即使入口项目自身无 trap 调用也会发射以供 `dep/` 解析；
     - **Windows 目标**：复用或声明 `dllimport` 的 `GetStdHandle`、`WriteFile`、`GetCurrentProcess`、`TerminateProcess`（`x86` 目标自动使用 `x86_stdcallcc`），写入 `STD_ERROR_HANDLE(-12)` 与 `'\n'` 后调用 `TerminateProcess(..., 134)`；
     - **POSIX 目标（Linux / macOS）**：复用或声明 `write`、`_exit` 及 errno 访问器（Linux `__errno_location` / macOS `__error`），循环写入 `fd=2`（`EINTR == 4` 重试）与 `'\n'` 后调用 `_exit(134)`。
-  - 运行期自动检查失败与 `: never` 违约时，按 `<reason> at <fn.qualified_name>@<line>:<col>` 在编译期格式化只读字符串常量（由 `fn.source` + `Span` 精确计算行号与 UTF-8 字节列号，复用 `common` 行列算法，并在模块内去重缓存）传给 `@__ae_trap`；
+  - 运行期自动检查失败与 `: never` 违约时，按 `<fn.qualified_name>[<line>,<col>]: <reason>` 在编译期格式化只读字符串常量（由 `fn.source` + `Span` 精确计算行号与 UTF-8 字节列号，复用 `common` 行列算法，并在模块内去重缓存）传给 `@__ae_trap`；
   - `DEBUG` 模式与 `RELEASE` 模式的运行期检查差异严格限定为：**`DEBUG` 额外检查 `*r`、`set r = v`、`p.field`/`p[i]` 引用投影及间接函数调用的零地址**，`RELEASE` 跳过上述零地址检查；除零、有符号 `MIN / -1`、数组越界、`variant as` 不匹配、`: never` 保护与显式 `trap()` 在两种模式下均必检。
 
 ### 7.4 `@entry` 包装函数与测试运行期（`emit_test_runner`）

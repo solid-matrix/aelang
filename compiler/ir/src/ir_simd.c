@@ -437,7 +437,6 @@ static bool lower_simd_arith_and_math(const IrSimdCtx *sc) {
 
 static bool lower_simd_bit_and_cmp(const IrSimdCtx *sc) {
     IrContext *ctx = sc->ctx;
-    const SemanticFunction *fn = sc->fn;
     LLVMValueRef llvm_fn = sc->llvm_fn;
     const SemanticIntrinsicInfo *info = sc->info;
     uint32_t lanes = sc->lanes;
@@ -474,11 +473,16 @@ static bool lower_simd_bit_and_cmp(const IrSimdCtx *sc) {
     case SEMANTIC_INTRINSIC_SIMD_SHIFT_RIGHT: {
         LLVMValueRef v = LLVMGetParam(llvm_fn, 0);
         LLVMValueRef sh = LLVMGetParam(llvm_fn, 1);
-        simd_emit_bounds_check(ctx, llvm_fn, fn, sh, elem_bits, "simd shift amount out of bounds");
-        LLVMValueRef sh_e = sh;
+        LLVMValueRef sh_masked = LLVMBuildAnd(
+            ctx->builder,
+            sh,
+            LLVMConstInt(ctx->usize_ty, (uint64_t)(elem_bits - 1u), 0),
+            "sh.mask"
+        );
+        LLVMValueRef sh_e = sh_masked;
         unsigned ptr_bits = (unsigned)ctx->program->target.pointer_size * 8u;
-        if (elem_bits < ptr_bits) sh_e = LLVMBuildTrunc(ctx->builder, sh, elem_int_ty, "sh.tr");
-        else if (elem_bits > ptr_bits) sh_e = LLVMBuildZExt(ctx->builder, sh, elem_int_ty, "sh.ext");
+        if (elem_bits < ptr_bits) sh_e = LLVMBuildTrunc(ctx->builder, sh_masked, elem_int_ty, "sh.tr");
+        else if (elem_bits > ptr_bits) sh_e = LLVMBuildZExt(ctx->builder, sh_masked, elem_int_ty, "sh.ext");
         LLVMValueRef shv = simd_splat_val(ctx, sh_e, lanes);
         if (info->kind == SEMANTIC_INTRINSIC_SIMD_SHIFT_LEFT) {
             LLVMBuildRet(ctx->builder, LLVMBuildShl(ctx->builder, v, shv, "vshl"));
