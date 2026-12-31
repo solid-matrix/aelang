@@ -460,7 +460,7 @@ static void test_syntax_kind_predicates_and_comments_on_error(void) {
     }
 
     static const SyntaxKind kTypes[] = {
-        SYNTAX_KIND_REFERENCE_TYPE, SYNTAX_KIND_ARRAY_TYPE, SYNTAX_KIND_FUNC_TYPE
+        SYNTAX_KIND_REFERENCE_TYPE, SYNTAX_KIND_FUNC_TYPE
     };
     for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); ++i) {
         TEST_ASSERT_TRUE(ae_syntax_kind_is_type(kTypes[i]));
@@ -507,6 +507,7 @@ static void test_syntax_kind_predicates_and_comments_on_error(void) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = argv[0];
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
         return run_death_case(argv[2]);

@@ -194,7 +194,7 @@ func fmt_duration_scaled(w: &Writer, whole: u64, frac: u32, width: usize, unit: 
         if (st_dot is ::Error) {
             return st_dot;
         }
-        let digits = var @uninit([9u]u8);
+        let digits = var @uninit(Array$[u8, 9u]);
         let tmp = var frac;
         let k = var width;
         while (*k > 0u) {

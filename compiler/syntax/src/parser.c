@@ -13,6 +13,14 @@ AE_VECTOR_DEFINE_STATIC(SyntaxNodeVector, syntax_node_vector, const SyntaxNode *
 
 #define AE_SYNTAX_MAX_DEPTH 1024u
 
+#if defined(__clang__) || defined(__GNUC__)
+#define AE_PARSER_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define AE_PARSER_NOINLINE __declspec(noinline)
+#else
+#define AE_PARSER_NOINLINE
+#endif
+
 typedef struct Parser {
     const Source *source;
     Arena *arena;
@@ -139,13 +147,12 @@ static const SyntaxIdentifier *parse_identifier(Parser *p) {
 static const SyntaxNode *parse_type(Parser *p);
 static const SyntaxNode *parse_type_or_expr(Parser *p, SyntaxDiagnosticCode empty_err);
 static const SyntaxNode *parse_expr(Parser *p);
-static const SyntaxNode *parse_expr_from_primary(Parser *p, const SyntaxNode *primary);
 static const SyntaxNode *parse_stmt(Parser *p);
 static const SyntaxBlockStmt *parse_block_stmt(Parser *p);
 static const SyntaxNamed *parse_named(Parser *p);
 
 static bool is_type_start(TokenKind k) {
-    return k == TOKEN_IDENTIFIER || k == TOKEN_AMP || k == TOKEN_LBRACKET;
+    return k == TOKEN_IDENTIFIER || k == TOKEN_AMP;
 }
 
 static bool is_expr_start(TokenKind k) {
@@ -158,7 +165,6 @@ static bool is_expr_start(TokenKind k) {
     case TOKEN_STRING_LIT:
     case TOKEN_AT:
     case TOKEN_LPAREN:
-    case TOKEN_LBRACKET:
     case TOKEN_MINUS:
     case TOKEN_BANG:
     case TOKEN_TILDE:
@@ -282,7 +288,7 @@ static const SyntaxAnnotation *parse_annotation(Parser *p) {
     return node;
 }
 
-static const SyntaxNode *parse_builtin_expr(Parser *p) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_builtin_expr(Parser *p) {
     Span start = p->current.span;
     const SyntaxIdentifier *name = parse_at_name(p);
     if (name == NULL) return NULL;
@@ -407,39 +413,6 @@ static const SyntaxNamed *parse_named(Parser *p) {
     named->segments = finalize_nodes(p, &segs);
     leave_depth(p);
     return named;
-}
-
-static const SyntaxArrayType *parse_array_type(Parser *p) {
-    if (!enter_depth(p)) {
-        return NULL;
-    }
-    Span lb_span = p->current.span;
-    advance(p); /* consume '[' */
-
-    const SyntaxNode *len_expr = parse_expr(p);
-    if (len_expr == NULL) {
-        leave_depth(p);
-        return NULL;
-    }
-    if (!expect_token(p, TOKEN_RBRACKET, SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET, NULL)) {
-        leave_depth(p);
-        return NULL;
-    }
-    const SyntaxNode *elem_type = parse_type(p);
-    if (elem_type == NULL) {
-        leave_depth(p);
-        return NULL;
-    }
-
-    SyntaxArrayType *arr = (SyntaxArrayType *)ae_arena_calloc(
-        p->arena, 1, sizeof(SyntaxArrayType)
-    );
-    arr->header.kind = SYNTAX_KIND_ARRAY_TYPE;
-    arr->header.span = ae_span_merge(lb_span, elem_type->span);
-    arr->length = len_expr;
-    arr->element_type = elem_type;
-    leave_depth(p);
-    return arr;
 }
 
 typedef struct SignatureTail {
@@ -573,10 +546,6 @@ static const SyntaxNode *parse_type(Parser *p) {
     if (p->current.kind == TOKEN_AMP) {
         return parse_amp_type(p);
     }
-    if (p->current.kind == TOKEN_LBRACKET) {
-        const SyntaxArrayType *arr = parse_array_type(p);
-        return arr != NULL ? &arr->header : NULL;
-    }
     if (p->current.kind == TOKEN_IDENTIFIER) {
         const SyntaxNamed *named = parse_named(p);
         return named != NULL ? &named->header : NULL;
@@ -585,7 +554,7 @@ static const SyntaxNode *parse_type(Parser *p) {
     return NULL;
 }
 
-static const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
+static AE_PARSER_NOINLINE const SyntaxCompositeLiteralExpr *parse_composite_literal_tail(
     Parser *p,
     const SyntaxNode *type_node
 ) {
@@ -794,19 +763,6 @@ static const SyntaxNode *parse_primary_expr(Parser *p) {
         }
         return &named->header;
     }
-    case TOKEN_LBRACKET: {
-        const SyntaxArrayType *arr = parse_array_type(p);
-        if (arr == NULL) {
-            return NULL;
-        }
-        if (p->current.kind != TOKEN_LBRACE) {
-            fail_expected(p, SYNTAX_ERROR_EXPECTED_LEFT_BRACE);
-            return NULL;
-        }
-        const SyntaxCompositeLiteralExpr *lit =
-            parse_composite_literal_tail(p, &arr->header);
-        return lit != NULL ? &lit->header : NULL;
-    }
     default:
         fail_expected(p, SYNTAX_ERROR_EXPECTED_EXPRESSION);
         return NULL;
@@ -830,7 +786,7 @@ static const SyntaxNode *parse_dot_tail(Parser *p, const SyntaxNode *expr) {
     return &dot->header;
 }
 
-static const SyntaxNode *parse_call_tail(Parser *p, const SyntaxNode *expr) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_call_tail(Parser *p, const SyntaxNode *expr) {
     if (!enter_depth(p)) {
         return NULL;
     }
@@ -889,7 +845,7 @@ static const SyntaxNode *parse_call_tail(Parser *p, const SyntaxNode *expr) {
     return &call->header;
 }
 
-static const SyntaxNode *parse_index_tail(Parser *p, const SyntaxNode *expr) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_index_tail(Parser *p, const SyntaxNode *expr) {
     if (!enter_depth(p)) {
         return NULL;
     }
@@ -922,7 +878,7 @@ static const SyntaxNode *parse_index_tail(Parser *p, const SyntaxNode *expr) {
     return &ie->header;
 }
 
-static const SyntaxNode *parse_method_call_tail(Parser *p, const SyntaxNode *receiver) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_method_call_tail(Parser *p, const SyntaxNode *receiver) {
     if (!enter_depth(p)) {
         return NULL;
     }
@@ -1115,7 +1071,7 @@ static const SyntaxNode *make_binary(
     return &bin->header;
 }
 
-static const SyntaxNode *parse_mul_tail(Parser *p, const SyntaxNode *left) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_mul_tail(Parser *p, const SyntaxNode *left) {
     while (p->current.kind == TOKEN_STAR || p->current.kind == TOKEN_SLASH ||
            p->current.kind == TOKEN_PERCENT) {
         Token op = p->current;
@@ -1142,7 +1098,7 @@ static const SyntaxNode *parse_add_tail(Parser *p, const SyntaxNode *left) {
     return left;
 }
 
-static const SyntaxNode *parse_shift_tail(Parser *p, const SyntaxNode *left) {
+static AE_PARSER_NOINLINE const SyntaxNode *parse_shift_tail(Parser *p, const SyntaxNode *left) {
     while (p->current.kind == TOKEN_LESS_LESS || p->current.kind == TOKEN_GREATER_GREATER) {
         Token op = p->current;
         advance(p);
@@ -1293,30 +1249,6 @@ static const SyntaxNode *parse_logor_tail(Parser *p, const SyntaxNode *left) {
     return left;
 }
 
-static const SyntaxNode *parse_expr_from_primary(Parser *p, const SyntaxNode *primary) {
-    const SyntaxNode *e = parse_postfix_tail(p, primary);
-    if (e == NULL) return NULL;
-    e = parse_cast_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_mul_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_add_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_shift_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_bitand_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_bitxor_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_bitor_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_relational_tail(p, e);
-    if (e == NULL) return NULL;
-    e = parse_logand_tail(p, e);
-    if (e == NULL) return NULL;
-    return parse_logor_tail(p, e);
-}
-
 static const SyntaxNode *parse_expr(Parser *p) {
     const SyntaxNode *e = parse_unary_expr(p);
     if (e == NULL) return NULL;
@@ -1344,21 +1276,6 @@ static const SyntaxNode *parse_expr(Parser *p) {
 static const SyntaxNode *parse_type_or_expr(Parser *p, SyntaxDiagnosticCode empty_err) {
     if (p->current.kind == TOKEN_AMP) {
         return parse_amp_type(p);
-    }
-    if (p->current.kind == TOKEN_LBRACKET) {
-        const SyntaxArrayType *arr = parse_array_type(p);
-        if (arr == NULL) {
-            return NULL;
-        }
-        if (p->current.kind == TOKEN_LBRACE) {
-            const SyntaxCompositeLiteralExpr *lit =
-                parse_composite_literal_tail(p, &arr->header);
-            if (lit == NULL) {
-                return NULL;
-            }
-            return parse_expr_from_primary(p, &lit->header);
-        }
-        return &arr->header;
     }
     if (!is_expr_start(p->current.kind)) {
         fail_expected(p, empty_err);

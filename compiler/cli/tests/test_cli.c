@@ -694,7 +694,7 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "        !(cm_ov2 is ::Error) || (cm_ov2 as ::Error).kind != ErrorKind::Overflow) {\n"
             "        trap(@location(\"u64::checked_mul overflow mismatch\"));\n"
             "    }\n"
-            "    let secret = var [8u]u8{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 };\n"
+            "    let secret = var Array$[u8, 8u]{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 };\n"
             "    Memory::volatile_zero_bytes(secret[0u], 8u);\n"
             "    Memory::volatile_zero_bytes(@null(&writeonly u8), 0u);\n"
             "    let zi = var 0u;\n"

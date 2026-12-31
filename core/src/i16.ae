@@ -301,22 +301,22 @@ func i16::rotate_right(value: i16, shift: usize): i16 {
 }
 
 @public
-func i16::from_le_bytes(bytes: [2u]u8): i16 {
+func i16::from_le_bytes(bytes: Array$[u8, 2u]): i16 {
     return @bitcast(i16, u16::from_le_bytes(bytes));
 }
 
 @public
-func i16::to_le_bytes(value: i16): [2u]u8 {
+func i16::to_le_bytes(value: i16): Array$[u8, 2u] {
     return u16::to_le_bytes(@bitcast(u16, value));
 }
 
 @public
-func i16::from_be_bytes(bytes: [2u]u8): i16 {
+func i16::from_be_bytes(bytes: Array$[u8, 2u]): i16 {
     return @bitcast(i16, u16::from_be_bytes(bytes));
 }
 
 @public
-func i16::to_be_bytes(value: i16): [2u]u8 {
+func i16::to_be_bytes(value: i16): Array$[u8, 2u] {
     return u16::to_be_bytes(@bitcast(u16, value));
 }
 

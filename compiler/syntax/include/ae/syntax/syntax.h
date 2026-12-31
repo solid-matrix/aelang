@@ -63,7 +63,6 @@ typedef enum SyntaxKind {
 
     // TYPE
     SYNTAX_KIND_REFERENCE_TYPE         = SYNTAX_CATEGORY_TYPE | 32u,
-    SYNTAX_KIND_ARRAY_TYPE             = SYNTAX_CATEGORY_TYPE | 33u,
     SYNTAX_KIND_FUNC_TYPE              = SYNTAX_CATEGORY_TYPE | 34u,
 
     // AUX
@@ -409,12 +408,6 @@ typedef struct SyntaxReferenceType {
     SyntaxReferenceModifier modifier;
     const SyntaxNode *referenced_type;
 } SyntaxReferenceType;
-
-typedef struct SyntaxArrayType {
-    SyntaxNode header;
-    const SyntaxNode *length;
-    const SyntaxNode *element_type;
-} SyntaxArrayType;
 
 typedef struct SyntaxFuncType {
     SyntaxNode header;

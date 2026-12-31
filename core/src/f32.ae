@@ -203,22 +203,22 @@ func f32::from_bits(bits: u32): f32 {
 }
 
 @public
-func f32::from_le_bytes(bytes: [4u]u8): f32 {
+func f32::from_le_bytes(bytes: Array$[u8, 4u]): f32 {
     return @bitcast(f32, u32::from_le_bytes(bytes));
 }
 
 @public
-func f32::to_le_bytes(value: f32): [4u]u8 {
+func f32::to_le_bytes(value: f32): Array$[u8, 4u] {
     return u32::to_le_bytes(@bitcast(u32, value));
 }
 
 @public
-func f32::from_be_bytes(bytes: [4u]u8): f32 {
+func f32::from_be_bytes(bytes: Array$[u8, 4u]): f32 {
     return @bitcast(f32, u32::from_be_bytes(bytes));
 }
 
 @public
-func f32::to_be_bytes(value: f32): [4u]u8 {
+func f32::to_be_bytes(value: f32): Array$[u8, 4u] {
     return u32::to_be_bytes(@bitcast(u32, value));
 }
 

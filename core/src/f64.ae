@@ -203,22 +203,22 @@ func f64::from_bits(bits: u64): f64 {
 }
 
 @public
-func f64::from_le_bytes(bytes: [8u]u8): f64 {
+func f64::from_le_bytes(bytes: Array$[u8, 8u]): f64 {
     return @bitcast(f64, u64::from_le_bytes(bytes));
 }
 
 @public
-func f64::to_le_bytes(value: f64): [8u]u8 {
+func f64::to_le_bytes(value: f64): Array$[u8, 8u] {
     return u64::to_le_bytes(@bitcast(u64, value));
 }
 
 @public
-func f64::from_be_bytes(bytes: [8u]u8): f64 {
+func f64::from_be_bytes(bytes: Array$[u8, 8u]): f64 {
     return @bitcast(f64, u64::from_be_bytes(bytes));
 }
 
 @public
-func f64::to_be_bytes(value: f64): [8u]u8 {
+func f64::to_be_bytes(value: f64): Array$[u8, 8u] {
     return u64::to_be_bytes(@bitcast(u64, value));
 }
 

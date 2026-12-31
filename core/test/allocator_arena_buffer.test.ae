@@ -11,7 +11,7 @@ func test_allocator_and_fixed_arena() {
     Allocator::free_raw(fail_a, @null(&u8), 0u, 8u);
 
     // FixedArena + Allocator raw & typed operations
-    let mem = var @uninit([1024u]u8);
+    let mem = var @uninit(Array$[u8, 1024u]);
     let arena = var FixedArena::from_array$[1024u](mem);
     let a = FixedArena::as_allocator(arena);
     t_assert_eq$[usize](FixedArena::cap(arena), 1024u, "arena cap");
@@ -56,13 +56,13 @@ func test_allocator_and_fixed_arena() {
     FixedArena::reset(arena);
     t_assert_eq$[usize](FixedArena::used(arena), 0u, "arena reset");
 
-    let sbuf = var @uninit([128u]u8);
+    let sbuf = var @uninit(Array$[u8, 128u]);
     let sarena = var FixedArena::from_slice(Slice$[u8]::from_array$[128u](sbuf));
     t_assert_eq$[usize](FixedArena::cap(sarena), 128u, "FixedArena::from_slice cap");
 
     // Unaligned backing buffer: freeing the first allocation (including LIFO multi-block)
     // reclaims leading alignment padding back to used == 0 on all architectures.
-    let unaligned_raw = var @uninit([512u]u8);
+    let unaligned_raw = var @uninit(Array$[u8, 512u]);
     let base_slice = Slice$[u8]::from_array$[512u](unaligned_raw);
     let odd_off = var 1u;
     if ((@bitcast(usize, base_slice.data) & 1u) != 0u) {
@@ -97,14 +97,14 @@ func test_allocator_bad_align_trap() {
 
 @test @expect_trap("FixedArena::rewind: out of range")
 func test_fixed_arena_rewind_oob_trap() {
-    let mem = var @uninit([64u]u8);
+    let mem = var @uninit(Array$[u8, 64u]);
     let arena = var FixedArena::from_array$[64u](mem);
     FixedArena::rewind(arena, 10u);
 }
 
 @test
 func test_buffer_lifecycle_and_zero_leak() {
-    let mem = var @uninit([8192u]u8);
+    let mem = var @uninit(Array$[u8, 8192u]);
     let arena = var FixedArena::from_array$[8192u](mem);
     let tracker = var tracking_alloc_make(FixedArena::as_allocator(arena));
     let alloc = tracking_alloc_as_allocator(tracker);

@@ -582,6 +582,10 @@ SemanticTypeId sema_instantiate_generic_type(
         template_sym->anns.is_intrinsic &&
         (template_sym == ctx->core_simd_sym || template_sym == ctx->core_simd_mask_sym) &&
         arg_count == 2u && !copied[0].is_const && copied[1].is_const;
+    bool is_intrinsic_array =
+        template_sym->anns.is_intrinsic &&
+        template_sym == ctx->core_array_sym &&
+        arg_count == 2u && !copied[0].is_const && copied[1].is_const;
     if (is_intrinsic_simd) {
         const SemanticType *et = sema_get_type(ctx, copied[0].type_id);
         uint64_t total_sz = (et != NULL) ? (et->size * copied[1].const_usize) : 0u;
@@ -595,6 +599,19 @@ SemanticTypeId sema_instantiate_generic_type(
         t.debug_name = sema_arena_printf(
             ctx->result_arena, "%.*s$[%.*s, %llu]",
             (int)template_sym->name.length, template_sym->name.data,
+            et != NULL ? (int)et->debug_name.length : 1,
+            et != NULL ? (const char *)et->debug_name.data : "?",
+            (unsigned long long)copied[1].const_usize
+        );
+    } else if (is_intrinsic_array) {
+        const SemanticType *et = sema_get_type(ctx, copied[0].type_id);
+        t.kind = SEMANTIC_TYPE_ARRAY;
+        t.is_complete = true;
+        t.is_intrinsic = true;
+        t.data.array_info.element_type_id = copied[0].type_id;
+        t.data.array_info.length = copied[1].const_usize;
+        t.debug_name = sema_arena_printf(
+            ctx->result_arena, "Array$[%.*s, %llu]",
             et != NULL ? (int)et->debug_name.length : 1,
             et != NULL ? (const char *)et->debug_name.data : "?",
             (unsigned long long)copied[1].const_usize

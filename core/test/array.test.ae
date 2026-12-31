@@ -1,0 +1,94 @@
+// Tests for core::Array$[T, N] generic fixed-size arrays, methods, and standard contracts.
+
+@internal
+struct ArrayRow {
+    cells: Array$[u8, 4u],
+}
+
+@internal
+struct ArrayTable {
+    rows: Array$[ArrayRow, 3u],
+}
+
+@internal
+func sum_array_u32$[N: usize](a: &readonly Array$[u32, N]): u32 {
+    let acc = var 0_u32;
+    let i = var 0u;
+    while (*i < a->len()) {
+        set acc = *acc + *(a[*i]);
+        set i = *i + 1u;
+    }
+    return *acc;
+}
+
+@test
+func test_array_core_methods_and_contracts() {
+    t_assert_eq$[usize](Array$[u32, 4u]::LEN, 4u, "Array::LEN");
+    t_assert_eq$[usize](@sizeof(Array$[u32, 4u]), 16u, "Array sizeof");
+    t_assert_eq$[usize](@alignof(Array$[u32, 4u]), @alignof(u32), "Array alignof");
+
+    let a = var Array$[u32, 4u]{ 10_u32, 20_u32, 30_u32, 40_u32 };
+    let b = var Array$[u32, 4u]{ 10_u32, 20_u32, 30_u32, 40_u32 };
+    let c = var Array$[u32, 4u]{ 10_u32, 20_u32, 31_u32, 40_u32 };
+
+    t_assert_eq$[usize](a->len(), 4u, "Array::len");
+    t_assert_eq$[u32](sum_array_u32$[4u](a), 100_u32, "generic sum_array_u32");
+
+    // as_view & as_slice via receiver method calls
+    let v = a->as_view();
+    t_assert_eq$[usize](v.len, 4u, "as_view len");
+    t_assert(v->contain(30_u32), "as_view contain");
+    t_assert(!v->contain(99_u32), "as_view not contain");
+
+    let s = a->as_slice();
+    s->reverse();
+    t_assert_fmt$[Array$[u32, 4u]](*a, "[40, 30, 20, 10]", "Array format after slice reverse");
+    s->reverse();
+
+    // Standard contracts: equal, compare, hash, format (satisfies require T::*)
+    t_assert_eq$[Array$[u32, 4u]](*a, *b, "Array equal via t_assert_eq");
+    t_assert(!Array$[u32, 4u]::equal(*a, *c), "Array unequal");
+    t_assert(Array$[u32, 4u]::compare(*a, *b) is ::Equal, "Array compare eq");
+    t_assert(Array$[u32, 4u]::compare(*a, *c) is ::Less, "Array compare less");
+    t_assert(Array$[u32, 4u]::compare(*c, *a) is ::Greater, "Array compare greater");
+    t_assert_eq$[u64](
+        t_hash_of$[Array$[u32, 4u]](*a),
+        t_hash_of$[Array$[u32, 4u]](*b),
+        "Array hash equal"
+    );
+    t_assert_eq$[u64](
+        t_hash_of$[Array$[u32, 4u]](*a),
+        t_hash_of$[View$[u32]](a->as_view()),
+        "Array hash matches View hash"
+    );
+    t_assert_fmt$[Array$[u32, 4u]](*a, "[10, 20, 30, 40]", "Array format");
+}
+
+@test
+func test_array_builtins_nested_and_multidim() {
+    // @zeroed, @filled, @uninit
+    let z = var @zeroed(Array$[u32, 3u]);
+    t_assert_fmt$[Array$[u32, 3u]](*z, "[0, 0, 0]", "zeroed Array");
+
+    let f = var @filled(Array$[u32, 3u], 7_u32);
+    t_assert_fmt$[Array$[u32, 3u]](*f, "[7, 7, 7]", "filled Array");
+
+    let u = var @uninit(Array$[u32, 2u]);
+    set u[0u] = 11_u32;
+    set u[1u] = 22_u32;
+    t_assert_eq$[u32](*(u[0u]) + *(u[1u]), 33_u32, "uninit Array write+read");
+
+    // Multi-dimensional Array$[Array$[u8, 3u], 2u]
+    let m = var Array$[Array$[u8, 3u], 2u]{
+        Array$[u8, 3u]{ 1_u8, 2_u8, 3_u8 },
+        Array$[u8, 3u]{ 4_u8, 5_u8, 6_u8 },
+    };
+    t_assert_eq$[u8](*(m[0u][2u]), 3_u8, "2d array index [0][2]");
+    t_assert_eq$[u8](*(m[1u][0u]), 4_u8, "2d array index [1][0]");
+    t_assert_fmt$[Array$[Array$[u8, 3u], 2u]](*m, "[[1, 2, 3], [4, 5, 6]]", "2d Array format");
+
+    // Nested struct containing Array of struct containing Array (regression check for layout stack)
+    let tbl = var @zeroed(ArrayTable);
+    set tbl.rows[2u].cells[3u] = 99_u8;
+    t_assert_eq$[u8](*(tbl.rows[2u].cells[3u]), 99_u8, "nested struct Array table");
+}

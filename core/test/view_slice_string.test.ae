@@ -7,7 +7,7 @@ func test_view_and_slice() {
     t_assert(View$[u32]::is_empty(View$[u32]::make(@null(&readonly u32), 0u)), "view make len 0");
     t_assert(Slice$[u32]::is_empty(Slice$[u32]::make(@null(&u32), 0u)), "slice make len 0");
 
-    let arr = var [5u]u32{ 10_u32, 20_u32, 30_u32, 40_u32, 50_u32 };
+    let arr = var Array$[u32, 5u]{ 10_u32, 20_u32, 30_u32, 40_u32, 50_u32 };
     let s = Slice$[u32]::from_array$[5u](arr);
     let v = Slice$[u32]::as_view(s);
     t_assert_eq$[usize](v.len, 5u, "view len");
@@ -24,7 +24,7 @@ func test_view_and_slice() {
     let f_some = View$[u32]::find(sub, 30_u32);
     t_assert(f_some is ::Some && (f_some as ::Some) == 1u, "view find");
     t_assert(View$[u32]::contain(sub, 40_u32) && !View$[u32]::contain(sub, 99_u32), "view contain");
-    let arr2 = var [3u]u32{ 20_u32, 30_u32, 40_u32 };
+    let arr2 = var Array$[u32, 3u]{ 20_u32, 30_u32, 40_u32 };
     let v2 = View$[u32]::from_array$[3u](arr2);
     t_assert(View$[u32]::equal(sub, v2), "view eq");
     t_assert(View$[u32]::compare(sub, v) is ::Greater, "view cmp 20 > 10");
@@ -61,8 +61,8 @@ func test_view_and_slice() {
     t_assert_fmt$[View$[u32]](Slice$[u32]::as_view(s), "[0, 0, 0, 0, 0]", "slice zero");
 
     // STD-19c: View$[u8]::compare SIMD fast path across multi-chunk offsets & length ties
-    let ba = var @uninit([48u]u8);
-    let bb = var @uninit([48u]u8);
+    let ba = var @uninit(Array$[u8, 48u]);
+    let bb = var @uninit(Array$[u8, 48u]);
     let bi = var 0u;
     while (*bi < 48u) {
         set ba[*bi] = @itoi(u8, *bi + 1u);
@@ -91,14 +91,14 @@ func test_view_make_null_trap() {
 
 @test @expect_trap("Slice::copy_from_view: invalid length")
 func test_slice_copy_len_mismatch_trap() {
-    let a = var [2u]u8{ 1_u8, 2_u8 };
-    let b = var [3u]u8{ 1_u8, 2_u8, 3_u8 };
+    let a = var Array$[u8, 2u]{ 1_u8, 2_u8 };
+    let b = var Array$[u8, 3u]{ 1_u8, 2_u8, 3_u8 };
     Slice$[u8]::copy_from_view(Slice$[u8]::from_array$[2u](a), View$[u8]::from_array$[3u](b));
 }
 
 @test @expect_trap("Slice::at: out of range")
 func test_slice_at_oob_trap() {
-    let a = var [2u]u8{ 1_u8, 2_u8 };
+    let a = var Array$[u8, 2u]{ 1_u8, 2_u8 };
     Slice$[u8]::at(Slice$[u8]::from_array$[2u](a), 2u);
 }
 
@@ -108,7 +108,7 @@ func test_string_basics_and_search() {
     t_assert(String::is_empty(String::from_view(View$[u8]::empty())), "str from empty view");
     t_assert(String::is_empty(String::from_cstring(@null(&readonly u8))), "str from null cstr");
 
-    let cstr = var [6u]u8{ b'h', b'e', b'l', b'l', b'o', b'\0' };
+    let cstr = var Array$[u8, 6u]{ b'h', b'e', b'l', b'l', b'o', b'\0' };
     t_assert_eq$[String](String::from_cstring(cstr[0u]), "hello", "str from_cstring");
     t_assert(String::is_empty(String::make(@null(&readonly u8), 0u)), "str make empty");
     t_assert_eq$[String](String::make(cstr[0u], 5u), "hello", "str make non-empty");
@@ -143,10 +143,10 @@ func test_string_utf8_and_runes() {
     t_assert_eq$[usize](String::rune_len(0x1_F600_u32), 4u, "rune_len 4");
     t_assert_eq$[usize](String::rune_len(0xDFFF_u32), 0u, "rune_len surrogate");
 
-    let enc_buf = var @uninit([16u]u8);
+    let enc_buf = var @uninit(Array$[u8, 16u]);
     let enc_s = Slice$[u8]::from_array$[16u](enc_buf);
     let off = var 0u;
-    let cps = var [4u]u32{ 0x41_u32, 0xE9_u32, 0x4E2D_u32, 0x1_F600_u32 };
+    let cps = var Array$[u32, 4u]{ 0x41_u32, 0xE9_u32, 0x4E2D_u32, 0x1_F600_u32 };
     let i = var 0u;
     while (*i < 4u) {
         let er = String::encode_rune(*(cps[*i]), Slice$[u8]::sub(enc_s, *off, 16u - *off));
@@ -182,7 +182,7 @@ func test_string_utf8_and_runes() {
     t_assert_eq$[usize](*pos, 0u, "prev_rune back to 0");
 
     // Invalid UTF-8 detection & lossy maximal subpart (Unicode §3.9)
-    let bad = var [4u]u8{ 0xE0_u8, 0xA0_u8, 0x41_u8, 0xFF_u8 }; // truncated 3B (2B valid prefix) + 'A' + bad byte
+    let bad = var Array$[u8, 4u]{ 0xE0_u8, 0xA0_u8, 0x41_u8, 0xFF_u8 }; // truncated 3B (2B valid prefix) + 'A' + bad byte
     let bad_view = View$[u8]::from_array$[4u](bad);
     t_assert(String::from_utf8_view(bad_view) is ::Error, "from_utf8_view rejects bad");
     let v_bad = String::validate_utf8(bad_view);
@@ -212,17 +212,17 @@ func test_string_utf8_and_runes() {
     t_assert_eq$[usize](*ref_cnt, 67u, "mixed next_rune parity");
 
     // Long ASCII prefix (20B) + valid 3B rune + invalid sequences at exact offset 23
-    let err_cases = var [8u][4u]u8{
-        [4u]u8{ 0xC0_u8, 0xAF_u8, 0x41_u8, 0x41_u8 }, // overlong 2B
-        [4u]u8{ 0xE0_u8, 0x9F_u8, 0x80_u8, 0x41_u8 }, // overlong 3B
-        [4u]u8{ 0xED_u8, 0xA0_u8, 0x80_u8, 0x41_u8 }, // UTF-16 surrogate
-        [4u]u8{ 0xF0_u8, 0x8F_u8, 0x80_u8, 0x80_u8 }, // overlong 4B
-        [4u]u8{ 0xF4_u8, 0x90_u8, 0x80_u8, 0x80_u8 }, // > U+10FFFF
-        [4u]u8{ 0x80_u8, 0x41_u8, 0x41_u8, 0x41_u8 }, // stray continuation
-        [4u]u8{ 0xC2_u8, 0x41_u8, 0x41_u8, 0x41_u8 }, // bad 2B cont
-        [4u]u8{ 0xE4_u8, 0xB8_u8, 0x41_u8, 0x41_u8 }, // bad 3B cont
+    let err_cases = var Array$[Array$[u8, 4u], 8u]{
+        Array$[u8, 4u]{ 0xC0_u8, 0xAF_u8, 0x41_u8, 0x41_u8 }, // overlong 2B
+        Array$[u8, 4u]{ 0xE0_u8, 0x9F_u8, 0x80_u8, 0x41_u8 }, // overlong 3B
+        Array$[u8, 4u]{ 0xED_u8, 0xA0_u8, 0x80_u8, 0x41_u8 }, // UTF-16 surrogate
+        Array$[u8, 4u]{ 0xF0_u8, 0x8F_u8, 0x80_u8, 0x80_u8 }, // overlong 4B
+        Array$[u8, 4u]{ 0xF4_u8, 0x90_u8, 0x80_u8, 0x80_u8 }, // > U+10FFFF
+        Array$[u8, 4u]{ 0x80_u8, 0x41_u8, 0x41_u8, 0x41_u8 }, // stray continuation
+        Array$[u8, 4u]{ 0xC2_u8, 0x41_u8, 0x41_u8, 0x41_u8 }, // bad 2B cont
+        Array$[u8, 4u]{ 0xE4_u8, 0xB8_u8, 0x41_u8, 0x41_u8 }, // bad 3B cont
     };
-    let ubuf = var @uninit([40u]u8);
+    let ubuf = var @uninit(Array$[u8, 40u]);
     let ci = var 0u;
     while (*ci < 8u) {
         Memory::fill_bytes(ubuf[0u], b'A', 40u);
@@ -263,7 +263,7 @@ func test_receiver_method_call_runtime() {
     t_assert(!s->is_empty(), "string->is_empty");
 
     // 2. Reference receiver, permission narrowing, set target, and defer
-    let raw = var [4u]i32{ 10, 20, 30, 40 };
+    let raw = var Array$[i32, 4u]{ 10, 20, 30, 40 };
     let sl = Slice$[i32]::from_array$[4u](raw);
     set sl->at(1u) = 200;
     t_assert_eq$[i32](*(sl->at(1u)), 200, "set sl->at(1u)");
@@ -272,7 +272,7 @@ func test_receiver_method_call_runtime() {
     t_assert_eq$[i32](*(sl->at(2u)), 200, "sl->reverse [2]");
 
     // 3. Buffer + FixedArena with defer destroy + generic method segment on Allocator
-    let backing = var @zeroed([1024u]u8);
+    let backing = var @zeroed(Array$[u8, 1024u]);
     let arena = var FixedArena::from_array$[1024u](backing);
     let alloc = arena->as_allocator();
     let buf = var Buffer::new(alloc);
@@ -291,7 +291,7 @@ func test_receiver_method_call_runtime() {
     alloc->free$[u64](p, 2u);
 
     // 4. Primitives & Simd chained methods
-    let v0 = Simd$[u32, 4u]::from_array([4u]u32{ 1_u32, 2_u32, 3_u32, 4_u32 });
+    let v0 = Simd$[u32, 4u]::from_array(Array$[u32, 4u]{ 1_u32, 2_u32, 3_u32, 4_u32 });
     let v1 = v0->add(Simd$[u32, 4u]::splat(10_u32))->rotate_left$[1u]();
     t_assert_eq$[u32](v1->extract(0u), 12_u32, "simd chain [0]");
     t_assert_eq$[u32](v1->extract(3u), 11_u32, "simd chain [3]");

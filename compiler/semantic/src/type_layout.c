@@ -162,50 +162,6 @@ SemanticTypeId sema_resolve_type(
         return sema_intern_ref(ctx, rt->modifier, inner);
     }
 
-    if (node->kind == SYNTAX_KIND_ARRAY_TYPE) {
-        const SyntaxArrayType *at = (const SyntaxArrayType *)node;
-        SemanticTypeId elem = sema_resolve_type(
-            ctx, project_id, unit_index, ns, source, at->element_type, false, subst, fn_ctx
-        );
-        if (!sema_tid_is_valid(elem)) return SEMANTIC_INVALID_ID;
-        bool is_dep = false;
-        uint64_t len = 0;
-        bool def_mode = (fn_ctx != NULL && fn_ctx->is_def_check) || (subst != NULL && sema_tid_is_symbolic(elem));
-        /* Check if subst has any symbolic entry */
-        if (!def_mode && subst != NULL) {
-            for (size_t i = 0; i < subst->count; ++i) {
-                if ((subst->args[i].is_const && subst->args[i].is_dependent) ||
-                    (!subst->args[i].is_const && sema_tid_is_symbolic(subst->args[i].type_id))) {
-                    def_mode = true;
-                    break;
-                }
-            }
-        }
-        if (!sema_eval_usize_const(
-                ctx, project_id, unit_index, ns, source, at->length, subst, fn_ctx,
-                &len, def_mode ? &is_dep : NULL
-            )) {
-            return SEMANTIC_INVALID_ID;
-        }
-        if (is_dep) {
-            return sema_intern_sym_array(ctx, elem, at->length);
-        }
-        if (len > 0u && !sema_tid_is_symbolic(elem)) {
-            const SemanticType *et = sema_get_type(ctx, elem);
-            if (et != NULL && et->is_complete && et->size == 0u) {
-                uint32_t gidx = UINT32_MAX;
-                SemaSymbol *esym = sema_type_origin_sym(ctx, elem, &gidx);
-                if (esym != NULL) {
-                    bool ok = (gidx == UINT32_MAX)
-                                  ? sema_compute_non_generic_type_layout(ctx, esym)
-                                  : sema_compute_generic_inst_layout(ctx, gidx, project_id, unit_index, source, node->span);
-                    if (!ok) return SEMANTIC_INVALID_ID;
-                }
-            }
-        }
-        return sema_intern_array(ctx, elem, len, source, project_id, unit_index, node->span);
-    }
-
     if (node->kind == SYNTAX_KIND_FUNC_TYPE) {
         const SyntaxFuncType *ft = (const SyntaxFuncType *)node;
         SemanticCallConv cc = SEMANTIC_CALL_CONV_DEFAULT;
@@ -734,6 +690,35 @@ bool sema_compute_generic_inst_layout(
     inst->layout_state = 1;
 
     SemaSymbol *sym = inst->template_sym;
+    if (sym == ctx->core_array_sym) {
+        SemanticTypeId elem_tid = inst->args[0].type_id;
+        uint64_t len = inst->args[1].const_usize;
+        SemanticTypeId tid = inst->concrete_tid;
+        ctx->layout_active_depth += 1;
+        bool ok = ensure_concrete_layout(ctx, elem_tid, use_project_id, use_unit_index, use_source, use_span);
+        if (ok) {
+            const SemanticType *et = sema_get_type(ctx, elem_tid);
+            if (et == NULL || !et->is_complete || et->size == 0u) {
+                ok = false;
+            } else if (len == 0u) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ARRAY_LENGTH, use_project_id, use_unit_index, use_source, use_span);
+                ok = false;
+            } else if (len > ctx->target.max_type_size / et->size) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_LAYOUT_SIZE_OVERFLOW, use_project_id, use_unit_index, use_source, use_span);
+                ok = false;
+            } else {
+                SemanticType *t = &ctx->types.data[tid];
+                t->size = len * et->size;
+                t->align = et->align;
+            }
+        }
+        ctx->layout_active_depth -= 1;
+        ctx->gtype_insts.data[ginst_idx].layout_state = ok ? 2 : 3;
+        if (ok && ctx->layout_active_depth == 0) {
+            ok = sema_flush_pending_ginst_layouts(ctx);
+        }
+        return ok;
+    }
     if (sym->anns.is_intrinsic) {
         inst->layout_state = 2;
         return true;
@@ -1545,6 +1530,7 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
     ctx->core_simd_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Simd"));
     ctx->core_simd_mask_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("SimdMask"));
+    ctx->core_array_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Array"));
 
     /* 3. Pre-allocate concrete TypeIds for all non-generic nominal types */
     for (uint32_t p = 0; p < ctx->project_count; ++p) {

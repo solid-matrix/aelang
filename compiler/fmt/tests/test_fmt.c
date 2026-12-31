@@ -68,20 +68,20 @@ static void test_fmt_annotations_and_types(void) {
 
     /* Nested references (& &T and & &func) must preserve separating space */
     assert_fmt_eq(
-        "@public struct Refs { a: & &T, b: & &func(i32) cdecl: never, c: &readonly &u8, d: [ 4u ] u8 }\n",
+        "@public struct Refs { a: & &T, b: & &func(i32) cdecl: never, c: &readonly &u8, d: Array$[ u8 , 4u ] }\n",
         "@public\n"
         "struct Refs {\n"
         "    a: & &T,\n"
         "    b: & &func(i32) cdecl: never,\n"
         "    c: &readonly &u8,\n"
-        "    d: [4u]u8,\n"
+        "    d: Array$[u8, 4u],\n"
         "}\n"
     );
 
     /* Enum, variant, empty body, static require on struct */
     assert_fmt_eq(
         "@public enum Empty: u32 {}\n"
-        "@public struct Box$[T, N: usize] require (N > 0u) { data: [N]T }\n"
+        "@public struct Box$[T, N: usize] require (N > 0u) { data: Array$[T, N] }\n"
         "@public variant Opt$[T]: u8 { None, Some: T }\n",
         "@public\n"
         "enum Empty: u32 {}\n"
@@ -90,7 +90,7 @@ static void test_fmt_annotations_and_types(void) {
         "struct Box$[T, N: usize]\n"
         "    require (N > 0u)\n"
         "{\n"
-        "    data: [N]T,\n"
+        "    data: Array$[T, N],\n"
         "}\n"
         "\n"
         "@public\n"
@@ -502,8 +502,8 @@ static void test_fmt_decl_signature(void) {
             "@thread_local let TLS: &u64 = var 0_u64;\n"
             "func f() {\n"
             "    let a = var 42_i32;\n"
-            "    let b: &[4u]u8 = var @uninit([4u]u8);\n"
-            "    let c = var @filled([4u]u8, 0xFF_u8);\n"
+            "    let b: &Array$[u8, 4u] = var @uninit(Array$[u8, 4u]);\n"
+            "    let c = var @filled(Array$[u8, 4u], 0xFF_u8);\n"
             "}\n";
         const char *st_want =
             "@public @const\n"
@@ -515,8 +515,8 @@ static void test_fmt_decl_signature(void) {
             "\n"
             "func f() {\n"
             "    let a = var 42_i32;\n"
-            "    let b: &[4u]u8 = var @uninit([4u]u8);\n"
-            "    let c = var @filled([4u]u8, 0xFF_u8);\n"
+            "    let b: &Array$[u8, 4u] = var @uninit(Array$[u8, 4u]);\n"
+            "    let c = var @filled(Array$[u8, 4u], 0xFF_u8);\n"
             "}\n";
         const Source *stsrc = ae_source_manager_add_buffer(sm, "storage_fmt.ae", ae_string_view_from_cstr(st_in));
         FmtResult stfr = ae_fmt_source(stsrc, arena);

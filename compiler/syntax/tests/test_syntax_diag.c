@@ -69,7 +69,7 @@ static void test_all_diag_codes(void) {
     test_assert_err_str("func f;", SYNTAX_ERROR_EXPECTED_LEFT_PAREN, 6, 6);
     test_assert_err_str("func f(a:T;", SYNTAX_ERROR_EXPECTED_RIGHT_PAREN, 10, 10);
     test_assert_err_str("struct S$T;", SYNTAX_ERROR_EXPECTED_LEFT_BRACKET, 9, 9);
-    test_assert_err_str("let x:[1 T;", SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET, 9, 9);
+    test_assert_err_str("let x:T=a[1;", SYNTAX_ERROR_EXPECTED_RIGHT_BRACKET, 11, 11);
     test_assert_err_str("func f(){if(x) return;}", SYNTAX_ERROR_EXPECTED_LEFT_BRACE, 15, 15);
     test_assert_err_str("func f(){", SYNTAX_ERROR_EXPECTED_RIGHT_BRACE, 9, 9);
     test_assert_err_str("func f() require A b();", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 19, 19);
@@ -199,7 +199,7 @@ static void test_parser_edge_diagnostics(void) {
     test_assert_err_str("func f(){let x = ->a();}", SYNTAX_ERROR_EXPECTED_EXPRESSION, 17, 17);
 
     /* Deep nesting protection across all recursive grammar constructs */
-    assert_deep_nesting_error("let x:", "[1]", "T", "", ";", "deep_arr.ae");
+    assert_deep_nesting_error("let x:T=", "a[", "1", "]", ";", "deep_idx.ae");
     assert_deep_nesting_error("let x:", "& ", "T", "", ";", "deep_ref.ae");
     assert_deep_nesting_error("let x:T=", "-", "1", "", ";", "deep_unary.ae");
     assert_deep_nesting_error("let x:", "T$[", "U", "]", ";", "deep_gen.ae");

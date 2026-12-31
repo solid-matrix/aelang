@@ -234,7 +234,7 @@ func u64::next_power_of_two(value: u64): Result$[u64] {
 }
 
 @public
-func u64::from_le_bytes(bytes: [8u]u8): u64 {
+func u64::from_le_bytes(bytes: Array$[u8, 8u]): u64 {
     return @itoi(u64, bytes[0u])
         | (@itoi(u64, bytes[1u]) << 8u)
         | (@itoi(u64, bytes[2u]) << 16u)
@@ -246,8 +246,8 @@ func u64::from_le_bytes(bytes: [8u]u8): u64 {
 }
 
 @public
-func u64::to_le_bytes(value: u64): [8u]u8 {
-    return [8u]u8{
+func u64::to_le_bytes(value: u64): Array$[u8, 8u] {
+    return Array$[u8, 8u]{
         @itoi(u8, value),
         @itoi(u8, value >> 8u),
         @itoi(u8, value >> 16u),
@@ -260,7 +260,7 @@ func u64::to_le_bytes(value: u64): [8u]u8 {
 }
 
 @public
-func u64::from_be_bytes(bytes: [8u]u8): u64 {
+func u64::from_be_bytes(bytes: Array$[u8, 8u]): u64 {
     return (@itoi(u64, bytes[0u]) << 56u)
         | (@itoi(u64, bytes[1u]) << 48u)
         | (@itoi(u64, bytes[2u]) << 40u)
@@ -272,8 +272,8 @@ func u64::from_be_bytes(bytes: [8u]u8): u64 {
 }
 
 @public
-func u64::to_be_bytes(value: u64): [8u]u8 {
-    return [8u]u8{
+func u64::to_be_bytes(value: u64): Array$[u8, 8u] {
+    return Array$[u8, 8u]{
         @itoi(u8, value >> 56u),
         @itoi(u8, value >> 48u),
         @itoi(u8, value >> 40u),
@@ -302,7 +302,7 @@ func u64::parse(s: String, spec: String): Result$[u64] {
 
 @public
 func u64::random(r: &Random): u64 {
-    let buffer = var @uninit([8u]u8);
+    let buffer = var @uninit(Array$[u8, 8u]);
     Random::fill(r, Slice$[u8]::from_array$[8u](buffer));
     return u64::from_le_bytes(*buffer);
 }

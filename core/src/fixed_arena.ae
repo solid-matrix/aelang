@@ -123,7 +123,7 @@ func FixedArena::from_slice(buffer: Slice$[u8]): FixedArena {
 }
 
 @public
-func FixedArena::from_array$[N: usize](arr: &[N]u8): FixedArena {
+func FixedArena::from_array$[N: usize](arr: &Array$[u8, N]): FixedArena {
     return FixedArena::from_slice(Slice$[u8]::from_array$[N](arr));
 }
 

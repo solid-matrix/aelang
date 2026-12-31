@@ -25,7 +25,7 @@ func t_assert_eq$[T](actual: T, expected: T, msg: String)
     require T::format(&Writer, T, String): Status
 {
     if (!T::equal(actual, expected)) {
-        let buf = var @uninit([512u]u8);
+        let buf = var @uninit(Array$[u8, 512u]);
         let w = var Writer::truncating(Slice$[u8]::from_array$[512u](buf));
         Writer::write_string(w, msg);
         Writer::write_string(w, ": actual=");
@@ -49,7 +49,7 @@ func t_assert_eq_val$[T](actual: T, expected: T, msg: String)
 func t_assert_fmt$[T](value: T, expected: String, msg: String)
     require T::format(&Writer, T, String): Status
 {
-    let buf = var @uninit([256u]u8);
+    let buf = var @uninit(Array$[u8, 256u]);
     let w = var Writer::from_array$[256u](buf);
     let st = T::format(w, value, "");
     if (st is ::Error) {

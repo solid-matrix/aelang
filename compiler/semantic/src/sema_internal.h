@@ -127,7 +127,6 @@ typedef struct SemaTypeSubst {
 typedef enum SemaSymTypeKind {
     SEMA_SYMTYPE_PARAM = 0,
     SEMA_SYMTYPE_GENERIC_APP,
-    SEMA_SYMTYPE_ARRAY,
     SEMA_SYMTYPE_REFERENCE,
     SEMA_SYMTYPE_FUNCTION,
 } SemaSymTypeKind;
@@ -145,12 +144,6 @@ typedef struct SemaSymType {
             const SemaGenericArg *args;
             size_t arg_count;
         } generic_app;
-        struct {
-            SemanticTypeId elem_tid;
-            bool has_concrete_len;
-            uint64_t concrete_len;
-            const SyntaxNode *len_expr;
-        } array_info;
         struct {
             SyntaxReferenceModifier modifier;
             SemanticTypeId pointee_tid;
@@ -561,6 +554,7 @@ typedef struct SemaContext {
     SemaSymbol *core_trap_sym;
     SemaSymbol *core_simd_sym;
     SemaSymbol *core_simd_mask_sym;
+    SemaSymbol *core_array_sym;
     SemaSymbol *core_prim_syms[13]; /* Indexed by SemanticTypeKind 0..12 */
     /* Pure-ae software fallback SemanticFunctionIds: 0=sqrt, 1=fma, 2=floor, 3=ceil, 4=trunc, 5=round_even */
     SemanticFunctionId core_f32_soft[6];
@@ -748,20 +742,6 @@ SemanticTypeId sema_intern_ref(
     SemaContext *ctx,
     SyntaxReferenceModifier mod,
     SemanticTypeId pointee
-);
-SemanticTypeId sema_intern_array(
-    SemaContext *ctx,
-    SemanticTypeId elem_tid,
-    uint64_t length,
-    const Source *src,
-    uint32_t project_id,
-    uint32_t unit_index,
-    Span span
-);
-SemanticTypeId sema_intern_sym_array(
-    SemaContext *ctx,
-    SemanticTypeId elem_tid,
-    const SyntaxNode *len_expr
 );
 SemanticTypeId sema_intern_func(
     SemaContext *ctx,
