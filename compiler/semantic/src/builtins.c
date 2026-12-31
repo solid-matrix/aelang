@@ -106,12 +106,7 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
             return SEMA_QUERY_BUILTIN_OK;
         }
         if (materialize_value) {
-            if (sema_type_is_scalar(ctx, tid)) {
-                *out_val = sema_eval_make_zero(ctx, tid);
-            } else {
-                out_val->kind = SEMA_EVAL_ZERO;
-                out_val->is_direct_zeroed = true;
-            }
+            *out_val = sema_eval_make_zero(ctx, tid);
         }
         return SEMA_QUERY_BUILTIN_OK;
     }

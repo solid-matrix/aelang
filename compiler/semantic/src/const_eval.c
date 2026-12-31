@@ -251,8 +251,7 @@ static bool eval_unary_expr(
             uint64_t sign_bit = (ot->kind == SEMANTIC_TYPE_F32) ? UINT64_C(0x80000000) : (UINT64_C(1) << 63);
             out_val->kind = SEMA_EVAL_FLOAT;
             out_val->type_id = opv.type_id;
-            out_val->data.float_val.bits = opv.data.float_val.bits ^ sign_bit;
-            out_val->data.float_val.bits_known = opv.data.float_val.bits_known;
+            out_val->data.float_bits = opv.data.float_bits ^ sign_bit;
             return true;
         }
     } else if (ue->op == SYNTAX_OPERATOR_LOGICAL_NOT) {
@@ -599,8 +598,8 @@ static bool eval_binary_expr(
     if (sema_type_is_float(ctx, lv.type_id)) {
         bool is_f32 = (lt->kind == SEMANTIC_TYPE_F32);
         if (be->op >= SYNTAX_OPERATOR_EQUAL && be->op <= SYNTAX_OPERATOR_GREATER_EQUAL) {
-            double a = is_f32 ? (double)bits_to_f32(lv.data.float_val.bits) : bits_to_f64(lv.data.float_val.bits);
-            double b = is_f32 ? (double)bits_to_f32(rv.data.float_val.bits) : bits_to_f64(rv.data.float_val.bits);
+            double a = is_f32 ? (double)bits_to_f32(lv.data.float_bits) : bits_to_f64(lv.data.float_bits);
+            double b = is_f32 ? (double)bits_to_f32(rv.data.float_bits) : bits_to_f64(rv.data.float_bits);
             bool res = false;
             if (be->op == SYNTAX_OPERATOR_EQUAL) res = (a == b);
             else if (be->op == SYNTAX_OPERATOR_NOT_EQUAL) res = (a != b);
@@ -621,25 +620,23 @@ static bool eval_binary_expr(
         out_val->kind = SEMA_EVAL_FLOAT;
         out_val->type_id = lv.type_id;
         if (is_f32) {
-            float a = bits_to_f32(lv.data.float_val.bits);
-            float b = bits_to_f32(rv.data.float_val.bits);
+            float a = bits_to_f32(lv.data.float_bits);
+            float b = bits_to_f32(rv.data.float_bits);
             float r = 0.0f;
             if (be->op == SYNTAX_OPERATOR_ADD) r = a + b;
             else if (be->op == SYNTAX_OPERATOR_SUBTRACT) r = a - b;
             else if (be->op == SYNTAX_OPERATOR_MULTIPLY) r = a * b;
             else r = a / b;
-            out_val->data.float_val.bits = f32_to_bits(r);
-            out_val->data.float_val.bits_known = !isnan(r);
+            out_val->data.float_bits = isnan(r) ? UINT64_C(0x7FC00000) : f32_to_bits(r);
         } else {
-            double a = bits_to_f64(lv.data.float_val.bits);
-            double b = bits_to_f64(rv.data.float_val.bits);
+            double a = bits_to_f64(lv.data.float_bits);
+            double b = bits_to_f64(rv.data.float_bits);
             double r = 0.0;
             if (be->op == SYNTAX_OPERATOR_ADD) r = a + b;
             else if (be->op == SYNTAX_OPERATOR_SUBTRACT) r = a - b;
             else if (be->op == SYNTAX_OPERATOR_MULTIPLY) r = a * b;
             else r = a / b;
-            out_val->data.float_val.bits = f64_to_bits(r);
-            out_val->data.float_val.bits_known = !isnan(r);
+            out_val->data.float_bits = isnan(r) ? UINT64_C(0x7FF8000000000000) : f64_to_bits(r);
         }
         return true;
     }
@@ -738,8 +735,7 @@ static bool eval_dot_expr(
     }
     if (bt->kind == SEMANTIC_TYPE_STRUCT) {
         if (base.kind == SEMA_EVAL_ZERO) {
-            SemaEvalVal typed = sema_eval_make_zero(ctx, base.type_id);
-            *out_val = typed.data.seq.items[fidx];
+            *out_val = sema_eval_make_zero(ctx, ftid);
         } else {
             *out_val = base.data.seq.items[fidx];
         }
@@ -750,22 +746,25 @@ static bool eval_dot_expr(
         return true;
     }
     if (bt->kind == SEMANTIC_TYPE_UNION) {
-        if (base.kind == SEMA_EVAL_UNION && base.data.union_val.has_reloc) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
-            return false;
+        if (base.kind == SEMA_EVAL_ZERO) {
+            *out_val = sema_eval_make_zero(ctx, ftid);
+            return true;
+        }
+        if (base.kind == SEMA_EVAL_UNION && base.data.union_val.field_index == fidx) {
+            *out_val = *base.data.union_val.field_val;
+            if (!allow_reloc && sema_eval_has_reloc(out_val)) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+                return false;
+            }
+            return true;
         }
         if (skip_runtime_checks) {
             *out_val = sema_eval_make_zero(ctx, ftid);
             return true;
         }
-        uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
-        uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)bt->size, 1);
-        if (!sema_eval_serialize_bytes(ctx, &base, bytes, known) ||
-            !sema_eval_deserialize_bytes(ctx, ftid, bytes, known, out_val)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
-            return false;
-        }
-        return true;
+        /* Cross-field compile-time union punning is disallowed */
+        sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
+        return false;
     }
     sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, project_id, unit_index, source, de->member->header.span);
     return false;
@@ -999,7 +998,6 @@ static bool eval_composite_expr(
                     sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, cl->elements.data[0]->span);
                     return false;
                 }
-                pv = sema_eval_copy_value(ctx, pv);
                 pv.type_id = ptid;
                 SemaEvalVal *pbox = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
                 *pbox = pv;
@@ -1069,7 +1067,6 @@ static bool eval_composite_expr(
                     sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, ne->value->span);
                     return false;
                 }
-                fvals[fidx] = sema_eval_copy_value(ctx, fvals[fidx]);
                 fvals[fidx].type_id = ftid;
             }
         }
@@ -1121,19 +1118,10 @@ static bool eval_composite_expr(
         fv.type_id = ftid;
         out_val->kind = SEMA_EVAL_UNION;
         out_val->type_id = tid;
-        out_val->data.union_val.size = (size_t)t->size;
-        if (sema_eval_has_reloc(&fv)) {
-            out_val->data.union_val.has_reloc = true;
-            out_val->data.union_val.reloc_field_index = fidx;
-            SemaEvalVal *fbox = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
-            *fbox = fv;
-            out_val->data.union_val.reloc_field_val = fbox;
-        } else {
-            /* Direct @zeroed(T) in Union{ field = @zeroed(T) } keeps all-zero known bytes for that field per B4! */
-            out_val->data.union_val.bytes = (uint8_t *)ae_arena_calloc(ctx->scratch, (size_t)t->size, 1);
-            out_val->data.union_val.known_mask = (uint8_t *)ae_arena_calloc(ctx->scratch, (size_t)t->size, 1);
-            (void)sema_eval_serialize_bytes(ctx, &fv, out_val->data.union_val.bytes, out_val->data.union_val.known_mask);
-        }
+        out_val->data.union_val.field_index = fidx;
+        SemaEvalVal *fbox = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
+        *fbox = fv;
+        out_val->data.union_val.field_val = fbox;
         return true;
     }
 
@@ -1165,7 +1153,6 @@ static bool eval_composite_expr(
                     sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, cl->elements.data[i]->span);
                     return false;
                 }
-                evals[i] = sema_eval_copy_value(ctx, evals[i]);
                 evals[i].type_id = etid;
             }
         }
@@ -1249,20 +1236,17 @@ static bool eval_builtin_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_TYPE_MISMATCH, project_id, unit_index, source, be->arguments.data[1]->span);
             return false;
         }
-        elem_val = sema_eval_copy_value(ctx, elem_val);
         elem_val.type_id = elem_tid;
-        bool is_scalar_zero = false;
-        if (sema_type_is_scalar(ctx, elem_tid)) {
-            if (elem_val.kind == SEMA_EVAL_ZERO) is_scalar_zero = true;
-            else if (elem_val.kind == SEMA_EVAL_BOOL && !elem_val.data.bool_val) is_scalar_zero = true;
-            else if (elem_val.kind == SEMA_EVAL_INT && elem_val.data.int_bits == 0u) is_scalar_zero = true;
-            else if (elem_val.kind == SEMA_EVAL_FLOAT && elem_val.data.float_val.bits_known && elem_val.data.float_val.bits == 0u) is_scalar_zero = true;
-            else if (elem_val.kind == SEMA_EVAL_ADDR && elem_val.data.addr.kind == SEMA_ADDR_NULL) is_scalar_zero = true;
+        bool is_zero_elem = (elem_val.kind == SEMA_EVAL_ZERO);
+        if (!is_zero_elem && sema_type_is_scalar(ctx, elem_tid)) {
+            if (elem_val.kind == SEMA_EVAL_BOOL && !elem_val.data.bool_val) is_zero_elem = true;
+            else if (elem_val.kind == SEMA_EVAL_INT && elem_val.data.int_bits == 0u) is_zero_elem = true;
+            else if (elem_val.kind == SEMA_EVAL_FLOAT && elem_val.data.float_bits == 0u) is_zero_elem = true;
+            else if (elem_val.kind == SEMA_EVAL_ADDR && elem_val.data.addr.kind == SEMA_ADDR_NULL) is_zero_elem = true;
         }
-        if (is_scalar_zero) {
+        if (is_zero_elem) {
             out_val->kind = SEMA_EVAL_ZERO;
             out_val->type_id = arr_tid;
-            out_val->is_direct_zeroed = true;
             return true;
         }
         SemaEvalVal *evals = (SemaEvalVal *)ae_arena_calloc(ctx->scratch, (size_t)len, sizeof(SemaEvalVal));
@@ -1332,6 +1316,12 @@ static bool eval_builtin_expr(
                     sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
                     return false;
                 }
+            } else if (sv_eq_lit(bname, "bitcast")) {
+                if ((dst_conc && !sema_type_is_scalar(ctx, dst_tid)) ||
+                    (src_conc && !sema_type_is_scalar(ctx, src.type_id))) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+                    return false;
+                }
             }
             if (out_is_dependent != NULL) *out_is_dependent = true;
             out_val->type_id = dst_tid;
@@ -1362,15 +1352,14 @@ static bool eval_builtin_expr(
             const SemanticType *dt = sema_get_type(ctx, dst_tid);
             out_val->kind = SEMA_EVAL_FLOAT;
             out_val->type_id = dst_tid;
-            out_val->data.float_val.bits_known = true;
             if (dt->kind == SEMANTIC_TYPE_F32) {
                 float f = sig ? (float)to_signed_i64(src.data.int_bits, sw)
                               : (float)(src.data.int_bits & sema_type_int_mask(ctx, src.type_id));
-                out_val->data.float_val.bits = f32_to_bits(f);
+                out_val->data.float_bits = f32_to_bits(f);
             } else {
                 double d = sig ? (double)to_signed_i64(src.data.int_bits, sw)
                                : (double)(src.data.int_bits & sema_type_int_mask(ctx, src.type_id));
-                out_val->data.float_val.bits = f64_to_bits(d);
+                out_val->data.float_bits = f64_to_bits(d);
             }
             return true;
         }
@@ -1381,8 +1370,8 @@ static bool eval_builtin_expr(
             }
             const SemanticType *st = sema_get_type(ctx, src.type_id);
             double d = (st->kind == SEMANTIC_TYPE_F32)
-                           ? (double)bits_to_f32(src.data.float_val.bits)
-                           : bits_to_f64(src.data.float_val.bits);
+                           ? (double)bits_to_f32(src.data.float_bits)
+                           : bits_to_f64(src.data.float_bits);
             uint64_t dw = sema_type_int_bit_width(ctx, dst_tid);
             uint64_t dm = sema_type_int_mask(ctx, dst_tid);
             bool dsig = sema_type_is_signed_int(ctx, dst_tid);
@@ -1419,13 +1408,11 @@ static bool eval_builtin_expr(
             out_val->kind = SEMA_EVAL_FLOAT;
             out_val->type_id = dst_tid;
             if (dt->kind == SEMANTIC_TYPE_F32) {
-                float f = (float)bits_to_f64(src.data.float_val.bits);
-                out_val->data.float_val.bits = f32_to_bits(f);
-                out_val->data.float_val.bits_known = !isnan(f);
+                float f = (float)bits_to_f64(src.data.float_bits);
+                out_val->data.float_bits = isnan(f) ? UINT64_C(0x7FC00000) : f32_to_bits(f);
             } else {
-                double d = (double)bits_to_f32(src.data.float_val.bits);
-                out_val->data.float_val.bits = f64_to_bits(d);
-                out_val->data.float_val.bits_known = !isnan(d);
+                double d = (double)bits_to_f32(src.data.float_bits);
+                out_val->data.float_bits = isnan(d) ? UINT64_C(0x7FF8000000000000) : f64_to_bits(d);
             }
             return true;
         }
@@ -1440,7 +1427,7 @@ static bool eval_builtin_expr(
             out_val->data.int_bits = src.data.int_bits;
             return true;
         }
-        /* @bitcast */
+        /* @bitcast: compile-time restricted to scalar types; source float NaN rejected */
         if (!sema_ensure_type_layout_ready(ctx, dst_tid, project_id, unit_index, source, expr->span) ||
             !sema_ensure_type_layout_ready(ctx, src.type_id, project_id, unit_index, source, expr->span)) {
             return false;
@@ -1455,6 +1442,10 @@ static bool eval_builtin_expr(
             sema_emit_error(ctx, SEMANTIC_ERROR_BITCAST_SIZE_MISMATCH, project_id, unit_index, source, expr->span);
             return false;
         }
+        if (!sema_type_is_scalar(ctx, dst_tid) || !sema_type_is_scalar(ctx, src.type_id)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+            return false;
+        }
         if (sema_eval_has_reloc(&src)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
             return false;
@@ -1463,14 +1454,85 @@ static bool eval_builtin_expr(
             *out_val = sema_eval_make_zero(ctx, dst_tid);
             return true;
         }
-        uint8_t *bytes = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
-        uint8_t *known = (uint8_t *)ae_arena_alloc(ctx->scratch, (size_t)st->size, 1);
-        if (!sema_eval_serialize_bytes(ctx, &src, bytes, known) ||
-            !sema_eval_deserialize_bytes(ctx, dst_tid, bytes, known, out_val)) {
+        uint64_t raw_bits = 0;
+        switch (src.kind) {
+        case SEMA_EVAL_ZERO:
+            raw_bits = 0u;
+            break;
+        case SEMA_EVAL_BOOL:
+            raw_bits = src.data.bool_val ? 1u : 0u;
+            break;
+        case SEMA_EVAL_INT:
+            raw_bits = src.data.int_bits & sema_type_int_mask(ctx, src.type_id);
+            break;
+        case SEMA_EVAL_FLOAT: {
+            bool is_nan = (st->kind == SEMANTIC_TYPE_F32)
+                              ? isnan(bits_to_f32(src.data.float_bits))
+                              : isnan(bits_to_f64(src.data.float_bits));
+            if (is_nan) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
+                return false;
+            }
+            raw_bits = src.data.float_bits;
+            break;
+        }
+        case SEMA_EVAL_ADDR:
+            raw_bits = (src.data.addr.kind == SEMA_ADDR_NUMERIC) ? src.data.addr.target : 0u;
+            break;
+        default:
             sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
             return false;
         }
-        return true;
+        memset(out_val, 0, sizeof(*out_val));
+        out_val->type_id = dst_tid;
+        switch (dt->kind) {
+        case SEMANTIC_TYPE_BOOL:
+            if (raw_bits != 0u && raw_bits != 1u) {
+                sema_emit_error(ctx, SEMANTIC_ERROR_CONST_INVALID_REPRESENTATION, project_id, unit_index, source, expr->span);
+                return false;
+            }
+            out_val->kind = SEMA_EVAL_BOOL;
+            out_val->data.bool_val = (raw_bits == 1u);
+            return true;
+        case SEMANTIC_TYPE_I8:
+        case SEMANTIC_TYPE_I16:
+        case SEMANTIC_TYPE_I32:
+        case SEMANTIC_TYPE_I64:
+        case SEMANTIC_TYPE_ISIZE:
+        case SEMANTIC_TYPE_U8:
+        case SEMANTIC_TYPE_U16:
+        case SEMANTIC_TYPE_U32:
+        case SEMANTIC_TYPE_U64:
+        case SEMANTIC_TYPE_USIZE:
+        case SEMANTIC_TYPE_ENUM:
+            out_val->kind = SEMA_EVAL_INT;
+            out_val->data.int_bits = raw_bits & sema_type_int_mask(ctx, dst_tid);
+            return true;
+        case SEMANTIC_TYPE_F32:
+            out_val->kind = SEMA_EVAL_FLOAT;
+            out_val->data.float_bits = raw_bits & UINT64_C(0xFFFFFFFF);
+            return true;
+        case SEMANTIC_TYPE_F64:
+            out_val->kind = SEMA_EVAL_FLOAT;
+            out_val->data.float_bits = raw_bits;
+            return true;
+        case SEMANTIC_TYPE_REFERENCE:
+        case SEMANTIC_TYPE_FUNCTION: {
+            uint64_t pmask = (ctx->target.pointer_size == 4) ? UINT32_MAX : UINT64_MAX;
+            uint64_t addr = raw_bits & pmask;
+            out_val->kind = SEMA_EVAL_ADDR;
+            if (addr == 0u) {
+                out_val->data.addr.kind = SEMA_ADDR_NULL;
+            } else {
+                out_val->data.addr.kind = SEMA_ADDR_NUMERIC;
+                out_val->data.addr.target = addr;
+            }
+            return true;
+        }
+        default:
+            sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
+            return false;
+        }
     }
 
     if (sv_eq_lit(bname, "etoi")) {
@@ -1561,7 +1623,7 @@ static bool eval_named_expr(
     SemaLocalEntry *local = NULL;
 
     if (!sema_resolve_named_head(
-            ctx, project_id, ns, fn_ctx, first->identifier->value,
+            ctx, project_id, ns, fn_ctx, first->identifier->value, named->segments.count > 1,
             &sym, &cur_ns, &param_tid, &is_const_param, &cp_val, &cp_expr, &local
         )) {
         sema_emit_error(ctx, SEMANTIC_ERROR_UNRESOLVED_NAME, project_id, unit_index, source, first->identifier->header.span);
@@ -1616,7 +1678,6 @@ static bool eval_named_expr(
                 }
                 return false;
             }
-            lv = sema_eval_copy_value(ctx, lv);
             lv.type_id = local->type_id;
             SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
             *box = lv;
@@ -2078,8 +2139,7 @@ static bool eval_expr_impl(
         }
         out_val->kind = SEMA_EVAL_FLOAT;
         out_val->type_id = tid;
-        out_val->data.float_val.bits = bits;
-        out_val->data.float_val.bits_known = true;
+        out_val->data.float_bits = bits;
         return true;
     }
     case SYNTAX_KIND_BYTE_LITERAL_EXPR: {
@@ -2415,10 +2475,6 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
             sym->eval_state = 3;
             return false;
         }
-        if (sema_eval_is_direct_zeroed(inner)) {
-            iv.kind = SEMA_EVAL_ZERO;
-            iv.is_direct_zeroed = true;
-        }
         ctx->globals.data[sym->global_id].initializer = sema_eval_to_hir_const(ctx, &iv);
         sym->eval_state = 2;
         return true;
@@ -2437,7 +2493,6 @@ bool sema_eval_symbol_let(SemaContext *ctx, SemaSymbol *sym) {
         sym->eval_state = 3;
         return false;
     }
-    val = sema_eval_copy_value(ctx, val);
     val.type_id = sym->binding_type_id;
     SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;
@@ -2495,10 +2550,6 @@ bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad) {
             ad->eval_state = 3;
             return false;
         }
-        if (sema_eval_is_direct_zeroed(inner)) {
-            iv.kind = SEMA_EVAL_ZERO;
-            iv.is_direct_zeroed = true;
-        }
         ctx->globals.data[ad->global_id].initializer = sema_eval_to_hir_const(ctx, &iv);
         ad->eval_state = 2;
         return true;
@@ -2517,7 +2568,6 @@ bool sema_eval_assoc_let(SemaContext *ctx, SemaAssocDecl *ad) {
         ad->eval_state = 3;
         return false;
     }
-    val = sema_eval_copy_value(ctx, val);
     val.type_id = ad->binding_type_id;
     SemaEvalVal *box = (SemaEvalVal *)ae_arena_alloc(ctx->scratch, sizeof(SemaEvalVal), _Alignof(SemaEvalVal));
     *box = val;

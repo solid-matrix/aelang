@@ -280,25 +280,29 @@ bool sema_check_target_atomic_use(
     return true;
 }
 
-static void collect_entry_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
+static void check_entry_in_ns(SemaContext *ctx, const SemaNamespace *ns, bool is_active_entry_project) {
     for (size_t i = 0; i < ns->symbols.count; ++i) {
         const SemaSymbol *sym = ns->symbols.data[i];
-        if (sym->kind != SEMA_SYM_FUNC || !sym->anns.is_entry) continue;
+        if (sym->poisoned || sym->kind != SEMA_SYM_FUNC || !sym->anns.is_entry) continue;
+        const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
+        bool sig_ok = (!sym->is_generic && fd->body != NULL && sym->sig_resolved);
+        if (sig_ok) {
+            const SemanticFunction *fn = &ctx->functions.data[sym->func_id];
+            if (fn->call_conv != SEMANTIC_CALL_CONV_DEFAULT ||
+                fn->parameter_count != 0 ||
+                (fn->return_kind != SEMANTIC_RETURN_NONE && fn->return_kind != SEMANTIC_RETURN_NEVER)) {
+                sig_ok = false;
+            }
+        }
+        if (!sig_ok) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ENTRY_SIGNATURE, sym->project_id, sym->unit_index, sym->source, sym->span);
+            if (is_active_entry_project) ctx->entry_count += 1;
+            continue;
+        }
+        if (!is_active_entry_project) continue;
         ctx->entry_count += 1;
         if (ctx->entry_count > 1) {
             sema_emit_error(ctx, SEMANTIC_ERROR_MULTIPLE_ENTRIES, sym->project_id, sym->unit_index, sym->source, sym->span);
-            continue;
-        }
-        const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)sym->ast_decl;
-        if (sym->is_generic || fd->body == NULL || !sym->sig_resolved) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ENTRY_SIGNATURE, sym->project_id, sym->unit_index, sym->source, sym->span);
-            continue;
-        }
-        const SemanticFunction *fn = &ctx->functions.data[sym->func_id];
-        if (fn->call_conv != SEMANTIC_CALL_CONV_DEFAULT ||
-            fn->parameter_count != 0 ||
-            (fn->return_kind != SEMANTIC_RETURN_NONE && fn->return_kind != SEMANTIC_RETURN_NEVER)) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_ENTRY_SIGNATURE, sym->project_id, sym->unit_index, sym->source, sym->span);
             continue;
         }
         ctx->has_entry = true;
@@ -306,7 +310,7 @@ static void collect_entry_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
         ctx->functions.data[sym->func_id].is_entry = true;
     }
     for (size_t i = 0; i < ns->children.count; ++i) {
-        collect_entry_in_ns(ctx, ns->children.data[i]);
+        check_entry_in_ns(ctx, ns->children.data[i], is_active_entry_project);
     }
 }
 
@@ -361,9 +365,12 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
 
 void sema_stage6_entry_and_freeze(SemaContext *ctx, SemanticProgram *out_prog) {
     ctx->current_stage = 6;
-    if (ctx->options->kind == SEMANTIC_BUILD_KIND_NORMAL) {
-        collect_entry_in_ns(ctx, ctx->projects[ctx->entry_project_id].root_ns);
-    } else if (ctx->options->kind == SEMANTIC_BUILD_KIND_TEST) {
+    for (uint32_t p = 0; p < ctx->project_count; ++p) {
+        bool is_active_entry = (ctx->options->kind == SEMANTIC_BUILD_KIND_NORMAL &&
+                                p == ctx->entry_project_id);
+        check_entry_in_ns(ctx, ctx->projects[p].root_ns, is_active_entry);
+    }
+    if (ctx->options->kind == SEMANTIC_BUILD_KIND_TEST) {
         for (size_t i = 0; i < ctx->test_syms.count; ++i) {
             const SemaSymbol *sym = ctx->test_syms.data[i];
             if (sym->poisoned || !sym->sig_resolved || sym->func_id == SEMANTIC_INVALID_ID) continue;

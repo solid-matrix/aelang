@@ -442,7 +442,6 @@ typedef enum SemanticConstKind {
     SEMANTIC_CONST_GLOBAL_ADDR,    /* Relocatable pointer to globals[id] + byte_offset */
     SEMANTIC_CONST_FUNC_ADDR,      /* Relocatable function entry pointer functions[id] */
     SEMANTIC_CONST_COMPOSITE,      /* Struct / Array / Variant (tag + optional payload) / Union (1 active field) */
-    SEMANTIC_CONST_UNION_BYTES,    /* Pure-value Union byte image (length == type.size) */
 } SemanticConstKind;
 
 typedef struct SemanticConstValue SemanticConstValue;
@@ -470,7 +469,6 @@ struct SemanticConstValue {
             uint32_t union_field_index;  /* Used when type is UNION (elements.count == 1) */
             SemanticConstValueSlice elements;
         } composite;
-        StringView union_bytes; /* Used by SEMANTIC_CONST_UNION_BYTES */
     } data;
 };
 
