@@ -4413,6 +4413,49 @@ static void test_ir_storage_var_uninit_and_filled(void) {
     }
 }
 
+static void test_ir_receiver_method_call(void) {
+    const char *src =
+        "struct Acc { val: i32 }\n"
+        "func Acc::add_val(a: Acc, d: i32): Acc { return Acc{ val = a.val + d }; }\n"
+        "func Acc::read(a: &readonly Acc): i32 { return *(a.val); }\n"
+        "func Acc::slot(a: &Acc): &i32 { return a.val; }\n"
+        "func Acc::bump(a: &Acc, d: i32) { set a.val = *(a.val) + d; }\n"
+        "func Acc::equal(a: Acc, b: Acc): bool { return a.val == b.val; }\n"
+        "func Acc::with_delta$[U](a: &readonly Acc, d: U): U require U::add(U, U): U {\n"
+        "    let _cur = *(a.val);\n"
+        "    return d->add(d);\n"
+        "}\n"
+        "func eq_via_method$[T](x: T, y: T): bool require T::equal(T, T): bool {\n"
+        "    return x->equal(y);\n"
+        "}\n"
+        "@export(\"ir_method_chain\") func ir_method_chain(x: i32) cdecl: i32 {\n"
+        "    let a = var Acc{ val = x }->add_val(5)->add_val(7);\n"
+        "    defer a->bump(1);\n"
+        "    set a->slot() = a->read() + 3;\n"
+        "    let extra = a->with_delta$[i32](2);\n"
+        "    if (eq_via_method$[Acc](*a, *a)) {\n"
+        "        return a->read() + extra;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n";
+
+    for (int t = 0; t < 2; ++t) {
+        SemanticOptions sem = (t == 0)
+            ? make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG)
+            : make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE);
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.opt_level = (t == 0) ? IR_OPT_O0 : IR_OPT_O2;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+
+        CompiledIr ci = compile_single_app(src, sem, ir_opts);
+        TEST_ASSERT_TRUE(ci.ir.ok);
+        TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
+        destroy_compiled_ir(&ci);
+    }
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -4451,6 +4494,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_session_reloc_codemodel_and_tools_api);
     RUN_TEST(test_ir_variant_match_switch_and_lifetimes);
     RUN_TEST(test_ir_storage_var_uninit_and_filled);
+    RUN_TEST(test_ir_receiver_method_call);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

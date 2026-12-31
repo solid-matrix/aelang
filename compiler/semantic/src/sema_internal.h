@@ -1117,6 +1117,12 @@ const SemanticExpr *sema_check_call_stmt(
     const SyntaxCallExpr *call,
     bool *out_is_never
 );
+const SemanticExpr *sema_check_method_call_stmt(
+    SemaContext *ctx,
+    SemaFnCtx *fn_ctx,
+    const SyntaxMethodCallExpr *call,
+    bool *out_is_never
+);
 const SemanticExpr *sema_coerce_expr(
     SemaContext *ctx,
     SemaFnCtx *fn_ctx,

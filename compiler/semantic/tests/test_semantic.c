@@ -3394,6 +3394,165 @@ static void test_semantic_storage_var_uninit_and_filled(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_receiver_method_call(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Positive: values, refs, permission narrowing, multi-level ref stripping, incomplete struct,
+     *    primitives, Simd, String literal, generic owner + generic method segment, require T::...,
+     *    chaining, set target, ExprStmt, defer, and : never return completeness. */
+    {
+        const char *ok_src =
+            "struct OpaqueHandle;\n"
+            "func OpaqueHandle::tag(h: &noaccess OpaqueHandle): i32 { return 7; }\n"
+            "struct Point { x: i32, y: i32 }\n"
+            "let Point::ORIGIN: Point = Point{ x = 0, y = 0 };\n"
+            "func Point::sum(p: Point): i32 { return p.x + p.y; }\n"
+            "func Point::read_x(p: &readonly Point): i32 { return *(p.x); }\n"
+            "func Point::reset(p: &Point) { set p.x = 0; set p.y = 0; }\n"
+            "func Point::x_ref(p: &Point): &i32 { return p.x; }\n"
+            "func Point::swap_ptr(pp: & &Point, next: &Point) { set pp = next; }\n"
+            "func Point::scale(p: Point, k: i32): Point { return Point{ x = p.x * k, y = p.y * k }; }\n"
+            "func Point::die(p: Point): never { trap(\"die\"); }\n"
+            "struct Box$[T] { val: T }\n"
+            "func Box$[T]::get(b: &readonly Box$[T]): T { return *(b.val); }\n"
+            "func Box$[T]::set_val(b: &Box$[T], v: T) { set b.val = v; }\n"
+            "func Box$[T]::pair$[U](b: &readonly Box$[T], u: U): U { let _v = *(b.val); return u; }\n"
+            "struct Holder { pt: Point }\n"
+            "func generic_eq$[T](a: T, b: T): bool require T::equal(T, T): bool {\n"
+            "    return a->equal(b);\n"
+            "}\n"
+            "func generic_reset$[T](p: &T) require T::reset(&T) {\n"
+            "    p->reset();\n"
+            "}\n"
+            "func generic_box$[T](b: &Box$[T], v: T): T {\n"
+            "    b->set_val(v);\n"
+            "    return b->get();\n"
+            "}\n"
+            "func never_ret(p: Point): i32 {\n"
+            "    p->die();\n"
+            "}\n"
+            "func run(h: &noaccess OpaqueHandle): i32 {\n"
+            "    let p = var Point{ x = 3, y = 4 };\n"
+            "    let p2 = var Point{ x = 10, y = 20 };\n"
+            "    let pp = var p;\n"
+            "    pp->swap_ptr(p2);\n"
+            "    let s1 = (*p)->scale(2)->sum();\n"
+            "    let rx = p->read_x();\n"
+            "    set p->x_ref() = 99;\n"
+            "    defer p->reset();\n"
+            "    let bx = var Box$[i32]{ val = 5 };\n"
+            "    let gb = generic_box$[i32](bx, 11);\n"
+            "    let pr = bx->pair$[i32](12);\n"
+            "    let hd = var Holder{ pt = Point{ x = 1, y = 2 } };\n"
+            "    let hx = hd.pt->read_x();\n"
+            "    let arr = var [2u]Point{ Point{ x = 1, y = 1 }, Point{ x = 2, y = 2 } };\n"
+            "    let ax = arr[1u]->read_x();\n"
+            "    let tz = u32::MAX->trailing_zeros();\n"
+            "    let sl = \"hello\"->sub(1u, 3u);\n"
+            "    let sv = Simd$[u32, 4u]::splat(2_u32);\n"
+            "    let sv2 = sv->add(sv)->rotate_left$[1u]();\n"
+            "    let eq = generic_eq$[u32](1_u32, 1_u32);\n"
+            "    generic_reset$[Point](p2);\n"
+            "    if (!eq) { return 0; }\n"
+            "    return h->tag() + s1 + rx + gb + pr + hx + ax + @itoi(i32, tz) + @itoi(i32, sl.len) + @itoi(i32, sv2->extract(0u));\n"
+            "}\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_src, opts);
+        assert_ok_res(r, "receiver method call positive");
+    }
+
+    /* 2. Cross-project: @internal type via generic require T::equal works; @internal direct method fails */
+    {
+        const char *lib_code =
+            "@public struct PubBox { v: i32 }\n"
+            "@public func PubBox::get(b: PubBox): i32 { return b.v; }\n"
+            "@internal func PubBox::secret(b: PubBox): i32 { return b.v; }\n"
+            "@public func check_eq$[T](a: T, b: T): bool require T::equal(T, T): bool {\n"
+            "    return a->equal(b);\n"
+            "}\n";
+        const char *app_ok =
+            "@internal struct PrivKey { k: i32 }\n"
+            "@internal func PrivKey::equal(a: PrivKey, b: PrivKey): bool { return a.k == b.k; }\n"
+            "func f(): i32 {\n"
+            "    let b = lib::PubBox{ v = 42 };\n"
+            "    if (lib::check_eq$[PrivKey](PrivKey{ k = 1 }, PrivKey{ k = 1 })) { return b->get(); }\n"
+            "    return 0;\n"
+            "}\n";
+        const char *app_bad =
+            "func f(): i32 {\n"
+            "    let b = lib::PubBox{ v = 42 };\n"
+            "    return b->secret();\n"
+            "}\n";
+
+        TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
+        TestUnitSpec lib_u[1] = {{"lib.ae", lib_code, false}};
+        TestUnitSpec app_ok_u[1] = {{"main.ae", app_ok, false}};
+        TestUnitSpec app_bad_u[1] = {{"main.ae", app_bad, false}};
+        SemanticProjectDepInput deps[1] = {{ae_string_view_from_cstr("lib"), 1u}};
+
+        TestProjectSpec projs[3];
+        memset(projs, 0, sizeof(projs));
+        projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
+        projs[1].project_key = "lib";  projs[1].units = lib_u; projs[1].unit_count = 1;
+        projs[2].project_key = "app";  projs[2].is_entry = true; projs[2].deps = deps; projs[2].dep_count = 1;
+        projs[2].units = app_ok_u; projs[2].unit_count = 1;
+        assert_ok_res(run_projects(sm, ast, out, projs, 3, opts), "cross-project receiver cap_req ok");
+
+        projs[2].units = app_bad_u;
+        assert_err_res(run_projects(sm, ast, out, projs, 3, opts), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "cross-project internal method denied");
+    }
+
+    /* 3. Negative cases */
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::reset(p: &P) { set p.x = 0; }\nfunc f() { let p = P{ x = 1 }; p->reset(); }\n", opts),
+        SEMANTIC_ERROR_TYPE_MISMATCH, "no auto-ref for value receiver");
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::get(p: P): i32 { return p.x; }\nfunc f(): i32 { let p = var P{ x = 1 }; return p->get(); }\n", opts),
+        SEMANTIC_ERROR_TYPE_MISMATCH, "no auto-deref for ref receiver");
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::reset(p: &P) { set p.x = 0; }\nfunc f() { let p = var P{ x = 1 }; let pp = var p; pp->reset(); }\n", opts),
+        SEMANTIC_ERROR_TYPE_MISMATCH, "no implicit deref on &&P -> &P");
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::reset(p: &P) { set p.x = 0; }\nfunc f(p: &readonly P) { p->reset(); }\n", opts),
+        SEMANTIC_ERROR_TYPE_MISMATCH, "&readonly cannot widen to &");
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::zero(): P { return P{ x = 0 }; }\nfunc f(): P { let p = P{ x = 1 }; return p->zero(); }\n", opts),
+        SEMANTIC_ERROR_ARGUMENT_COUNT_MISMATCH, "0-arg assoc func cannot take receiver");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func f(): u32 { return 1_u32->MAX(); }\n", opts),
+        SEMANTIC_ERROR_NOT_CALLABLE, "assoc let not callable via ->");
+    assert_err_res(run_single_app(sm, ast, out,
+        "enum Color: u8 { Red = 0_u8 }\nfunc f() { let c = Color::Red; let _x = c->Red(); }\n", opts),
+        SEMANTIC_ERROR_UNRESOLVED_NAME, "enum member not callable via ->");
+    assert_err_res(run_single_app(sm, ast, out,
+        "variant Opt: u8 { None, Some: i32 }\nfunc f() { let o = Opt::None; let _x = o->None(); }\n", opts),
+        SEMANTIC_ERROR_UNRESOLVED_NAME, "variant case not callable via ->");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func f() { let a = [2u]i32{ 1, 2 }; let _x = a->len(); }\n", opts),
+        SEMANTIC_ERROR_NOT_CALLABLE, "array has no assoc methods");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func cb() {}\nfunc f() { let fp: &func() = cb; let _x = fp->run(); }\n", opts),
+        SEMANTIC_ERROR_NOT_CALLABLE, "func ref has no assoc methods");
+    assert_err_res(run_single_app(sm, ast, out,
+        "struct P { x: i32 }\nfunc P::reset(p: &P) { set p.x = 0; }\nfunc f() { let p = var P{ x = 1 }; let _x = p->reset(); }\n", opts),
+        SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE, "void method used as value");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func f$[T](x: T) { x->missing(); }\n", opts),
+        SEMANTIC_ERROR_UNRESOLVED_NAME, "generic T missing require capability");
+    assert_err_res(run_single_app(sm, ast, out,
+        "func f$[T](x: T) require T::go(T) { x->go$[i32](); }\n", opts),
+        SEMANTIC_ERROR_GENERIC_ARG_COUNT_MISMATCH, "generic args on T capability method forbidden");
+    assert_err_res(run_single_app(sm, ast, out,
+        "let BAD: u32 = 1_u32->add(2_u32);\n", opts),
+        SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, "receiver method call in const expr forbidden");
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
@@ -3437,6 +3596,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_ascii_byte_literal);
     RUN_TEST(test_semantic_match_and_variant_shorthand);
     RUN_TEST(test_semantic_storage_var_uninit_and_filled);
+    RUN_TEST(test_semantic_receiver_method_call);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

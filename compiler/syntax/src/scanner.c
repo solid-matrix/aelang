@@ -905,7 +905,13 @@ Token ae_scanner_next(Scanner *s, SyntaxCommentVector *out_comments) {
     uint8_t next = (start + 1 < s->length) ? s->data[start + 1] : 0;
     switch (c) {
     case '+': s->pos += 1; return make_token(TOKEN_PLUS, start, s->pos);
-    case '-': s->pos += 1; return make_token(TOKEN_MINUS, start, s->pos);
+    case '-':
+        if (next == '>') {
+            s->pos += 2;
+            return make_token(TOKEN_ARROW, start, s->pos);
+        }
+        s->pos += 1;
+        return make_token(TOKEN_MINUS, start, s->pos);
     case '*': s->pos += 1; return make_token(TOKEN_STAR, start, s->pos);
     case '/': s->pos += 1; return make_token(TOKEN_SLASH, start, s->pos);
     case '%': s->pos += 1; return make_token(TOKEN_PERCENT, start, s->pos);

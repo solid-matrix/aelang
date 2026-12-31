@@ -903,6 +903,85 @@ static void test_precedence_and_disambiguation_edges(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_method_call_syntax(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+
+    /* Basic receiver call + generic args + spans */
+    {
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "mc1.ae", "let x: T = a->foo$[u32, 4u](1, 2);", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, d->initializer->kind);
+        const SyntaxMethodCallExpr *mc = (const SyntaxMethodCallExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, mc->receiver->kind);
+        test_assert_span(mc->arrow_span, 12, 14, "->");
+        TEST_ASSERT_EQUAL_STRING_LEN("foo", (const char *)mc->method->identifier->value.data, 3);
+        TEST_ASSERT_EQUAL_size_t(2u, mc->method->generic_arguments.count);
+        test_assert_span(mc->op_span, 27, 28, "(");
+        TEST_ASSERT_EQUAL_size_t(2u, mc->arguments.count);
+        test_assert_span(mc->header.span, 11, 33, "mc1");
+    }
+
+    /* Chained postfix mix: a->f()->g(1).field[0u]->h() */
+    {
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "mc_chain.ae", "let x: T = a->f()->g(1).field[0u]->h();", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, d->initializer->kind);
+        const SyntaxMethodCallExpr *h = (const SyntaxMethodCallExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, h->receiver->kind);
+        const SyntaxIndexExpr *idx = (const SyntaxIndexExpr *)h->receiver;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, idx->expression->kind);
+        const SyntaxDotExpr *dot = (const SyntaxDotExpr *)idx->expression;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, dot->expression->kind);
+        const SyntaxMethodCallExpr *g = (const SyntaxMethodCallExpr *)dot->expression;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, g->receiver->kind);
+    }
+
+    /* Precedence: *list->at(0u) parses as *(list->at(0u)), and a->get() is ::Some parses as (a->get()) is ::Some */
+    {
+        const SyntaxLetDecl *d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "mc_prec1.ae", "let x: T = *list->at(0u);", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_UNARY_EXPR, d->initializer->kind);
+        const SyntaxUnaryExpr *u = (const SyntaxUnaryExpr *)d->initializer;
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_DEREFERENCE, u->op);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, u->operand->kind);
+
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "mc_prec2.ae", "let x: T = a->get() is ::Some;", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, d->initializer->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, ((const SyntaxIsExpr *)d->initializer)->expression->kind);
+
+        /* Non-collision with '-' and '>' */
+        d = (const SyntaxLetDecl *)parse_single_decl(
+            sm, arena, "mc_minus_gt.ae", "let x: bool = a - b > c;", SYNTAX_KIND_LET_DECL
+        );
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, d->initializer->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_GREATER, ((const SyntaxBinaryExpr *)d->initializer)->op);
+    }
+
+    /* Statements: expr stmt, defer, set target */
+    {
+        const SyntaxFuncDecl *fn = (const SyntaxFuncDecl *)parse_single_decl(
+            sm, arena, "mc_stmt.ae",
+            "func f() { a->destroy(); defer b->close(); set c->at(0u) = 1; }",
+            SYNTAX_KIND_FUNC_DECL
+        );
+        TEST_ASSERT_EQUAL_size_t(3u, fn->body->statements.count);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_EXPR_STMT, fn->body->statements.data[0]->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, ((const SyntaxExprStmt *)fn->body->statements.data[0])->expression->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DEFER_STMT, fn->body->statements.data[1]->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_SET_STMT, fn->body->statements.data[2]->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_METHOD_CALL_EXPR, ((const SyntaxSetStmt *)fn->body->statements.data[2])->lhs->kind);
+    }
+
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 void run_syntax_ast_tests(void) {
     RUN_TEST(test_operator_spans);
     RUN_TEST(test_generic_constraints);
@@ -916,4 +995,5 @@ void run_syntax_ast_tests(void) {
     RUN_TEST(test_stmts);
     RUN_TEST(test_spans);
     RUN_TEST(test_precedence_and_disambiguation_edges);
+    RUN_TEST(test_method_call_syntax);
 }
