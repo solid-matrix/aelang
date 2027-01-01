@@ -1,8 +1,8 @@
-/// 编译器内置的标量硬件原语集合。
+/// 编译器内置的标量与 SIMD 硬件原语集合。
 ///
-/// 包含 64 位宽乘法高位原语 `mul_high_u64` 以及浮点硬件数学原语。
+/// 包含 64 位宽乘法高位原语 `mul_high_{u64,i64}` 以及标量/SIMD 浮点硬件数学原语。
 /// 编译器统一发射对应 LLVM 内建指令，由后端按目标微架构自动选择原生硬件指令或在缺少硬件指令时降级至目标 ABI 的 C99 `libm` 符号。
-/// 常规应用代码建议优先通过 `ae/math` 调用数学函数。
+/// 常规应用代码建议优先通过 `ae/math`（标量 `math::*` 与向量 `math::simd::*`）调用数学函数。
 @public
 struct Intrinsics;
 
@@ -69,3 +69,38 @@ func Intrinsics::round_even_f32(value: f32): f32;
 /// 舍入到最近整数，中点值（`.5`）向最近偶数舍入（默认 IEEE 754 `FE_TONEAREST` 舍入环境，保留 `±0.0` 符号）。
 @public @intrinsic
 func Intrinsics::round_even_f64(value: f64): f64;
+
+/// 向量严格融合乘加 `a * b + c`（逐通道 IEEE 754 单次舍入，0 ULP 误差）。
+@public @intrinsic
+func Intrinsics::simd_fma$[T, N: usize](a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+/// 向量向下取整，逐通道返回不大于 `value` 的最大整数（保留 `±0.0` 符号）。
+@public @intrinsic
+func Intrinsics::simd_floor$[T, N: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+/// 向量向上取整，逐通道返回不小于 `value` 的最小整数（保留 `±0.0` 符号）。
+@public @intrinsic
+func Intrinsics::simd_ceil$[T, N: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+/// 向量向零截断小数部分，逐通道返回整数部分（保留 `±0.0` 符号）。
+@public @intrinsic
+func Intrinsics::simd_trunc$[T, N: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
+/// 向量舍入到最近整数，中点值（`.5`）向最近偶数舍入（默认 IEEE 754 `FE_TONEAREST` 舍入环境，保留 `±0.0` 符号）。
+@public @intrinsic
+func Intrinsics::simd_round_even$[T, N: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);

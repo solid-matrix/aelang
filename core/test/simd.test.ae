@@ -741,14 +741,14 @@ func test_float_fma_and_rounding_scalar_and_simd() {
     let va64 = Simd$[f64, 4u]::splat(a64);
     let vb64 = Simd$[f64, 4u]::splat(b64);
     let vp64 = Simd$[f64, 4u]::splat(-prod64);
-    let verr64 = Simd$[f64, 4u]::fma(va64, vb64, vp64);
-    t_assert_eq$[u64](f64::to_bits(Simd$[f64, 4u]::extract(verr64, 3u)), f64::to_bits(f64::EPSILON * f64::EPSILON), "Simd f64x4::fma exact");
+    let verr64 = Intrinsics::simd_fma$[f64, 4u](va64, vb64, vp64);
+    t_assert_eq$[u64](f64::to_bits(Simd$[f64, 4u]::extract(verr64, 3u)), f64::to_bits(f64::EPSILON * f64::EPSILON), "Intrinsics::simd_fma f64x4 exact");
 
     let va32 = Simd$[f32, 4u]::splat(a32);
     let vb32 = Simd$[f32, 4u]::splat(b32);
     let vp32 = Simd$[f32, 4u]::splat(-prod32);
-    let verr32 = Simd$[f32, 4u]::fma(va32, vb32, vp32);
-    t_assert_eq$[u32](f32::to_bits(Simd$[f32, 4u]::extract(verr32, 2u)), f32::to_bits(f32::EPSILON * f32::EPSILON), "Simd f32x4::fma exact");
+    let verr32 = Intrinsics::simd_fma$[f32, 4u](va32, vb32, vp32);
+    t_assert_eq$[u32](f32::to_bits(Simd$[f32, 4u]::extract(verr32, 2u)), f32::to_bits(f32::EPSILON * f32::EPSILON), "Intrinsics::simd_fma f32x4 exact");
 
     // Vector rounding (256-bit f32x8 + 128-bit f64x2)
     let v8 = Simd$[f32, 8u]::from_array(Array$[f32, 8u]{
@@ -761,10 +761,10 @@ func test_float_fma_and_rounding_scalar_and_simd() {
         3.7_f32,
         -3.7_f32,
     });
-    let fl8 = Simd$[f32, 8u]::floor(v8);
-    let ce8 = Simd$[f32, 8u]::ceil(v8);
-    let tr8 = Simd$[f32, 8u]::trunc(v8);
-    let re8 = Simd$[f32, 8u]::round_even(v8);
+    let fl8 = Intrinsics::simd_floor$[f32, 8u](v8);
+    let ce8 = Intrinsics::simd_ceil$[f32, 8u](v8);
+    let tr8 = Intrinsics::simd_trunc$[f32, 8u](v8);
+    let re8 = Intrinsics::simd_round_even$[f32, 8u](v8);
 
     t_assert_eq$[f32](Simd$[f32, 8u]::extract(fl8, 0u), -3.0_f32, "v8 floor[-2.5]");
     t_assert_eq$[f32](Simd$[f32, 8u]::extract(fl8, 6u), 3.0_f32, "v8 floor[3.7]");

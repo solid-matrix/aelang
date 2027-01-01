@@ -2117,7 +2117,7 @@ static void test_ir_simd_and_cpu_profiles(void) {
             "    let a = Simd$[f32, 8u]::unaligned_load(pa);\n"
             "    let b = Simd$[f32, 8u]::unaligned_load(pb);\n"
             "    let c = Simd$[f32, 8u]::unaligned_load(pc);\n"
-            "    let r = Simd$[f32, 8u]::add(Simd$[f32, 8u]::floor(Simd$[f32, 8u]::fma(a, b, c)), Simd$[f32, 8u]::round_even(c));\n"
+            "    let r = Simd$[f32, 8u]::add(Intrinsics::simd_floor$[f32, 8u](Intrinsics::simd_fma$[f32, 8u](a, b, c)), Intrinsics::simd_round_even$[f32, 8u](c));\n"
             "    Simd$[f32, 8u]::unaligned_store(r, out);\n"
             "}\n";
 
@@ -3443,12 +3443,12 @@ static void test_ir_stress_all_simd_widths_and_casts(void) {
         "    Simd$[u8, 64u]::unaligned_store(sel64, out_u8);\n"
         "    let vf16 = Simd$[f32, 16u]::unaligned_load(pf32);\n"
         "    let vf16b = Simd$[f32, 16u]::div(Simd$[f32, 16u]::abs(Simd$[f32, 16u]::negate(vf16)), Simd$[f32, 16u]::splat(2.0f32));\n"
-        "    let vf16c = Simd$[f32, 16u]::trunc(Simd$[f32, 16u]::ceil(Simd$[f32, 16u]::floor(Simd$[f32, 16u]::round_even(vf16b))));\n"
+        "    let vf16c = Intrinsics::simd_trunc$[f32, 16u](Intrinsics::simd_ceil$[f32, 16u](Intrinsics::simd_floor$[f32, 16u](Intrinsics::simd_round_even$[f32, 16u](vf16b))));\n"
         "    let mf16 = SimdMask$[f32, 16u]::bit_or(Simd$[f32, 16u]::is_nan(vf16c), Simd$[f32, 16u]::is_finite(vf16c));\n"
         "    Simd$[f32, 16u]::unaligned_store(SimdMask$[f32, 16u]::select(mf16, vf16c, vf16), out_f32);\n"
         "    let rf32 = Simd$[f32, 16u]::reduce_add(vf16c) + Simd$[f32, 16u]::reduce_min(vf16c) + Simd$[f32, 16u]::reduce_max(vf16c);\n"
         "    let vd8 = Simd$[f64, 8u]::unaligned_load(pf64);\n"
-        "    let vd8r = Simd$[f64, 8u]::fma(vd8, Simd$[f64, 8u]::sqrt(vd8), Simd$[f64, 8u]::splat(1.0f64));\n"
+        "    let vd8r = Intrinsics::simd_fma$[f64, 8u](vd8, Simd$[f64, 8u]::sqrt(vd8), Simd$[f64, 8u]::splat(1.0f64));\n"
         "    Simd$[f64, 8u]::unaligned_store(vd8r, out_f64);\n"
         "    let rf64 = Simd$[f64, 8u]::reduce_add(vd8r) + Simd$[f64, 8u]::reduce_min(vd8r) + Simd$[f64, 8u]::reduce_max(vd8r);\n"
         "    let vi8 = Simd$[i64, 8u]::unaligned_load(pi64);\n"

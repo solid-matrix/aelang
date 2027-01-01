@@ -2186,10 +2186,10 @@ static void test_semantic_simd_and_mask(void) {
     /* Method-level require filtering */
     assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Simd$[u32, 4u]::sqrt(x); }\n", opts),
                    SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u32::sqrt rejected");
-    assert_err_res(run_single_app(sm, ast, out, "func f(a: Simd$[i32, 4u], b: Simd$[i32, 4u], c: Simd$[i32, 4u]): Simd$[i32, 4u] { return Simd$[i32, 4u]::fma(a, b, c); }\n", opts),
-                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD i32::fma rejected");
-    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Simd$[u32, 4u]::floor(x); }\n", opts),
-                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u32::floor rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(a: Simd$[i32, 4u], b: Simd$[i32, 4u], c: Simd$[i32, 4u]): Simd$[i32, 4u] { return Intrinsics::simd_fma$[i32, 4u](a, b, c); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "Intrinsics::simd_fma i32 rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Intrinsics::simd_floor$[u32, 4u](x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "Intrinsics::simd_floor u32 rejected");
     assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u8, 16u]): Simd$[u8, 16u] { return Simd$[u8, 16u]::negate(x); }\n", opts),
                    SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u8::negate rejected");
     assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[f32, 4u]): Simd$[f32, 4u] { return Simd$[f32, 4u]::bit_not(x); }\n", opts),
