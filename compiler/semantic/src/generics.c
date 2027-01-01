@@ -950,7 +950,8 @@ SemanticFunctionId sema_instantiate_func(
                        intr.kind == SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES) {
                 intr.aux_type_id = (pcount >= 1u) ? ptids[0] : SEMANTIC_INVALID_ID;
             }
-        } else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FMA ||
+        } else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_SQRT ||
+                   intr.kind == SEMANTIC_INTRINSIC_SIMD_FMA ||
                    intr.kind == SEMANTIC_INTRINSIC_SIMD_FLOOR ||
                    intr.kind == SEMANTIC_INTRINSIC_SIMD_CEIL ||
                    intr.kind == SEMANTIC_INTRINSIC_SIMD_TRUNC ||

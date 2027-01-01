@@ -259,6 +259,7 @@ bool sema_classify_core_intrinsic_func(
             }
             if (decl->generic_parameters.count == 2u) {
                 size_t pc = decl->parameters.count;
+                if (sv_eq_lit(func_name, "simd_sqrt") && pc == 1u) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SQRT; return true; }
                 if (sv_eq_lit(func_name, "simd_fma") && pc == 3u) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FMA; return true; }
                 if (sv_eq_lit(func_name, "simd_floor") && pc == 1u) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_FLOOR; return true; }
                 if (sv_eq_lit(func_name, "simd_ceil") && pc == 1u) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_CEIL; return true; }
@@ -331,7 +332,6 @@ bool sema_classify_core_intrinsic_func(
             if (sv_eq_lit(func_name, "negate") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_NEGATE; return true; }
             if (sv_eq_lit(func_name, "abs") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_ABS; return true; }
             if (sv_eq_lit(func_name, "div") && pc == 2u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_DIV; return true; }
-            if (sv_eq_lit(func_name, "sqrt") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_SQRT; return true; }
             if (sv_eq_lit(func_name, "mul_add") && pc == 3u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_MUL_ADD; return true; }
             if (sv_eq_lit(func_name, "is_nan") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_IS_NAN; return true; }
             if (sv_eq_lit(func_name, "is_finite") && pc == 1u && rk == SYNTAX_RETURN_TYPE) { out_info->kind = SEMANTIC_INTRINSIC_SIMD_IS_FINITE; return true; }
@@ -715,7 +715,6 @@ static bool verify_simd_assoc_intrinsic_signature(
                sema_types_equal(ctx, rt, simd_t, true);
     case SEMANTIC_INTRINSIC_SIMD_NEGATE:
     case SEMANTIC_INTRINSIC_SIMD_ABS:
-    case SEMANTIC_INTRINSIC_SIMD_SQRT:
     case SEMANTIC_INTRINSIC_SIMD_BIT_NOT:
     case SEMANTIC_INTRINSIC_SIMD_REVERSE:
     case SEMANTIC_INTRINSIC_SIMD_SPLAT_LANE:
@@ -864,7 +863,8 @@ static bool verify_generic_assoc_intrinsic_signature(
     const SemaAssocDecl *ad,
     SemanticIntrinsicKind kind
 ) {
-    if (kind == SEMANTIC_INTRINSIC_SIMD_FMA ||
+    if (kind == SEMANTIC_INTRINSIC_SIMD_SQRT ||
+        kind == SEMANTIC_INTRINSIC_SIMD_FMA ||
         kind == SEMANTIC_INTRINSIC_SIMD_FLOOR ||
         kind == SEMANTIC_INTRINSIC_SIMD_CEIL ||
         kind == SEMANTIC_INTRINSIC_SIMD_TRUNC ||
@@ -1146,7 +1146,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         require_core_assoc_intrinsic(ctx, core_root, fsym, "abs", false, SEMANTIC_INTRINSIC_FABS);
         require_core_assoc_intrinsic(ctx, core_root, fsym, "copysign", false, SEMANTIC_INTRINSIC_COPYSIGN);
     }
-    /* 4. Intrinsics::* (16 scalar + 5 generic SIMD hardware math & wide-mul intrinsics) */
+    /* 4. Intrinsics::* (16 scalar + 6 generic SIMD hardware math & wide-mul intrinsics) */
     const SemaSymbol *intr_sym = require_core_incomplete_struct(ctx, core_root, "Intrinsics");
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_u64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_i64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
@@ -1164,13 +1164,14 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "trunc_f64", false, SEMANTIC_INTRINSIC_TRUNC);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "round_even_f32", false, SEMANTIC_INTRINSIC_ROUND_EVEN);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "round_even_f64", false, SEMANTIC_INTRINSIC_ROUND_EVEN);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_sqrt", true, SEMANTIC_INTRINSIC_SIMD_SQRT);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_fma", true, SEMANTIC_INTRINSIC_SIMD_FMA);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_floor", true, SEMANTIC_INTRINSIC_SIMD_FLOOR);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_ceil", true, SEMANTIC_INTRINSIC_SIMD_CEIL);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_trunc", true, SEMANTIC_INTRINSIC_SIMD_TRUNC);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "simd_round_even", true, SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN);
 
-    /* 5. Array$[T, N], Simd$[T, N] (56 intrinsics) & SimdMask$[T, N] (19 intrinsics) */
+    /* 5. Array$[T, N], Simd$[T, N] (55 intrinsics) & SimdMask$[T, N] (19 intrinsics) */
     bool array_ok = false;
     if (ctx->core_array_sym != NULL && ctx->core_array_sym->kind == SEMA_SYM_TYPE &&
         ctx->core_array_sym->visibility == SEMA_VIS_PUBLIC && ctx->core_array_sym->is_generic &&
@@ -1209,7 +1210,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             ctx->core_simd_sym ? ctx->core_simd_sym->span : (Span){0, 0},
             "missing or invalid core::Simd$[T, N] @intrinsic struct");
     } else {
-        static const struct { const char *name; SemanticIntrinsicKind kind; } kSimdIntrinsics[56] = {
+        static const struct { const char *name; SemanticIntrinsicKind kind; } kSimdIntrinsics[55] = {
             {"splat", SEMANTIC_INTRINSIC_SIMD_SPLAT},
             {"from_array", SEMANTIC_INTRINSIC_SIMD_FROM_ARRAY},
             {"to_array", SEMANTIC_INTRINSIC_SIMD_TO_ARRAY},
@@ -1227,7 +1228,6 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             {"negate", SEMANTIC_INTRINSIC_SIMD_NEGATE},
             {"abs", SEMANTIC_INTRINSIC_SIMD_ABS},
             {"div", SEMANTIC_INTRINSIC_SIMD_DIV},
-            {"sqrt", SEMANTIC_INTRINSIC_SIMD_SQRT},
             {"mul_add", SEMANTIC_INTRINSIC_SIMD_MUL_ADD},
             {"is_nan", SEMANTIC_INTRINSIC_SIMD_IS_NAN},
             {"is_finite", SEMANTIC_INTRINSIC_SIMD_IS_FINITE},
@@ -1267,7 +1267,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
             {"from_halves", SEMANTIC_INTRINSIC_SIMD_FROM_HALVES},
             {"cast", SEMANTIC_INTRINSIC_SIMD_CAST},
         };
-        for (size_t i = 0; i < 56u; ++i) {
+        for (size_t i = 0; i < 55u; ++i) {
             require_core_assoc_intrinsic(ctx, core_root, ctx->core_simd_sym, kSimdIntrinsics[i].name, true, kSimdIntrinsics[i].kind);
         }
     }

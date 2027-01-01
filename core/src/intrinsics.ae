@@ -70,6 +70,13 @@ func Intrinsics::round_even_f32(value: f32): f32;
 @public @intrinsic
 func Intrinsics::round_even_f64(value: f64): f64;
 
+/// 向量平方根（逐通道 IEEE 754 0.5 ULP 精确舍入；`-0.0` 返回 `-0.0`，负数返回 `NaN`）。
+@public @intrinsic
+func Intrinsics::simd_sqrt$[T, N: usize](value: Simd$[T, N]): Simd$[T, N]
+    require (@is_type(T, f32, f64))
+    require (N >= 2u && N <= 64u && (N & (N - 1u)) == 0u)
+    require (@sizeof(T) * N == 16u || @sizeof(T) * N == 32u || @sizeof(T) * N == 64u);
+
 /// 向量严格融合乘加 `a * b + c`（逐通道 IEEE 754 单次舍入，0 ULP 误差）。
 @public @intrinsic
 func Intrinsics::simd_fma$[T, N: usize](a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
