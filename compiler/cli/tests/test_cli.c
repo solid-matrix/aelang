@@ -1479,6 +1479,11 @@ static void test_cli_e2e_test_framework(void) {
     Arena *a = ae_arena_create();
 
     /* 1. Argument validation & cross-target rejection */
+#if defined(__APPLE__)
+    const char *foreign_target = "linux-x86_64-gnu";
+#else
+    const char *foreign_target = "macos-aarch64-darwin";
+#endif
     {
         const char *a1[] = {"ae", "build", "--filter", "foo"};
         CliRunCapture c1 = run_cli(a, 4, a1, g_test_root, g_fake_home, NULL, false);
@@ -1495,7 +1500,7 @@ static void test_cli_e2e_test_framework(void) {
         TEST_ASSERT_EQUAL_INT(1, c3.rc);
         assert_contains(c3.err_text, "DRIVER-0001", "non-numeric --timeout rejected");
 
-        const char *a4[] = {"ae", "test", "--target", "macos-aarch64-darwin", "--core-dir", AE_CORE_LIB_DIR};
+        const char *a4[] = {"ae", "test", "--target", foreign_target, "--core-dir", AE_CORE_LIB_DIR};
         CliRunCapture c4 = run_cli(a, 6, a4, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c4.rc);
         assert_contains(c4.err_text, "DRIVER-0005", "cross-target ae test without --list rejected");
@@ -1603,7 +1608,7 @@ static void test_cli_e2e_test_framework(void) {
         /* 3. Cross-target `ae test --list` works without linking/running */
         {
             const char *argv[] = {
-                "ae", "test", "-p", app_dir, "--list", "--target", "macos-aarch64-darwin",
+                "ae", "test", "-p", app_dir, "--list", "--target", foreign_target,
                 "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
             };
             CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, g_test_root, g_fake_home, NULL, false);
