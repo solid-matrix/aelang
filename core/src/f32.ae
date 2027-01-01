@@ -40,15 +40,11 @@ func f32::negate(value: f32): f32 {
     return -value;
 }
 
-@public
-func f32::abs(value: f32): f32 {
-    return @bitcast(f32, @bitcast(u32, value) & 0x7FFF_FFFF_u32);
-}
+@public @intrinsic
+func f32::abs(value: f32): f32;
 
-@public
-func f32::copysign(value: f32, sign: f32): f32 {
-    return @bitcast(f32, (@bitcast(u32, value) & 0x7FFF_FFFF_u32) | (@bitcast(u32, sign) & 0x8000_0000_u32));
-}
+@public @intrinsic
+func f32::copysign(value: f32, sign: f32): f32;
 
 @public
 func f32::add(left: f32, right: f32): f32 {

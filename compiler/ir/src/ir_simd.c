@@ -321,27 +321,9 @@ static bool lower_simd_arith_and_math(const IrSimdCtx *sc) {
         LLVMBuildRet(ctx->builder, LLVMBuildFDiv(ctx->builder, LLVMGetParam(llvm_fn, 0), LLVMGetParam(llvm_fn, 1), "vfdiv"));
         return true;
 
-    case SEMANTIC_INTRINSIC_SIMD_SQRT: {
-        LLVMValueRef v = LLVMGetParam(llvm_fn, 0);
-        if (ctx->has_hw_sqrt) {
-            LLVMBuildRet(ctx->builder, simd_call_unary_intrinsic(ctx, "llvm.sqrt", vec_ty, v, "vsqrt"));
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef fb_fn = ctx->functions[fb_fid];
-        LLVMValueRef out = LLVMGetPoison(vec_ty);
-        for (uint32_t i = 0; i < lanes; ++i) {
-            LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
-            LLVMValueRef lv = LLVMBuildExtractElement(ctx->builder, v, ci, "vsqrt.e");
-            LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, &lv, 1, "vsqrt.r");
-            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
-            out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vsqrt.out");
-        }
-        LLVMBuildRet(ctx->builder, out);
+    case SEMANTIC_INTRINSIC_SIMD_SQRT:
+        LLVMBuildRet(ctx->builder, simd_call_unary_intrinsic(ctx, "llvm.sqrt", vec_ty, LLVMGetParam(llvm_fn, 0), "vsqrt"));
         return true;
-    }
 
     case SEMANTIC_INTRINSIC_SIMD_MUL_ADD: {
         unsigned iid = LLVMLookupIntrinsicID("llvm.fmuladd", 12);
@@ -353,33 +335,11 @@ static bool lower_simd_arith_and_math(const IrSimdCtx *sc) {
     }
 
     case SEMANTIC_INTRINSIC_SIMD_FMA: {
-        LLVMValueRef a = LLVMGetParam(llvm_fn, 0);
-        LLVMValueRef b = LLVMGetParam(llvm_fn, 1);
-        LLVMValueRef c = LLVMGetParam(llvm_fn, 2);
-        if (ctx->has_fma) {
-            unsigned iid = LLVMLookupIntrinsicID("llvm.fma", 8);
-            LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &vec_ty, 1);
-            LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &vec_ty, 1);
-            LLVMValueRef args[3] = {a, b, c};
-            LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 3, "vfma"));
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef fb_fn = ctx->functions[fb_fid];
-        LLVMValueRef out = LLVMGetPoison(vec_ty);
-        for (uint32_t i = 0; i < lanes; ++i) {
-            LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
-            LLVMValueRef la = LLVMBuildExtractElement(ctx->builder, a, ci, "vfma.a");
-            LLVMValueRef lb = LLVMBuildExtractElement(ctx->builder, b, ci, "vfma.b");
-            LLVMValueRef lc = LLVMBuildExtractElement(ctx->builder, c, ci, "vfma.c");
-            LLVMValueRef args[3] = {la, lb, lc};
-            LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, args, 3, "vfma.r");
-            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
-            out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vfma.out");
-        }
-        LLVMBuildRet(ctx->builder, out);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.fma", 8);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &vec_ty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &vec_ty, 1);
+        LLVMValueRef args[3] = {LLVMGetParam(llvm_fn, 0), LLVMGetParam(llvm_fn, 1), LLVMGetParam(llvm_fn, 2)};
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 3, "vfma"));
         return true;
     }
 
@@ -387,28 +347,11 @@ static bool lower_simd_arith_and_math(const IrSimdCtx *sc) {
     case SEMANTIC_INTRINSIC_SIMD_CEIL:
     case SEMANTIC_INTRINSIC_SIMD_TRUNC:
     case SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN: {
-        LLVMValueRef v = LLVMGetParam(llvm_fn, 0);
-        if (ctx->has_hw_round) {
-            const char *iname = "llvm.floor";
-            if (info->kind == SEMANTIC_INTRINSIC_SIMD_CEIL) iname = "llvm.ceil";
-            else if (info->kind == SEMANTIC_INTRINSIC_SIMD_TRUNC) iname = "llvm.trunc";
-            else if (info->kind == SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN) iname = "llvm.roundeven";
-            LLVMBuildRet(ctx->builder, simd_call_unary_intrinsic(ctx, iname, vec_ty, v, "vrnd"));
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef fb_fn = ctx->functions[fb_fid];
-        LLVMValueRef out = LLVMGetPoison(vec_ty);
-        for (uint32_t i = 0; i < lanes; ++i) {
-            LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
-            LLVMValueRef lv = LLVMBuildExtractElement(ctx->builder, v, ci, "vrnd.e");
-            LLVMValueRef r = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, fb_fn, &lv, 1, "vrnd.r");
-            ir_abi_apply_call_attrs(ctx, r, fb_sig, false);
-            out = LLVMBuildInsertElement(ctx->builder, out, r, ci, "vrnd.out");
-        }
-        LLVMBuildRet(ctx->builder, out);
+        const char *iname = "llvm.floor";
+        if (info->kind == SEMANTIC_INTRINSIC_SIMD_CEIL) iname = "llvm.ceil";
+        else if (info->kind == SEMANTIC_INTRINSIC_SIMD_TRUNC) iname = "llvm.trunc";
+        else if (info->kind == SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN) iname = "llvm.nearbyint";
+        LLVMBuildRet(ctx->builder, simd_call_unary_intrinsic(ctx, iname, vec_ty, LLVMGetParam(llvm_fn, 0), "vrnd"));
         return true;
     }
 

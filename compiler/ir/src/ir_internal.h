@@ -101,9 +101,6 @@ typedef struct IrContext {
     LLVMTargetMachineRef target_machine;
     LLVMTargetDataRef target_data;
     bool has_ssse3;
-    bool has_hw_sqrt;
-    bool has_hw_round;
-    bool has_fma;
 
     LLVMTypeRef i1_ty;
     LLVMTypeRef i8_ty;
@@ -209,9 +206,6 @@ void ir_compute_reachability_masks(
     Arena *arena,
     bool emit_entry_wrapper_any,
     bool emit_test_runner_any,
-    bool has_hw_sqrt,
-    bool has_fma,
-    bool has_hw_round,
     bool **out_fn_reachable,
     bool **out_global_reachable
 );

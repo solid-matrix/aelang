@@ -75,13 +75,15 @@ bool ir_lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn, LLV
         return true;
     }
 
-    case SEMANTIC_INTRINSIC_BYTE_SWAP: {
+    case SEMANTIC_INTRINSIC_BYTE_SWAP:
+    case SEMANTIC_INTRINSIC_BIT_REVERSE: {
         LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
-        unsigned iid = LLVMLookupIntrinsicID("llvm.bswap", 10);
+        const char *iname = (info->kind == SEMANTIC_INTRINSIC_BYTE_SWAP) ? "llvm.bswap" : "llvm.bitreverse";
+        unsigned iid = LLVMLookupIntrinsicID(iname, strlen(iname));
         LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
         LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
         LLVMValueRef p0 = LLVMGetParam(llvm_fn, 0);
-        LLVMValueRef res = LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "bswap");
+        LLVMValueRef res = LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "bitop");
         LLVMBuildRet(ctx->builder, res);
         return true;
     }
@@ -90,32 +92,49 @@ bool ir_lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn, LLV
         LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
         unsigned bits = LLVMGetIntTypeWidth(tty);
         LLVMTypeRef wide_ty = LLVMIntTypeInContext(ctx->llvm_ctx, bits * 2u);
-        LLVMValueRef lhs = LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 0), wide_ty, "mulhi.l");
-        LLVMValueRef rhs = LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 1), wide_ty, "mulhi.r");
+        bool is_signed = ir_type_is_signed_int(ctx->program->types.data[info->target_type_id].kind);
+        LLVMValueRef lhs = is_signed
+            ? LLVMBuildSExt(ctx->builder, LLVMGetParam(llvm_fn, 0), wide_ty, "mulhi.l")
+            : LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 0), wide_ty, "mulhi.l");
+        LLVMValueRef rhs = is_signed
+            ? LLVMBuildSExt(ctx->builder, LLVMGetParam(llvm_fn, 1), wide_ty, "mulhi.r")
+            : LLVMBuildZExt(ctx->builder, LLVMGetParam(llvm_fn, 1), wide_ty, "mulhi.r");
         LLVMValueRef prod = LLVMBuildMul(ctx->builder, lhs, rhs, "mulhi.prod");
-        LLVMValueRef hi = LLVMBuildLShr(ctx->builder, prod, LLVMConstInt(wide_ty, (uint64_t)bits, 0), "mulhi.hi");
+        LLVMValueRef hi = is_signed
+            ? LLVMBuildAShr(ctx->builder, prod, LLVMConstInt(wide_ty, (uint64_t)bits, 0), "mulhi.hi")
+            : LLVMBuildLShr(ctx->builder, prod, LLVMConstInt(wide_ty, (uint64_t)bits, 0), "mulhi.hi");
         LLVMValueRef res = LLVMBuildTrunc(ctx->builder, hi, tty, "mulhi.res");
         LLVMBuildRet(ctx->builder, res);
         return true;
     }
 
-    case SEMANTIC_INTRINSIC_SQRT: {
+    case SEMANTIC_INTRINSIC_FABS: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.fabs", 9);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
         LLVMValueRef p0 = LLVMGetParam(llvm_fn, 0);
-        if (ctx->has_hw_sqrt) {
-            LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
-            unsigned iid = LLVMLookupIntrinsicID("llvm.sqrt", 9);
-            LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
-            LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
-            LLVMValueRef res = LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "sqrt");
-            LLVMBuildRet(ctx->builder, res);
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], &p0, 1, "sqrt.soft");
-        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
-        LLVMBuildRet(ctx->builder, res);
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "fabs"));
+        return true;
+    }
+
+    case SEMANTIC_INTRINSIC_COPYSIGN: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.copysign", 13);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
+        LLVMValueRef args[2] = {LLVMGetParam(llvm_fn, 0), LLVMGetParam(llvm_fn, 1)};
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 2, "copysign"));
+        return true;
+    }
+
+    case SEMANTIC_INTRINSIC_SQRT: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.sqrt", 9);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
+        LLVMValueRef p0 = LLVMGetParam(llvm_fn, 0);
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "sqrt"));
         return true;
     }
 
@@ -130,21 +149,12 @@ bool ir_lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn, LLV
     }
 
     case SEMANTIC_INTRINSIC_FMA: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        unsigned iid = LLVMLookupIntrinsicID("llvm.fma", 8);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
         LLVMValueRef args[3] = {LLVMGetParam(llvm_fn, 0), LLVMGetParam(llvm_fn, 1), LLVMGetParam(llvm_fn, 2)};
-        if (ctx->has_fma) {
-            LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
-            unsigned iid = LLVMLookupIntrinsicID("llvm.fma", 8);
-            LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
-            LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
-            LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 3, "fma"));
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], args, 3, "fma.soft");
-        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
-        LLVMBuildRet(ctx->builder, res);
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, args, 3, "fma"));
         return true;
     }
 
@@ -152,25 +162,16 @@ bool ir_lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn, LLV
     case SEMANTIC_INTRINSIC_CEIL:
     case SEMANTIC_INTRINSIC_TRUNC:
     case SEMANTIC_INTRINSIC_ROUND_EVEN: {
+        LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
+        const char *iname = "llvm.floor";
+        if (info->kind == SEMANTIC_INTRINSIC_CEIL) iname = "llvm.ceil";
+        else if (info->kind == SEMANTIC_INTRINSIC_TRUNC) iname = "llvm.trunc";
+        else if (info->kind == SEMANTIC_INTRINSIC_ROUND_EVEN) iname = "llvm.nearbyint";
+        unsigned iid = LLVMLookupIntrinsicID(iname, strlen(iname));
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
         LLVMValueRef p0 = LLVMGetParam(llvm_fn, 0);
-        if (ctx->has_hw_round) {
-            LLVMTypeRef tty = ir_get_llvm_type(ctx, info->target_type_id);
-            const char *iname = "llvm.floor";
-            if (info->kind == SEMANTIC_INTRINSIC_CEIL) iname = "llvm.ceil";
-            else if (info->kind == SEMANTIC_INTRINSIC_TRUNC) iname = "llvm.trunc";
-            else if (info->kind == SEMANTIC_INTRINSIC_ROUND_EVEN) iname = "llvm.roundeven";
-            unsigned iid = LLVMLookupIntrinsicID(iname, strlen(iname));
-            LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &tty, 1);
-            LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &tty, 1);
-            LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "frnd"));
-            return true;
-        }
-        SemanticFunctionId fb_fid = info->fallback_func_id;
-        const SemanticFunction *fb_sem = &ctx->program->functions.data[fb_fid];
-        const IrAbiFnSig *fb_sig = ir_abi_get_fn_sig(ctx, fb_sem->signature_type_id);
-        LLVMValueRef res = LLVMBuildCall2(ctx->builder, fb_sig->llvm_fn_type, ctx->functions[fb_fid], &p0, 1, "frnd.soft");
-        ir_abi_apply_call_attrs(ctx, res, fb_sig, false);
-        LLVMBuildRet(ctx->builder, res);
+        LLVMBuildRet(ctx->builder, LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &p0, 1, "frnd"));
         return true;
     }
 
