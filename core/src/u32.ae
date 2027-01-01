@@ -206,6 +206,9 @@ func u32::trailing_zeros(value: u32): u32;
 @public @intrinsic
 func u32::byte_swap(value: u32): u32;
 
+@public @intrinsic
+func u32::bit_reverse(value: u32): u32;
+
 @public
 func u32::rotate_left(value: u32, shift: usize): u32 {
     let bits = @itoi(usize, u32::BITS);

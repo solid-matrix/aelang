@@ -208,6 +208,9 @@ func u8::byte_swap(value: u8): u8 {
     return value;
 }
 
+@public @intrinsic
+func u8::bit_reverse(value: u8): u8;
+
 @public
 func u8::rotate_left(value: u8, shift: usize): u8 {
     let bits = @itoi(usize, u8::BITS);

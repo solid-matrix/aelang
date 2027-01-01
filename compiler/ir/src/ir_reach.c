@@ -161,9 +161,6 @@ void ir_compute_reachability_masks(
     Arena *arena,
     bool emit_entry_wrapper_any,
     bool emit_test_runner_any,
-    bool has_hw_sqrt,
-    bool has_fma,
-    bool has_hw_round,
     bool **out_fn_reachable,
     bool **out_global_reachable
 ) {
@@ -214,35 +211,6 @@ void ir_compute_reachability_masks(
             const SemanticFunction *fn = &prog->functions.data[fid];
             if (fn->body != NULL) {
                 reach_walk_stmt(&st, fn->body);
-            }
-            if (fn->linkage == SEMANTIC_LINKAGE_INTRINSIC &&
-                fn->intrinsic.fallback_func_id != SEMANTIC_INVALID_ID) {
-                bool need_fb = false;
-                switch (fn->intrinsic.kind) {
-                case SEMANTIC_INTRINSIC_SQRT:
-                case SEMANTIC_INTRINSIC_SIMD_SQRT:
-                    need_fb = !has_hw_sqrt;
-                    break;
-                case SEMANTIC_INTRINSIC_FMA:
-                case SEMANTIC_INTRINSIC_SIMD_FMA:
-                    need_fb = !has_fma;
-                    break;
-                case SEMANTIC_INTRINSIC_FLOOR:
-                case SEMANTIC_INTRINSIC_CEIL:
-                case SEMANTIC_INTRINSIC_TRUNC:
-                case SEMANTIC_INTRINSIC_ROUND_EVEN:
-                case SEMANTIC_INTRINSIC_SIMD_FLOOR:
-                case SEMANTIC_INTRINSIC_SIMD_CEIL:
-                case SEMANTIC_INTRINSIC_SIMD_TRUNC:
-                case SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN:
-                    need_fb = !has_hw_round;
-                    break;
-                default:
-                    break;
-                }
-                if (need_fb) {
-                    reach_mark_fn(&st, fn->intrinsic.fallback_func_id);
-                }
             }
         }
         while (glob_head < st.glob_q_tail) {

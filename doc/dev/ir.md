@@ -448,9 +448,10 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 | --- | --- |
 | `TRAP` | 提取 `msg.data` 与 `msg.len`，调用 `@__ae_trap(ptr, usize)` 后接 `unreachable` |
 | `COUNT_ONES` / `LEADING_ZEROS` / `TRAILING_ZEROS` | `llvm.ctpop` / `llvm.ctlz(x, i1 false)` / `llvm.cttz(x, i1 false)`，转 `i32` 返回 |
-| `BYTE_SWAP` | `llvm.bswap` 返回 |
-| `MUL_HIGH` | `zext` 至双倍位宽相乘、无符号右移 `bits` 位后 `trunc` 返回（x86-64 下沉为 `mulq`、AArch64 下沉为 `umulh`，零外部运行期调用） |
-| `SQRT` | `llvm.sqrt` 返回（全目标下沉为硬件指令 `sqrtss`/`sqrtsd`/`fsqrt`，无外部 `libm` 调用） |
+| `BYTE_SWAP` / `BIT_REVERSE` | `llvm.bswap` / `llvm.bitreverse` 返回 |
+| `MUL_HIGH` | 按 `target_type_id` 符号性 `zext`/`sext` 至双倍位宽相乘、右移 `bits` 位后 `trunc` 返回（x86-64 下沉为 `mulq`/`imulq`、AArch64 下沉为 `umulh`/`smulh`，零外部运行期调用） |
+| `FABS` / `COPYSIGN` | `llvm.fabs` / `llvm.copysign` 返回（纯浮点寄存器位操作，零外部 `libm` 调用） |
+| `SQRT` / `MUL_ADD` / `FMA` / `FLOOR` / `CEIL` / `TRUNC` / `ROUND_EVEN` | 直接发射 `llvm.sqrt` / `llvm.fmuladd` / `llvm.fma` / `llvm.floor` / `llvm.ceil` / `llvm.trunc` / `llvm.nearbyint`（标量与 `Simd` 统一路径），由 LLVM 后端按目标微架构自动选择硬件指令或在缺失硬件指令时降级至目标 ABI 的 C99 `libm` 符号 |
 | `UNALIGNED_LOAD` / `UNALIGNED_STORE` | `load <T>, ptr %p, align 1` / `store <T> %v, ptr %p, align 1`（不检空） |
 | `VOLATILE_LOAD` / `VOLATILE_STORE` | `load volatile <T>, ptr %p, align T.align` / `store volatile <T> %v, ptr %p, align T.align`（不检空） |
 | `COPY_BYTES` / `MOVE_BYTES` / `FILL_BYTES` | `len == 0` 时直接返回（兼容 ASan），否则发 `llvm.memcpy` / `llvm.memmove` / `llvm.memset`（`align 1`, `isvolatile = false`） |

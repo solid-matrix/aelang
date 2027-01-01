@@ -190,7 +190,10 @@ typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_LEADING_ZEROS,
     SEMANTIC_INTRINSIC_TRAILING_ZEROS,
     SEMANTIC_INTRINSIC_BYTE_SWAP,
+    SEMANTIC_INTRINSIC_BIT_REVERSE,
     SEMANTIC_INTRINSIC_MUL_HIGH,
+    SEMANTIC_INTRINSIC_FABS,
+    SEMANTIC_INTRINSIC_COPYSIGN,
     SEMANTIC_INTRINSIC_SQRT,
     SEMANTIC_INTRINSIC_MUL_ADD,
     SEMANTIC_INTRINSIC_FMA,
@@ -310,7 +313,6 @@ typedef struct SemanticIntrinsicInfo {
     SemanticMemoryOrder failure_order;    /* Used by ATOMIC_CAS / ATOMIC_CAS_WEAK */
     SemanticTypeId target_type_id;        /* Operand type T or owner Simd/SimdMask type */
     SemanticTypeId aux_type_id;           /* Target Simd/SimdMask type for cast$[U] or half type */
-    SemanticFunctionId fallback_func_id;  /* Optional core pure-ae fallback (fma/floor/ceil/trunc/round_even) */
     uint64_t const_arg;                   /* Const generic arg for splat_lane$[IDX] / rotate_left$[AMOUNT] */
 } SemanticIntrinsicInfo;
 

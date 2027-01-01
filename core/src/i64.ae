@@ -169,20 +169,15 @@ func i64::checked_sub(left: i64, right: i64): Result$[i64] {
 
 @public
 func i64::checked_mul(left: i64, right: i64): Result$[i64] {
-    if (left == 0_i64 || right == 0_i64) {
-        return Result$[i64]::Value{ 0_i64 };
-    }
-    if ((left == i64::MIN && right == -1_i64) || (left == -1_i64 && right == i64::MIN)) {
-        return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
-    }
-    let prod = left * right;
-    if (prod / left != right) {
+    let lo = left * right;
+    let hi = Intrinsics::mul_high_i64(left, right);
+    if (hi != (lo >> 63u)) {
         if ((left < 0_i64) == (right < 0_i64)) {
             return Result$[i64]::Error{ Error::from_kind(ErrorKind::Overflow) };
         }
         return Result$[i64]::Error{ Error::from_kind(ErrorKind::Underflow) };
     }
-    return Result$[i64]::Value{ prod };
+    return Result$[i64]::Value{ lo };
 }
 
 @public

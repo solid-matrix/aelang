@@ -362,9 +362,6 @@ struct IrEmitSession {
     IrTargetTripleSpec tspec;
     IrOptLevel eff_opt;
     bool has_ssse3;
-    bool has_hw_sqrt;
-    bool has_hw_round;
-    bool has_fma;
 
     LLVMTargetMachineRef target_machine;
     LLVMTargetDataRef target_data;
@@ -484,13 +481,6 @@ IrEmitSession *ae_ir_session_create(
     if (program->target.target.arch == SEMANTIC_ARCH_X86 ||
         program->target.target.arch == SEMANTIC_ARCH_X86_64) {
         sess->has_ssse3 = (fmask & (uint64_t)SEMANTIC_FEATURE_SSSE3) != 0ull;
-        sess->has_hw_sqrt = (fmask & (uint64_t)SEMANTIC_FEATURE_SSE2) != 0ull;
-        sess->has_hw_round = (fmask & (uint64_t)SEMANTIC_FEATURE_SSE4_1) != 0ull;
-        sess->has_fma = (fmask & (uint64_t)SEMANTIC_FEATURE_FMA) != 0ull;
-    } else if (program->target.target.arch == SEMANTIC_ARCH_AARCH64) {
-        sess->has_hw_sqrt = true;
-        sess->has_hw_round = true;
-        sess->has_fma = true;
     }
 
     sess->target_data = LLVMCreateTargetDataLayout(sess->target_machine);
@@ -514,9 +504,6 @@ IrEmitSession *ae_ir_session_create(
             sess->arena,
             options->emit_entry_wrapper_any,
             options->emit_test_runner_any,
-            sess->has_hw_sqrt,
-            sess->has_fma,
-            sess->has_hw_round,
             &sess->fn_reachable,
             &sess->global_reachable
         );
@@ -567,9 +554,6 @@ IrEmitResult ae_ir_session_emit(
     ctx.target_machine = session->target_machine;
     ctx.target_data = session->target_data;
     ctx.has_ssse3 = session->has_ssse3;
-    ctx.has_hw_sqrt = session->has_hw_sqrt;
-    ctx.has_hw_round = session->has_hw_round;
-    ctx.has_fma = session->has_fma;
 
     ctx.i1_ty = session->i1_ty;
     ctx.i8_ty = session->i8_ty;
@@ -605,9 +589,6 @@ IrEmitResult ae_ir_session_emit(
                 mod_scratch,
                 options->emit_entry_wrapper,
                 options->emit_test_runner,
-                ctx.has_hw_sqrt,
-                ctx.has_fma,
-                ctx.has_hw_round,
                 &ctx.fn_reachable,
                 &ctx.global_reachable
             );

@@ -73,7 +73,6 @@ bool sema_classify_core_intrinsic_func(
     memset(out_info, 0, sizeof(*out_info));
     out_info->target_type_id = SEMANTIC_INVALID_ID;
     out_info->aux_type_id = SEMANTIC_INVALID_ID;
-    out_info->fallback_func_id = SEMANTIC_INVALID_ID;
     if (decl->body != NULL || decl->calling_convention != NULL) {
         return false;
     }
@@ -262,8 +261,8 @@ bool sema_classify_core_intrinsic_func(
                 const char *name;
                 SemanticIntrinsicKind kind;
                 size_t arity;
-                int type_slot; /* 0=f32, 1=f64, 2=u64 */
-            } kIntrOps[15] = {
+                int type_slot; /* 0=f32, 1=f64, 2=u64, 3=i64 */
+            } kIntrOps[16] = {
                 {"sqrt_f32", SEMANTIC_INTRINSIC_SQRT, 1u, 0},
                 {"sqrt_f64", SEMANTIC_INTRINSIC_SQRT, 1u, 1},
                 {"mul_add_f32", SEMANTIC_INTRINSIC_MUL_ADD, 3u, 0},
@@ -279,13 +278,15 @@ bool sema_classify_core_intrinsic_func(
                 {"round_even_f32", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u, 0},
                 {"round_even_f64", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u, 1},
                 {"mul_high_u64", SEMANTIC_INTRINSIC_MUL_HIGH, 2u, 2},
+                {"mul_high_i64", SEMANTIC_INTRINSIC_MUL_HIGH, 2u, 3},
             };
-            for (size_t i = 0; i < 15u; ++i) {
+            for (size_t i = 0; i < 16u; ++i) {
                 if (sv_eq_lit(func_name, kIntrOps[i].name) && decl->parameters.count == kIntrOps[i].arity) {
                     out_info->kind = kIntrOps[i].kind;
                     if (kIntrOps[i].type_slot == 0) out_info->target_type_id = ctx->core_types.type_f32;
                     else if (kIntrOps[i].type_slot == 1) out_info->target_type_id = ctx->core_types.type_f64;
-                    else out_info->target_type_id = ctx->core_types.type_u64;
+                    else if (kIntrOps[i].type_slot == 2) out_info->target_type_id = ctx->core_types.type_u64;
+                    else out_info->target_type_id = ctx->core_types.type_i64;
                     return true;
                 }
             }
@@ -400,13 +401,27 @@ bool sema_classify_core_intrinsic_func(
         return false;
     }
 
-    /* 2c. Unsigned primitive bit operations */
+    /* 2c. Primitive operations (unsigned bit-ops & float abs/copysign) */
     if (decl->generic_parameters.count != 0) {
         return false;
     }
     SemanticTypeId otid = owner_type_sym->type_id;
     const SemanticType *ot = sema_get_type(ctx, otid);
     if (ot == NULL) return false;
+
+    if (ot->kind == SEMANTIC_TYPE_F32 || ot->kind == SEMANTIC_TYPE_F64) {
+        if (sv_eq_lit(func_name, "abs") && decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+            out_info->kind = SEMANTIC_INTRINSIC_FABS;
+            out_info->target_type_id = otid;
+            return true;
+        }
+        if (sv_eq_lit(func_name, "copysign") && decl->parameters.count == 2 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+            out_info->kind = SEMANTIC_INTRINSIC_COPYSIGN;
+            out_info->target_type_id = otid;
+            return true;
+        }
+        return false;
+    }
 
     if (!sema_type_is_unsigned_int(ctx, otid)) return false;
 
@@ -428,6 +443,12 @@ bool sema_classify_core_intrinsic_func(
     if (sv_eq_lit(func_name, "byte_swap") && ot->kind != SEMANTIC_TYPE_U8 &&
         decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
         out_info->kind = SEMANTIC_INTRINSIC_BYTE_SWAP;
+        out_info->target_type_id = otid;
+        return true;
+    }
+    if (sv_eq_lit(func_name, "bit_reverse") &&
+        decl->parameters.count == 1 && decl->return_kind == SYNTAX_RETURN_TYPE) {
+        out_info->kind = SEMANTIC_INTRINSIC_BIT_REVERSE;
         out_info->target_type_id = otid;
         return true;
     }
@@ -454,6 +475,8 @@ static bool verify_non_generic_intrinsic_signature(
     case SEMANTIC_INTRINSIC_TRAILING_ZEROS:
         return ps.count == 1 && ps.data[0] == t && rk == SEMANTIC_RETURN_VALUE && rtid == ctx->core_types.type_u32;
     case SEMANTIC_INTRINSIC_BYTE_SWAP:
+    case SEMANTIC_INTRINSIC_BIT_REVERSE:
+    case SEMANTIC_INTRINSIC_FABS:
     case SEMANTIC_INTRINSIC_SQRT:
     case SEMANTIC_INTRINSIC_FLOOR:
     case SEMANTIC_INTRINSIC_CEIL:
@@ -465,6 +488,7 @@ static bool verify_non_generic_intrinsic_signature(
         return ps.count == 3 && ps.data[0] == t && ps.data[1] == t && ps.data[2] == t &&
                rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_MUL_HIGH:
+    case SEMANTIC_INTRINSIC_COPYSIGN:
         return ps.count == 2 && ps.data[0] == t && ps.data[1] == t &&
                rk == SEMANTIC_RETURN_VALUE && rtid == t;
     case SEMANTIC_INTRINSIC_COPY_BYTES:
@@ -1034,7 +1058,7 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         require_core_assoc_intrinsic(ctx, core_root, atomic_sym, buf, true, SEMANTIC_INTRINSIC_ATOMIC_CAS_WEAK);
     }
 
-    /* 3. 20 unsigned integer bit-ops & widening multiply */
+    /* 3. Unsigned integer bit-ops (24) & float abs/copysign (4) */
     static const size_t kUnsignedPrimIdx[5] = {
         SEMANTIC_TYPE_U8, SEMANTIC_TYPE_U16, SEMANTIC_TYPE_U32, SEMANTIC_TYPE_U64, SEMANTIC_TYPE_USIZE
     };
@@ -1046,71 +1070,32 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         if (kUnsignedPrimIdx[i] != SEMANTIC_TYPE_U8) {
             require_core_assoc_intrinsic(ctx, core_root, usym, "byte_swap", false, SEMANTIC_INTRINSIC_BYTE_SWAP);
         }
+        require_core_assoc_intrinsic(ctx, core_root, usym, "bit_reverse", false, SEMANTIC_INTRINSIC_BIT_REVERSE);
     }
-    /* 4. Intrinsics::* (15 hardware ops + 12 @internal pure-ae software fallbacks) */
+    static const size_t kFloatPrimIdx[2] = { SEMANTIC_TYPE_F32, SEMANTIC_TYPE_F64 };
+    for (size_t i = 0; i < 2; ++i) {
+        const SemaSymbol *fsym = ctx->core_prim_syms[kFloatPrimIdx[i]];
+        require_core_assoc_intrinsic(ctx, core_root, fsym, "abs", false, SEMANTIC_INTRINSIC_FABS);
+        require_core_assoc_intrinsic(ctx, core_root, fsym, "copysign", false, SEMANTIC_INTRINSIC_COPYSIGN);
+    }
+    /* 4. Intrinsics::* (16 scalar hardware math & wide-mul intrinsics) */
     const SemaSymbol *intr_sym = require_core_incomplete_struct(ctx, core_root, "Intrinsics");
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_u64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_i64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_add_f32", false, SEMANTIC_INTRINSIC_MUL_ADD);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_add_f64", false, SEMANTIC_INTRINSIC_MUL_ADD);
-
-    static const struct {
-        const char *op_prefix;
-        SemanticIntrinsicKind kind;
-        size_t arity;
-    } kFloatHwOps[6] = {
-        {"sqrt", SEMANTIC_INTRINSIC_SQRT, 1u},
-        {"fma", SEMANTIC_INTRINSIC_FMA, 3u},
-        {"floor", SEMANTIC_INTRINSIC_FLOOR, 1u},
-        {"ceil", SEMANTIC_INTRINSIC_CEIL, 1u},
-        {"trunc", SEMANTIC_INTRINSIC_TRUNC, 1u},
-        {"round_even", SEMANTIC_INTRINSIC_ROUND_EVEN, 1u},
-    };
-    for (size_t fi = 0; fi < 2u; ++fi) {
-        const char *suffix = (fi == 0u) ? "f32" : "f64";
-        SemanticTypeId ftid = (fi == 0u) ? ctx->core_types.type_f32 : ctx->core_types.type_f64;
-        SemanticFunctionId *soft_arr = (fi == 0u) ? ctx->core_f32_soft : ctx->core_f64_soft;
-        for (size_t op = 0; op < 6u; ++op) {
-            soft_arr[op] = SEMANTIC_INVALID_ID;
-            char intr_name[64];
-            char soft_name[64];
-            snprintf(intr_name, sizeof(intr_name), "%s_%s", kFloatHwOps[op].op_prefix, suffix);
-            snprintf(soft_name, sizeof(soft_name), "%s_%s_soft", kFloatHwOps[op].op_prefix, suffix);
-            require_core_assoc_intrinsic(ctx, core_root, intr_sym, intr_name, false, kFloatHwOps[op].kind);
-            SemaAssocDecl *soft_ad = (intr_sym != NULL)
-                ? sema_find_assoc_decl(intr_sym, ae_string_view_from_cstr(soft_name))
-                : NULL;
-            bool soft_ok = false;
-            if (soft_ad != NULL && soft_ad->is_func && !soft_ad->is_generic &&
-                soft_ad->visibility == SEMA_VIS_INTERNAL && !soft_ad->anns.is_intrinsic &&
-                soft_ad->sig_resolved && !soft_ad->poisoned && soft_ad->func_id != SEMANTIC_INVALID_ID) {
-                const SemanticFunction *sfn = &ctx->functions.data[soft_ad->func_id];
-                const SemanticType *sft = sema_get_type(ctx, sfn->signature_type_id);
-                if (sft != NULL && sft->kind == SEMANTIC_TYPE_FUNCTION &&
-                    sft->data.func_info.call_conv == SEMANTIC_CALL_CONV_DEFAULT &&
-                    sft->data.func_info.parameter_types.count == kFloatHwOps[op].arity &&
-                    sft->data.func_info.return_kind == SEMANTIC_RETURN_VALUE &&
-                    sft->data.func_info.return_type_id == ftid) {
-                    soft_ok = true;
-                    for (size_t a = 0; a < kFloatHwOps[op].arity; ++a) {
-                        if (sft->data.func_info.parameter_types.data[a] != ftid) soft_ok = false;
-                    }
-                }
-            }
-            if (!soft_ok) {
-                sema_emit_error_msg(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, ctx->core_project_id, 0,
-                    soft_ad ? soft_ad->source : (intr_sym ? intr_sym->source : NULL),
-                    soft_ad ? soft_ad->span : (intr_sym ? intr_sym->span : (Span){0, 0}),
-                    soft_name);
-            } else {
-                soft_arr[op] = soft_ad->func_id;
-                SemaAssocDecl *intr_ad = sema_find_assoc_decl(intr_sym, ae_string_view_from_cstr(intr_name));
-                if (intr_ad != NULL && intr_ad->sig_resolved && intr_ad->func_id != SEMANTIC_INVALID_ID) {
-                    intr_ad->intrinsic.fallback_func_id = soft_ad->func_id;
-                    ctx->functions.data[intr_ad->func_id].intrinsic.fallback_func_id = soft_ad->func_id;
-                }
-            }
-        }
-    }
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "sqrt_f32", false, SEMANTIC_INTRINSIC_SQRT);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "sqrt_f64", false, SEMANTIC_INTRINSIC_SQRT);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "fma_f32", false, SEMANTIC_INTRINSIC_FMA);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "fma_f64", false, SEMANTIC_INTRINSIC_FMA);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "floor_f32", false, SEMANTIC_INTRINSIC_FLOOR);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "floor_f64", false, SEMANTIC_INTRINSIC_FLOOR);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "ceil_f32", false, SEMANTIC_INTRINSIC_CEIL);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "ceil_f64", false, SEMANTIC_INTRINSIC_CEIL);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "trunc_f32", false, SEMANTIC_INTRINSIC_TRUNC);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "trunc_f64", false, SEMANTIC_INTRINSIC_TRUNC);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "round_even_f32", false, SEMANTIC_INTRINSIC_ROUND_EVEN);
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "round_even_f64", false, SEMANTIC_INTRINSIC_ROUND_EVEN);
 
     /* 5. Array$[T, N], Simd$[T, N] (62 intrinsics) & SimdMask$[T, N] (18 intrinsics) */
     bool array_ok = false;

@@ -90,6 +90,12 @@ func test_unsigned_integers() {
     t_assert_eq$[u32](u32::byte_swap(0x1234_5678_u32), 0x7856_3412_u32, "u32 bswap");
     t_assert_eq$[u16](u16::byte_swap(0x1234_u16), 0x3412_u16, "u16 bswap");
     t_assert_eq$[u8](u8::byte_swap(0xAB_u8), 0xAB_u8, "u8 bswap");
+    t_assert_eq$[u8](u8::bit_reverse(0xB4_u8), 0x2D_u8, "u8 bitrev");
+    t_assert_eq$[u8](u8::bit_reverse(0x01_u8), 0x80_u8, "u8 bitrev 1");
+    t_assert_eq$[u16](u16::bit_reverse(0x1234_u16), 0x2C48_u16, "u16 bitrev");
+    t_assert_eq$[u32](u32::bit_reverse(0x1234_5678_u32), 0x1E6A_2C48_u32, "u32 bitrev");
+    t_assert_eq$[u64](u64::bit_reverse(0x0123_4567_89AB_CDEF_u64), 0xF7B3_D591_E6A2_C480_u64, "u64 bitrev");
+    t_assert_eq$[usize](usize::bit_reverse(usize::bit_reverse(0x1234u)), 0x1234u, "usize bitrev rt");
     t_assert_eq$[u64](Intrinsics::mul_high_u64(u64::MAX, u64::MAX), u64::MAX - 1_u64, "mul_high_u64 MAX*MAX");
     t_assert_eq$[u64](Intrinsics::mul_high_u64(1_u64 << 63u, 4_u64), 2_u64, "mul_high_u64 pow2");
     t_assert_eq$[u32](u32::rotate_left(0x8000_0001_u32, 1u), 0x0000_0003_u32, "u32 rotl");
@@ -145,6 +151,24 @@ func test_signed_integers() {
     let cm_un = i8::checked_mul(16_i8, -16_i8);
     t_assert(cm_un is ::Error && cm_un->error_or_trap().kind == ErrorKind::Underflow, "i8 checked_mul un");
 
+    // Signed widening multiply & i64::checked_mul edge cases
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(0_i64, i64::MIN), 0_i64, "mul_high_i64 0*MIN");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(i64::MAX, i64::MAX), 0x3FFF_FFFF_FFFF_FFFF_i64, "mul_high_i64 MAX*MAX");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(i64::MIN, i64::MIN), 0x4000_0000_0000_0000_i64, "mul_high_i64 MIN*MIN");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(i64::MIN, -1_i64), 0_i64, "mul_high_i64 MIN*-1");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(i64::MIN, 1_i64), -1_i64, "mul_high_i64 MIN*1");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(i64::MAX, -2_i64), -1_i64, "mul_high_i64 MAX*-2");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(-1_i64, -1_i64), 0_i64, "mul_high_i64 -1*-1");
+    t_assert_eq$[i64](Intrinsics::mul_high_i64(-1_i64, 1_i64), -1_i64, "mul_high_i64 -1*1");
+    let cm64_ov = i64::checked_mul(i64::MIN, -1_i64);
+    t_assert(cm64_ov is ::Error && cm64_ov->error_or_trap().kind == ErrorKind::Overflow, "i64 checked_mul MIN*-1 ov");
+    let cm64_un = i64::checked_mul(i64::MAX, -2_i64);
+    t_assert(cm64_un is ::Error && cm64_un->error_or_trap().kind == ErrorKind::Underflow, "i64 checked_mul MAX*-2 un");
+    let cm64_min1 = i64::checked_mul(i64::MIN, 1_i64);
+    t_assert(cm64_min1 is ::Value && cm64_min1->value_or_trap() == i64::MIN, "i64 checked_mul MIN*1");
+    let cm64_z = i64::checked_mul(0_i64, i64::MIN);
+    t_assert(cm64_z is ::Value && cm64_z->value_or_trap() == 0_i64, "i64 checked_mul 0*MIN");
+
     // Saturating signed ops
     t_assert_eq$[i8](i8::saturating_negate(i8::MIN), i8::MAX, "i8 sat neg MIN");
     t_assert_eq$[i8](i8::saturating_abs(i8::MIN), i8::MAX, "i8 sat abs MIN");
@@ -179,7 +203,17 @@ func test_floats() {
     t_assert(f64::is_normal(f64::MIN_POSITIVE), "f64 MIN_POSITIVE normal");
     t_assert(f64::is_sign_negative(-0.0_f64) && f64::is_sign_positive(0.0_f64), "f64 signed zero");
     t_assert(f64::is_sign_negative(f64::copysign(3.0_f64, -1.0_f64)), "f64 copysign neg");
+    t_assert_eq$[u64](f64::to_bits(f64::abs(-0.0_f64)), 0x0000_0000_0000_0000_u64, "f64 abs -0.0");
+    t_assert_eq$[u64](f64::to_bits(f64::abs(f64::NEG_INF)), f64::to_bits(f64::INF), "f64 abs -Inf");
+    t_assert_eq$[u64](f64::to_bits(f64::abs(f64::from_bits(0xFFF8_0000_0000_0001_u64))), 0x7FF8_0000_0000_0001_u64, "f64 abs -NaN");
+    t_assert_eq$[u64](f64::to_bits(f64::copysign(3.0_f64, -0.0_f64)), f64::to_bits(-3.0_f64), "f64 copysign -0.0");
+    t_assert_eq$[u64](f64::to_bits(f64::copysign(-3.0_f64, 0.0_f64)), f64::to_bits(3.0_f64), "f64 copysign +0.0");
+    t_assert_eq$[u64](f64::to_bits(f64::copysign(f64::NAN, -1.0_f64)) >> 63u, 1_u64, "f64 copysign NaN neg");
     t_assert(f32::equal(f32::abs(-2.5_f32), 2.5_f32), "f32 abs");
+    t_assert_eq$[u32](f32::to_bits(f32::abs(-0.0_f32)), 0x0000_0000_u32, "f32 abs -0.0");
+    t_assert_eq$[u32](f32::to_bits(f32::abs(f32::from_bits(0xFFC0_0001_u32))), 0x7FC0_0001_u32, "f32 abs -NaN");
+    t_assert_eq$[u32](f32::to_bits(f32::copysign(2.5_f32, -0.0_f32)), f32::to_bits(-2.5_f32), "f32 copysign -0.0");
+    t_assert_eq$[u32](f32::to_bits(f32::copysign(-2.5_f32, 0.0_f32)), f32::to_bits(2.5_f32), "f32 copysign +0.0");
 
     // Ordering & min/max/clamp
     t_assert(f64::partial_compare(1.0_f64, f64::NAN) is ::None, "f64 pcmp NaN");
@@ -234,6 +268,7 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     require T::leading_zeros(T): u32
     require T::trailing_zeros(T): u32
     require T::byte_swap(T): T
+    require T::bit_reverse(T): T
     require T::is_power_of_two(T): bool
     require T::next_power_of_two(T): Result$[T]
     require T::min(T, T): T
@@ -283,6 +318,7 @@ func check_uint_contract$[T](r: &Random, lo: T, hi: T, max_val: T)
     t_assert_eq$[u32](T::trailing_zeros(two), 1_u32, "uint ctz");
     t_assert(T::leading_zeros(z) > 0_u32, "uint clz");
     t_assert_eq$[T](T::byte_swap(T::byte_swap(three)), three, "uint bswap rt");
+    t_assert_eq$[T](T::bit_reverse(T::bit_reverse(three)), three, "uint bitrev rt");
 
     t_assert(T::is_power_of_two(two) && !T::is_power_of_two(three), "uint pow2");
     let np = T::next_power_of_two(three);

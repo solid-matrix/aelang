@@ -922,7 +922,6 @@ SemanticFunctionId sema_instantiate_func(
     memset(&intr, 0, sizeof(intr));
     intr.target_type_id = SEMANTIC_INVALID_ID;
     intr.aux_type_id = SEMANTIC_INVALID_ID;
-    intr.fallback_func_id = SEMANTIC_INVALID_ID;
     if (anns->is_intrinsic) {
         if (!sema_classify_core_intrinsic_func(ctx, decl_ns, owner_type_sym, decl->name->value, decl, &intr)) {
             sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, decl_project_id, decl_unit_index, decl_source, decl->header.span);
@@ -936,22 +935,6 @@ SemanticFunctionId sema_instantiate_func(
             );
             if (!sema_tid_is_valid(owner_tid)) return SEMANTIC_INVALID_ID;
             intr.target_type_id = owner_tid;
-            if (owner_type_sym == ctx->core_simd_sym && owner_arg_count >= 1u && !owner_args[0].is_const) {
-                int soft_slot = -1;
-                if (intr.kind == SEMANTIC_INTRINSIC_SIMD_SQRT) soft_slot = 0;
-                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FMA) soft_slot = 1;
-                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FLOOR) soft_slot = 2;
-                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_CEIL) soft_slot = 3;
-                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_TRUNC) soft_slot = 4;
-                else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN) soft_slot = 5;
-                if (soft_slot >= 0) {
-                    if (owner_args[0].type_id == ctx->core_types.type_f32) {
-                        intr.fallback_func_id = ctx->core_f32_soft[soft_slot];
-                    } else if (owner_args[0].type_id == ctx->core_types.type_f64) {
-                        intr.fallback_func_id = ctx->core_f64_soft[soft_slot];
-                    }
-                }
-            }
             if (func_arg_count == 1u) {
                 if (func_args[0].is_const) {
                     intr.const_arg = func_args[0].const_usize;
