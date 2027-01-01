@@ -104,7 +104,8 @@ static void emit_debug_null_check(
     );
     LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "null.trap");
     LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "null.ok");
-    LLVMBuildCondBr(ctx->builder, is_null, trap_bb, ok_bb);
+    LLVMValueRef br_null = LLVMBuildCondBr(ctx->builder, is_null, trap_bb, ok_bb);
+    ir_mark_branch_unlikely(ctx, br_null);
 
     LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
     ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, op_span);
@@ -746,7 +747,8 @@ static LLVMValueRef lower_binary_expr(IrFnGen *fg, const SemanticExpr *expr) {
         LLVMValueRef is_zero = LLVMBuildICmp(ctx->builder, LLVMIntEQ, rv, LLVMConstNull(ity), "div.z");
         LLVMBasicBlockRef ztrap = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "div.ztrap");
         LLVMBasicBlockRef nz_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "div.nz");
-        LLVMBuildCondBr(ctx->builder, is_zero, ztrap, nz_bb);
+        LLVMValueRef br_z = LLVMBuildCondBr(ctx->builder, is_zero, ztrap, nz_bb);
+        ir_mark_branch_unlikely(ctx, br_z);
 
         LLVMPositionBuilderAtEnd(ctx->builder, ztrap);
         ir_emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
@@ -761,7 +763,8 @@ static LLVMValueRef lower_binary_expr(IrFnGen *fg, const SemanticExpr *expr) {
             LLVMValueRef is_ovf = LLVMBuildAnd(ctx->builder, is_min, is_neg1, "div.ovf");
             LLVMBasicBlockRef otrap = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "div.otrap");
             LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "div.ok");
-            LLVMBuildCondBr(ctx->builder, is_ovf, otrap, ok_bb);
+            LLVMValueRef br_ovf = LLVMBuildCondBr(ctx->builder, is_ovf, otrap, ok_bb);
+            ir_mark_branch_unlikely(ctx, br_ovf);
 
             LLVMPositionBuilderAtEnd(ctx->builder, otrap);
             ir_emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
@@ -935,7 +938,8 @@ static LLVMValueRef lower_index_expr(IrFnGen *fg, const SemanticExpr *expr) {
         );
         LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.trap");
         LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "idx.ok");
-        LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
+        LLVMValueRef br_oob = LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
+        ir_mark_branch_unlikely(ctx, br_oob);
 
         LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
         ir_emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
@@ -1841,19 +1845,41 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
                                         : NULL;
         LLVMBasicBlockRef end_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "if.end");
 
-        LLVMBuildCondBr(ctx->builder, cond, then_bb, else_bb != NULL ? else_bb : end_bb);
+        LLVMValueRef br_if = LLVMBuildCondBr(ctx->builder, cond, then_bb, else_bb != NULL ? else_bb : end_bb);
 
         LLVMPositionBuilderAtEnd(ctx->builder, then_bb);
         lower_stmt(fg, stmt->data.if_stmt.then_block);
         bool then_falls = !block_is_terminated(ctx);
         if (then_falls) LLVMBuildBr(ctx->builder, end_bb);
+        bool then_traps = false;
+        if (!then_falls) {
+            LLVMBasicBlockRef cur_then = LLVMGetInsertBlock(ctx->builder);
+            LLVMValueRef tterm = cur_then != NULL ? LLVMGetBasicBlockTerminator(cur_then) : NULL;
+            if (cur_then == then_bb && tterm != NULL && LLVMGetInstructionOpcode(tterm) == LLVMUnreachable) {
+                then_traps = true;
+            }
+        }
 
         bool else_falls = (else_bb == NULL);
+        bool else_traps = false;
         if (else_bb != NULL) {
             LLVMPositionBuilderAtEnd(ctx->builder, else_bb);
             lower_stmt(fg, stmt->data.if_stmt.else_branch);
             else_falls = !block_is_terminated(ctx);
             if (else_falls) LLVMBuildBr(ctx->builder, end_bb);
+            if (!else_falls) {
+                LLVMBasicBlockRef cur_else = LLVMGetInsertBlock(ctx->builder);
+                LLVMValueRef eterm = cur_else != NULL ? LLVMGetBasicBlockTerminator(cur_else) : NULL;
+                if (cur_else == else_bb && eterm != NULL && LLVMGetInstructionOpcode(eterm) == LLVMUnreachable) {
+                    else_traps = true;
+                }
+            }
+        }
+
+        if (then_traps && !else_traps) {
+            ir_mark_branch_unlikely(ctx, br_if);
+        } else if (else_traps && !then_traps) {
+            ir_mark_branch_likely(ctx, br_if);
         }
 
         if (then_falls || else_falls) {

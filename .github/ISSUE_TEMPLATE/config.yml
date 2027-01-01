@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/solid-matrix/aelang/discussions
+    about: Ask questions, discuss language design, or share projects built with aelang.
+  - name: Official Standard Libraries (solid-matrix/ae)
+    url: https://github.com/solid-matrix/ae/issues
+    about: Report issues or request features for ae/ds, ae/math, ae/os, ae/crypto, or ae/testing.

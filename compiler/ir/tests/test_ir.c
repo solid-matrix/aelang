@@ -4517,6 +4517,50 @@ static void test_ir_receiver_method_call(void) {
     }
 }
 
+static void test_ir_cold_trap_branch_weights(void) {
+    const char *src =
+        "@export(\"idx_div_guard\")\n"
+        "func idx_div_guard(arr: &readonly core::Array$[i32, 4u], idx: usize, d: i32) cdecl: i32 {\n"
+        "    if (d < 0_i32) {\n"
+        "        trap(\"negative divisor\");\n"
+        "    }\n"
+        "    return *arr[idx] / d;\n"
+        "}\n";
+
+    /* Unoptimized IR must carry !prof branch_weights on bounds, div, and guard traps */
+    IrEmitOptions dbg = default_ir_opts();
+    dbg.emit_flags = IR_EMIT_LLVM_IR;
+    dbg.opt_level = IR_OPT_O0;
+    dbg.verify_module = true;
+    dbg.emit_entry_wrapper = false;
+
+    CompiledIr ci0 = compile_single_app(
+        src,
+        make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+        dbg
+    );
+    TEST_ASSERT_TRUE(ci0.ir.ok);
+    TEST_ASSERT_TRUE(sv_contains(ci0.ir.output.llvm_ir, "!\"branch_weights\""));
+    TEST_ASSERT_TRUE(sv_contains(ci0.ir.output.llvm_ir, "!prof"));
+    destroy_compiled_ir(&ci0);
+
+    /* Release + IR_OPT_DEFAULT (O2) compiles and verifies cleanly */
+    IrEmitOptions rel = default_ir_opts();
+    rel.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+    rel.opt_level = IR_OPT_DEFAULT;
+    rel.verify_module = true;
+    rel.emit_entry_wrapper = false;
+
+    CompiledIr ci3 = compile_single_app(
+        src,
+        make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE),
+        rel
+    );
+    TEST_ASSERT_TRUE(ci3.ir.ok);
+    TEST_ASSERT_TRUE(ci3.ir.output.object.count > 0u);
+    destroy_compiled_ir(&ci3);
+}
+
 int main(int argc, char **argv) {
     g_exe_path = (argc > 0) ? argv[0] : "test_ae_ir";
     if (argc == 3 && strcmp(argv[1], "--death") == 0) {
@@ -4556,6 +4600,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ir_variant_match_switch_and_lifetimes);
     RUN_TEST(test_ir_storage_var_uninit_and_filled);
     RUN_TEST(test_ir_receiver_method_call);
+    RUN_TEST(test_ir_cold_trap_branch_weights);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

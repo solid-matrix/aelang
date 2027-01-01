@@ -138,6 +138,11 @@ typedef struct IrContext {
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_fn_ty;
 
+    /* Cached branch-weight metadata for cold trap / unlikely paths */
+    unsigned prof_md_kind_id;
+    LLVMValueRef unlikely_branch_md;
+    LLVMValueRef likely_branch_md;
+
     /* Module-local deduplicated trap/aux string cache */
     IrStringCacheVec string_cache;
     AeHashIndex string_cache_index;
@@ -311,6 +316,8 @@ void ir_debug_declare_local(
 /* ir_runtime.c (trap hooks, @entry wrapper, trap runtime & test runner)     */
 /* ========================================================================= */
 void ir_ensure_trap_decl(IrContext *ctx);
+void ir_mark_branch_unlikely(IrContext *ctx, LLVMValueRef br_inst);
+void ir_mark_branch_likely(IrContext *ctx, LLVMValueRef br_inst);
 void ir_emit_trap_with_reason(
     IrContext *ctx,
     const Source *source,
