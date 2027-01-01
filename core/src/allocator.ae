@@ -165,7 +165,7 @@ func Allocator::realloc_raw(
     if (fresh_res is ::Error) {
         return fresh_res;
     }
-    let fresh = fresh_res as ::Value;
+    let fresh = fresh_res->value_or_trap();
     let copy_len = usize::min(old_len, new_len);
     Memory::copy_bytes(fresh, ref, copy_len);
     Allocator::free_raw(a, ref, old_len, align);
@@ -195,7 +195,7 @@ func Allocator::alloc$[T](a: Allocator, count: usize): Result$[&T] {
     if (total_res is ::Error) {
         return Result$[&T]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    match (Allocator::alloc_raw(a, total_res as ::Value, @alignof(T)))
+    match (Allocator::alloc_raw(a, total_res->value_or_trap(), @alignof(T)))
     ::Value as raw {
         return Result$[&T]::Value{ @bitcast(&T, raw) };
     }
@@ -213,7 +213,7 @@ func Allocator::alloc_zeroed$[T](a: Allocator, count: usize): Result$[&T] {
     if (total_res is ::Error) {
         return Result$[&T]::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    match (Allocator::alloc_raw_zeroed(a, total_res as ::Value, @alignof(T)))
+    match (Allocator::alloc_raw_zeroed(a, total_res->value_or_trap(), @alignof(T)))
     ::Value as raw {
         return Result$[&T]::Value{ @bitcast(&T, raw) };
     }
@@ -278,7 +278,7 @@ func Allocator::realloc$[T](
         a,
         @bitcast(&u8, ref),
         old_count * @sizeof(T),
-        new_bytes_res as ::Value,
+        new_bytes_res->value_or_trap(),
         @alignof(T)
     ))
     ::Value as raw {

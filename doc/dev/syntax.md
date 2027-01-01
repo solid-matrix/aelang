@@ -77,10 +77,10 @@ SyntaxParseResult ae_syntax_parse_ex(
 
 - 声明、形参及成员从首个注解的 `@` 或自身首记号开始。以分号结束的声明和语句包含分号。块和复合字面量包含右花括号。
 - 名称段包含实参列表的 `]`。关联前缀排除末尾 `::`。约束从 `require` 起，止于条件右括号或完整能力签名末尾。
-- 后缀链从原表达式起，逐层扩展至成员名、`]` 或 `)`。一元表达式从运算符起，二元、`is` 和 `as` 从左操作数起。显式分组包含两侧括号。
+- 后缀链从原表达式起，逐层扩展至成员名、`]` 或 `)`。一元表达式从运算符起，二元与 `is` 从左操作数起。显式分组包含两侧括号。
 - `SyntaxIdentifier.value` 与四种原子字面量的 `raw_value` 直接引用 `content.data + span.begin`，长度为 `span.end - span.begin`。保留引号、转义、前缀、分隔符和后缀，不保证以 NUL 结尾。
 
-`op_span` 覆盖触发操作的完整记号。二元表达式记录运算符，`IsExpr` 和 `AsExpr` 分别记录 `is` 和 `as`，`CallExpr` 和 `IndexExpr` 分别记录左圆括号和左方括号。范围不含两侧空白与注释，必须落在 `header.span` 内。一元运算符可直接取节点起点，字段名使用 `member` 的范围。
+`op_span` 覆盖触发操作的完整记号。二元表达式记录运算符，`IsExpr` 记录 `is`，`CallExpr` 和 `IndexExpr` 分别记录左圆括号和左方括号。范围不含两侧空白与注释，必须落在 `header.span` 内。一元运算符可直接取节点起点，字段名使用 `member` 的范围。
 
 源码位置查询按普通内建表达式解析。`@location("bad")` 的节点从 `@` 起，语义阶段可直接用 `span.begin` 向 `common` 查询行列。解析器无需计算函数限定名称或拼接消息。
 
@@ -100,7 +100,7 @@ SyntaxParseResult ae_syntax_parse_ex(
 | 2–7 | DECL | StructDecl、UnionDecl、VariantDecl、EnumDecl、LetDecl、FuncDecl |
 | 8–13 | STMT | BlockStmt、LetStmt、SetStmt、IfStmt、WhileStmt、DeferStmt |
 | 14–17 | STMT | BreakStmt、ContinueStmt、ReturnStmt、ExprStmt |
-| 18–23 | EXPR | UnaryExpr、BinaryExpr、IsExpr、AsExpr、DotExpr、CallExpr |
+| 18–23 | EXPR | UnaryExpr、BinaryExpr、IsExpr、DotExpr、CallExpr（ID 21 保留未使用） |
 | 24–29 | EXPR | IndexExpr、ParenthesizedExpr、BuiltinExpr、IntegerLiteralExpr、FloatLiteralExpr、RuneLiteralExpr |
 | 30–31 | EXPR | StringLiteralExpr、CompositeLiteralExpr |
 | 32–34 | TYPE | ReferenceType、FuncType（ID 33 保留未使用） |
@@ -599,13 +599,13 @@ typedef struct SyntaxCompositeLiteralExpr {
 
 `Type` 仅允许 `Named`、`ReferenceType` 和 `FuncType`。引用省略权限时为 `READWRITE`，其余按 `readonly`、`writeonly`、`noaccess` 记录。`&func()` 直接生成函数引用类型，`& &func()` 与 `&&func()` 均有外层读写数据引用。类型与 `TypeOrExpr` 起点处的连续 `&&` 由解析器原位拆分为两个 1 字节 `&`（分别计入递归深度与 `Span`），因此 `&&T`、`&&readonly T`、`&&func()` 与带空格写法生成完全一致的 AST。函数引用与能力约束的形参列表只存类型。三种签名的调用约定均为可选标识符。
 
-表达式层次以[语言规范的优先级表](../spec/spec.md#优先级与结合性)为准。`is` 与 `as` 使用独立节点。
+表达式层次以[语言规范的优先级表](../spec/spec.md#优先级与结合性)为准。`is` 使用独立节点 `IsExpr`（表达式层不提供 `as` 运算符）。
 
 | 构造 | 建树规则 |
 | --- | --- |
 | `-42`、`!-x` | 前缀右结合，负号与字面量分开。仅允许 `-`、`!`、`~`、`*` 四种一元前缀 |
 | `f(x).a[i]`、`a->m$[T](x)` | 后缀从左到右包裹前一节点，依次生成 `CallExpr`、`DotExpr`、`IndexExpr`、`MethodCallExpr` |
-| `*p is ::A`、`x as ::A is ::B` | 左操作数从一元层起，目标为 `::` 后跟单个 `Identifier`（`case_name`），同层左嵌套。提取后继续访问须写 `(x as ::A).m` |
+| `*p is ::A` | 左操作数从一元层起，目标为 `::` 后跟单个 `Identifier`（`case_name`），同层左嵌套 |
 | `a-b-c`、`a < b < c` | 普通二元层左结合，比较层至多一次。显式分组产生独立的 `ParenthesizedExpr` |
 | `var a + b`、`var 0` | `VarExpr` 位于表达式最低优先级（右结合前缀），`var a + b` 构造 `VarExpr(ADD(a, b))`；合法位置由语义阶段收紧至 `let` 直接初值 |
 | `T{x=1}`、`Array$[T, 2u]{a,b,}` | `CompositeLiteralExpr.type` 为 `Named`。首项以 `identifier =` 开始则全为 `NamedElement`，否则全为表达式。`==` 不引出具名元素 |

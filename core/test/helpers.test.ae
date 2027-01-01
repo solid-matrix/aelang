@@ -154,7 +154,7 @@ func tracking_alloc_proc(
         }
         set t.live_allocs = *(t.live_allocs) + 1u;
         set t.live_bytes = *(t.live_bytes) + new_len;
-        return *res as ::Value;
+        return (*res)->value_or_trap();
     }
     if (op == Allocator::OP_RESIZE) {
         if (Allocator::resize_raw(b, old_ref, old_len, new_len, align)) {

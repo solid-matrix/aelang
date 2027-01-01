@@ -14,15 +14,15 @@ func test_view_and_slice() {
     t_assert_eq$[u32](*View$[u32]::at(v, 2u), 30_u32, "view at");
 
     let g_ok = View$[u32]::get(v, 4u);
-    t_assert(g_ok is ::Value && (g_ok as ::Value) == 50_u32, "view get ok");
+    t_assert(g_ok is ::Value && g_ok->value_or_trap() == 50_u32, "view get ok");
     let g_err = View$[u32]::get(v, 5u);
-    t_assert(g_err is ::Error && (g_err as ::Error).kind == ErrorKind::OutOfRange, "view get oob");
+    t_assert(g_err is ::Error && g_err->error_or_trap().kind == ErrorKind::OutOfRange, "view get oob");
 
     // sub, find, contain, equal, compare, hash, format
     let sub = View$[u32]::sub(v, 1u, 3u);
     t_assert_fmt$[View$[u32]](sub, "[20, 30, 40]", "view format");
     let f_some = View$[u32]::find(sub, 30_u32);
-    t_assert(f_some is ::Some && (f_some as ::Some) == 1u, "view find");
+    t_assert(f_some is ::Some && f_some->value_or_trap() == 1u, "view find");
     t_assert(View$[u32]::contain(sub, 40_u32) && !View$[u32]::contain(sub, 99_u32), "view contain");
     let arr2 = var Array$[u32, 3u]{ 20_u32, 30_u32, 40_u32 };
     let v2 = View$[u32]::from_array$[3u](arr2);
@@ -32,15 +32,15 @@ func test_view_and_slice() {
 
     // Slice mutations: get, find, put, replace, swap, reverse, fill, zero, copy_from_view (including overlap!)
     let sg_ok = Slice$[u32]::get(s, 2u);
-    t_assert(sg_ok is ::Value && (sg_ok as ::Value) == 30_u32, "slice get ok");
+    t_assert(sg_ok is ::Value && sg_ok->value_or_trap() == 30_u32, "slice get ok");
     t_assert(Slice$[u32]::get(s, 5u) is ::Error, "slice get oob");
     let sf_ok = Slice$[u32]::find(s, 40_u32);
-    t_assert(sf_ok is ::Some && (sf_ok as ::Some) == 3u, "slice find ok");
+    t_assert(sf_ok is ::Some && sf_ok->value_or_trap() == 3u, "slice find ok");
     t_assert(Slice$[u32]::find(s, 999_u32) is ::None, "slice find none");
     t_assert(Slice$[u32]::put(s, 0u, 11_u32) is ::Success, "slice put ok");
     t_assert(Slice$[u32]::put(s, 5u, 1_u32) is ::Error, "slice put oob");
     let rep = Slice$[u32]::replace(s, 0u, 10_u32);
-    t_assert(rep is ::Value && (rep as ::Value) == 11_u32, "slice replace ok");
+    t_assert(rep is ::Value && rep->value_or_trap() == 11_u32, "slice replace ok");
     t_assert(Slice$[u32]::replace(s, 9u, 0_u32) is ::Error, "slice replace oob");
     t_assert(Slice$[u32]::contain(s, 30_u32), "slice contain");
     Slice$[u32]::swap(s, 0u, 4u);
@@ -116,16 +116,16 @@ func test_string_basics_and_search() {
     let s = "hello world";
     t_assert_eq$[u8](*String::at(s, 0u), b'h', "str at");
     let g_ok = String::get(s, 6u);
-    t_assert(g_ok is ::Value && (g_ok as ::Value) == b'w', "str get ok");
+    t_assert(g_ok is ::Value && g_ok->value_or_trap() == b'w', "str get ok");
     t_assert(String::get(s, 99u) is ::Error, "str get oob");
     t_assert_eq$[String](String::sub(s, 6u, 5u), "world", "str sub");
     t_assert(String::start_with(s, "hello") && !String::start_with(s, "world"), "str start_with");
     t_assert(String::end_with(s, "world") && !String::end_with(s, "hello"), "str end_with");
     let fb = String::find_byte(s, b'o');
-    t_assert(fb is ::Some && (fb as ::Some) == 4u, "str find_byte");
+    t_assert(fb is ::Some && fb->value_or_trap() == 4u, "str find_byte");
     t_assert(String::contain_byte(s, b' ') && !String::contain_byte(s, b'z'), "str contain_byte");
     let fs = String::find(s, "wor");
-    t_assert(fs is ::Some && (fs as ::Some) == 6u, "str find");
+    t_assert(fs is ::Some && fs->value_or_trap() == 6u, "str find");
     t_assert(String::contain(s, "lo w") && !String::contain(s, "xyz"), "str contain");
     t_assert(String::compare("abc", "abd") is ::Less, "str cmp");
     t_assert_eq$[u64](t_hash_of$[String]("hello"), t_hash_of$[String](String::from_cstring(cstr[0u])), "str hash eq");
@@ -151,25 +151,25 @@ func test_string_utf8_and_runes() {
     while (*i < 4u) {
         let er = String::encode_rune(*(cps[*i]), Slice$[u8]::sub(enc_s, *off, 16u - *off));
         t_assert(er is ::Value, "encode_rune ok");
-        set off = *off + (er as ::Value);
+        set off = *off + er->value_or_trap();
         set i = *i + 1u;
     }
     t_assert_eq$[usize](*off, 10u, "total utf8 bytes");
 
     let utf8_res = String::from_utf8_view(View$[u8]{ data = enc_buf[0u], len = *off });
     t_assert(utf8_res is ::Value, "from_utf8_view valid");
-    let text = utf8_res as ::Value;
+    let text = utf8_res->value_or_trap();
     t_assert(String::is_valid_utf8(text), "is_valid_utf8");
     t_assert(String::is_rune_boundary(text, 0u) && String::is_rune_boundary(text, 1u) && !String::is_rune_boundary(text, 2u), "rune boundary");
     let rc = String::rune_count(text);
-    t_assert(rc is ::Value && (rc as ::Value) == 4u, "rune_count 4");
+    t_assert(rc is ::Value && rc->value_or_trap() == 4u, "rune_count 4");
 
     // Forward & backward iteration match exact codepoints
     let pos = var 0u;
     set i = 0u;
     while (*i < 4u) {
         let nr = String::next_rune(text, pos);
-        t_assert(nr is ::Value && (nr as ::Value) == *(cps[*i]), "next_rune match");
+        t_assert(nr is ::Value && nr->value_or_trap() == *(cps[*i]), "next_rune match");
         set i = *i + 1u;
     }
     t_assert(String::next_rune(text, pos) is ::Error, "next_rune eof");
@@ -177,7 +177,7 @@ func test_string_utf8_and_runes() {
     while (*i > 0u) {
         set i = *i - 1u;
         let pr = String::prev_rune(text, pos);
-        t_assert(pr is ::Value && (pr as ::Value) == *(cps[*i]), "prev_rune match");
+        t_assert(pr is ::Value && pr->value_or_trap() == *(cps[*i]), "prev_rune match");
     }
     t_assert_eq$[usize](*pos, 0u, "prev_rune back to 0");
 
@@ -186,23 +186,23 @@ func test_string_utf8_and_runes() {
     let bad_view = View$[u8]::from_array$[4u](bad);
     t_assert(String::from_utf8_view(bad_view) is ::Error, "from_utf8_view rejects bad");
     let v_bad = String::validate_utf8(bad_view);
-    t_assert(v_bad is ::Error && (v_bad as ::Error) == 0u, "validate_utf8 offset");
+    t_assert(v_bad is ::Error && v_bad->error_or_trap() == 0u, "validate_utf8 offset");
 
     let bad_s = String::from_view(bad_view);
     let lp = var 0u;
     let r0 = String::next_rune_lossy(bad_s, lp);
-    t_assert(r0 is ::Some && (r0 as ::Some) == String::REPLACEMENT_RUNE && *lp == 2u, "lossy subpart 2B");
+    t_assert(r0 is ::Some && r0->value_or_trap() == String::REPLACEMENT_RUNE && *lp == 2u, "lossy subpart 2B");
     let r1 = String::next_rune_lossy(bad_s, lp);
-    t_assert(r1 is ::Some && (r1 as ::Some) == 0x41_u32 && *lp == 3u, "lossy ASCII A");
+    t_assert(r1 is ::Some && r1->value_or_trap() == 0x41_u32 && *lp == 3u, "lossy ASCII A");
     let r2 = String::next_rune_lossy(bad_s, lp);
-    t_assert(r2 is ::Some && (r2 as ::Some) == String::REPLACEMENT_RUNE && *lp == 4u, "lossy 0xFF");
+    t_assert(r2 is ::Some && r2->value_or_trap() == String::REPLACEMENT_RUNE && *lp == 4u, "lossy 0xFF");
     t_assert(String::next_rune_lossy(bad_s, lp) is ::None, "lossy EOF");
 
     // STD-19f: mixed ASCII + 2/3/4-byte UTF-8 across multiple 16B SIMD chunks + exact error offsets
     let mixed = "0123456789abcdef你好世界!abcé😀xyz0123456789abcdef中文测试😀é0123456789abcdef";
     t_assert(String::validate_utf8(String::as_view(mixed)) is ::Success, "mixed utf8 valid");
     let mrc = String::rune_count(mixed);
-    t_assert(mrc is ::Value && (mrc as ::Value) == 67u, "mixed utf8 rune_count");
+    t_assert(mrc is ::Value && mrc->value_or_trap() == 67u, "mixed utf8 rune_count");
     let ref_pos = var 0u;
     let ref_cnt = var 0u;
     while (*ref_pos < mixed.len) {
@@ -232,7 +232,7 @@ func test_string_utf8_and_runes() {
         Memory::copy_bytes(ubuf[23u], err_cases[*ci][0u], 4u);
         let uv = View$[u8]::from_array$[40u](ubuf);
         let vr = String::validate_utf8(uv);
-        t_assert(vr is ::Error && (vr as ::Error) == 23u, "validate_utf8 exact err offset 23");
+        t_assert(vr is ::Error && vr->error_or_trap() == 23u, "validate_utf8 exact err offset 23");
         t_assert(String::rune_count(String::from_view(uv)) is ::Error, "rune_count rejects invalid");
         set ci = *ci + 1u;
     }
@@ -241,16 +241,16 @@ func test_string_utf8_and_runes() {
     Memory::fill_bytes(ubuf[0u], b'A', 25u);
     set ubuf[24u] = 0xC2_u8;
     let vt2 = String::validate_utf8(View$[u8]{ data = ubuf[0u], len = 25u });
-    t_assert(vt2 is ::Error && (vt2 as ::Error) == 24u, "validate_utf8 trunc 2B");
+    t_assert(vt2 is ::Error && vt2->error_or_trap() == 24u, "validate_utf8 trunc 2B");
     set ubuf[23u] = 0xE4_u8;
     set ubuf[24u] = 0xB8_u8;
     let vt3 = String::validate_utf8(View$[u8]{ data = ubuf[0u], len = 25u });
-    t_assert(vt3 is ::Error && (vt3 as ::Error) == 23u, "validate_utf8 trunc 3B");
+    t_assert(vt3 is ::Error && vt3->error_or_trap() == 23u, "validate_utf8 trunc 3B");
     set ubuf[22u] = 0xF0_u8;
     set ubuf[23u] = 0x9F_u8;
     set ubuf[24u] = 0x98_u8;
     let vt4 = String::validate_utf8(View$[u8]{ data = ubuf[0u], len = 25u });
-    t_assert(vt4 is ::Error && (vt4 as ::Error) == 22u, "validate_utf8 trunc 4B");
+    t_assert(vt4 is ::Error && vt4->error_or_trap() == 22u, "validate_utf8 trunc 4B");
 }
 
 @test
@@ -284,7 +284,7 @@ func test_receiver_method_call_runtime() {
 
     let p_res = alloc->alloc$[u64](2u);
     t_assert(p_res is ::Value, "alloc->alloc$[u64] ok");
-    let p = p_res as ::Value;
+    let p = p_res->value_or_trap();
     set p = 123_u64;
     set @offset(p, 1u) = 456_u64;
     t_assert_eq$[u64](*p + *@offset(p, 1u), 579_u64, "alloc->alloc$[u64] values");

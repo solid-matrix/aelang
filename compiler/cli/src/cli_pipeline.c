@@ -460,7 +460,6 @@ static void hash_dep_expr(DepHashCtx *c, const SemanticExpr *e) {
         }
         break;
     case SEMANTIC_EXPR_VARIANT_IS:
-    case SEMANTIC_EXPR_VARIANT_AS:
         cli_sha256_update_u32(c->h, e->data.variant_op.case_index);
         hash_dep_expr(c, e->data.variant_op.base);
         break;
@@ -513,6 +512,7 @@ static void hash_dep_stmt(DepHashCtx *c, const SemanticStmt *s) {
         break;
     case SEMANTIC_STMT_MATCH:
         hash_dep_expr(c, s->data.match_stmt.scrutinee);
+        cli_sha256_update_u32(c->h, s->data.match_stmt.is_ref_projection ? 1u : 0u);
         cli_sha256_update_u64(c->h, (uint64_t)s->data.match_stmt.arms.count);
         for (size_t i = 0; i < s->data.match_stmt.arms.count; ++i) {
             const SemanticMatchArm *arm = &s->data.match_stmt.arms.data[i];

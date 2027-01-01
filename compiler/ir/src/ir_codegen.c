@@ -970,7 +970,7 @@ static LLVMValueRef lower_index_expr(IrFnGen *fg, const SemanticExpr *expr) {
     return ld;
 }
 
-static LLVMValueRef lower_variant_op_expr(IrFnGen *fg, const SemanticExpr *expr) {
+static LLVMValueRef lower_variant_is_expr(IrFnGen *fg, const SemanticExpr *expr) {
     IrContext *ctx = fg->ctx;
     LLVMValueRef base = lower_expr(fg, expr->data.variant_op.base);
     if (base == NULL || ctx->has_error) return NULL;
@@ -990,54 +990,8 @@ static LLVMValueRef lower_variant_op_expr(IrFnGen *fg, const SemanticExpr *expr)
         tag = LLVMBuildExtractValue(ctx->builder, base, 0, "var.tag");
     }
     LLVMValueRef expected = LLVMConstInt(tag_ty, vc->tag_value, 0);
-
-    if (expr->kind == SEMANTIC_EXPR_VARIANT_IS) {
-        LLVMValueRef eq = LLVMBuildICmp(ctx->builder, LLVMIntEQ, tag, expected, "var.is");
-        return LLVMBuildZExt(ctx->builder, eq, ctx->i8_ty, "var.is.b");
-    }
-
-    /* variant as: always-on tag check */
-    LLVMValueRef ne = LLVMBuildICmp(ctx->builder, LLVMIntNE, tag, expected, "var.ne");
-    LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "var.trap");
-    LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fg->llvm_fn, "var.ok");
-    LLVMBuildCondBr(ctx->builder, ne, trap_bb, ok_bb);
-
-    LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
-    ir_emit_trap_with_reason(ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
-                          "variant tag mismatch", expr->data.variant_op.op_span);
-
-    LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
-    if (!v_is_mem && ctx->variant_info[vtid].is_direct_payload) {
-        return LLVMBuildExtractValue(
-            ctx->builder, base, ctx->variant_info[vtid].payload_index, "var.payload"
-        );
-    }
-    LLVMValueRef vptr = base;
-    bool v_is_tmp = false;
-    if (!v_is_mem) {
-        vptr = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "var.tmp");
-        ir_emit_lifetime_start(ctx, vptr, vt->size);
-        v_is_tmp = true;
-        LLVMValueRef st = LLVMBuildStore(ctx->builder, base, vptr);
-        LLVMSetAlignment(st, ir_align_u(vt->align));
-    }
-    LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
-    LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "var.payload.ptr");
-    const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
-    if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
-        unsigned pal = ir_align_u(pt->align);
-        LLVMValueRef pslot = ir_abi_create_entry_alloca(
-            ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vc->payload_type_id), pal, "var.payload.agg"
-        );
-        push_expr_lifetime(fg, pslot, pt->size);
-        ir_emit_memcpy_typed(ctx, pslot, pal, pptr, pal, pt->size);
-        if (v_is_tmp) ir_emit_lifetime_end(ctx, vptr, vt->size);
-        return pslot;
-    }
-    LLVMValueRef ld = LLVMBuildLoad2(ctx->builder, ir_get_llvm_type(ctx, vc->payload_type_id), pptr, "var.payload");
-    LLVMSetAlignment(ld, ir_align_u(pt->align));
-    if (v_is_tmp) ir_emit_lifetime_end(ctx, vptr, vt->size);
-    return ld;
+    LLVMValueRef eq = LLVMBuildICmp(ctx->builder, LLVMIntEQ, tag, expected, "var.is");
+    return LLVMBuildZExt(ctx->builder, eq, ctx->i8_ty, "var.is.b");
 }
 
 static LLVMValueRef lower_composite_expr(IrFnGen *fg, const SemanticExpr *expr) {
@@ -1296,8 +1250,7 @@ static LLVMValueRef lower_expr(IrFnGen *fg, const SemanticExpr *expr) {
     case SEMANTIC_EXPR_CALL:
         return lower_call_expr(fg, expr);
     case SEMANTIC_EXPR_VARIANT_IS:
-    case SEMANTIC_EXPR_VARIANT_AS:
-        return lower_variant_op_expr(fg, expr);
+        return lower_variant_is_expr(fg, expr);
     case SEMANTIC_EXPR_COMPOSITE:
         return lower_composite_expr(fg, expr);
     case SEMANTIC_EXPR_BUILTIN:
@@ -1521,6 +1474,7 @@ static void lower_match_arm_body(
     const SemanticMatchArm *arm,
     LLVMValueRef base,
     SemanticTypeId vtid,
+    bool is_ref_projection,
     const IrLifetimeSlot *scrut_lts,
     size_t scrut_lt_count
 ) {
@@ -1544,62 +1498,76 @@ static void lower_match_arm_body(
         const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
         SemanticLocalId lid = arm->binding_local;
         const SemanticLocal *loc = &fg->sem_fn->locals.data[lid];
-        bool v_is_mem = ir_is_mem_agg(ctx, vtid);
 
-        if (!v_is_mem && ctx->variant_info[vtid].is_direct_payload) {
-            LLVMValueRef pval = LLVMBuildExtractValue(
-                ctx->builder, base, ctx->variant_info[vtid].payload_index, "match.pay"
+        if (is_ref_projection) {
+            LLVMValueRef pptr = base;
+            if (vt->data.variant_info.payload_offset > 0u) {
+                LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
+                pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, base, &poff, 1, "match.pptr");
+            }
+            fg->local_vals[lid] = pptr;
+            ir_debug_declare_local(
+                ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                loc, loc->type_id, pptr, false
             );
-            if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
-                push_local_lifetime(fg, fg->local_vals[lid], pt->size);
-                LLVMValueRef sto = LLVMBuildStore(ctx->builder, pval, fg->local_vals[lid]);
-                LLVMSetAlignment(sto, ir_align_u(pt->align));
-                ir_debug_declare_local(
-                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
-                    loc, loc->type_id, fg->local_vals[lid], true
-                );
-            } else {
-                fg->local_vals[lid] = pval;
-                ir_debug_declare_local(
-                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
-                    loc, loc->type_id, pval, false
-                );
-            }
         } else {
-            LLVMValueRef vptr = base;
-            bool v_is_tmp = false;
-            if (!v_is_mem) {
-                vptr = ir_abi_create_entry_alloca(
-                    ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "match.vtmp"
+            bool v_is_mem = ir_is_mem_agg(ctx, vtid);
+
+            if (!v_is_mem && ctx->variant_info[vtid].is_direct_payload) {
+                LLVMValueRef pval = LLVMBuildExtractValue(
+                    ctx->builder, base, ctx->variant_info[vtid].payload_index, "match.pay"
                 );
-                ir_emit_lifetime_start(ctx, vptr, vt->size);
-                v_is_tmp = true;
-                LLVMValueRef sto = LLVMBuildStore(ctx->builder, base, vptr);
-                LLVMSetAlignment(sto, ir_align_u(vt->align));
-            }
-            LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
-            LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "match.pptr");
-            if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
-                unsigned pal = ir_align_u(pt->align);
-                push_local_lifetime(fg, fg->local_vals[lid], pt->size);
-                ir_emit_memcpy_typed(ctx, fg->local_vals[lid], pal, pptr, pal, pt->size);
-                ir_debug_declare_local(
-                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
-                    loc, loc->type_id, fg->local_vals[lid], true
-                );
+                if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                    push_local_lifetime(fg, fg->local_vals[lid], pt->size);
+                    LLVMValueRef sto = LLVMBuildStore(ctx->builder, pval, fg->local_vals[lid]);
+                    LLVMSetAlignment(sto, ir_align_u(pt->align));
+                    ir_debug_declare_local(
+                        ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                        loc, loc->type_id, fg->local_vals[lid], true
+                    );
+                } else {
+                    fg->local_vals[lid] = pval;
+                    ir_debug_declare_local(
+                        ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                        loc, loc->type_id, pval, false
+                    );
+                }
             } else {
-                LLVMValueRef ld = LLVMBuildLoad2(
-                    ctx->builder, ir_get_llvm_type(ctx, vc->payload_type_id), pptr, "match.pay"
-                );
-                LLVMSetAlignment(ld, ir_align_u(pt->align));
-                fg->local_vals[lid] = ld;
-                ir_debug_declare_local(
-                    ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
-                    loc, loc->type_id, ld, false
-                );
-            }
-            if (v_is_tmp) {
-                ir_emit_lifetime_end(ctx, vptr, vt->size);
+                LLVMValueRef vptr = base;
+                bool v_is_tmp = false;
+                if (!v_is_mem) {
+                    vptr = ir_abi_create_entry_alloca(
+                        ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vtid), ir_align_u(vt->align), "match.vtmp"
+                    );
+                    ir_emit_lifetime_start(ctx, vptr, vt->size);
+                    v_is_tmp = true;
+                    LLVMValueRef sto = LLVMBuildStore(ctx->builder, base, vptr);
+                    LLVMSetAlignment(sto, ir_align_u(vt->align));
+                }
+                LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
+                LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "match.pptr");
+                if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                    unsigned pal = ir_align_u(pt->align);
+                    push_local_lifetime(fg, fg->local_vals[lid], pt->size);
+                    ir_emit_memcpy_typed(ctx, fg->local_vals[lid], pal, pptr, pal, pt->size);
+                    ir_debug_declare_local(
+                        ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                        loc, loc->type_id, fg->local_vals[lid], true
+                    );
+                } else {
+                    LLVMValueRef ld = LLVMBuildLoad2(
+                        ctx->builder, ir_get_llvm_type(ctx, vc->payload_type_id), pptr, "match.pay"
+                    );
+                    LLVMSetAlignment(ld, ir_align_u(pt->align));
+                    fg->local_vals[lid] = ld;
+                    ir_debug_declare_local(
+                        ctx, fg->cur_di_scope, fg->di_file, fg->sem_fn->source,
+                        loc, loc->type_id, ld, false
+                    );
+                }
+                if (v_is_tmp) {
+                    ir_emit_lifetime_end(ctx, vptr, vt->size);
+                }
             }
         }
     }
@@ -1763,7 +1731,90 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
             flush_expr_lifetimes_to(fg, expr_lt_mark);
             return;
         }
-        LLVMValueRef val = lower_expr(fg, stmt->data.set_stmt.rhs);
+        const SemanticExpr *rhs = stmt->data.set_stmt.rhs;
+        if (pt->kind == SEMANTIC_TYPE_VARIANT && ir_is_mem_agg(ctx, ptid)) {
+            const SemanticType *tag_t = &ctx->program->types.data[pt->data.variant_info.tag_type_id];
+            LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, pt->data.variant_info.tag_type_id);
+            if (rhs->kind == SEMANTIC_EXPR_CONST &&
+                rhs->data.const_val.kind == SEMANTIC_CONST_COMPOSITE &&
+                rhs->data.const_val.data.composite.elements.count == 0) {
+                uint32_t cidx = rhs->data.const_val.data.composite.variant_case_index;
+                const SemanticVariantCaseLayout *vc = &pt->data.variant_info.cases.data[cidx];
+                emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                flush_expr_lifetimes_to(fg, expr_lt_mark);
+                return;
+            }
+            if (rhs->kind == SEMANTIC_EXPR_COMPOSITE) {
+                uint32_t cidx = rhs->data.composite.variant_case_index;
+                const SemanticVariantCaseLayout *vc = &pt->data.variant_info.cases.data[cidx];
+                size_t icnt = rhs->data.composite.items.count;
+                if (icnt == 0) {
+                    emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                    LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                    LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                    flush_expr_lifetimes_to(fg, expr_lt_mark);
+                    return;
+                }
+                const SemanticExpr *item_expr = rhs->data.composite.items.data[0].value;
+                const SemanticType *pay_t = &ctx->program->types.data[vc->payload_type_id];
+                unsigned pay_al = ir_align_u(pay_t->align);
+                LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, pt->data.variant_info.payload_offset, 0);
+                if (is_uninit_expr(item_expr)) {
+                    emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                    LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                    LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                    flush_expr_lifetimes_to(fg, expr_lt_mark);
+                    return;
+                }
+                if (is_direct_zeroed_expr(item_expr)) {
+                    emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                    LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, dst, &poff, 1, "set.vpptr");
+                    LLVMBuildMemSet(
+                        ctx->builder, pptr, LLVMConstInt(ctx->i8_ty, 0, 0),
+                        LLVMConstInt(ctx->usize_ty, pay_t->size, 0), pay_al
+                    );
+                    LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                    LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                    flush_expr_lifetimes_to(fg, expr_lt_mark);
+                    return;
+                }
+                if (!ir_is_mem_agg(ctx, vc->payload_type_id)) {
+                    LLVMValueRef pv = lower_expr(fg, item_expr);
+                    if (pv == NULL || ctx->has_error) {
+                        fg->expr_lifetime_count = expr_lt_mark;
+                        return;
+                    }
+                    emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                    LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, dst, &poff, 1, "set.vpptr");
+                    LLVMValueRef st_p = LLVMBuildStore(ctx->builder, pv, pptr);
+                    LLVMSetAlignment(st_p, pay_al);
+                    LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                    LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                    flush_expr_lifetimes_to(fg, expr_lt_mark);
+                    return;
+                }
+                LLVMValueRef ptmp = ir_abi_create_entry_alloca(
+                    ctx, fg->llvm_fn, ir_get_llvm_type(ctx, vc->payload_type_id), pay_al, "set.vpay"
+                );
+                ir_emit_lifetime_start(ctx, ptmp, pay_t->size);
+                lower_expr_into(fg, item_expr, ptmp, pay_al);
+                if (block_is_terminated(ctx) || ctx->has_error) {
+                    fg->expr_lifetime_count = expr_lt_mark;
+                    return;
+                }
+                emit_debug_null_check(fg, stmt->data.set_stmt.lhs, dst, "null pointer write", stmt->data.set_stmt.op_span);
+                LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, dst, &poff, 1, "set.vpptr");
+                ir_emit_memcpy_typed(ctx, pptr, pay_al, ptmp, pay_al, pay_t->size);
+                ir_emit_lifetime_end(ctx, ptmp, pay_t->size);
+                LLVMValueRef st_tag = LLVMBuildStore(ctx->builder, LLVMConstInt(tag_ty, vc->tag_value, 0), dst);
+                LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
+                flush_expr_lifetimes_to(fg, expr_lt_mark);
+                return;
+            }
+        }
+        LLVMValueRef val = lower_expr(fg, rhs);
         if (val == NULL || ctx->has_error) {
             fg->expr_lifetime_count = expr_lt_mark;
             return;
@@ -1831,14 +1882,19 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
             fg->expr_lifetime_count = expr_lt_mark;
         }
 
+        bool is_ref = stmt->data.match_stmt.is_ref_projection;
         SemanticTypeId vtid = scrut_expr->type_id;
+        if (is_ref) {
+            emit_debug_null_check(fg, scrut_expr, base, "null pointer match", scrut_expr->span);
+            vtid = ctx->program->types.data[vtid].data.ref_info.pointee_type_id;
+        }
         const SemanticType *vt = &ctx->program->types.data[vtid];
         const SemanticType *tag_t = &ctx->program->types.data[vt->data.variant_info.tag_type_id];
         LLVMTypeRef tag_ty = ir_get_llvm_type(ctx, vt->data.variant_info.tag_type_id);
         bool v_is_mem = ir_is_mem_agg(ctx, vtid);
 
         LLVMValueRef tag = NULL;
-        if (v_is_mem) {
+        if (is_ref || v_is_mem) {
             tag = LLVMBuildLoad2(ctx->builder, tag_ty, base, "match.tag");
             LLVMSetAlignment(tag, ir_align_u(tag_t->align));
         } else {
@@ -1877,7 +1933,7 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
         bool any_falls = false;
         for (size_t i = 0; i < arm_count; ++i) {
             LLVMPositionBuilderAtEnd(ctx->builder, arm_bbs[i]);
-            lower_match_arm_body(fg, &stmt->data.match_stmt.arms.data[i], base, vtid, scrut_lts, scrut_lt_count);
+            lower_match_arm_body(fg, &stmt->data.match_stmt.arms.data[i], base, vtid, is_ref, scrut_lts, scrut_lt_count);
             if (!block_is_terminated(ctx)) {
                 any_falls = true;
                 LLVMBuildBr(ctx->builder, end_bb);

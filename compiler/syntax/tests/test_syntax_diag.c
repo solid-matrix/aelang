@@ -116,9 +116,8 @@ static void test_signature_and_expression_errors(void) {
     test_assert_err_str("let x:never;", SYNTAX_ERROR_EXPECTED_TYPE, 6, 6);
     test_assert_err_str("let never:T;", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 4, 4);
     test_assert_err_str("func f(){trap \"bad\";}", SYNTAX_ERROR_EXPECTED_SEMICOLON, 14, 14);
-    test_assert_err_str("let x:T=v as ::X.a;", SYNTAX_ERROR_EXPECTED_SEMICOLON, 16, 16);
+    test_assert_err_str("let x:T=v as ::X;", SYNTAX_ERROR_EXPECTED_SEMICOLON, 10, 10);
     test_assert_err_str("let x:T=v is V::X;", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 13, 13);
-    test_assert_err_str("let x:T=v as V::X;", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 13, 13);
     test_assert_err_str("func f(){match (v) { ::A {} }}", SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, 19, 19);
     test_assert_err_str("func f(){match (v) ::A, {}}", SYNTAX_ERROR_TRAILING_COMMA, 22, 23);
     test_assert_err_str("func f(){match (v) ::A as {}}", SYNTAX_ERROR_EXPECTED_IDENTIFIER, 26, 26);

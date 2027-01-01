@@ -20,7 +20,7 @@ func fixed_arena_alloc(a: &FixedArena, align: usize, len: usize, zeroed: bool): 
     if (aligned_res is ::Error) {
         return @null(&u8);
     }
-    let aligned_addr = aligned_res as ::Value;
+    let aligned_addr = aligned_res->value_or_trap();
     let rel_start = aligned_addr - base_addr;
     if (rel_start > buffer.len || len > buffer.len - rel_start) {
         return @null(&u8);

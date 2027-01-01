@@ -400,12 +400,10 @@ static void test_exprs(void) {
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_ADD, b->op);
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)b->right)->op);
 
-        r = test_parse_str(sm, arena, "e29.ae", "let x: T = a as ::A is ::B;", NULL);
+        r = test_parse_str(sm, arena, "e29.ae", "let x: T = a is ::A;", NULL);
         const SyntaxIsExpr *ie = (const SyntaxIsExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, ie->header.kind);
-        test_assert_ident(ie->case_name, "B", "e29 is case");
-        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, ie->expression->kind);
-        test_assert_ident(((const SyntaxAsExpr *)ie->expression)->case_name, "A", "e29 as case");
+        test_assert_ident(ie->case_name, "A", "e29 is case");
 
         r = test_parse_str(sm, arena, "e30.ae", "let x: T = foo.bar(42)[0];", NULL);
         const SyntaxIndexExpr *idx = (const SyntaxIndexExpr *)((const SyntaxLetDecl *)r.program->declarations.data[0])->initializer;
@@ -819,7 +817,7 @@ static void test_expression_boundaries(void) {
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_LOGICAL_NOT, ((const SyntaxUnaryExpr *)d->initializer)->op);
     d = (const SyntaxLetDecl *)parse_single_decl(
-        sm, arena, "dot.ae", "let x:T=(v as ::X).a;", SYNTAX_KIND_LET_DECL
+        sm, arena, "dot.ae", "let x:T=(a + b).a;", SYNTAX_KIND_LET_DECL
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_DOT_EXPR, d->initializer->kind);
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_PARENTHESIZED_EXPR, ((const SyntaxDotExpr *)d->initializer)->expression->kind);
@@ -838,19 +836,16 @@ static void test_operator_spans(void) {
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
     const SyntaxLetDecl *decl = (const SyntaxLetDecl *)parse_single_decl(
-        sm, arena, "operators.ae", "let x:T=f // comment\n (a) [i] as ::A is ::B != b;", SYNTAX_KIND_LET_DECL
+        sm, arena, "operators.ae", "let x:T=f // comment\n (a) [i] is ::B != b;", SYNTAX_KIND_LET_DECL
     );
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, decl->initializer->kind);
     const SyntaxBinaryExpr *binary = (const SyntaxBinaryExpr *)decl->initializer;
-    test_assert_span(binary->op_span, 44, 46, "!=");
+    test_assert_span(binary->op_span, 37, 39, "!=");
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, binary->left->kind);
     const SyntaxIsExpr *test = (const SyntaxIsExpr *)binary->left;
-    test_assert_span(test->op_span, 37, 39, "is");
-    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, test->expression->kind);
-    const SyntaxAsExpr *extract = (const SyntaxAsExpr *)test->expression;
-    test_assert_span(extract->op_span, 30, 32, "as");
-    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, extract->expression->kind);
-    const SyntaxIndexExpr *index = (const SyntaxIndexExpr *)extract->expression;
+    test_assert_span(test->op_span, 30, 32, "is");
+    TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_INDEX_EXPR, test->expression->kind);
+    const SyntaxIndexExpr *index = (const SyntaxIndexExpr *)test->expression;
     test_assert_span(index->op_span, 26, 27, "[");
     TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_CALL_EXPR, index->expression->kind);
     const SyntaxCallExpr *call = (const SyntaxCallExpr *)index->expression;
@@ -874,13 +869,13 @@ static void test_precedence_and_disambiguation_edges(void) {
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, d->initializer->kind);
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_UNARY_EXPR, ((const SyntaxIsExpr *)d->initializer)->expression->kind);
 
-        /* a as ::A * b parses as (a as ::A) * b */
+        /* a is ::A * b parses as (a is ::A) * b */
         d = (const SyntaxLetDecl *)parse_single_decl(
-            sm, arena, "p2.ae", "let x:T=a as ::A * b;", SYNTAX_KIND_LET_DECL
+            sm, arena, "p2.ae", "let x:T=a is ::A * b;", SYNTAX_KIND_LET_DECL
         );
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BINARY_EXPR, d->initializer->kind);
         TEST_ASSERT_EQUAL_INT(SYNTAX_OPERATOR_MULTIPLY, ((const SyntaxBinaryExpr *)d->initializer)->op);
-        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_AS_EXPR, ((const SyntaxBinaryExpr *)d->initializer)->left->kind);
+        TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_IS_EXPR, ((const SyntaxBinaryExpr *)d->initializer)->left->kind);
 
         /* a | b ^ c & d << e + f * g */
         d = (const SyntaxLetDecl *)parse_single_decl(

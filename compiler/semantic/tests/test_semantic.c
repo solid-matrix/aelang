@@ -952,7 +952,7 @@ static void test_semantic_expr_01_literals_ops_composite_narrow_set(void) {
         "    set p.x = 42;\n"
         "    let r: i32 = take_ro(p.x);\n"
         "    let v: Item = Item::Num{ r };\n"
-        "    if (v is ::Num) { return v as ::Num; }\n"
+        "    if (v is ::Num) { match (v) ::Num as n { return n; } ::Empty { return 0; } }\n"
         "    return 0;\n"
         "}\n";
     SemanticAnalyzeResult r = run_single_app(sm, ast, out, good, default_opts());
@@ -987,7 +987,6 @@ static void test_semantic_expr_01_literals_ops_composite_narrow_set(void) {
     assert_err_res(run_single_app(sm, ast, out, "func f(): u8 { return -1u8; }\n", default_opts()), SEMANTIC_ERROR_INVALID_OPERATOR_TYPES, "EXPR-01 -1u8");
     assert_err_res(run_single_app(sm, ast, out, "func f(p: &readonly i32) { set p = 1; }\n", default_opts()), SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, "EXPR-01 set readonly");
     assert_err_res(run_single_app(sm, ast, out, "func f(x: i32) { set x = 1; }\n", default_opts()), SEMANTIC_ERROR_INVALID_SET_TARGET, "EXPR-01 set value");
-    assert_err_res(run_single_app(sm, ast, out, "variant V: u8 { A }\nfunc f(v: V): i32 { return v as ::A; }\n", default_opts()), SEMANTIC_ERROR_INVALID_IS_OR_AS, "EXPR-01 as payloadless");
 
     ae_arena_destroy(out);
     ae_arena_destroy(ast);
@@ -2677,7 +2676,7 @@ static void test_semantic_edge_comprehensive_pass(void) {
             "    let tag = service::create_tag();\n"
             "    let acc = var 0u32;\n"
             "    match (tag) ::Val as v { set acc = v; } ::None {}\n"
-            "    if (tag is ::Val) { set acc = *acc + (tag as ::Val); }\n"
+            "    if (tag is ::Val) { set acc = *acc + 1u32; }\n"
             "    return service::consume(item) + id + mid + *acc;\n"
             "}\n",
             false
@@ -2818,7 +2817,7 @@ static void test_semantic_stage2_forward_const_types(void) {
         "    a: Array$[u8, Pair{ x = 2u, y = 3u }.x],\n"
         "    b: Array$[u8, @etoi(@bitcast(Wrap, 4u))],\n"
         "    c: Array$[u8, U{ n = 5u }.n],\n"
-        "    d: Array$[u8, (V::Val{ 6u } as ::Val)],\n"
+        "    d: Array$[u8, @itoi(usize, @bitcast(u8, V::Val{ 6u } is ::Val)) + 5u],\n"
         "}\n"
         "struct Pair { x: usize, y: usize }\n"
         "enum Wrap: usize { A = 16u }\n"
@@ -3256,12 +3255,11 @@ static void test_semantic_match_and_variant_shorthand(void) {
     SemanticOptions opts = default_opts();
 
     /* Positive: exhaustive match, multi-case, else, sibling binding reuse, generic variant,
-     * return completeness, loop break/continue, defer, const-eval is/as ::Case */
+     * reference projection (&V / &readonly V), return completeness, loop break/continue, defer, const-eval is ::Case */
     {
         const char *ok_src =
             "variant Tok: u8 { Eof, Num: i32, Plus, Minus, Ident: usize }\n"
             "let C_IS: bool = Tok::Num{ 7 } is ::Num;\n"
-            "let C_AS: i32 = Tok::Num{ 7 } as ::Num;\n"
             "func eval_tok(t: Tok): i32 {\n"
             "    match (t)\n"
             "    ::Num as n {\n"
@@ -3289,10 +3287,48 @@ static void test_semantic_match_and_variant_shorthand(void) {
             "        return -1;\n"
             "    }\n"
             "}\n"
+            "func mutate_tok_ref(p: &Tok) {\n"
+            "    match (p)\n"
+            "    ::Num as n {\n"
+            "        set n = *n + 10;\n"
+            "    }\n"
+            "    ::Ident as id {\n"
+            "        set id = *id + 1u;\n"
+            "    }\n"
+            "    else {}\n"
+            "}\n"
+            "func read_tok_ro(p: &readonly Tok): i32 {\n"
+            "    match (p)\n"
+            "    ::Num as n {\n"
+            "        return *n;\n"
+            "    }\n"
+            "    else {\n"
+            "        return 0;\n"
+            "    }\n"
+            "}\n"
             "func generic_match$[T](opt: Option$[T], fallback: T): T {\n"
             "    match (opt)\n"
             "    ::Some as val {\n"
             "        return val;\n"
+            "    }\n"
+            "    ::None {\n"
+            "        return fallback;\n"
+            "    }\n"
+            "}\n"
+            "func generic_match_ref$[T](opt: &Option$[T], replacement: T): bool {\n"
+            "    match (opt)\n"
+            "    ::Some as slot {\n"
+            "        set slot = replacement;\n"
+            "        return true;\n"
+            "    }\n"
+            "    ::None {\n"
+            "        return false;\n"
+            "    }\n"
+            "}\n"
+            "func generic_match_ro$[T](opt: &readonly Option$[T], fallback: T): T {\n"
+            "    match (opt)\n"
+            "    ::Some as slot {\n"
+            "        return *slot;\n"
             "    }\n"
             "    ::None {\n"
             "        return fallback;\n"
@@ -3311,24 +3347,35 @@ static void test_semantic_match_and_variant_shorthand(void) {
             "            continue;\n"
             "        }\n"
             "    }\n"
-            "    let g = generic_match$[i32](Option$[i32]::Some{ 5 }, 0);\n"
-            "    return *acc + g + C_AS;\n"
-            "}\n";
-        assert_ok_res(run_single_app(sm, ast, out, ok_src, opts), "match & is/as ::Case positive");
+            "    let o = var Option$[i32]::Some{ 5 };\n"
+            "    let _ok = generic_match_ref$[i32](o, 8);\n"
+            "    let g = generic_match$[i32](*o, 0) + generic_match_ro$[i32](o, 0);\n"
+            "    return *acc + g + (if_bool_i32(C_IS));\n"
+            "}\n"
+            "func if_bool_i32(b: bool): i32 { if (b) { return 1; } return 0; }\n";
+        assert_ok_res(run_single_app(sm, ast, out, ok_src, opts), "match value/ref & is ::Case positive");
     }
 
-    /* Negative: non-variant scrutinee (int, bool, &V reference, generic T) */
+    /* Negative: non-variant scrutinee (int, &&V, generic T) and non-readable ref (&writeonly / &noaccess) */
     assert_err_res(
         run_single_app(sm, ast, out, "func f(x: i32) { match (x) ::A {} }\n", opts),
         SEMANTIC_ERROR_INVALID_MATCH, "match on i32"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "variant V: u8 { A, B }\nfunc f(p: &V) { match (p) ::A {} ::B {} }\n", opts),
-        SEMANTIC_ERROR_INVALID_MATCH, "match rejects &V reference"
+        run_single_app(sm, ast, out, "variant V: u8 { A, B }\nfunc f(pp: &&V) { match (pp) ::A {} ::B {} }\n", opts),
+        SEMANTIC_ERROR_INVALID_MATCH, "match rejects &&V double reference"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "variant V: u8 { A, B }\nfunc f(p: &readonly V) { match (p) ::A {} ::B {} }\n", opts),
-        SEMANTIC_ERROR_INVALID_MATCH, "match rejects &readonly V reference"
+        run_single_app(sm, ast, out, "variant V: u8 { A, B }\nfunc f(p: &writeonly V) { match (p) ::A {} ::B {} }\n", opts),
+        SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, "match rejects &writeonly V"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "variant V: u8 { A, B }\nfunc f(p: &noaccess V) { match (p) ::A {} ::B {} }\n", opts),
+        SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, "match rejects &noaccess V"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "variant V: u8 { A: i32, B }\nfunc f(p: &readonly V) { match (p) ::A as x { set x = 1; } ::B {} }\n", opts),
+        SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, "match &readonly V projects &readonly payload"
     );
     assert_err_res(
         run_single_app(sm, ast, out, "func f$[T](x: T) { match (x) ::A {} }\n", opts),
@@ -3383,14 +3430,14 @@ static void test_semantic_match_and_variant_shorthand(void) {
         SEMANTIC_ERROR_MISSING_RETURN, "match arm falls through"
     );
 
-    /* Negative: is/as ::Case on ref, unknown case, payloadless as */
+    /* Negative: is ::Case on ref, unknown case */
     assert_err_res(
         run_single_app(sm, ast, out, "variant V: u8 { A: i32 }\nfunc f(p: &V): bool { return p is ::A; }\n", opts),
         SEMANTIC_ERROR_INVALID_IS_OR_AS, "is ::Case rejects &V"
     );
     assert_err_res(
-        run_single_app(sm, ast, out, "variant V: u8 { A: i32 }\nfunc f(p: &V): i32 { return p as ::A; }\n", opts),
-        SEMANTIC_ERROR_INVALID_IS_OR_AS, "as ::Case rejects &V"
+        run_single_app(sm, ast, out, "variant V: u8 { A: i32 }\nfunc f(p: &readonly V): bool { return p is ::A; }\n", opts),
+        SEMANTIC_ERROR_INVALID_IS_OR_AS, "is ::Case rejects &readonly V"
     );
     assert_err_res(
         run_single_app(sm, ast, out, "variant V: u8 { A: i32 }\nfunc f(v: V): bool { return v is ::Missing; }\n", opts),

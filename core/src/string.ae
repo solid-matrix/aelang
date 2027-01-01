@@ -168,7 +168,7 @@ func String::find(s: String, needle: String): Option$[usize] {
         if (found is ::None) {
             return Option$[usize]::None;
         }
-        let cand = *pos + (found as ::Some);
+        let cand = *pos + found->value_or_trap();
         if (Memory::equal_bytes(@offset(s.data, cand), needle.data, needle.len)) {
             return Option$[usize]::Some{ cand };
         }
@@ -367,7 +367,7 @@ func String::next_rune_lossy(s: String, pos: &usize): Option$[u32] {
     }
     let res = String::next_rune(s, pos);
     if (res is ::Value) {
-        return Option$[u32]::Some{ res as ::Value };
+        return Option$[u32]::Some{ res->value_or_trap() };
     }
     // Advance by maximal valid subpart of the ill-formed subsequence (Unicode §3.9)
     let rem = s.len - start;

@@ -223,9 +223,9 @@ func Reader::peek_exact(r: &Reader, count: usize): Result$[View$[u8]] {
         }
         let res = reader_fill_more(r);
         if (res is ::Error) {
-            return Result$[View$[u8]]::Error{ res as ::Error };
+            return Result$[View$[u8]]::Error{ res->error_or_trap() };
         }
-        if ((res as ::Value) == 0u) {
+        if (res->value_or_trap() == 0u) {
             return Result$[View$[u8]]::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
         }
     }
@@ -261,7 +261,7 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8]] {
                 delimiter
             );
             if (found is ::Some) {
-                let match_pos = *scan_from + (found as ::Some);
+                let match_pos = *scan_from + found->value_or_trap();
                 let start = *(r.pos);
                 let len = match_pos - start;
                 set r.pos = match_pos + 1u;
@@ -297,9 +297,9 @@ func Reader::take_until(r: &Reader, delimiter: u8): Result$[View$[u8]] {
         set scan_from = *(r.end);
         let res = reader_fill_more(r);
         if (res is ::Error) {
-            return Result$[View$[u8]]::Error{ res as ::Error };
+            return Result$[View$[u8]]::Error{ res->error_or_trap() };
         }
-        if ((res as ::Value) == 0u) {
+        if (res->value_or_trap() == 0u) {
             let start = *(r.pos);
             let fin_end = *(r.end);
             if (start >= fin_end) {
@@ -399,7 +399,7 @@ func Reader::read(r: &Reader, dst: Slice$[u8]): Result$[usize] {
     if (res is ::Error) {
         return res;
     }
-    let got = res as ::Value;
+    let got = res->value_or_trap();
     if (got == 0u) {
         return Result$[usize]::Value{ 0u };
     }
@@ -438,9 +438,9 @@ func Reader::skip(r: &Reader, count: usize): Status {
         while (*rem > 0u) {
             let peek_res = Reader::peek(r);
             if (peek_res is ::Error) {
-                return Status::Error{ peek_res as ::Error };
+                return Status::Error{ peek_res->error_or_trap() };
             }
-            let avail = peek_res as ::Value;
+            let avail = peek_res->value_or_trap();
             if (avail.len == 0u) {
                 return Status::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
             }
@@ -455,9 +455,9 @@ func Reader::skip(r: &Reader, count: usize): Status {
         let chunk = usize::min(*rem, 512u);
         let res = reader_fill_once(r, Slice$[u8]{ data = relay[0u], len = chunk });
         if (res is ::Error) {
-            return Status::Error{ res as ::Error };
+            return Status::Error{ res->error_or_trap() };
         }
-        let got = res as ::Value;
+        let got = res->value_or_trap();
         if (got == 0u) {
             return Status::Error{ Error::from_kind(ErrorKind::UnexpectedEnd) };
         }
@@ -473,15 +473,15 @@ func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
         while (true) {
             let peek_res = Reader::peek(r);
             if (peek_res is ::Error) {
-                return Result$[u64]::Error{ peek_res as ::Error };
+                return Result$[u64]::Error{ peek_res->error_or_trap() };
             }
-            let chunk = peek_res as ::Value;
+            let chunk = peek_res->value_or_trap();
             if (chunk.len == 0u) {
                 return Result$[u64]::Value{ *total };
             }
             let wst = Writer::write(w, chunk);
             if (wst is ::Error) {
-                return Result$[u64]::Error{ wst as ::Error };
+                return Result$[u64]::Error{ wst->error_or_trap() };
             }
             Reader::consume(r, chunk.len);
             set total = *total + @itoi(u64, chunk.len);
@@ -493,15 +493,15 @@ func Reader::copy_to(r: &Reader, w: &Writer): Result$[u64] {
     while (true) {
         let rres = Reader::read(r, relay_slice);
         if (rres is ::Error) {
-            return Result$[u64]::Error{ rres as ::Error };
+            return Result$[u64]::Error{ rres->error_or_trap() };
         }
-        let got = rres as ::Value;
+        let got = rres->value_or_trap();
         if (got == 0u) {
             return Result$[u64]::Value{ *total };
         }
         let wst = Writer::write(w, View$[u8]{ data = relay[0u], len = got });
         if (wst is ::Error) {
-            return Result$[u64]::Error{ wst as ::Error };
+            return Result$[u64]::Error{ wst->error_or_trap() };
         }
         set total = *total + @itoi(u64, got);
     }

@@ -1426,16 +1426,16 @@ static const SemanticExpr *check_index_expr(
     return e;
 }
 
-static const SemanticExpr *check_is_as_expr(
+static const SemanticExpr *check_is_expr(
     SemaContext *ctx,
     SemaFnCtx *fn_ctx,
     const SyntaxNode *node,
     SemanticTypeId *out_tid
 ) {
-    bool is_is = (node->kind == SYNTAX_KIND_IS_EXPR);
-    const SyntaxNode *lhs_node = is_is ? ((const SyntaxIsExpr *)node)->expression : ((const SyntaxAsExpr *)node)->expression;
-    const SyntaxIdentifier *case_ident = is_is ? ((const SyntaxIsExpr *)node)->case_name : ((const SyntaxAsExpr *)node)->case_name;
-    Span op_span = is_is ? ((const SyntaxIsExpr *)node)->op_span : ((const SyntaxAsExpr *)node)->op_span;
+    const SyntaxIsExpr *ie = (const SyntaxIsExpr *)node;
+    const SyntaxNode *lhs_node = ie->expression;
+    const SyntaxIdentifier *case_ident = ie->case_name;
+    Span op_span = ie->op_span;
 
     SemanticTypeId ltid = SEMANTIC_INVALID_ID;
     const SemanticExpr *lexpr = sema_check_expr(ctx, fn_ctx, lhs_node, &ltid, false);
@@ -1451,14 +1451,10 @@ static const SemanticExpr *check_is_as_expr(
         sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, case_ident->header.span);
         return NULL;
     }
-    if (!is_is && !sema_tid_is_valid(ptid)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, op_span);
-        return NULL;
-    }
-    *out_tid = is_is ? ctx->core_types.type_bool : ptid;
+    *out_tid = ctx->core_types.type_bool;
     if (fn_ctx->is_def_check) return NULL;
     SemanticExpr *e = alloc_expr(
-        ctx, fn_ctx, is_is ? SEMANTIC_EXPR_VARIANT_IS : SEMANTIC_EXPR_VARIANT_AS, *out_tid, node->span
+        ctx, fn_ctx, SEMANTIC_EXPR_VARIANT_IS, *out_tid, node->span
     );
     e->data.variant_op.base = lexpr;
     e->data.variant_op.case_index = cidx;
@@ -1777,8 +1773,7 @@ const SemanticExpr *sema_check_expr(
     case SYNTAX_KIND_INDEX_EXPR:
         return check_index_expr(ctx, fn_ctx, node, out_tid);
     case SYNTAX_KIND_IS_EXPR:
-    case SYNTAX_KIND_AS_EXPR:
-        return check_is_as_expr(ctx, fn_ctx, node, out_tid);
+        return check_is_expr(ctx, fn_ctx, node, out_tid);
     case SYNTAX_KIND_COMPOSITE_LITERAL_EXPR:
         return check_composite_expr(ctx, fn_ctx, node, out_tid);
     case SYNTAX_KIND_VAR_EXPR:

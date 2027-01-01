@@ -149,14 +149,14 @@ func test_duration_and_time() {
     // Duration arithmetic
     let sum = Duration::checked_add(Duration::from_milliseconds(700_u64), Duration::from_milliseconds(600_u64));
     t_assert(sum is ::Value, "dur add ok");
-    t_assert_eq$[Duration](sum as ::Value, Duration::from_milliseconds(1300_u64), "dur add val");
+    t_assert_eq$[Duration](sum->value_or_trap(), Duration::from_milliseconds(1300_u64), "dur add val");
     let sub = Duration::checked_sub(Duration::from_milliseconds(1300_u64), Duration::from_milliseconds(600_u64));
     t_assert(sub is ::Value, "dur sub ok");
-    t_assert_eq$[Duration](sub as ::Value, Duration::from_milliseconds(700_u64), "dur sub val");
+    t_assert_eq$[Duration](sub->value_or_trap(), Duration::from_milliseconds(700_u64), "dur sub val");
     let sub_un = Duration::checked_sub(Duration::from_seconds(1_u64), Duration::from_seconds(2_u64));
-    t_assert(sub_un is ::Error && (sub_un as ::Error).kind == ErrorKind::Underflow, "dur sub un");
+    t_assert(sub_un is ::Error && sub_un->error_or_trap().kind == ErrorKind::Underflow, "dur sub un");
     let add_ov = Duration::checked_add(Duration::from_seconds(u64::MAX), Duration::from_seconds(1_u64));
-    t_assert(add_ov is ::Error && (add_ov as ::Error).kind == ErrorKind::Overflow, "dur add ov");
+    t_assert(add_ov is ::Error && add_ov->error_or_trap().kind == ErrorKind::Overflow, "dur add ov");
     t_assert(Duration::is_zero(Duration::saturating_sub(Duration::from_seconds(1_u64), Duration::from_seconds(5_u64))), "dur sat sub");
     t_assert_eq$[u64](Duration::seconds(Duration::saturating_add(Duration::from_seconds(u64::MAX), Duration::from_seconds(1_u64))), u64::MAX, "dur sat add");
     t_assert(Duration::compare(Duration::from_milliseconds(100_u64), Duration::from_milliseconds(200_u64)) is ::Less, "dur cmp");
@@ -179,33 +179,33 @@ func test_duration_and_time() {
     t_assert(t_hash_of$[Time](t_pre) != t_hash_of$[Time](t_post), "time hash");
     let span = Time::duration_since(t_post, t_pre);
     t_assert(span is ::Value, "duration_since ok");
-    t_assert_eq$[Duration](span as ::Value, Duration::make(15_u64, 500_000_000_u32), "duration_since cross epoch");
+    t_assert_eq$[Duration](span->value_or_trap(), Duration::make(15_u64, 500_000_000_u32), "duration_since cross epoch");
     let span_un = Time::duration_since(t_pre, t_post);
-    t_assert(span_un is ::Error && (span_un as ::Error).kind == ErrorKind::Underflow, "duration_since un");
-    let t_add = Time::checked_add(t_pre, span as ::Value);
+    t_assert(span_un is ::Error && span_un->error_or_trap().kind == ErrorKind::Underflow, "duration_since un");
+    let t_add = Time::checked_add(t_pre, span->value_or_trap());
     t_assert(t_add is ::Value, "time add ok");
-    t_assert_eq_val$[Time](t_add as ::Value, t_post, "time add exact");
-    let t_sub = Time::checked_sub(t_post, span as ::Value);
+    t_assert_eq_val$[Time](t_add->value_or_trap(), t_post, "time add exact");
+    let t_sub = Time::checked_sub(t_post, span->value_or_trap());
     t_assert(t_sub is ::Value, "time sub ok");
-    t_assert_eq_val$[Time](t_sub as ::Value, t_pre, "time sub exact");
+    t_assert_eq_val$[Time](t_sub->value_or_trap(), t_pre, "time sub exact");
     let t_ov = Time::checked_add(Time::from_unix(i64::MAX, 0_u32), Duration::from_seconds(1_u64));
-    t_assert(t_ov is ::Error && (t_ov as ::Error).kind == ErrorKind::Overflow, "time add ov");
+    t_assert(t_ov is ::Error && t_ov->error_or_trap().kind == ErrorKind::Overflow, "time add ov");
     let t_un = Time::checked_sub(Time::from_unix(i64::MIN, 0_u32), Duration::from_seconds(1_u64));
-    t_assert(t_un is ::Error && (t_un as ::Error).kind == ErrorKind::Underflow, "time sub un");
+    t_assert(t_un is ::Error && t_un->error_or_trap().kind == ErrorKind::Underflow, "time sub un");
 }
 
 @test
 func test_seek_pos() {
     let s1 = SeekPos::resolve(SeekPos::Start{ 12_u64 }, 5_u64, 100_u64);
-    t_assert(s1 is ::Value && (s1 as ::Value) == 12_u64, "seek Start");
+    t_assert(s1 is ::Value && s1->value_or_trap() == 12_u64, "seek Start");
     let s2 = SeekPos::resolve(SeekPos::Current{ -3_i64 }, 5_u64, 100_u64);
-    t_assert(s2 is ::Value && (s2 as ::Value) == 2_u64, "seek Current -");
+    t_assert(s2 is ::Value && s2->value_or_trap() == 2_u64, "seek Current -");
     let s3 = SeekPos::resolve(SeekPos::End{ -10_i64 }, 5_u64, 100_u64);
-    t_assert(s3 is ::Value && (s3 as ::Value) == 90_u64, "seek End -");
+    t_assert(s3 is ::Value && s3->value_or_trap() == 90_u64, "seek End -");
     let s_un = SeekPos::resolve(SeekPos::Current{ -10_i64 }, 5_u64, 100_u64);
-    t_assert(s_un is ::Error && (s_un as ::Error).kind == ErrorKind::Underflow, "seek underflow");
+    t_assert(s_un is ::Error && s_un->error_or_trap().kind == ErrorKind::Underflow, "seek underflow");
     let s_ov = SeekPos::resolve(SeekPos::Current{ 1_i64 }, u64::MAX, 100_u64);
-    t_assert(s_ov is ::Error && (s_ov as ::Error).kind == ErrorKind::Overflow, "seek overflow");
+    t_assert(s_ov is ::Error && s_ov->error_or_trap().kind == ErrorKind::Overflow, "seek overflow");
     t_assert(SeekPos::equal(SeekPos::Start{ 5_u64 }, SeekPos::Start{ 5_u64 }), "seek eq");
     t_assert(t_hash_of$[SeekPos](SeekPos::Start{ 5_u64 }) != t_hash_of$[SeekPos](SeekPos::End{ 5_i64 }), "seek hash");
     t_assert_fmt$[SeekPos](SeekPos::Start{ 4_u64 }, "Start(4)", "seek fmt Start");
@@ -294,10 +294,10 @@ func test_variant_match_comprehensive() {
     // i=2 (Big -> +101 then defer +104), i=3 (Other -> else +1) => 217
     t_assert_eq$[u64](*defer_sum, 217_u64, "match loop defer continue else");
 
-    // 3. Match with break out of enclosing loop + chained `as ::Case`
+    // 3. Match with break out of enclosing loop + chained value_or_trap
     let nested = Result$[Option$[i32]]::Value{ Option$[i32]::Some{ 42 } };
-    t_assert(nested is ::Value && (nested as ::Value) is ::Some, "chained is ::Case");
-    t_assert_eq$[i32](nested as ::Value as ::Some, 42, "chained as ::Case");
+    t_assert(nested is ::Value && nested->value_or_trap() is ::Some, "chained is ::Case");
+    t_assert_eq$[i32](nested->value_or_trap()->value_or_trap(), 42, "chained value_or_trap");
 
     let broke_val = var 0;
     let k = var 0;
@@ -318,4 +318,89 @@ func test_variant_match_comprehensive() {
     }
     t_assert_eq$[i32](*broke_val, 77, "match break loop");
     t_assert_eq$[i32](*k, 3, "match break iteration");
+
+    // 4. Match reference projection (&Variant and &readonly Variant): in-place mutation + zero-copy read + @uninit init
+    let sample = var make_big_sample(20_u64);
+    match (sample)
+    ::Big as bp {
+        set bp.a = *bp.a + 100_u64;
+        set bp.d = *bp.d + 200_u64;
+    }
+    else {
+        t_assert(false, "expected Big");
+    }
+    let ro_sample: &readonly MatchSample = sample;
+    let ro_sum = var 0_u64;
+    match (ro_sample)
+    ::Big as bp {
+        set ro_sum = *bp.a + *bp.b + *bp.c + *bp.d;
+    }
+    else {
+        t_assert(false, "expected Big readonly");
+    }
+    // Original: 21+22+23+24 = 90; mutated +100 +200 = 390
+    t_assert_eq$[u64](*ro_sum, 390_u64, "match &Variant in-place mutate + &readonly read");
+
+    // Switch to Empty then @uninit Big and initialize fields in-place via match (sample)
+    set sample = MatchSample::Empty;
+    t_assert(*sample is ::Empty, "set big variant to Empty");
+    set sample = MatchSample::Big{ @uninit(BigPayload) };
+    match (sample)
+    ::Big as bp {
+        set bp.a = 1_u64;
+        set bp.b = 2_u64;
+        set bp.c = 3_u64;
+        set bp.d = 4_u64;
+    }
+    else {
+        t_assert(false, "expected Big after @uninit set");
+    }
+    t_assert_eq$[u64](classify_sample(*sample), 10_u64, "in-place init of @uninit variant payload");
+
+    // 5. Option / Result / ResultWith / Status / StatusWith *_or_trap + _ref + _readonly helpers
+    let opt_v = var Option$[i32]::Some{ 10 };
+    set opt_v->value_or_trap_ref() = 15;
+    t_assert_eq$[i32](*opt_v->value_or_trap_readonly(), 15, "Option value_or_trap_ref/readonly");
+    t_assert_eq$[i32]((*opt_v)->value_or_trap(), 15, "Option value_or_trap");
+
+    let res_v = var Result$[i32]::Value{ 20 };
+    set res_v->value_or_trap_ref() = 25;
+    t_assert_eq$[i32](*res_v->value_or_trap_readonly(), 25, "Result value_or_trap_ref/readonly");
+
+    let res_e = var Result$[i32]::Error{ Error::from_kind(ErrorKind::NotFound) };
+    set res_e->error_or_trap_ref() = Error::from_kind(ErrorKind::InvalidArgument);
+    t_assert(*res_e->error_or_trap_readonly().kind == ErrorKind::InvalidArgument, "Result error_or_trap_ref/readonly");
+
+    let rw_v = var ResultWith$[i32, u32]::Value{ 30 };
+    set rw_v->value_or_trap_ref() = 35;
+    t_assert_eq$[i32](*rw_v->value_or_trap_readonly(), 35, "ResultWith value_or_trap_ref/readonly");
+    let rw_e = var ResultWith$[i32, u32]::Error{ 7_u32 };
+    set rw_e->error_or_trap_ref() = 9_u32;
+    t_assert_eq$[u32](*rw_e->error_or_trap_readonly(), 9_u32, "ResultWith error_or_trap_ref/readonly");
+
+    let st_e = var Status::Error{ Error::from_kind(ErrorKind::Overflow) };
+    set st_e->error_or_trap_ref() = Error::from_kind(ErrorKind::Underflow);
+    t_assert(*st_e->error_or_trap_readonly().kind == ErrorKind::Underflow, "Status error_or_trap_ref/readonly");
+
+    let sw_e = var StatusWith$[u32]::Error{ 11_u32 };
+    set sw_e->error_or_trap_ref() = 13_u32;
+    t_assert_eq$[u32](*sw_e->error_or_trap_readonly(), 13_u32, "StatusWith error_or_trap_ref/readonly");
+}
+
+@test @expect_trap("Option::value_or_trap: expected Some")
+func test_option_value_or_trap_on_none() {
+    let o = Option$[i32]::None;
+    let _x = o->value_or_trap();
+}
+
+@test @expect_trap("Result::value_or_trap: expected Value")
+func test_result_value_or_trap_on_error() {
+    let r = Result$[i32]::Error{ Error::from_kind(ErrorKind::NotFound) };
+    let _x = r->value_or_trap();
+}
+
+@test @expect_trap("Result::error_or_trap: expected Error")
+func test_result_error_or_trap_on_value() {
+    let r = Result$[i32]::Value{ 1 };
+    let _e = r->error_or_trap();
 }

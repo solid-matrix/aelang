@@ -440,10 +440,11 @@ static void test_ir_type_01_five_targets_and_layouts(void) {
         "@const let G_OUTER: &readonly Outer = var @zeroed(Outer);\n"
         "func inspect(p: &readonly Outer): u32 {\n"
         "    let o: Outer = *p;\n"
-        "    if (o.msg is ::Big) {\n"
-        "        let a: Aligned16 = o.msg as ::Big;\n"
+        "    match (o.msg)\n"
+        "    ::Big as a {\n"
         "        return a.y + o.al.y;\n"
         "    }\n"
+        "    else {}\n"
         "    return @itoi(u32, o.tail[1u]);\n"
         "}\n";
 
@@ -888,9 +889,10 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         "@export(\"chk_ind_call\") func chk_ind_call(fp: &func(i32) cdecl: i32, x: i32) cdecl: i32 {\n"
         "    return fp(x);\n"
         "}\n"
-        "@export(\"chk_variant\") func chk_variant(x: i32) cdecl: i32 {\n"
-        "    let o: OptI = OptI::Some{ x };\n"
-        "    return o as ::Some;\n"
+        "@export(\"chk_match_ref\") func chk_match_ref(p: &readonly OptI) cdecl: i32 {\n"
+        "    match (p)\n"
+        "    ::Some as x { return *x; }\n"
+        "    ::None { return 0; }\n"
         "}\n"
         "@export(\"chk_never\") func chk_never() cdecl: i32 {\n"
         "    halt_ext();\n"
@@ -915,11 +917,12 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_TRUE(ci.ir.ok);
         StringView ir = ci.ir.output.llvm_ir;
 
-        /* Null checks emitted in DEBUG for deref, set, field, index, indirect call */
+        /* Null checks emitted in DEBUG for deref, set, field, index, match ref, indirect call */
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_deref_set[") && sv_contains(ir, "]: null pointer dereference"));
         TEST_ASSERT_TRUE(sv_contains(ir, "]: null pointer write"));
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_field[") && sv_contains(ir, "]: null pointer field projection"));
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: null pointer index projection"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "chk_match_ref[") && sv_contains(ir, "]: null pointer match"));
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_ind_call[") && sv_contains(ir, "]: null function call"));
 
         /* In chk_arr_ref: null check MUST precede bounds check */
@@ -932,7 +935,6 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
 
         /* Always-on checks */
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_variant[") && sv_contains(ir, "]: variant tag mismatch"));
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
 
         /* @zeroed(Padded) emits full-size (8 bytes) llvm.memset 0 */
@@ -961,9 +963,8 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_FALSE(sv_contains(ir, "null pointer"));
         TEST_ASSERT_FALSE(sv_contains(ir, "null function"));
 
-        /* Bounds, variant as, never return guard, and @zeroed memset RETAINED in RELEASE */
+        /* Bounds, never return guard, and @zeroed memset RETAINED in RELEASE */
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_variant[") && sv_contains(ir, "]: variant tag mismatch"));
         TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
         StringView z_fn = sv_extract_func_ir(ir, "@chk_zeroed(");
         TEST_ASSERT_TRUE(sv_contains(z_fn, "llvm.memset"));
@@ -1154,7 +1155,9 @@ static void test_ir_ffi_01_linkage_visibility_dynamic_split_globals(void) {
         "    let pr: PtrU = *PURE_U;\n"
         "    let wn: WrapArr = *RELOC_NESTED;\n"
         "    if (opq == @null(&readonly OpaqueExt)) { return 0; }\n"
-        "    return r + *(pu.p) + *(pv as ::Some) + @itoi(i32, pr.raw) + *(wn.arr[0u].u.p);\n"
+        "    let pv_v = var 0;\n"
+        "    match (pv) ::Some as sp { set pv_v = *sp; } ::None {}\n"
+        "    return r + *(pu.p) + *pv_v + @itoi(i32, pr.raw) + *(wn.arr[0u].u.p);\n"
         "}\n";
 
     TestUnitSpec dep_u[1] = {{"dep.ae", dep_src, false}};
@@ -1351,9 +1354,9 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let r1: StatusWith$[u32] = Atomic::cas_seq_cst_acquire$[u32](p32, 10u32, 20u32);\n"
         "    let r2: StatusWith$[u32] = Atomic::cas_weak_acq_rel_relaxed$[u32](p32, 20u32, 30u32);\n"
         "    let r1v: &u32 = var 0u32;\n"
-        "    if (r1 is ::Error) { set r1v = r1 as ::Error; }\n"
+        "    match (r1) ::Error as e { set r1v = e; } ::Success {}\n"
         "    let r2v: &u32 = var 0u32;\n"
-        "    if (r2 is ::Error) { set r2v = r2 as ::Error; }\n"
+        "    match (r2) ::Error as e { set r2v = e; } ::Success {}\n"
         "    // bool atomics\n"
         "    let bl: bool = Atomic::load_seq_cst$[bool](pb);\n"
         "    Atomic::store_relaxed$[bool](pb, bl);\n"
@@ -1366,7 +1369,7 @@ static void test_ir_intrinsic_01_all_21_intrinsics_and_full_core(void) {
         "    let psw: &u32 = Atomic::swap_acq_rel$[&u32](pp, p32);\n"
         "    let pcas: StatusWith$[&u32] = Atomic::cas_seq_cst_relaxed$[&u32](pp, psw, p32);\n"
         "    let _pr = var p32;\n"
-        "    if (pcas is ::Error) { set _pr = pcas as ::Error; }\n"
+        "    match (pcas) ::Error as e { set _pr = e; } ::Success {}\n"
         "    // Atomic fences, compiler fences & spin_loop\n"
         "    Atomic::fence_acquire();\n"
         "    Atomic::fence_release();\n"
@@ -1612,8 +1615,9 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
         "    return ResultWith$[Big64K, u32]::Value{ *b };\n"
         "}\n"
         "func read_big(r: ResultWith$[Big64K, u32]): u64 {\n"
-        "    let b: Big64K = r as ::Value;\n"
-        "    return b.words[0u] + @itoi(u64, b.len);\n"
+        "    match (r)\n"
+        "    ::Value as b { return b.words[0u] + @itoi(u64, b.len); }\n"
+        "    ::Error { return 0_u64; }\n"
         "}\n"
         "func unaligned_big(dst: &writeonly u8, src: &readonly u8) {\n"
         "    let b: Big64K = Memory::unaligned_load$[Big64K](src);\n"
@@ -2503,20 +2507,21 @@ static void test_ir_variant_layout_and_nrvo(void) {
             "    return Res16::Ok{ x };\n"
             "}\n"
             "func unwrap_opt_u64(o: OptU64): u64 {\n"
-            "    if (o is ::Some) { return o as ::Some; }\n"
-            "    return 0u64;\n"
+            "    match (o) ::Some as v { return v; } ::None { return 0u64; }\n"
             "}\n"
             "func use_outer(o: Outer): u64 {\n"
             "    let a = unwrap_opt_u64(o.opt);\n"
             "    let b = o.u.a;\n"
-            "    let c = @itoi(u64, o.ex as ::Exited);\n"
-            "    let d = *(*G_OPT_PTR as ::Some);\n"
+            "    let c = var 0u64;\n"
+            "    match (o.ex) ::Exited as code { set c = @itoi(u64, code); } else {}\n"
+            "    let d = var 0u64;\n"
+            "    match (G_OPT_PTR) ::Some as sp { set d = **sp; } ::None {}\n"
             "    let _n = *G_OPT_NONE;\n"
             "    let _oo = OverOpt::Some{ OverPay{ v = a } };\n"
             "    let _sa = SmallAlign::A{ Align8Byte{ b = 1u8 } };\n"
             "    let _pt = PaddedTail::Some{ 2u8 };\n"
             "    let _uo = UnitOnly::B;\n"
-            "    return a + b + c + d;\n"
+            "    return a + b + *c + *d;\n"
             "}\n"
             "func cas_probe(p: &u64, exp: u64, des: u64): core::StatusWith$[u64] {\n"
             "    return core::Atomic::cas_acq_rel_acquire$[u64](p, exp, des);\n"
@@ -3108,10 +3113,11 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         "    let _any = core::SimdMask$[f32, 4u]::any(m);\n"
         "    let nb = NumBits{ i = *G_CONST };\n"
         "    let ex = Expr::Pair{ big };\n"
-        "    if (ex is ::Pair) {\n"
-        "        let p = ex as ::Pair;\n"
+        "    match (ex)\n"
+        "    ::Pair as p {\n"
         "        set acc = *acc + p.b + nb.i;\n"
         "    }\n"
+        "    else {}\n"
         "    return *acc;\n"
         "}\n"
         "@entry func main() {\n"
@@ -3687,8 +3693,8 @@ static void test_ir_stress_globals_reloc_layouts_and_overalign(void) {
         "    let fn_val = **G_FIELD_BEFORE;\n"
         "    let acc = var @itoi(u64, o.o.x + o.u.a + o.arr[idx % 2u].x + fn_val + (*G_OVER_ARR)[idx % 3u].x);\n"
         "    if (wt is ::C && uo is ::Y) { set acc = *acc + 1u64; }\n"
-        "    if (dov is ::Val) { set acc = *acc + @itoi(u64, dov as ::Val); }\n"
-        "    if (op is ::Item) { set acc = *acc + @itoi(u64, (op as ::Item).x); }\n"
+        "    match (dov) ::Val as v { set acc = *acc + @itoi(u64, v); } else {}\n"
+        "    match (op) ::Item as it { set acc = *acc + @itoi(u64, it.x); } else {}\n"
         "    set G_OVER32.b = *(G_OVER32.b) + 1u64;\n"
         "    if (p1 == p2) { set acc = *acc + @itoi(u64, *(p1.n)); }\n"
         "    return *acc + *(G_OVER32.b);\n"
@@ -4339,6 +4345,27 @@ static void test_ir_variant_match_switch_and_lifetimes(void) {
         "        }\n"
         "    }\n"
         "    return *sum;\n"
+        "}\n"
+        "@export(\"match_ref_mutate\") func match_ref_mutate(p: &Packet, ro: &readonly Packet) cdecl: u64 {\n"
+        "    let acc = var 0_u64;\n"
+        "    match (p)\n"
+        "    ::Big as bp {\n"
+        "        set bp.a = *bp.a + 1_u64;\n"
+        "        set acc = *acc + *bp.a;\n"
+        "    }\n"
+        "    ::Small as sp {\n"
+        "        set sp = *sp + 1_u32;\n"
+        "        set acc = *acc + @itoi(u64, *sp);\n"
+        "    }\n"
+        "    else {}\n"
+        "    match (ro)\n"
+        "    ::Big as bp {\n"
+        "        set acc = *acc + *bp.d;\n"
+        "    }\n"
+        "    else {}\n"
+        "    set p = Packet::Empty;\n"
+        "    set p = Packet::Big{ @uninit(Big32) };\n"
+        "    return *acc;\n"
         "}\n";
 
     /* O0 IR check with debug info (DWARF on Linux + CodeView on Windows) & O2 optimization */
@@ -4360,6 +4387,10 @@ static void test_ir_variant_match_switch_and_lifetimes(void) {
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.unreach"));
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "match.else"));
             TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "name: \"bp\""));
+            StringView mr_fn = sv_extract_func_ir(ci.ir.output.llvm_ir, "@match_ref_mutate(");
+            TEST_ASSERT_TRUE(sv_contains(mr_fn, "null.trap"));
+            TEST_ASSERT_TRUE(sv_contains(mr_fn, "getelementptr inbounds i8, ptr"));
+            TEST_ASSERT_FALSE_MESSAGE(sv_contains(mr_fn, "llvm.memcpy"), "ref match and tag-only set must not copy whole variant");
         }
         destroy_compiled_ir(&ci);
     }

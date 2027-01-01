@@ -5,6 +5,72 @@ variant Result$[T]: u8 {
 }
 
 @public
+func Result$[T]::value_or_trap(res: Result$[T]): T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("Result::value_or_trap: expected Value");
+    }
+}
+
+@public
+func Result$[T]::value_or_trap_ref(res: &Result$[T]): &T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("Result::value_or_trap_ref: expected Value");
+    }
+}
+
+@public
+func Result$[T]::value_or_trap_readonly(res: &readonly Result$[T]): &readonly T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("Result::value_or_trap_readonly: expected Value");
+    }
+}
+
+@public
+func Result$[T]::error_or_trap(res: Result$[T]): Error {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("Result::error_or_trap: expected Error");
+    }
+}
+
+@public
+func Result$[T]::error_or_trap_ref(res: &Result$[T]): &Error {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("Result::error_or_trap_ref: expected Error");
+    }
+}
+
+@public
+func Result$[T]::error_or_trap_readonly(res: &readonly Result$[T]): &readonly Error {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("Result::error_or_trap_readonly: expected Error");
+    }
+}
+
+@public
 func Result$[T]::equal(left: Result$[T], right: Result$[T]): bool
     require T::equal(T, T): bool
 {
@@ -80,6 +146,72 @@ func Result$[T]::format(res: Result$[T], w: &Writer, spec: String): Status
 variant ResultWith$[T, E]: u8 {
     Value: T,
     Error: E,
+}
+
+@public
+func ResultWith$[T, E]::value_or_trap(res: ResultWith$[T, E]): T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("ResultWith::value_or_trap: expected Value");
+    }
+}
+
+@public
+func ResultWith$[T, E]::value_or_trap_ref(res: &ResultWith$[T, E]): &T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("ResultWith::value_or_trap_ref: expected Value");
+    }
+}
+
+@public
+func ResultWith$[T, E]::value_or_trap_readonly(res: &readonly ResultWith$[T, E]): &readonly T {
+    match (res)
+    ::Value as val {
+        return val;
+    }
+    ::Error {
+        trap("ResultWith::value_or_trap_readonly: expected Value");
+    }
+}
+
+@public
+func ResultWith$[T, E]::error_or_trap(res: ResultWith$[T, E]): E {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("ResultWith::error_or_trap: expected Error");
+    }
+}
+
+@public
+func ResultWith$[T, E]::error_or_trap_ref(res: &ResultWith$[T, E]): &E {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("ResultWith::error_or_trap_ref: expected Error");
+    }
+}
+
+@public
+func ResultWith$[T, E]::error_or_trap_readonly(res: &readonly ResultWith$[T, E]): &readonly E {
+    match (res)
+    ::Error as err {
+        return err;
+    }
+    ::Value {
+        trap("ResultWith::error_or_trap_readonly: expected Error");
+    }
 }
 
 @public

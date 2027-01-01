@@ -704,14 +704,6 @@ static void fmt_expr(FmtCtx *f, const SyntaxNode *node, uint32_t indent, uint32_
         break;
     }
 
-    case SYNTAX_KIND_AS_EXPR: {
-        const SyntaxAsExpr *ae = (const SyntaxAsExpr *)node;
-        fmt_expr(f, ae->expression, indent, bin_chain_indent, false);
-        buf_puts(&f->out, " as ::");
-        buf_put_sv(&f->out, ae->case_name->value);
-        break;
-    }
-
     case SYNTAX_KIND_DOT_EXPR: {
         const SyntaxDotExpr *de = (const SyntaxDotExpr *)node;
         fmt_expr(f, de->expression, indent, bin_chain_indent, false);

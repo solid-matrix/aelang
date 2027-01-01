@@ -5,9 +5,9 @@ func test_allocator_and_fixed_arena() {
     // Allocator::failing
     let fail_a = Allocator::failing();
     let f_raw = Allocator::alloc_raw(fail_a, 16u, 8u);
-    t_assert(f_raw is ::Error && (f_raw as ::Error).kind == ErrorKind::OutOfMemory, "failing alloc_raw");
+    t_assert(f_raw is ::Error && f_raw->error_or_trap().kind == ErrorKind::OutOfMemory, "failing alloc_raw");
     let f_zero = Allocator::alloc_raw(fail_a, 0u, 8u);
-    t_assert(f_zero is ::Value && (f_zero as ::Value) == @null(&u8), "alloc_raw 0 -> null");
+    t_assert(f_zero is ::Value && f_zero->value_or_trap() == @null(&u8), "alloc_raw 0 -> null");
     Allocator::free_raw(fail_a, @null(&u8), 0u, 8u);
 
     // FixedArena + Allocator raw & typed operations
@@ -21,7 +21,7 @@ func test_allocator_and_fixed_arena() {
     // alloc_raw with alignment 64
     let r1 = Allocator::alloc_raw_zeroed(a, 32u, 64u);
     t_assert(r1 is ::Value, "alloc_raw_zeroed ok");
-    let p1 = r1 as ::Value;
+    let p1 = r1->value_or_trap();
     t_assert(Memory::is_aligned(@bitcast(usize, p1), 64u), "alloc_raw 64B aligned");
     t_assert_eq$[u8](*p1, 0_u8, "alloc_raw_zeroed byte 0");
 
@@ -33,13 +33,13 @@ func test_allocator_and_fixed_arena() {
 
     // realloc_raw: new_len == 0 frees & returns null
     let rr = Allocator::realloc_raw(a, p1, 16u, 0u, 64u);
-    t_assert(rr is ::Value && (rr as ::Value) == @null(&u8), "realloc_raw 0");
+    t_assert(rr is ::Value && rr->value_or_trap() == @null(&u8), "realloc_raw 0");
 
     // Typed alloc / resize / realloc / free + rewind / reset + FixedArena::from_slice
     let mark = FixedArena::used(arena);
     let tr = Allocator::alloc_zeroed$[u64](a, 4u);
     t_assert(tr is ::Value, "alloc_zeroed u64");
-    let tp = tr as ::Value;
+    let tp = tr->value_or_trap();
     set @offset(tp, 0i) = 11_u64;
     set @offset(tp, 3i) = 44_u64;
     t_assert(Allocator::resize$[u64](a, tp, 4u, 6u), "typed resize grow");
@@ -47,7 +47,7 @@ func test_allocator_and_fixed_arena() {
     t_assert(Allocator::resize$[u64](a, tp, 6u, 4u), "typed resize shrink");
     let tr2 = Allocator::realloc$[u64](a, tp, 4u, 8u);
     t_assert(tr2 is ::Value, "realloc u64 grow");
-    let tp2 = tr2 as ::Value;
+    let tp2 = tr2->value_or_trap();
     t_assert_eq$[u64](*@offset(tp2, 0i), 11_u64, "realloc preserved 0");
     t_assert_eq$[u64](*@offset(tp2, 3i), 44_u64, "realloc preserved 3");
     Allocator::free$[u64](a, tp2, 8u);
@@ -74,12 +74,12 @@ func test_allocator_and_fixed_arena() {
 
     let u1_res = Allocator::alloc_raw(ua, 32u, 16u);
     t_assert(u1_res is ::Value, "unaligned alloc u1");
-    let u1 = u1_res as ::Value;
+    let u1 = u1_res->value_or_trap();
     t_assert(Memory::is_aligned(@bitcast(usize, u1), 16u), "u1 16B aligned");
     t_assert(Allocator::resize_raw(ua, u1, 32u, 64u, 16u), "u1 resize grow");
     let u2_res = Allocator::alloc_raw(ua, 24u, 8u);
     t_assert(u2_res is ::Value, "unaligned alloc u2");
-    let u2 = u2_res as ::Value;
+    let u2 = u2_res->value_or_trap();
     Allocator::free_raw(ua, u2, 24u, 8u);
     t_assert(FixedArena::used(uarena) >= 64u, "u1 still live after freeing u2");
     Allocator::free_raw(ua, u1, 64u, 16u);
@@ -87,7 +87,7 @@ func test_allocator_and_fixed_arena() {
 
     // Overflow in typed alloc count * @sizeof(T)
     let ov = Allocator::alloc$[u64](a, usize::MAX);
-    t_assert(ov is ::Error && (ov as ::Error).kind == ErrorKind::OutOfMemory, "alloc count ov");
+    t_assert(ov is ::Error && ov->error_or_trap().kind == ErrorKind::OutOfMemory, "alloc count ov");
 }
 
 @test @expect_trap("Allocator: invalid argument")
@@ -116,7 +116,7 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     // Empty as_cstring does zero allocation
     let cs0 = Buffer::as_cstring(b);
-    t_assert(cs0 is ::Value && *(cs0 as ::Value) == b'\0', "empty as_cstring");
+    t_assert(cs0 is ::Value && *cs0->value_or_trap() == b'\0', "empty as_cstring");
     t_assert_eq$[usize](*(tracker.live_allocs), 0u, "empty as_cstring zero alloc");
 
     // push_byte, push_rune, push_string, self-aliasing push_view across growth!
@@ -137,12 +137,12 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert_eq$[u8](*Buffer::at(b, 0u), b'h', "buf at 0");
     t_assert(Buffer::put(b, 0u, b'H') is ::Success, "buf put 0");
     let rep = Buffer::replace(b, 0u, b'h');
-    t_assert(rep is ::Value && (rep as ::Value) == b'H', "buf replace");
+    t_assert(rep is ::Value && rep->value_or_trap() == b'H', "buf replace");
     let g_ok = Buffer::get(b, 0u);
-    t_assert(g_ok is ::Value && (g_ok as ::Value) == b'h', "buf get");
+    t_assert(g_ok is ::Value && g_ok->value_or_trap() == b'h', "buf get");
     t_assert(Buffer::get(b, 999u) is ::Error, "buf get oob");
     let popped = Buffer::pop_byte(b);
-    t_assert(popped is ::Some && (popped as ::Some) == b'!', "buf pop_byte");
+    t_assert(popped is ::Some && popped->value_or_trap() == b'!', "buf pop_byte");
 
     // truncate, resize, shrink_to_fit, as_cstring, embedded NUL check
     Buffer::truncate(b, 3u);
@@ -154,10 +154,10 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     let cs1 = Buffer::as_cstring(b);
     t_assert(cs1 is ::Value, "buf as_cstring ok");
-    t_assert_eq$[String](String::from_cstring(cs1 as ::Value), "hi **", "buf as_cstring val");
+    t_assert_eq$[String](String::from_cstring(cs1->value_or_trap()), "hi **", "buf as_cstring val");
     t_assert(Buffer::push_byte(b, b'\0') is ::Success, "push embedded NUL");
     let cs_bad = Buffer::as_cstring(b);
-    t_assert(cs_bad is ::Error && (cs_bad as ::Error).kind == ErrorKind::InvalidData, "as_cstring interior NUL");
+    t_assert(cs_bad is ::Error && cs_bad->error_or_trap().kind == ErrorKind::InvalidData, "as_cstring interior NUL");
 
     // Buffer::as_writer streaming, Buffer::write, Buffer::as_slice, reserve / reserve_exact, allocator
     Buffer::clear(b);
@@ -166,7 +166,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     t_assert(w->write_fmt$[f64](3.25_f64, "") is ::Success, "buf writer f64");
     t_assert_eq$[String](Buffer::as_string(b), "val=3.25", "buf writer output");
     let bw = Buffer::write(b, String::as_view("!"));
-    t_assert(bw is ::Value && (bw as ::Value) == 1u, "Buffer::write");
+    t_assert(bw is ::Value && bw->value_or_trap() == 1u, "Buffer::write");
     let bsl = Buffer::as_slice(b);
     t_assert_eq$[usize](bsl.len, 9u, "Buffer::as_slice len");
     set Slice$[u8]::at(bsl, 0u) = b'V';
@@ -178,7 +178,7 @@ func test_buffer_lifecycle_and_zero_leak() {
     // new_with_cap, new_from_view, new_from_string & idempotent destroy -> 0 live allocs & 0 live bytes!
     let b_cap_res = Buffer::new_with_cap(b_alloc, 64u);
     t_assert(b_cap_res is ::Value, "new_with_cap ok");
-    let b_cap = var b_cap_res as ::Value;
+    let b_cap = var b_cap_res->value_or_trap();
     t_assert(Buffer::is_empty(b_cap) && Buffer::cap(b_cap) == 64u, "new_with_cap state");
 
     // STD-19d: push_byte & self-aliasing push_view fast paths within existing capacity (zero realloc)
@@ -197,12 +197,12 @@ func test_buffer_lifecycle_and_zero_leak() {
 
     let b_v_res = Buffer::new_from_view(alloc, String::as_view("view_src"));
     t_assert(b_v_res is ::Value, "new_from_view ok");
-    let b_v = var b_v_res as ::Value;
+    let b_v = var b_v_res->value_or_trap();
     t_assert_eq$[String](Buffer::as_string(b_v), "view_src", "new_from_view val");
 
     let b2_res = Buffer::new_from_string(alloc, "copy me");
     t_assert(b2_res is ::Value, "new_from_string ok");
-    let b2 = var b2_res as ::Value;
+    let b2 = var b2_res->value_or_trap();
     t_assert_eq$[String](Buffer::as_string(b2), "copy me", "new_from_string val");
 
     Buffer::destroy(b);
@@ -216,6 +216,6 @@ func test_buffer_lifecycle_and_zero_leak() {
     // OOM check on failing allocator
     let bf = var Buffer::new(Allocator::failing());
     let oom = Buffer::push_string(bf, "boom");
-    t_assert(oom is ::Error && (oom as ::Error).kind == ErrorKind::OutOfMemory, "buffer OOM");
+    t_assert(oom is ::Error && oom->error_or_trap().kind == ErrorKind::OutOfMemory, "buffer OOM");
     Buffer::destroy(bf);
 }
