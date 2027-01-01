@@ -950,6 +950,12 @@ SemanticFunctionId sema_instantiate_func(
                        intr.kind == SEMANTIC_INTRINSIC_SIMD_MASK_FROM_HALVES) {
                 intr.aux_type_id = (pcount >= 1u) ? ptids[0] : SEMANTIC_INVALID_ID;
             }
+        } else if (intr.kind == SEMANTIC_INTRINSIC_SIMD_FMA ||
+                   intr.kind == SEMANTIC_INTRINSIC_SIMD_FLOOR ||
+                   intr.kind == SEMANTIC_INTRINSIC_SIMD_CEIL ||
+                   intr.kind == SEMANTIC_INTRINSIC_SIMD_TRUNC ||
+                   intr.kind == SEMANTIC_INTRINSIC_SIMD_ROUND_EVEN) {
+            intr.target_type_id = rtid;
         } else if (func_arg_count == 1 && !func_args[0].is_const) {
             intr.target_type_id = func_args[0].type_id;
         }

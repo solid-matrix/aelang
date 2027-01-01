@@ -103,26 +103,6 @@ func Simd$[T, N]::mul_add(a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$
     require (@is_type(T, f32, f64));
 
 @public @intrinsic
-func Simd$[T, N]::fma(a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
-func Simd$[T, N]::floor(value: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
-func Simd$[T, N]::ceil(value: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
-func Simd$[T, N]::trunc(value: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
-func Simd$[T, N]::round_even(value: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
 func Simd$[T, N]::is_nan(value: Simd$[T, N]): SimdMask$[T, N]
     require (@is_type(T, f32, f64));
 
