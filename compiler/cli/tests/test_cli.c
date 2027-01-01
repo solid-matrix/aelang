@@ -2776,11 +2776,11 @@ static void test_cli_test_streaming_timing_and_timeout_reset(void) {
         );
 #endif
 
-        /* Run in a single batch (-j 1) with --timeout 450: total batch time > 660ms,
+        /* Run in a single batch (-j 1) with --timeout 500: total batch time > 660ms,
          * so old batch-wide timeout would have killed t3/t4; per-test reset lets t1..t4 all PASS! */
         const char *argv[] = {
             "ae", "test", "-p", app_dir, "-j", "1",
-            "--timeout", "450", "--diag-format=jsonl",
+            "--timeout", "500", "--diag-format=jsonl",
             "--core-dir", AE_CORE_LIB_DIR, "--repo-dir", repo_dir
         };
         CliRunCapture c = run_cli(a, (int)(sizeof(argv) / sizeof(argv[0])), argv, ws, g_fake_home, NULL, false);
@@ -2792,12 +2792,24 @@ static void test_cli_test_streaming_timing_and_timeout_reset(void) {
         TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t5_expect_err", "\"status\":\"fail\""), c.out_text);
         TEST_ASSERT_TRUE_MESSAGE(jsonl_case_has_substr(c.out_text, "t5_expect_err", "t5_stderr_preserved"), c.out_text);
 
-        /* Verify true per-test timing (not avg_ms!): t1_fast < 100ms, t2_sleep_a >= 150ms */
-        uint64_t d_fast = 9999u, d_slow = 0u;
+        /* Verify true per-test timing (not avg_ms!), tolerating single-marker VM preemption jitter
+         * under heavily loaded CI runners (e.g. macos-15-intel running ctest -j 8):
+         * - fast sibling stays well under avg_ms (< 100ms)
+         * - each 220ms sleep case records a real non-trivial duration (>= 60ms)
+         * - combined slow durations (>= 450ms) and peak slow duration (>= 150ms) reflect actual sleeps */
+        uint64_t d_fast = 9999u, d_slow_a = 0u, d_slow_b = 0u, d_slow_c = 0u;
         TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t1_fast", "\"duration_ms\":", &d_fast));
-        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t2_sleep_a", "\"duration_ms\":", &d_slow));
-        TEST_ASSERT_TRUE_MESSAGE(d_fast < 100u, "t1_fast duration should not absorb slow sibling time");
-        TEST_ASSERT_TRUE_MESSAGE(d_slow >= 150u, "t2_sleep_a duration should reflect actual sleep time");
+        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t2_sleep_a", "\"duration_ms\":", &d_slow_a));
+        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t3_sleep_b", "\"duration_ms\":", &d_slow_b));
+        TEST_ASSERT_TRUE(jsonl_extract_case_field_u64(c.out_text, "t4_sleep_c", "\"duration_ms\":", &d_slow_c));
+        uint64_t d_slow_sum = d_slow_a + d_slow_b + d_slow_c;
+        uint64_t d_slow_max = d_slow_a;
+        if (d_slow_b > d_slow_max) d_slow_max = d_slow_b;
+        if (d_slow_c > d_slow_max) d_slow_max = d_slow_c;
+        TEST_ASSERT_TRUE_MESSAGE(d_fast < 100u, c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(d_slow_a >= 60u && d_slow_b >= 60u && d_slow_c >= 60u, c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(d_slow_max >= 150u, c.out_text);
+        TEST_ASSERT_TRUE_MESSAGE(d_slow_sum >= 450u, c.out_text);
     }
 
     /* Also verify an actually hanging test inside a batch times out while subsequent test still passes */

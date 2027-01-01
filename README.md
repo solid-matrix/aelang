@@ -17,7 +17,7 @@ A deterministic, zero-magic systems programming language where every line can be
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-0f766e?style=flat-square)](#supported-targets)
 [![Status](https://img.shields.io/badge/status-early%20alpha-b45309?style=flat-square)](#project-status)
 
-[Quick Start](#quick-start) · [Language Tour](doc/tour.md) · [Why aelang](#why-aelang) · [Targets](#supported-targets) · [Performance](#performance) · [Ecosystem](#ecosystem) · [Build from Source](doc/building-from-source.md)
+[Quick Start](#quick-start) · [Language Tour](doc/tour.md) · [Language Spec](doc/spec.md) · [Why aelang](#why-aelang) · [Targets](#supported-targets) · [Performance](#performance) · [Ecosystem](#ecosystem) · [Build from Source](doc/building-from-source.md)
 
 </div>
 
@@ -231,6 +231,7 @@ See [Building from Source](doc/building-from-source.md) for prerequisites, stati
 
 - [Getting Started](doc/getting-started.md) — installation, project workflow, cross-compilation, and official libraries
 - [Language Tour](doc/tour.md) — a 10-minute walkthrough of aelang's syntax, memory model, permissions, `match`, generics, SIMD, and C FFI
+- [Language Specification](doc/spec.md) — authoritative reference for grammar, static semantics, memory & concurrency models, FFI, and `core` contracts
 - [Building from Source](doc/building-from-source.md) — prerequisites, CMake presets, release builds, and test suites
 - [Contributing](CONTRIBUTING.md) — development workflow, formatting, and verification guidelines
 
