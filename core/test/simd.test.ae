@@ -265,7 +265,7 @@ func test_simd_int_arith_bitwise_shifts() {
 @test
 func test_simd_float_ieee_semantics() {
     let a = Simd$[f32, 4u]::from_array(Array$[f32, 4u]{ 4.0_f32, 9.0_f32, 16.0_f32, 25.0_f32 });
-    let s = Simd$[f32, 4u]::sqrt(a);
+    let s = Intrinsics::simd_sqrt$[f32, 4u](a);
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 0u), 2.0_f32, "sqrt[0]");
     t_assert_eq$[f32](Simd$[f32, 4u]::extract(s, 3u), 5.0_f32, "sqrt[3]");
 

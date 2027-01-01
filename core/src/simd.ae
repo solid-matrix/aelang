@@ -95,10 +95,6 @@ func Simd$[T, N]::div(left: Simd$[T, N], right: Simd$[T, N]): Simd$[T, N]
     require (@is_type(T, f32, f64));
 
 @public @intrinsic
-func Simd$[T, N]::sqrt(value: Simd$[T, N]): Simd$[T, N]
-    require (@is_type(T, f32, f64));
-
-@public @intrinsic
 func Simd$[T, N]::mul_add(a: Simd$[T, N], b: Simd$[T, N], c: Simd$[T, N]): Simd$[T, N]
     require (@is_type(T, f32, f64));
 

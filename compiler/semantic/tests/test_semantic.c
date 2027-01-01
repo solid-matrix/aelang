@@ -2158,11 +2158,11 @@ static void test_semantic_simd_and_mask(void) {
         const char *ok_src =
             "@const let C_VEC: &readonly Simd$[u8, 16u] = var @zeroed(Simd$[u8, 16u]);\n"
             "@const let C_MASK: &readonly SimdMask$[u32, 4u] = var @zeroed(SimdMask$[u32, 4u]);\n"
-            "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
+            "func run_div$[V](x: V, y: V): V require V::div(V, V): V { return V::div(x, y); }\n"
             "func demo(a: Simd$[f32, 8u], b: Simd$[f32, 8u]): f32 {\n"
             "    let c = Simd$[f32, 8u]::mul_add(a, b, Simd$[f32, 8u]::splat(1.0_f32));\n"
             "    let lo = Simd$[f32, 8u]::low_half(c);\n"
-            "    let s = run_sqrt$[Simd$[f32, 4u]](lo);\n"
+            "    let s = run_div$[Simd$[f32, 4u]](lo, Simd$[f32, 4u]::splat(2.0_f32));\n"
             "    let big = Simd$[f32, 16u]::from_halves(c, c);\n"
             "    let m = @bitcast(SimdMask$[u32, 4u], Array$[u32, 4u]{ 0xFFFF_FFFF_u32, 0_u32, 0_u32, 0xFFFF_FFFF_u32 });\n"
             "    let _any = SimdMask$[u32, 4u]::any(m);\n"
@@ -2184,8 +2184,8 @@ static void test_semantic_simd_and_mask(void) {
                    SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD usize elem rejected");
 
     /* Method-level require filtering */
-    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Simd$[u32, 4u]::sqrt(x); }\n", opts),
-                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "SIMD u32::sqrt rejected");
+    assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Intrinsics::simd_sqrt$[u32, 4u](x); }\n", opts),
+                   SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "Intrinsics::simd_sqrt u32 rejected");
     assert_err_res(run_single_app(sm, ast, out, "func f(a: Simd$[i32, 4u], b: Simd$[i32, 4u], c: Simd$[i32, 4u]): Simd$[i32, 4u] { return Intrinsics::simd_fma$[i32, 4u](a, b, c); }\n", opts),
                    SEMANTIC_ERROR_STATIC_REQUIRE_FAILED, "Intrinsics::simd_fma i32 rejected");
     assert_err_res(run_single_app(sm, ast, out, "func f(x: Simd$[u32, 4u]): Simd$[u32, 4u] { return Intrinsics::simd_floor$[u32, 4u](x); }\n", opts),
@@ -2209,12 +2209,12 @@ static void test_semantic_simd_and_mask(void) {
     assert_err_res(
         run_single_app(
             sm, ast, out,
-            "func run_sqrt$[V](x: V): V require V::sqrt(V): V { return V::sqrt(x); }\n"
-            "func bad(x: Simd$[i32, 4u]): Simd$[i32, 4u] { return run_sqrt$[Simd$[i32, 4u]](x); }\n",
+            "func run_div$[V](x: V, y: V): V require V::div(V, V): V { return V::div(x, y); }\n"
+            "func bad(x: Simd$[i32, 4u]): Simd$[i32, 4u] { return run_div$[Simd$[i32, 4u]](x, x); }\n",
             opts
         ),
         SEMANTIC_ERROR_STATIC_REQUIRE_FAILED,
-        "SIMD capability require rejects i32::sqrt"
+        "SIMD capability require rejects i32::div"
     );
 
     /* Operators disabled on Simd / SimdMask */
