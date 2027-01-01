@@ -202,20 +202,31 @@ static const SemanticStmt *check_match_stmt(
     const SemanticExpr *scrut = sema_check_expr(ctx, fn_ctx, ms->expression, &stid, false);
     if (!sema_tid_is_valid(stid)) return NULL;
 
-    if (!sema_tid_is_symbolic(stid)) {
-        const SemanticType *st = sema_get_type(ctx, stid);
+    SyntaxReferenceModifier rmod = SYNTAX_REFERENCE_MODIFIER_READWRITE;
+    SemanticTypeId vtid = stid;
+    bool is_ref = unpack_ref_stmt(ctx, stid, &rmod, &vtid);
+
+    if (!sema_tid_is_symbolic(vtid)) {
+        const SemanticType *st = sema_get_type(ctx, vtid);
         if (st == NULL || st->kind != SEMANTIC_TYPE_VARIANT) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span);
             return NULL;
         }
-        if (!sema_ensure_type_layout_ready(ctx, stid, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span)) {
+        if (!sema_ensure_type_layout_ready(ctx, vtid, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span)) {
             return NULL;
         }
     }
 
     size_t total_cases = 0;
-    if (!sema_variant_case_count(ctx, stid, &total_cases) || total_cases == 0) {
+    if (!sema_variant_case_count(ctx, vtid, &total_cases) || total_cases == 0) {
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_MATCH, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span);
+        return NULL;
+    }
+
+    if (is_ref &&
+        rmod != SYNTAX_REFERENCE_MODIFIER_READWRITE &&
+        rmod != SYNTAX_REFERENCE_MODIFIER_READONLY) {
+        sema_emit_error(ctx, SEMANTIC_ERROR_REFERENCE_PERMISSION_DENIED, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, ms->expression->span);
         return NULL;
     }
 
@@ -246,7 +257,7 @@ static const SemanticStmt *check_match_stmt(
             const SyntaxMatchCase *mc = (const SyntaxMatchCase *)arm->cases.data[c];
             uint32_t cidx = 0;
             SemanticTypeId ptid = SEMANTIC_INVALID_ID;
-            if (!sema_lookup_variant_case(ctx, stid, mc->case_name->value, &cidx, &ptid, NULL)) {
+            if (!sema_lookup_variant_case(ctx, vtid, mc->case_name->value, &cidx, &ptid, NULL)) {
                 had_bad_case = true;
                 sema_emit_error(ctx, SEMANTIC_ERROR_UNKNOWN_FIELD_OR_CASE, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->case_name->header.span);
                 continue;
@@ -269,7 +280,7 @@ static const SemanticStmt *check_match_stmt(
                 } else {
                     arm_has_binding = true;
                     bind_ident = mc->binding_name;
-                    bind_tid = ptid;
+                    bind_tid = is_ref ? sema_intern_ref(ctx, rmod, ptid) : ptid;
                 }
             }
         }
@@ -320,6 +331,7 @@ static const SemanticStmt *check_match_stmt(
     if (fn_ctx->is_def_check) return NULL;
     SemanticStmt *st = alloc_stmt(ctx, fn_ctx, SEMANTIC_STMT_MATCH, ms->header.span);
     st->data.match_stmt.scrutinee = scrut;
+    st->data.match_stmt.is_ref_projection = is_ref;
     st->data.match_stmt.arms = ae_semantic_match_arm_slice_make(hir_arms, arm_count);
     st->data.match_stmt.else_block = else_hir;
     return st;

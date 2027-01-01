@@ -1186,10 +1186,8 @@ static void check_static_require_expr_public_exposure(
         check_static_require_expr_public_exposure(ctx, project_id, unit_index, ns, source, ie->index, subst);
         break;
     }
-    case SYNTAX_KIND_IS_EXPR:
-    case SYNTAX_KIND_AS_EXPR: {
-        bool is_is = (expr->kind == SYNTAX_KIND_IS_EXPR);
-        const SyntaxNode *lhs = is_is ? ((const SyntaxIsExpr *)expr)->expression : ((const SyntaxAsExpr *)expr)->expression;
+    case SYNTAX_KIND_IS_EXPR: {
+        const SyntaxNode *lhs = ((const SyntaxIsExpr *)expr)->expression;
         check_static_require_expr_public_exposure(ctx, project_id, unit_index, ns, source, lhs, subst);
         break;
     }

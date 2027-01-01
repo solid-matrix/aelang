@@ -450,12 +450,11 @@ static void test_fmt_decl_signature(void) {
         TEST_ASSERT_EQUAL_STRING("@public\nlet NEWLINE: u8 = b'\\n';", (const char *)sig1.data);
     }
 
-    /* match statement and ::Case shorthand for is/as */
+    /* match statement and ::Case shorthand for is */
     {
         const char *match_in =
             "func f(r: Result$[i32, Error]): i32 {\n"
             "    if(r is ::Error){return 0;}\n"
-            "    let _v = r as ::Value;\n"
             "    match(r)\n"
             "    // value arm\n"
             "    ::Value as val { return val; }\n"
@@ -468,7 +467,6 @@ static void test_fmt_decl_signature(void) {
             "    if (r is ::Error) {\n"
             "        return 0;\n"
             "    }\n"
-            "    let _v = r as ::Value;\n"
             "    match (r)\n"
             "    // value arm\n"
             "    ::Value as val {\n"

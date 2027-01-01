@@ -154,7 +154,7 @@ func test_random_and_ranges() {
 
     t_assert(Random::choose$[u32](r, View$[u32]::empty()) is ::None, "choose empty");
     let chosen = Random::choose$[u32](r, Slice$[u32]::as_view(ds));
-    t_assert(chosen is ::Some && (chosen as ::Some) < 8_u32, "choose valid");
+    t_assert(chosen is ::Some && chosen->value_or_trap() < 8_u32, "choose valid");
 }
 
 @test @expect_trap("Random::chance: invalid argument")
@@ -205,7 +205,7 @@ func test_writer_modes() {
     t_assert_eq$[String](Writer::buffered_string(w), "abc-xxx", "writer buffered");
     t_assert_eq$[usize](Writer::remaining(w), 1u, "writer remaining");
     let ov = Writer::write_string(w, "TOOLONG");
-    t_assert(ov is ::Error && (ov as ::Error).kind == ErrorKind::BufferTooSmall, "writer overflow");
+    t_assert(ov is ::Error && ov->error_or_trap().kind == ErrorKind::BufferTooSmall, "writer overflow");
     Writer::consume(w, 4u);
     t_assert_eq$[String](Writer::buffered_string(w), "xxx", "writer consume");
     Writer::clear(w);
@@ -267,13 +267,13 @@ func test_receiver_forwarding_helpers() {
     t_assert(w->write_fmt$[u32](255_u32, "") is ::Success, "write_fmt u32");
     t_assert_eq$[String](w->buffered_string(), "-42,255", "write_fmt output");
     let bad_fmt = w->write_fmt$[u32](255_u32, "x");
-    t_assert(bad_fmt is ::Error && (bad_fmt as ::Error).kind == ErrorKind::InvalidFormat, "write_fmt bad spec");
+    t_assert(bad_fmt is ::Error && bad_fmt->error_or_trap().kind == ErrorKind::InvalidFormat, "write_fmt bad spec");
 
     // String::parse$[T] forwards to T::parse
     let pi = "-42"->parse$[i32]("");
-    t_assert(pi is ::Value && (pi as ::Value) == -42, "String::parse i32");
+    t_assert(pi is ::Value && pi->value_or_trap() == -42, "String::parse i32");
     let pu = "255"->parse$[u32]("");
-    t_assert(pu is ::Value && (pu as ::Value) == 255_u32, "String::parse u32");
+    t_assert(pu is ::Value && pu->value_or_trap() == 255_u32, "String::parse u32");
 
     // Random::next$[T] / range$[T] / range_inclusive$[T]
     let rng = var TestRng{ state = 0x55AA_1234_9876_FEDC_u64 };
@@ -319,22 +319,22 @@ func test_reader_memory_buffered_and_unbuffered() {
     // 1. Fixed memory Reader (from_string / from_view / from_array / empty)
     let re = var Reader::empty();
     let re_b = Reader::read_byte(re);
-    t_assert(re_b is ::Error && (re_b as ::Error).kind == ErrorKind::EndOfStream, "empty reader EOF");
+    t_assert(re_b is ::Error && re_b->error_or_trap().kind == ErrorKind::EndOfStream, "empty reader EOF");
 
     // from_array + buffered + peek + consume + take_until + read
     let raw_in = var Array$[u8, 9u]{ b'k', b'=', b'v', b';', b'a', b'b', b'c', b'd', b'e' };
     let ra = var Reader::from_array$[9u](raw_in);
     t_assert_eq$[usize](Reader::buffered(ra).len, 9u, "from_array buffered len");
     let pk = Reader::peek(ra);
-    t_assert(pk is ::Value && (pk as ::Value).len == 9u, "peek full");
+    t_assert(pk is ::Value && pk->value_or_trap().len == 9u, "peek full");
     let key = Reader::take_until(ra, b'=');
-    t_assert(key is ::Value && String::equal(String::from_view(key as ::Value), "k"), "take_until =");
+    t_assert(key is ::Value && String::equal(String::from_view(key->value_or_trap()), "k"), "take_until =");
     let val = Reader::take_until(ra, b';');
-    t_assert(val is ::Value && String::equal(String::from_view(val as ::Value), "v"), "take_until ;");
+    t_assert(val is ::Value && String::equal(String::from_view(val->value_or_trap()), "v"), "take_until ;");
     Reader::consume(ra, 2u); // skip "ab"
     let rd_dst = var @uninit(Array$[u8, 8u]);
     let rd_n = Reader::read(ra, Slice$[u8]::from_array$[8u](rd_dst));
-    t_assert(rd_n is ::Value && (rd_n as ::Value) == 3u, "read remaining 3");
+    t_assert(rd_n is ::Value && rd_n->value_or_trap() == 3u, "read remaining 3");
     t_assert_eq$[String](String::from_view(View$[u8]{ data = rd_dst[0u], len = 3u }), "cde", "read remaining val");
 
     // from_view + copy_to
@@ -342,18 +342,18 @@ func test_reader_memory_buffered_and_unbuffered() {
     let copy_buf = var @uninit(Array$[u8, 32u]);
     let copy_w = var Writer::from_array$[32u](copy_buf);
     let copied = Reader::copy_to(rv, copy_w);
-    t_assert(copied is ::Value && (copied as ::Value) == 13_u64, "copy_to count");
+    t_assert(copied is ::Value && copied->value_or_trap() == 13_u64, "copy_to count");
     t_assert_eq$[String](Writer::buffered_string(copy_w), "copy_via_view", "copy_to content");
 
     let rs = var Reader::from_string("alpha\r\nbeta\ngamma");
     let l1 = Reader::take_line(rs);
-    t_assert(l1 is ::Value && String::equal(l1 as ::Value, "alpha"), "line 1 CRLF");
+    t_assert(l1 is ::Value && String::equal(l1->value_or_trap(), "alpha"), "line 1 CRLF");
     let l2 = Reader::take_line(rs);
-    t_assert(l2 is ::Value && String::equal(l2 as ::Value, "beta"), "line 2 LF");
+    t_assert(l2 is ::Value && String::equal(l2->value_or_trap(), "beta"), "line 2 LF");
     let l3 = Reader::take_line(rs);
-    t_assert(l3 is ::Value && String::equal(l3 as ::Value, "gamma"), "line 3 trailing");
+    t_assert(l3 is ::Value && String::equal(l3->value_or_trap(), "gamma"), "line 3 trailing");
     let l4 = Reader::take_line(rs);
-    t_assert(l4 is ::Error && (l4 as ::Error).kind == ErrorKind::EndOfStream, "line 4 EOF");
+    t_assert(l4 is ::Error && l4->error_or_trap().kind == ErrorKind::EndOfStream, "line 4 EOF");
 
     // 2. Buffered Reader::make with small 8B buffer, 2B chunked reads, and EINTR retries
     let payload = "HDR1|line_one\r\nline_two\nSKIPMEtail";
@@ -370,17 +370,17 @@ func test_reader_memory_buffered_and_unbuffered() {
 
     // peek_exact + take + read_byte
     let hdr_p = Reader::peek_exact(r, 4u);
-    t_assert(hdr_p is ::Value && String::equal(String::from_view(hdr_p as ::Value), "HDR1"), "peek_exact HDR1");
+    t_assert(hdr_p is ::Value && String::equal(String::from_view(hdr_p->value_or_trap()), "HDR1"), "peek_exact HDR1");
     let hdr_t = Reader::take(r, 4u);
-    t_assert(hdr_t is ::Value && String::equal(String::from_view(hdr_t as ::Value), "HDR1"), "take HDR1");
+    t_assert(hdr_t is ::Value && String::equal(String::from_view(hdr_t->value_or_trap()), "HDR1"), "take HDR1");
     let sep = Reader::read_byte(r);
-    t_assert(sep is ::Value && (sep as ::Value) == b'|', "read_byte |");
+    t_assert(sep is ::Value && sep->value_or_trap() == b'|', "read_byte |");
 
     // take_line across multiple chunked refills & buffer rebases
     let bl1 = Reader::take_line(r);
-    t_assert(bl1 is ::Value && String::equal(bl1 as ::Value, "line_one"), "buf line_one");
+    t_assert(bl1 is ::Value && String::equal(bl1->value_or_trap(), "line_one"), "buf line_one");
     let bl2 = Reader::take_line(r);
-    t_assert(bl2 is ::Value && String::equal(bl2 as ::Value, "line_two"), "buf line_two");
+    t_assert(bl2 is ::Value && String::equal(bl2->value_or_trap(), "line_two"), "buf line_two");
 
     // skip + read_exact
     t_assert(Reader::skip(r, 6u) is ::Success, "reader skip SKIPME");
@@ -388,7 +388,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     t_assert(Reader::read_exact(r, Slice$[u8]::from_array$[4u](tail_arr)) is ::Success, "reader read_exact tail");
     t_assert_eq$[String](String::from_view(View$[u8]::from_array$[4u](tail_arr)), "tail", "tail value");
     let eof_ex = Reader::read_exact(r, Slice$[u8]::from_array$[4u](tail_arr));
-    t_assert(eof_ex is ::Error && (eof_ex as ::Error).kind == ErrorKind::UnexpectedEnd, "read_exact EOF");
+    t_assert(eof_ex is ::Error && eof_ex->error_or_trap().kind == ErrorKind::UnexpectedEnd, "read_exact EOF");
 
     // 3. Unbuffered Reader (cap == 0) + copy_to + read_all into Buffer (zero leaks)
     let src2 = var ChunkedSource{
@@ -400,7 +400,7 @@ func test_reader_memory_buffered_and_unbuffered() {
     };
     let ur = var Reader::make(@bitcast(&Opaque, src2), chunked_fill, Slice$[u8]::empty());
     let fb = Reader::read_byte(ur);
-    t_assert(fb is ::Value && (fb as ::Value) == b's', "unbuffered read_byte s");
+    t_assert(fb is ::Value && fb->value_or_trap() == b's', "unbuffered read_byte s");
     t_assert(Reader::skip(ur, 9u) is ::Success, "unbuffered skip");
 
     let amem = var @uninit(Array$[u8, 1024u]);

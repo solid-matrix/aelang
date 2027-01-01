@@ -468,7 +468,6 @@ typedef enum SemanticExprKind {
     SEMANTIC_EXPR_INDEX,
     SEMANTIC_EXPR_CALL,
     SEMANTIC_EXPR_VARIANT_IS,
-    SEMANTIC_EXPR_VARIANT_AS,
     SEMANTIC_EXPR_COMPOSITE,
     SEMANTIC_EXPR_BUILTIN,
     SEMANTIC_EXPR_UNINIT,
@@ -593,6 +592,7 @@ struct SemanticStmt {
         } if_stmt;
         struct {
             const SemanticExpr *scrutinee;
+            bool is_ref_projection; /* true when scrutinee is &V or &readonly V */
             SemanticMatchArmSlice arms;
             const SemanticStmt *else_block; /* NULL or SEMANTIC_STMT_BLOCK */
         } match_stmt;

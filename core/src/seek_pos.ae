@@ -33,13 +33,31 @@ func SeekPos::resolve(pos: SeekPos, current: u64, total_len: u64): Result$[u64] 
 func SeekPos::equal(left: SeekPos, right: SeekPos): bool {
     match (left)
     ::Start as lo {
-        return right is ::Start && lo == (right as ::Start);
+        match (right)
+        ::Start as ro {
+            return lo == ro;
+        }
+        else {
+            return false;
+        }
     }
     ::Current as ld {
-        return right is ::Current && ld == (right as ::Current);
+        match (right)
+        ::Current as rd {
+            return ld == rd;
+        }
+        else {
+            return false;
+        }
     }
     ::End as ld {
-        return right is ::End && ld == (right as ::End);
+        match (right)
+        ::End as rd {
+            return ld == rd;
+        }
+        else {
+            return false;
+        }
     }
 }
 

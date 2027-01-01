@@ -67,9 +67,9 @@ func parse_i64_bounded(s: String, spec: String, max_pos: u64, max_neg_mag: u64):
     }
     let res = parse_digits_u64(s, *start, *limit, *err_kind);
     if (res is ::Error) {
-        return Result$[i64]::Error{ res as ::Error };
+        return Result$[i64]::Error{ res->error_or_trap() };
     }
-    let mag = res as ::Value;
+    let mag = res->value_or_trap();
     if (*neg) {
         return Result$[i64]::Value{ @itoi(i64, (~mag) + 1_u64) };
     }
@@ -772,9 +772,9 @@ func parse_f64_core(s: String, spec: String): Result$[f64] {
     }
     let scan_res = parse_float_scan(s, false);
     if (scan_res is ::Error) {
-        return Result$[f64]::Error{ scan_res as ::Error };
+        return Result$[f64]::Error{ scan_res->error_or_trap() };
     }
-    let p = scan_res as ::Value;
+    let p = scan_res->value_or_trap();
     if (p.is_special) {
         return Result$[f64]::Value{ @bitcast(f64, p.special_bits) };
     }
@@ -804,7 +804,7 @@ func parse_f64_core(s: String, spec: String): Result$[f64] {
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, false);
         if (el is ::Some) {
-            let bits = var el as ::Some;
+            let bits = var el->value_or_trap();
             if (p.neg) {
                 set bits = *bits | (1_u64 << 63u);
             }
@@ -829,9 +829,9 @@ func parse_f32_core(s: String, spec: String): Result$[f32] {
     }
     let scan_res = parse_float_scan(s, true);
     if (scan_res is ::Error) {
-        return Result$[f32]::Error{ scan_res as ::Error };
+        return Result$[f32]::Error{ scan_res->error_or_trap() };
     }
-    let p = scan_res as ::Value;
+    let p = scan_res->value_or_trap();
     if (p.is_special) {
         return Result$[f32]::Value{ @bitcast(f32, @itoi(u32, p.special_bits)) };
     }
@@ -861,7 +861,7 @@ func parse_f32_core(s: String, spec: String): Result$[f32] {
     if (!p.mant_truncated) {
         let el = parse_eisel_lemire(p.mant, q, true);
         if (el is ::Some) {
-            let bits = var @itoi(u32, el as ::Some);
+            let bits = var @itoi(u32, el->value_or_trap());
             if (p.neg) {
                 set bits = *bits | (1_u32 << 31u);
             }

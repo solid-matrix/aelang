@@ -5,6 +5,39 @@ variant Status: u8 {
 }
 
 @public
+func Status::error_or_trap(st: Status): Error {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("Status::error_or_trap: expected Error");
+    }
+}
+
+@public
+func Status::error_or_trap_ref(st: &Status): &Error {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("Status::error_or_trap_ref: expected Error");
+    }
+}
+
+@public
+func Status::error_or_trap_readonly(st: &readonly Status): &readonly Error {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("Status::error_or_trap_readonly: expected Error");
+    }
+}
+
+@public
 func Status::equal(left: Status, right: Status): bool {
     match (left)
     ::Success {
@@ -59,6 +92,39 @@ func Status::format(st: Status, w: &Writer, spec: String): Status {
 variant StatusWith$[E]: u8 {
     Success,
     Error: E,
+}
+
+@public
+func StatusWith$[E]::error_or_trap(st: StatusWith$[E]): E {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("StatusWith::error_or_trap: expected Error");
+    }
+}
+
+@public
+func StatusWith$[E]::error_or_trap_ref(st: &StatusWith$[E]): &E {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("StatusWith::error_or_trap_ref: expected Error");
+    }
+}
+
+@public
+func StatusWith$[E]::error_or_trap_readonly(st: &readonly StatusWith$[E]): &readonly E {
+    match (st)
+    ::Error as err {
+        return err;
+    }
+    ::Success {
+        trap("StatusWith::error_or_trap_readonly: expected Error");
+    }
 }
 
 @public

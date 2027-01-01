@@ -404,7 +404,8 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
 | 字段访问 `e.field` | `is_ref_projection == true`：`DEBUG` 先检基址 `base != null`（`op_span`），再对 `struct` 发非 `inbounds` `GEP`（`union` 直接透传 `ptr`）；`false`：`struct` 用 `extractvalue`，`union` 经临时对齐栈槽 `load` |
 | 数组下标 `e[i]` | 先求值 `e`，再求值 `i`；`is_ref_projection == true` 时在 `DEBUG` 模式**先检查 `base != null`**（`op_span`），随后在 `DEBUG` 与 `RELEASE` 下均检查无符号 `i >= len` → `trap("index out of bounds", op_span)`；最后发射非 `inbounds` `GEP`（投影返回 `ptr`，值提取经临时栈槽 `load`） |
 | 函数调用 `f(args...)` | 先求值 `callee`，再按从左到右顺序依次求值全部实参；`DEBUG` 模式下在调用前检查 `callee != null`（以 `call.op_span` 触发 `trap("null function call", op_span)`）；随后按第 5 节 ABI 签名发射调用（若被调方返回形态为 `NEVER` 且非直接调用 `core::trap`，调用后紧接意外返回 `trap` + `unreachable`） |
-| `variant is` / `as` | `is` 加载 tag 与 `tag_value` 做 `icmp eq`；`as` 检查 `tag != tag_value` → `trap("variant tag mismatch", op_span)`，通过后按 `payload_offset` 读取载荷 |
+| `variant is` | 加载 tag 与 `tag_value` 做 `icmp eq` 并 `zext i1 to i8` |
+| `match` | 值主体提取/加载 tag 后发射 `switch`；引用主体（`&V`/`&readonly V`）在 `DEBUG` 先检基址非空，仅加载偏移 `0` 的 tag 并 `switch`，命中绑定臂时直接用 `inbounds GEP` 投影 `payload_offset` |
 | `ITOI` / `FTOF` / `ITOF` / `FTOI` | `trunc`/`sext`/`zext`；`fpext`/`fptrunc`；`sitofp`/`uitofp`；`llvm.fptosi.sat` / `llvm.fptoui.sat`（饱和转换） |
 | `ITOE` / `ETOI` / `REF_NARROW` | 零成本透传 |
 | `BITCAST` | 同宽标量/指针直接 `bitcast`/`ptrtoint`/`inttoptr`；涉及聚合经对齐临时 `alloca`（对齐取源/目标较大值）`store` + `load` |
@@ -423,7 +424,7 @@ LLVM IR 不自动实现 C ABI 的结构体/联合体传参分类。`ae_ir` 在�
     - **Windows 目标**：复用或声明 `dllimport` 的 `GetStdHandle`、`WriteFile`、`GetCurrentProcess`、`TerminateProcess`（`x86` 目标自动使用 `x86_stdcallcc`），写入 `STD_ERROR_HANDLE(-12)` 与 `'\n'` 后调用 `TerminateProcess(..., 134)`；
     - **POSIX 目标（Linux / macOS）**：复用或声明 `write`、`_exit` 及 errno 访问器（Linux `__errno_location` / macOS `__error`），循环写入 `fd=2`（`EINTR == 4` 重试）与 `'\n'` 后调用 `_exit(134)`。
   - 运行期自动检查失败与 `: never` 违约时，按 `<fn.qualified_name>[<line>,<col>]: <reason>` 在编译期格式化只读字符串常量（由 `fn.source` + `Span` 精确计算行号与 UTF-8 字节列号，复用 `common` 行列算法，并在模块内去重缓存）传给 `@__ae_trap`；
-  - `DEBUG` 模式与 `RELEASE` 模式的运行期检查差异严格限定为：**`DEBUG` 额外检查 `*r`、`set r = v`、`p.field`/`p[i]` 引用投影及间接函数调用的零地址**，`RELEASE` 跳过上述零地址检查；除零、有符号 `MIN / -1`、数组越界、`variant as` 不匹配、`: never` 保护与显式 `trap()` 在两种模式下均必检。
+  - `DEBUG` 模式与 `RELEASE` 模式的运行期检查差异严格限定为：**`DEBUG` 额外检查 `*r`、`set r = v`、`p.field`/`p[i]` 引用投影、`match (p)` 引用匹配及间接函数调用的零地址**，`RELEASE` 跳过上述零地址检查；除零、有符号 `MIN / -1`、数组越界、`: never` 保护与显式 `trap()` 在两种模式下均必检。
 
 ### 7.4 `@entry` 包装函数与测试运行期（`emit_test_runner`）
 

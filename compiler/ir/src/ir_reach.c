@@ -91,7 +91,6 @@ static void reach_walk_expr(IrReachState *st, const SemanticExpr *e) {
         }
         break;
     case SEMANTIC_EXPR_VARIANT_IS:
-    case SEMANTIC_EXPR_VARIANT_AS:
         reach_walk_expr(st, e->data.variant_op.base);
         break;
     case SEMANTIC_EXPR_COMPOSITE:

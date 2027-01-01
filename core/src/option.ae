@@ -5,6 +5,39 @@ variant Option$[T]: u8 {
 }
 
 @public
+func Option$[T]::value_or_trap(opt: Option$[T]): T {
+    match (opt)
+    ::Some as val {
+        return val;
+    }
+    ::None {
+        trap("Option::value_or_trap: expected Some");
+    }
+}
+
+@public
+func Option$[T]::value_or_trap_ref(opt: &Option$[T]): &T {
+    match (opt)
+    ::Some as val {
+        return val;
+    }
+    ::None {
+        trap("Option::value_or_trap_ref: expected Some");
+    }
+}
+
+@public
+func Option$[T]::value_or_trap_readonly(opt: &readonly Option$[T]): &readonly T {
+    match (opt)
+    ::Some as val {
+        return val;
+    }
+    ::None {
+        trap("Option::value_or_trap_readonly: expected Some");
+    }
+}
+
+@public
 func Option$[T]::equal(left: Option$[T], right: Option$[T]): bool
     require T::equal(T, T): bool
 {

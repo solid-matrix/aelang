@@ -1026,9 +1026,8 @@ static const SyntaxNode *parse_unary_expr(Parser *p) {
 }
 
 static const SyntaxNode *parse_cast_tail(Parser *p, const SyntaxNode *expr) {
-    while (p->current.kind == TOKEN_KW_IS || p->current.kind == TOKEN_KW_AS) {
+    while (p->current.kind == TOKEN_KW_IS) {
         Span op_span = p->current.span;
-        bool is_op = (p->current.kind == TOKEN_KW_IS);
         advance(p);
         if (!expect_token(p, TOKEN_COLON_COLON, SYNTAX_ERROR_EXPECTED_DOUBLE_COLON, NULL)) {
             return NULL;
@@ -1037,27 +1036,15 @@ static const SyntaxNode *parse_cast_tail(Parser *p, const SyntaxNode *expr) {
         if (case_name == NULL) {
             return NULL;
         }
-        if (is_op) {
-            SyntaxIsExpr *node = (SyntaxIsExpr *)ae_arena_calloc(
-                p->arena, 1, sizeof(SyntaxIsExpr)
-            );
-            node->header.kind = SYNTAX_KIND_IS_EXPR;
-            node->header.span = ae_span_merge(expr->span, case_name->header.span);
-            node->expression = expr;
-            node->op_span = op_span;
-            node->case_name = case_name;
-            expr = &node->header;
-        } else {
-            SyntaxAsExpr *node = (SyntaxAsExpr *)ae_arena_calloc(
-                p->arena, 1, sizeof(SyntaxAsExpr)
-            );
-            node->header.kind = SYNTAX_KIND_AS_EXPR;
-            node->header.span = ae_span_merge(expr->span, case_name->header.span);
-            node->expression = expr;
-            node->op_span = op_span;
-            node->case_name = case_name;
-            expr = &node->header;
-        }
+        SyntaxIsExpr *node = (SyntaxIsExpr *)ae_arena_calloc(
+            p->arena, 1, sizeof(SyntaxIsExpr)
+        );
+        node->header.kind = SYNTAX_KIND_IS_EXPR;
+        node->header.span = ae_span_merge(expr->span, case_name->header.span);
+        node->expression = expr;
+        node->op_span = op_span;
+        node->case_name = case_name;
+        expr = &node->header;
     }
     return expr;
 }

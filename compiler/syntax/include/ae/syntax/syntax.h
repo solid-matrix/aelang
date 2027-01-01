@@ -49,7 +49,6 @@ typedef enum SyntaxKind {
     SYNTAX_KIND_UNARY_EXPR             = SYNTAX_CATEGORY_EXPR | 18u,
     SYNTAX_KIND_BINARY_EXPR            = SYNTAX_CATEGORY_EXPR | 19u,
     SYNTAX_KIND_IS_EXPR                = SYNTAX_CATEGORY_EXPR | 20u,
-    SYNTAX_KIND_AS_EXPR                = SYNTAX_CATEGORY_EXPR | 21u,
     SYNTAX_KIND_DOT_EXPR               = SYNTAX_CATEGORY_EXPR | 22u,
     SYNTAX_KIND_CALL_EXPR              = SYNTAX_CATEGORY_EXPR | 23u,
     SYNTAX_KIND_INDEX_EXPR             = SYNTAX_CATEGORY_EXPR | 24u,
@@ -446,13 +445,6 @@ typedef struct SyntaxIsExpr {
     Span op_span;
     const SyntaxIdentifier *case_name;
 } SyntaxIsExpr;
-
-typedef struct SyntaxAsExpr {
-    SyntaxNode header;
-    const SyntaxNode *expression;
-    Span op_span;
-    const SyntaxIdentifier *case_name;
-} SyntaxAsExpr;
 
 typedef struct SyntaxDotExpr {
     SyntaxNode header;

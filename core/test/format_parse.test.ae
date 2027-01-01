@@ -6,7 +6,7 @@ func t_assert_f64_parse_bits(s: String, expected_bits: u64, msg: String) {
     if (res is ::Error) {
         t_abort(msg);
     }
-    t_assert_eq$[u64](f64::to_bits(res as ::Value), expected_bits, msg);
+    t_assert_eq$[u64](f64::to_bits(res->value_or_trap()), expected_bits, msg);
 }
 
 @internal
@@ -15,7 +15,7 @@ func t_assert_f32_parse_bits(s: String, expected_bits: u32, msg: String) {
     if (res is ::Error) {
         t_abort(msg);
     }
-    t_assert_eq$[u32](f32::to_bits(res as ::Value), expected_bits, msg);
+    t_assert_eq$[u32](f32::to_bits(res->value_or_trap()), expected_bits, msg);
 }
 
 @test
@@ -33,22 +33,22 @@ func test_format_parse_integers() {
     t_assert_fmt$[u8](u8::MAX, "255", "fmt u8 MAX");
 
     let p1 = i64::parse("-9223372036854775808", "");
-    t_assert(p1 is ::Value && (p1 as ::Value) == i64::MIN, "parse i64 MIN");
+    t_assert(p1 is ::Value && p1->value_or_trap() == i64::MIN, "parse i64 MIN");
     let p2 = u64::parse("+18446744073709551615", "");
-    t_assert(p2 is ::Value && (p2 as ::Value) == u64::MAX, "parse +u64 MAX");
+    t_assert(p2 is ::Value && p2->value_or_trap() == u64::MAX, "parse +u64 MAX");
     let p3 = i8::parse("-0", "");
-    t_assert(p3 is ::Value && (p3 as ::Value) == 0_i8, "parse -0");
+    t_assert(p3 is ::Value && p3->value_or_trap() == 0_i8, "parse -0");
 
     let e_ov = u8::parse("256", "");
-    t_assert(e_ov is ::Error && (e_ov as ::Error).kind == ErrorKind::Overflow, "u8 overflow");
+    t_assert(e_ov is ::Error && e_ov->error_or_trap().kind == ErrorKind::Overflow, "u8 overflow");
     let e_un = i8::parse("-129", "");
-    t_assert(e_un is ::Error && (e_un as ::Error).kind == ErrorKind::Underflow, "i8 underflow");
+    t_assert(e_un is ::Error && e_un->error_or_trap().kind == ErrorKind::Underflow, "i8 underflow");
     let e_syn = u32::parse("12a", "");
-    t_assert(e_syn is ::Error && (e_syn as ::Error).kind == ErrorKind::InvalidSyntax, "u32 bad syntax");
+    t_assert(e_syn is ::Error && e_syn->error_or_trap().kind == ErrorKind::InvalidSyntax, "u32 bad syntax");
     let e_empty = i32::parse("-", "");
-    t_assert(e_empty is ::Error && (e_empty as ::Error).kind == ErrorKind::InvalidSyntax, "i32 bare minus");
+    t_assert(e_empty is ::Error && e_empty->error_or_trap().kind == ErrorKind::InvalidSyntax, "i32 bare minus");
     let e_fmt = u32::parse("1", "x");
-    t_assert(e_fmt is ::Error && (e_fmt as ::Error).kind == ErrorKind::InvalidFormat, "u32 bad spec");
+    t_assert(e_fmt is ::Error && e_fmt->error_or_trap().kind == ErrorKind::InvalidFormat, "u32 bad spec");
 }
 
 @test
@@ -82,9 +82,9 @@ func test_format_parse_f64_exact_and_roundtrip() {
     t_assert_f64_parse_bits("-0.0", 0x8000_0000_0000_0000_u64, "f64 -0.0");
     t_assert_f64_parse_bits("-Infinity", 0xFFF0_0000_0000_0000_u64, "f64 -Infinity");
     let p_nan = f64::parse("NaN", "");
-    t_assert(p_nan is ::Value && f64::is_nan(p_nan as ::Value), "f64 parse NaN");
+    t_assert(p_nan is ::Value && f64::is_nan(p_nan->value_or_trap()), "f64 parse NaN");
     let p_bad = f64::parse("1e+", "");
-    t_assert(p_bad is ::Error && (p_bad as ::Error).kind == ErrorKind::InvalidSyntax, "f64 bad exp");
+    t_assert(p_bad is ::Error && p_bad->error_or_trap().kind == ErrorKind::InvalidSyntax, "f64 bad exp");
 
     // 4,000 random f64 bit patterns: 100% bit-exact round-trip
     let rng = var TestRng{ state = 0x1234_5678_9ABC_DEF0_u64 };

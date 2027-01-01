@@ -862,7 +862,7 @@ static bool eval_index_expr(
     return false;
 }
 
-static bool eval_is_as_expr(
+static bool eval_is_expr(
     SemaContext *ctx,
     uint32_t project_id,
     uint32_t unit_index,
@@ -876,10 +876,11 @@ static bool eval_is_as_expr(
     SemaEvalVal *out_val,
     bool *out_is_dependent
 ) {
-    bool is_is = (expr->kind == SYNTAX_KIND_IS_EXPR);
-    const SyntaxNode *lhs_node = is_is ? ((const SyntaxIsExpr *)expr)->expression : ((const SyntaxAsExpr *)expr)->expression;
-    const SyntaxIdentifier *case_ident = is_is ? ((const SyntaxIsExpr *)expr)->case_name : ((const SyntaxAsExpr *)expr)->case_name;
-    Span op_span = is_is ? ((const SyntaxIsExpr *)expr)->op_span : ((const SyntaxAsExpr *)expr)->op_span;
+    (void)allow_reloc;
+    const SyntaxIsExpr *ie = (const SyntaxIsExpr *)expr;
+    const SyntaxNode *lhs_node = ie->expression;
+    const SyntaxIdentifier *case_ident = ie->case_name;
+    Span op_span = ie->op_span;
 
     SemaEvalVal lv;
     bool ldep = false;
@@ -891,7 +892,7 @@ static bool eval_is_as_expr(
     }
     if (ldep) {
         if (out_is_dependent != NULL) *out_is_dependent = true;
-        if (is_is) out_val->type_id = ctx->core_types.type_bool;
+        out_val->type_id = ctx->core_types.type_bool;
         return true;
     }
     if (!sema_ensure_type_layout_ready(ctx, lv.type_id, project_id, unit_index, source, expr->span)) {
@@ -909,29 +910,9 @@ static bool eval_is_as_expr(
         return false;
     }
     uint32_t active = (lv.kind == SEMA_EVAL_ZERO) ? 0u : lv.data.variant.case_index;
-    if (is_is) {
-        out_val->kind = SEMA_EVAL_BOOL;
-        out_val->type_id = ctx->core_types.type_bool;
-        out_val->data.bool_val = (active == cidx);
-        return true;
-    }
-    if (!sema_tid_is_valid(ptid)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_IS_OR_AS, project_id, unit_index, source, op_span);
-        return false;
-    }
-    if (!skip_runtime_checks && active != cidx) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_CONST_EVAL_FAILURE, project_id, unit_index, source, op_span);
-        return false;
-    }
-    if (lv.kind == SEMA_EVAL_ZERO || skip_runtime_checks) {
-        *out_val = sema_eval_make_zero(ctx, ptid);
-    } else {
-        *out_val = *lv.data.variant.payload;
-    }
-    if (!allow_reloc && sema_eval_has_reloc(out_val)) {
-        sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
-        return false;
-    }
+    out_val->kind = SEMA_EVAL_BOOL;
+    out_val->type_id = ctx->core_types.type_bool;
+    out_val->data.bool_val = (active == cidx);
     return true;
 }
 
@@ -2239,8 +2220,7 @@ static bool eval_expr_impl(
     case SYNTAX_KIND_INDEX_EXPR:
         return eval_index_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
     case SYNTAX_KIND_IS_EXPR:
-    case SYNTAX_KIND_AS_EXPR:
-        return eval_is_as_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
+        return eval_is_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
     case SYNTAX_KIND_COMPOSITE_LITERAL_EXPR:
         return eval_composite_expr(ctx, project_id, unit_index, ns, source, expr, allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent);
     case SYNTAX_KIND_BUILTIN_EXPR:

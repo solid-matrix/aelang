@@ -46,7 +46,7 @@ func test_memory_ops() {
     t_assert(!Memory::equal_bytes(s1.data, s2.data, 6u), "equal_bytes 6");
     t_assert(Memory::compare_bytes(s1.data, s2.data, 6u) is ::Less, "compare_bytes");
     let fb = Memory::find_byte(s1.data, s1.len, b'd');
-    t_assert(fb is ::Some && (fb as ::Some) == 3u, "find_byte d");
+    t_assert(fb is ::Some && fb->value_or_trap() == 3u, "find_byte d");
 
     // STD-18: exhaustive volatile_zero_bytes across offsets 0..=7 and lengths 0..=72 with sentinel guards
     let vz = var @uninit(Array$[u8, 96u]);
@@ -94,7 +94,7 @@ func test_memory_ops() {
         let old_v = *(cmp_a[*ci]);
         set cmp_a[*ci] = 0xEE_u8;
         let hit = Memory::find_byte(cmp_a[0u], 96u, 0xEE_u8);
-        t_assert(hit is ::Some && (hit as ::Some) == *ci, "find_byte hit at pos");
+        t_assert(hit is ::Some && hit->value_or_trap() == *ci, "find_byte hit at pos");
         set cmp_a[*ci] = old_v;
         set ci = *ci + 1u;
     }
@@ -134,13 +134,13 @@ func test_memory_ops() {
     // Alignment utilities
     t_assert(Memory::is_aligned(64u, 16u) && !Memory::is_aligned(65u, 16u) && !Memory::is_aligned(64u, 3u), "is_aligned");
     let au = Memory::align_up(17u, 8u);
-    t_assert(au is ::Value && (au as ::Value) == 24u, "align_up");
+    t_assert(au is ::Value && au->value_or_trap() == 24u, "align_up");
     let au_ov = Memory::align_up(usize::MAX, 16u);
-    t_assert(au_ov is ::Error && (au_ov as ::Error).kind == ErrorKind::Overflow, "align_up ov");
+    t_assert(au_ov is ::Error && au_ov->error_or_trap().kind == ErrorKind::Overflow, "align_up ov");
     let au_bad = Memory::align_up(16u, 0u);
-    t_assert(au_bad is ::Error && (au_bad as ::Error).kind == ErrorKind::InvalidArgument, "align_up bad");
+    t_assert(au_bad is ::Error && au_bad->error_or_trap().kind == ErrorKind::InvalidArgument, "align_up bad");
     let ad = Memory::align_down(23u, 8u);
-    t_assert(ad is ::Value && (ad as ::Value) == 16u, "align_down");
+    t_assert(ad is ::Value && ad->value_or_trap() == 16u, "align_down");
 }
 
 @test
@@ -174,7 +174,7 @@ func test_atomic_ops() {
     t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x77_u32, "cas u32 stored");
 
     let cas_fail = Atomic::cas_acq_rel_relaxed$[u32](v, 0x5A_u32, 0x99_u32);
-    t_assert(cas_fail is ::Error && (cas_fail as ::Error) == 0x77_u32, "cas u32 err actual");
+    t_assert(cas_fail is ::Error && cas_fail->error_or_trap() == 0x77_u32, "cas u32 err actual");
 
     // Weak CAS loop
     let cur = var Atomic::load_relaxed$[u32](v);
@@ -183,7 +183,7 @@ func test_atomic_ops() {
         if (st is ::Success) {
             break;
         }
-        set cur = st as ::Error;
+        set cur = st->error_or_trap();
     }
     t_assert_eq$[u32](Atomic::load_relaxed$[u32](v), 0x78_u32, "cas_weak incremented");
 
@@ -199,7 +199,7 @@ func test_atomic_ops() {
     let pcas = Atomic::cas_seq_cst_seq_cst$[&u32](pref, v, other);
     t_assert(pcas is ::Success && Atomic::load_acquire$[&u32](pref) == other, "atomic ref cas ok");
     let pcas_fail = Atomic::cas_relaxed_relaxed$[&u32](pref, v, v);
-    t_assert(pcas_fail is ::Error && (pcas_fail as ::Error) == other, "atomic ref cas err");
+    t_assert(pcas_fail is ::Error && pcas_fail->error_or_trap() == other, "atomic ref cas err");
 
     // Exhaustive memory-ordering coverage across store / swap / fetch_RMW / cas / cas_weak
     let m = var 0_u64;

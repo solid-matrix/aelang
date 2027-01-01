@@ -213,7 +213,7 @@ func Buffer::reserve(b: &Buffer, additional: usize): Status {
     if (req_res is ::Error) {
         return Status::Error{ Error::from_kind(ErrorKind::OutOfMemory) };
     }
-    let required = req_res as ::Value;
+    let required = req_res->value_or_trap();
     if (required <= cur_cap) {
         return Status::Success;
     }
@@ -434,7 +434,7 @@ func Buffer::as_cstring(b: &Buffer): Result$[&readonly u8] {
     }
     let st = Buffer::reserve(b, 1u);
     if (st is ::Error) {
-        return Result$[&readonly u8]::Error{ st as ::Error };
+        return Result$[&readonly u8]::Error{ st->error_or_trap() };
     }
     let buffer = *(b.data);
     set @offset(buffer, cur_len) = b'\0';

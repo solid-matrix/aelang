@@ -125,16 +125,16 @@ func Duration::hash(d: Duration, h: &Hasher) {
 func Duration::checked_add(left: Duration, right: Duration): Result$[Duration] {
     let s_res = u64::checked_add(left.secs_val, right.secs_val);
     if (s_res is ::Error) {
-        return Result$[Duration]::Error{ s_res as ::Error };
+        return Result$[Duration]::Error{ s_res->error_or_trap() };
     }
-    let s = var s_res as ::Value;
+    let s = var s_res->value_or_trap();
     let n = var left.nanos_val + right.nanos_val;
     if (*n >= DURATION_NANOS_PER_SEC_U32) {
         let carry_res = u64::checked_add(*s, 1_u64);
         if (carry_res is ::Error) {
-            return Result$[Duration]::Error{ carry_res as ::Error };
+            return Result$[Duration]::Error{ carry_res->error_or_trap() };
         }
-        set s = carry_res as ::Value;
+        set s = carry_res->value_or_trap();
         set n = *n - DURATION_NANOS_PER_SEC_U32;
     }
     return Result$[Duration]::Value{ Duration{ secs_val = *s, nanos_val = *n } };
