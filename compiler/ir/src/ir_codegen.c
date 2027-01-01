@@ -847,8 +847,9 @@ static LLVMValueRef lower_field_access_expr(IrFnGen *fg, const SemanticExpr *exp
         uint64_t foff = rt->data.record.fields.data[fidx].offset;
         if (foff == 0u) return base;
         LLVMValueRef off_val = LLVMConstInt(ctx->usize_ty, foff, 0);
-        /* Non-inbounds GEP strictly implements modulo-2^W address projection */
-        return LLVMBuildGEP2(ctx->builder, ctx->i8_ty, base, &off_val, 1, "field.proj");
+        /* In-bounds sub-object projection within a live struct (null/invalid base is UB in release;
+         * pure modulo-2^W address arithmetic belongs to @offset). */
+        return LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, base, &off_val, 1, "field.proj");
     }
 
     SemanticTypeId rec_tid = expr->data.field_access.base->type_id;
@@ -860,7 +861,7 @@ static LLVMValueRef lower_field_access_expr(IrFnGen *fg, const SemanticExpr *exp
             uint64_t foff = rt->data.record.fields.data[fidx].offset;
             if (foff > 0u) {
                 LLVMValueRef off_val = LLVMConstInt(ctx->usize_ty, foff, 0);
-                fptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, base, &off_val, 1, "field.ptr");
+                fptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, base, &off_val, 1, "field.ptr");
             }
         }
         if (ir_is_mem_agg(ctx, expr->type_id)) {
@@ -936,7 +937,7 @@ static LLVMValueRef lower_index_expr(IrFnGen *fg, const SemanticExpr *expr) {
         LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
     }
     if (is_ref) {
-        return LLVMBuildGEP2(ctx->builder, ety, base, &idx, 1, "idx.proj");
+        return LLVMBuildInBoundsGEP2(ctx->builder, ety, base, &idx, 1, "idx.proj");
     }
     LLVMValueRef arr_ptr = base;
     bool arr_is_tmp = false;
@@ -947,7 +948,7 @@ static LLVMValueRef lower_index_expr(IrFnGen *fg, const SemanticExpr *expr) {
         LLVMValueRef st = LLVMBuildStore(ctx->builder, base, arr_ptr);
         LLVMSetAlignment(st, ir_align_u(at->align));
     }
-    LLVMValueRef ep = LLVMBuildGEP2(ctx->builder, ety, arr_ptr, &idx, 1, "arr.elem.ptr");
+    LLVMValueRef ep = LLVMBuildInBoundsGEP2(ctx->builder, ety, arr_ptr, &idx, 1, "arr.elem.ptr");
     if (ir_is_mem_agg(ctx, etid)) {
         unsigned eal = ir_align_u(et->align);
         LLVMValueRef eslot = ir_abi_create_entry_alloca(ctx, fg->llvm_fn, ety, eal, "arr.elem.agg");
@@ -1014,7 +1015,7 @@ static LLVMValueRef lower_variant_op_expr(IrFnGen *fg, const SemanticExpr *expr)
         LLVMSetAlignment(st, ir_align_u(vt->align));
     }
     LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
-    LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "var.payload.ptr");
+    LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "var.payload.ptr");
     const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
     if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
         unsigned pal = ir_align_u(pt->align);
@@ -1123,7 +1124,7 @@ static LLVMValueRef lower_composite_expr(IrFnGen *fg, const SemanticExpr *expr) 
         LLVMSetAlignment(st_tag, ir_align_u(tag_t->align));
         if (icnt == 1) {
             LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, t->data.variant_info.payload_offset, 0);
-            LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, slot, &poff, 1, "var.pptr");
+            LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, slot, &poff, 1, "var.pptr");
             const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
             LLVMValueRef st_p = LLVMBuildStore(ctx->builder, vals[0], pptr);
             LLVMSetAlignment(st_p, ir_align_u(pt->align));
@@ -1192,7 +1193,7 @@ static void lower_array_fill_into(
     if (len <= 8u) {
         for (uint64_t i = 0; i < len; ++i) {
             LLVMValueRef idx_v = LLVMConstInt(ctx->usize_ty, i, 0);
-            LLVMValueRef eptr = LLVMBuildGEP2(ctx->builder, ety, dst_ptr, &idx_v, 1, "fill.ptr");
+            LLVMValueRef eptr = LLVMBuildInBoundsGEP2(ctx->builder, ety, dst_ptr, &idx_v, 1, "fill.ptr");
             if (elem_is_mem) {
                 ir_emit_memcpy_typed(ctx, eptr, st_al, elem_slot, eal, et->size);
             } else {
@@ -1208,7 +1209,7 @@ static void lower_array_fill_into(
 
         LLVMPositionBuilderAtEnd(ctx->builder, loop_bb);
         LLVMValueRef idx_phi = LLVMBuildPhi(ctx->builder, ctx->usize_ty, "fill.i");
-        LLVMValueRef eptr = LLVMBuildGEP2(ctx->builder, ety, dst_ptr, &idx_phi, 1, "fill.ptr");
+        LLVMValueRef eptr = LLVMBuildInBoundsGEP2(ctx->builder, ety, dst_ptr, &idx_phi, 1, "fill.ptr");
         if (elem_is_mem) {
             ir_emit_memcpy_typed(ctx, eptr, st_al, elem_slot, eal, et->size);
         } else {
@@ -1385,7 +1386,7 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
                 LLVMValueRef fptr = dst_ptr;
                 if (fl->offset > 0u) {
                     LLVMValueRef off_v = LLVMConstInt(ctx->usize_ty, fl->offset, 0);
-                    fptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &off_v, 1, "comp.fld");
+                    fptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &off_v, 1, "comp.fld");
                 }
                 unsigned fal = ir_align_u(ft->align);
                 if (is_uninit_expr(item_expr)) {
@@ -1416,7 +1417,7 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
                 uint32_t idx = expr->data.composite.items.data[i].target_index;
                 const SemanticExpr *item_expr = expr->data.composite.items.data[i].value;
                 LLVMValueRef idx_v = LLVMConstInt(ctx->usize_ty, idx, 0);
-                LLVMValueRef eptr = LLVMBuildGEP2(ctx->builder, ety, dst_ptr, &idx_v, 1, "comp.elem");
+                LLVMValueRef eptr = LLVMBuildInBoundsGEP2(ctx->builder, ety, dst_ptr, &idx_v, 1, "comp.elem");
                 if (is_uninit_expr(item_expr)) {
                     continue;
                 } else if (is_direct_zeroed_expr(item_expr)) {
@@ -1467,7 +1468,7 @@ static void lower_expr_into(IrFnGen *fg, const SemanticExpr *expr, LLVMValueRef 
             if (icnt == 1) {
                 const SemanticExpr *item_expr = expr->data.composite.items.data[0].value;
                 LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, t->data.variant_info.payload_offset, 0);
-                LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &poff, 1, "var.pptr");
+                LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, dst_ptr, &poff, 1, "var.pptr");
                 const SemanticType *pt = &ctx->program->types.data[vc->payload_type_id];
                 unsigned pal = ir_align_u(pt->align);
                 if (is_uninit_expr(item_expr)) {
@@ -1570,7 +1571,7 @@ static void lower_match_arm_body(
                 LLVMSetAlignment(sto, ir_align_u(vt->align));
             }
             LLVMValueRef poff = LLVMConstInt(ctx->usize_ty, vt->data.variant_info.payload_offset, 0);
-            LLVMValueRef pptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "match.pptr");
+            LLVMValueRef pptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, vptr, &poff, 1, "match.pptr");
             if (ir_is_mem_agg(ctx, vc->payload_type_id)) {
                 unsigned pal = ir_align_u(pt->align);
                 push_local_lifetime(fg, fg->local_vals[lid], pt->size);

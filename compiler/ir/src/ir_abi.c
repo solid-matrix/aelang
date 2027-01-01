@@ -908,7 +908,7 @@ LLVMValueRef ir_abi_pack_value(
         LLVMValueRef v0 = LLVMBuildLoad2(ctx->builder, info->eb_tys[0], slot, "abi.eb0");
         LLVMSetAlignment(v0, buf_align);
         LLVMValueRef off8 = LLVMConstInt(ctx->usize_ty, 8u, 0);
-        LLVMValueRef ptr1 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, slot, &off8, 1, "abi.eb1.ptr");
+        LLVMValueRef ptr1 = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, slot, &off8, 1, "abi.eb1.ptr");
         LLVMValueRef v1 = LLVMBuildLoad2(ctx->builder, info->eb_tys[1], ptr1, "abi.eb1");
         LLVMSetAlignment(v1, buf_align > 8u ? 8u : buf_align);
         ir_emit_lifetime_end(ctx, slot, buf_sz);
@@ -955,7 +955,7 @@ LLVMValueRef ir_abi_unpack_value(
         LLVMValueRef st0 = LLVMBuildStore(ctx->builder, v0, slot);
         LLVMSetAlignment(st0, buf_align);
         LLVMValueRef off8 = LLVMConstInt(ctx->usize_ty, 8u, 0);
-        LLVMValueRef ptr1 = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, slot, &off8, 1, "abi.ueb1.ptr");
+        LLVMValueRef ptr1 = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, slot, &off8, 1, "abi.ueb1.ptr");
         LLVMValueRef st1 = LLVMBuildStore(ctx->builder, v1, ptr1);
         LLVMSetAlignment(st1, buf_align > 8u ? 8u : buf_align);
     } else {
