@@ -381,10 +381,12 @@ func test_variant_match_comprehensive() {
     let st_e = var Status::Error{ Error::from_kind(ErrorKind::Overflow) };
     set st_e->error_or_trap_ref() = Error::from_kind(ErrorKind::Underflow);
     t_assert(*st_e->error_or_trap_readonly().kind == ErrorKind::Underflow, "Status error_or_trap_ref/readonly");
+    Status::Success->trap_if_error();
 
     let sw_e = var StatusWith$[u32]::Error{ 11_u32 };
     set sw_e->error_or_trap_ref() = 13_u32;
     t_assert_eq$[u32](*sw_e->error_or_trap_readonly(), 13_u32, "StatusWith error_or_trap_ref/readonly");
+    StatusWith$[u32]::Success->trap_if_error();
 }
 
 @test @expect_trap("Option::value_or_trap: expected Some")
@@ -403,4 +405,16 @@ func test_result_value_or_trap_on_error() {
 func test_result_error_or_trap_on_value() {
     let r = Result$[i32]::Value{ 1 };
     let _e = r->error_or_trap();
+}
+
+@test @expect_trap("Status::trap_if_error: expected Success")
+func test_status_trap_if_error_on_error() {
+    let st = Status::Error{ Error::from_kind(ErrorKind::NotFound) };
+    st->trap_if_error();
+}
+
+@test @expect_trap("StatusWith::trap_if_error: expected Success")
+func test_status_with_trap_if_error_on_error() {
+    let st = StatusWith$[u32]::Error{ 7_u32 };
+    st->trap_if_error();
 }

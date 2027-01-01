@@ -56,7 +56,8 @@ static void simd_emit_debug_null_check(
     );
     LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "simd.null.trap");
     LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "simd.null.ok");
-    LLVMBuildCondBr(ctx->builder, is_null, trap_bb, ok_bb);
+    LLVMValueRef br_null = LLVMBuildCondBr(ctx->builder, is_null, trap_bb, ok_bb);
+    ir_mark_branch_unlikely(ctx, br_null);
     LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
     ir_emit_trap_with_reason(ctx, fn->source, fn->qualified_name, reason, fn->span);
     LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);
@@ -75,7 +76,8 @@ static void simd_emit_bounds_check(
     );
     LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "simd.oob.trap");
     LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, llvm_fn, "simd.oob.ok");
-    LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
+    LLVMValueRef br_oob = LLVMBuildCondBr(ctx->builder, oob, trap_bb, ok_bb);
+    ir_mark_branch_unlikely(ctx, br_oob);
     LLVMPositionBuilderAtEnd(ctx->builder, trap_bb);
     ir_emit_trap_with_reason(ctx, fn->source, fn->qualified_name, reason, fn->span);
     LLVMPositionBuilderAtEnd(ctx->builder, ok_bb);

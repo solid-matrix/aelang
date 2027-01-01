@@ -46,6 +46,34 @@ void ir_ensure_trap_decl(IrContext *ctx) {
     }
 }
 
+static void ensure_branch_weight_md(IrContext *ctx) {
+    if (ctx->unlikely_branch_md != NULL) return;
+    ctx->prof_md_kind_id = LLVMGetMDKindIDInContext(ctx->llvm_ctx, "prof", 4);
+    LLVMMetadataRef tag = LLVMMDStringInContext2(ctx->llvm_ctx, "branch_weights", 14);
+    LLVMMetadataRef w_cold = LLVMValueAsMetadata(LLVMConstInt(ctx->i32_ty, 1, 0));
+    LLVMMetadataRef w_hot = LLVMValueAsMetadata(LLVMConstInt(ctx->i32_ty, 2000, 0));
+    LLVMMetadataRef unl_ops[3] = {tag, w_cold, w_hot};
+    LLVMMetadataRef lik_ops[3] = {tag, w_hot, w_cold};
+    ctx->unlikely_branch_md = LLVMMetadataAsValue(
+        ctx->llvm_ctx, LLVMMDNodeInContext2(ctx->llvm_ctx, unl_ops, 3)
+    );
+    ctx->likely_branch_md = LLVMMetadataAsValue(
+        ctx->llvm_ctx, LLVMMDNodeInContext2(ctx->llvm_ctx, lik_ops, 3)
+    );
+}
+
+void ir_mark_branch_unlikely(IrContext *ctx, LLVMValueRef br_inst) {
+    if (br_inst == NULL) return;
+    ensure_branch_weight_md(ctx);
+    LLVMSetMetadata(br_inst, ctx->prof_md_kind_id, ctx->unlikely_branch_md);
+}
+
+void ir_mark_branch_likely(IrContext *ctx, LLVMValueRef br_inst) {
+    if (br_inst == NULL) return;
+    ensure_branch_weight_md(ctx);
+    LLVMSetMetadata(br_inst, ctx->prof_md_kind_id, ctx->likely_branch_md);
+}
+
 void ir_emit_trap_with_reason(
     IrContext *ctx,
     const Source *source,

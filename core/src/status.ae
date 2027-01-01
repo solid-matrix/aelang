@@ -5,6 +5,15 @@ variant Status: u8 {
 }
 
 @public
+func Status::trap_if_error(st: Status) {
+    match (st)
+    ::Success {}
+    ::Error {
+        trap("Status::trap_if_error: expected Success");
+    }
+}
+
+@public
 func Status::error_or_trap(st: Status): Error {
     match (st)
     ::Error as err {
@@ -92,6 +101,15 @@ func Status::format(st: Status, w: &Writer, spec: String): Status {
 variant StatusWith$[E]: u8 {
     Success,
     Error: E,
+}
+
+@public
+func StatusWith$[E]::trap_if_error(st: StatusWith$[E]) {
+    match (st)
+    ::Success {}
+    ::Error {
+        trap("StatusWith::trap_if_error: expected Success");
+    }
 }
 
 @public

@@ -1,41 +1,246 @@
-# The Aequus Programming Language
+<div align="center">
 
-**The Aequus Programming Language**（简称 **`aelang`**，源自拉丁语 *aequus*——平坦、一致、均衡）是一门面向系统软件、基础设施、编译器、工具链和高性能核心库的系统级编程语言。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="doc/assets/logo-light.svg">
+  <img alt="aelang logo" src="doc/assets/logo-light.svg" width="120">
+</picture>
 
-aelang 的设计目标是让程序员直接控制数据表示、内存访问和资源使用，让审查者能从局部源码及其直接引用的接口判断关键操作的行为、成本与责任。语言设计兼顾 AI 生成代码、编译器静态检查以及人与 AI 共同审查的开发流程。
+# aelang
 
-本仓库包含语言规范、自包含编译器工具链 `ae`、核心库 `core` 以及开源目标 `sysroot`（Git Submodule）。编译器主体使用 C17 实现，通过 LLVM C API 生成和优化中间表示并发射目标代码；静态发布构建内嵌裁剪版 LLVM 与 LLD 链接器，配合随附 `sysroot` 支持零外部编译器/链接器依赖的跨平台交叉编译（Windows / Linux / macOS）。核心库 `core` 使用 aelang 编写，随编译器一起发布。
+**The Aequus Programming Language**
 
-## 文档入口
+A deterministic, zero-magic systems programming language where every line can be audited in isolation — built for both humans and AI.
 
-- [代码格式规范与 `ae fmt`](doc/guide/format.md) — 官方默认代码风格与格式化工具使用指南。
-- [文档注释规范与 `ae doc`](doc/guide/doc.md) — 官方源码文档注释约定、命名空间 `doc.md` 与 Markdown 文档生成规范。
-- [语言规范总览](doc/spec/overview.md) — 语言定位、设计原则、取舍依据及语法/语义/项目/工具链/测试/库设计规范索引。
-- [编译器开发文档](doc/dev/overview.md) — 编译器架构、各模块内部设计契约、构建组织与验收标准。
+[![Release](https://img.shields.io/github/v/release/solid-matrix/aelang?include_prereleases&style=flat-square&color=2563eb&label=release)](https://github.com/solid-matrix/aelang/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-334155?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-0f766e?style=flat-square)](#supported-targets)
+[![Status](https://img.shields.io/badge/status-early%20alpha-b45309?style=flat-square)](#project-status)
 
-## 目录结构
+[Quick Start](#quick-start) · [Language Tour](doc/tour.md) · [Why aelang](#why-aelang) · [Targets](#supported-targets) · [Performance](#performance) · [Ecosystem](#ecosystem) · [Build from Source](doc/building-from-source.md)
 
-```text
-aelang/
-├── compiler/                编译器工程
-│   ├── common/              内存管理、源码管理、诊断与基础容器
-│   ├── project/             项目配置、依赖解析与文件选择
-│   ├── syntax/              词法分析、语法分析与抽象语法树（AST）
-│   ├── fmt/                 确定性源码格式化库（ae_fmt）
-│   ├── semantic/            名称解析、类型检查、编译期求值与泛型实例化
-│   ├── ir/                  LLVM IR 生成、优化、目标码发射与内嵌归档/LLD 桥接
-│   ├── cli/                 统一命令行工具 `ae`、构建管线编排、链接调度与诊断渲染
-│   ├── scripts/             极简静态 LLVM+LLD 与开源 sysroot 可复现构建脚本
-│   ├── vendor/              第三方依赖（Git Submodule：mimalloc / tomlc17 / unity）
-│   ├── CMakeLists.txt       编译器构建入口
-│   └── CMakePresets.json    分平台构建预设（debug / release / release-static / asan）
-├── core/                    核心库
-│   ├── src/                 基础类型、切片、字符串、内存、原子、容器与 I/O 契约等
-│   └── project.ae.toml      核心库项目配置
-├── sysroot/                 11 组开源目标系统库与 CRT（Git Submodule：aelang-sysroot）
-├── doc/                     文档
-│   ├── dev/                 编译器内部工程设计文档
-│   ├── guide/               面向使用者的指南（代码格式、文档注释规范等）
-│   └── spec/                语言、项目、工具链、测试与标准库权威规范
-└── README.md                项目首页
+</div>
+
+---
+
+**aelang** (from Latin *aequus* — flat, consistent, balanced) is a compiled systems programming language for infrastructure, compilers, engines, toolchains, and performance-critical native libraries.
+
+Writing code is no longer the bottleneck — **reading, auditing, and trusting systems code** is. aelang is designed from first principles for **local reasoning, low cognitive load, and read-write asymmetry**: zero macros, zero operator overloading, zero hidden allocations, zero exceptions, and zero reverse type inference. Any reviewer — human or AI — can verify types, mutability, permissions, memory ownership, and control flow from a plain diff without an IDE.
+
+## A Taste of aelang
+
+```ae
+variant Event: u8 {
+    Done: u64,
+    Failed: String,
+}
+
+struct Metrics {
+    events: ds::List$[Event],
+}
+
+func Metrics::new(alloc: Allocator): Metrics {
+    return Metrics{ events = ds::List$[Event]::new(alloc) };
+}
+
+func Metrics::destroy(m: &Metrics) {
+    m.events->destroy();
+}
+
+func Metrics::record(m: &Metrics, ev: Event): Status {
+    return m.events->push(ev);
+}
+
+func Metrics::summarize(m: &readonly Metrics): u64 {
+    let events = m.events->as_view();
+    let total_ms = var 0_u64;
+    let i = var 0u;
+    while (*i < events.len) {
+        match (events->get(*i)->value_or_trap())
+        ::Done as ms {
+            set total_ms = *total_ms + ms;
+        }
+        ::Failed as reason {
+            os::Console::eprintln(reason);
+        }
+        set i = *i + 1u;
+    }
+    return *total_ms;
+}
+
+@entry
+func main() {
+    let heap = var os::Heap::new();
+    defer heap->destroy();
+
+    let metrics = var Metrics::new(heap->as_allocator());
+    defer metrics->destroy();
+
+    metrics->record(Event::Done{ 12_u64 })->trap_if_error();
+    metrics->record(Event::Failed{ "timeout" })->trap_if_error();
+
+    let total = metrics->summarize(); // logs "timeout", returns 12
+}
 ```
+
+What you can verify from this snippet alone:
+- **Explicit heap & lifecycle**: `os::Heap` is created and passed explicitly as an `Allocator` (`heap->as_allocator()`), with `defer` releasing `metrics` and `heap` deterministically in LIFO order — no hidden global heap or destructors.
+- **Associated functions & static `->` calls**: methods are ordinary associated functions (`Metrics::record`, `Metrics::summarize`) called via chainable static receiver syntax (`metrics->record(...)`, `events->get(*i)->value_or_trap()`) with zero dynamic dispatch or implicit deref.
+- **Explicit storage, mutation & permissions**: `var` allocates mutable storage (`&T`), `set` marks every write, `&Metrics` vs `&readonly Metrics` enforces mutability in the signature, and `m.events->as_view()` borrows a zero-copy `View$[Event]`.
+- **Zero hidden control flow**: fallible operations return ordinary closed `variant` values (`Status` / `Result$[T]`), `match` exhaustively unpacks every case, and unrecoverable contract violations abort explicitly via `->trap_if_error()` or `->value_or_trap()`.
+
+## Why aelang?
+
+- **Built for AI & Fast to Learn**
+  The language is intentionally small, orthogonal, and lightweight, with a compact, self-contained specification. AI coding agents can absorb the entire ruleset in a minimal context window without relying on noisy pretraining recall, and experienced C or systems developers can learn the whole language in an afternoon.
+- **Audit-First & Locally Understandable**
+  Designed for minimal global context: no macros, no operator overloading, no reverse type inference, and no hidden dialects. Because types flow strictly forward and every signature is self-describing, both human reviewers and AI agents can understand and audit any function from a plain diff without an IDE.
+- **Explicit & Highly Deterministic**
+  A strict **value-vs-reference split** keeps storage, mutation, and permissions completely explicit (`var`, `set`, `*`, `&`, `&readonly`, `&writeonly`) — with zero hidden heap allocations, zero exceptions, and zero implicit destructors (`Allocator`, `defer`). Checked arithmetic, bounds checks, exhaustive `match`, and deterministic `trap` tightly bound undefined behavior.
+- **Full Systems Capability**
+  Flat, unboxed value aggregates with direct control over struct/union layout, alignment, uninitialized memory (`@uninit`), and portable `Simd$[T, N]` vectors; first-class C ABI FFI (`@import` / `@export`, `cdecl`, `system`) for OS APIs and native C libraries with zero wrapper overhead; and built-in cross-compilation across Windows, Linux, and macOS.
+- **C-Class Native Performance**
+  Zero garbage collector, zero hidden runtime, whole-program optimization in `--mode release`, and explicit `--cpu` microarchitecture targeting — delivering C/C++-class native throughput on SIMD, cryptography, and systems workloads.
+- **Fast, Unified & AI-Ready Toolchain**
+  One unified CLI (`ae`) replaces external build-system sprawl with a fast, staged fail-fast build pipeline and incremental object caching. Zero-config `ae fmt` eliminates style noise from diffs and LLM contexts, clean plain-text/CommonMark output keeps feedback token-efficient (with optional JSONL for automation), and the toolchain is designed around explicit conventions and dedicated AI write-and-audit workflows (`ae guide`, `ae audit`, and live batch `ae doc`).
+
+## Quick Start
+
+### 1. Install `ae`
+
+Download the prebuilt archive for your host platform from [GitHub Releases](https://github.com/solid-matrix/aelang/releases), extract it anywhere, and add its `bin/` directory to your `PATH`:
+
+```sh
+ae version
+```
+
+See [Getting Started](doc/getting-started.md) for platform details and `$AE_HOME` layout.
+
+### 2. Create, Run, and Cross-Compile Your First Project
+
+```sh
+ae init hello
+cd hello
+ae run
+```
+
+Cross-compile the same project for other operating systems and architectures with `--target`:
+
+```sh
+ae build --target linux-x86_64-musl --mode release
+ae build --target linux-aarch64-gnu --mode release
+ae build --target windows-x86_64-gnu --mode release
+ae build --target macos-aarch64-darwin --mode release
+```
+
+## Supported Targets
+
+| OS | Architectures | ABI | Notes |
+| --- | --- | --- | --- |
+| **Linux** | `x86`, `x86_64`, `aarch64` | `musl` | Static linking (`musl 1.2.5`) |
+| **Linux** | `x86`, `x86_64`, `aarch64` | `gnu` | Dynamic linking (`glibc 2.28` ABI baseline) |
+| **Windows** | `x86`, `x86_64`, `aarch64` | `gnu` | MinGW-w64 UCRT (default host target on Windows) |
+| **Windows** | `x86`, `x86_64`, `aarch64` | `msvc` | Native MSVC / Windows SDK libraries |
+| **macOS** | `x86_64`, `aarch64` | `darwin` | `libSystem` (macOS SDK for system frameworks) |
+
+## Performance
+
+Measured on an **Intel Core i7-12700** (Windows x86_64), comparing `ae --mode release --cpu native` against **Clang 22.1.8** (`-O3`, `-march=native`, `x86_64-pc-windows-msvc`) across two standard cross-language benchmark suites, with interleaved trials, warm-up excluded, and verified output parity.
+
+Runtime columns report median milliseconds (**lower is better**); **Efficiency** is relative to `C/C++ -O3 = 100%` (**higher is faster**).
+
+### [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet) (All 14 Benchmarks)
+
+Baseline: C++ `-O3 -flto` (`100%`). `aelang` CRT uses the same OS CRT `malloc`/`free` as C++; `aelang` `os::Heap` uses the explicit slab allocator from `ae/os`.
+
+| Benchmark | C++ `-O3 + LTO` (ms) | `aelang` CRT (ms) | `aelang` `os::Heap` (ms) | Efficiency (CRT / `os::Heap`) |
+| --- | ---: | ---: | ---: | :---: |
+| Bounce | 9.79 | 8.23 | **8.13** | 119% / **120%** |
+| List | 14.67 | 14.63 | **13.47** | 100% / **109%** |
+| Mandelbrot | 28.47 | **28.32** | 28.36 | **101%** / 100% |
+| NBody | 8.00 | 8.24 | 8.30 | 97% / 96% |
+| Permute | 14.48 | 14.73 | **14.12** | 98% / **103%** |
+| Queens | 7.65 | 8.45 | 8.13 | 91% / 94% |
+| Sieve | 13.60 | **12.14** | 12.47 | **112%** / 109% |
+| Storage | 258.22 | 260.30 | **236.03** | 99% / **109%** |
+| Towers | 12.45 | 10.41 | **10.26** | 120% / **121%** |
+| CD | 40.14 | 45.23 | 41.53 | 89% / 97% |
+| DeltaBlue | 16.83 | 16.29 | **13.16** | 103% / **128%** |
+| Havlak | 110.83 | 112.10 | **61.52** | 99% / **180%** |
+| Json | 42.28 | 41.53 | **31.06** | 102% / **136%** |
+| Richards | 58.85 | **29.55** | 29.70 | **199%** / 198% |
+| **Geomean (All 14)** | — | — | — | **107%** / **118%** |
+
+### [Kostya Benchmarks](https://github.com/kostya/benchmarks)
+
+Baseline: C / C++ `-O3` (`100%`).
+
+| Benchmark | C / C++ `-O3` (ms) | `aelang` (ms) | Efficiency |
+| --- | ---: | ---: | :---: |
+| `matmul` (`1500×1500 f64`)¹ | 1,623.0 | **1,623.1** | **100%** |
+| `base64` (`131 KB × 8192`)² | 1,079.3 | **1,003.0** | **108%** |
+| `brainfuck` (`bench.b`) | 1,203.6 | 1,220.8 | 99% |
+| `brainfuck` (`mandel.b`) | 12,734.6 | **12,546.2** | **102%** |
+| `primes` (`5M Atkin + Trie`) | 67.4 | 68.5 | 98% |
+| **Geomean (All 5)** | — | — | **101%** |
+
+> ¹ `clang` defaults to `-ffp-contract=on` (2,924.4 ms on Alder Lake due to scalar FMA dependency latency); baseline uses `-ffp-contract=off` (1,623.0 ms) to match `aelang`'s strict IEEE 754 `mul + add` semantics.
+> ² Upstream `base64` discards the loop output buffer so `clang -O3` dead-code-eliminates work (517.4 ms); baseline adds a `volatile` sink (`no-DCE`, 1,079.3 ms) so both execute the full encode/decode loops.
+
+## Ecosystem
+
+| Repository | Description |
+| --- | --- |
+| [**`solid-matrix/aelang`**](https://github.com/solid-matrix/aelang) | This repository: the `ae` compiler, built-in `core` library, and bundled target sysroots. |
+| [**`solid-matrix/ae`**](https://github.com/solid-matrix/ae) | Official standard libraries: `ds` (List, HashMap, HashSet, Deque, BinaryHeap, BitSet, SlotMap), `math` (scalar & SIMD), `os`, `crypto`, and `testing` (with `MemoryChecker`). |
+
+## Project Status
+
+> **Early Alpha (Pre-1.0)**: The core language, compiler backend, and cross-compilation pipeline are working and actively tested across Windows, Linux, and macOS, while diagnostics, tooling, and standard libraries are still evolving. Expect breaking changes before 1.0.
+
+**Working today**
+- [x] Full compiler pipeline (`project` → `syntax` → `semantic` → `ir` → `cli`) with incremental object caching
+- [x] Out-of-the-box cross-compilation across Windows, Linux, and macOS (`x86`, `x86_64`, `aarch64`)
+- [x] Debug info emission (`DWARF v4` on Linux/macOS/MinGW, `CodeView` / `.pdb` on Windows MSVC)
+- [x] Built-in `core` library, portable `Simd$[T, N]`, C FFI, `ae fmt`, `ae doc`, and isolated `ae test` runner
+- [x] Official standard libraries (`ds`, `math`, `os`, `crypto`, `testing`) in [`solid-matrix/ae`](https://github.com/solid-matrix/ae)
+
+**Actively in progress**
+- [ ] Rich diagnostics with fix-it hints, compact plain-text output, and parser error recovery
+- [ ] AI-native CLI workflows: version-locked `ae guide`, semantic risk analyzer `ae audit`, and live batch-query `ae doc`
+- [ ] Dynamic safety verification in `ae test` (ASan/TSan sanitizers, coverage, and fuzzing integration)
+- [ ] Shared semantic kernel powering `ae lsp`, `ae mcp`, and editor tooling
+- [ ] Expanded standard libraries (`net`, `path`, `text`, `json`)
+
+## Building from Source
+
+The compiler is written in **C17** and builds with CMake 3.24+, Ninja, and Clang:
+
+```sh
+git clone --recursive https://github.com/solid-matrix/aelang.git
+cd aelang/compiler
+
+cmake --preset <os>-<arch>-debug
+cmake --build --preset <os>-<arch>-debug
+ctest --preset <os>-<arch>-debug --output-on-failure
+```
+
+See [Building from Source](doc/building-from-source.md) for prerequisites, static release builds, and packaging.
+
+## Documentation
+
+- [Getting Started](doc/getting-started.md) — installation, project workflow, cross-compilation, and official libraries
+- [Language Tour](doc/tour.md) — a 10-minute walkthrough of aelang's syntax, memory model, permissions, `match`, generics, SIMD, and C FFI
+- [Building from Source](doc/building-from-source.md) — prerequisites, CMake presets, release builds, and test suites
+- [Contributing](CONTRIBUTING.md) — development workflow, formatting, and verification guidelines
+
+## License & Acknowledgments
+
+**aelang** is licensed under the [Apache License 2.0](LICENSE).
+
+Prebuilt release archives bundle third-party open-source components under their respective licenses:
+- [LLVM / LLD / compiler-rt](https://llvm.org/) — Apache-2.0 WITH LLVM-exception
+- [mimalloc](https://github.com/microsoft/mimalloc) & [tomlc17](https://github.com/cktan/tomlc17) — MIT
+- [musl](https://musl.libc.org/) — MIT · [mingw-w64](https://www.mingw-w64.org/) — ZPL 2.1 / Public Domain
+- [glibc](https://www.gnu.org/software/libc/) 2.28 ABI link stubs — LGPL-2.1-or-later with GCC/glibc runtime exception
+- Darwin `libSystem.tbd` via [Zig](https://ziglang.org/) — MIT
