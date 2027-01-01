@@ -381,3 +381,63 @@ func test_storage_var_uninit_and_filled() {
     t_assert_eq$[i64](gen_arr[0u], -42_i64, "generic filled[0]");
     t_assert_eq$[i64](gen_arr[4u], -42_i64, "generic filled[4]");
 }
+
+@internal
+func is_null_test_helper(x: i32): i32 {
+    return x + 1_i32;
+}
+
+@internal
+func is_null_generic$[T](p: &readonly T): bool {
+    return @is_null(p);
+}
+
+@internal
+let CONST_IS_NULL_TRUE: bool = @is_null(@null(&u32));
+
+@internal
+let CONST_IS_NULL_OPAQUE: bool = @is_null(@null(&readonly Opaque));
+
+@internal
+let CONST_IS_NULL_FUNC: bool = @is_null(@null(&func(i32): i32));
+
+@internal
+let CONST_IS_NULL_FALSE: bool = @is_null(@bitcast(&u32, 32u));
+
+@test
+func test_is_null_builtin() {
+    t_assert(CONST_IS_NULL_TRUE, "const @is_null(@null(&u32)) == true");
+    t_assert(CONST_IS_NULL_OPAQUE, "const @is_null(@null(&readonly Opaque)) == true");
+    t_assert(CONST_IS_NULL_FUNC, "const @is_null(@null(&func)) == true");
+    t_assert(!CONST_IS_NULL_FALSE, "const @is_null(nonzero) == false");
+
+    let n_mut = @null(&u32);
+    let n_ro = @null(&readonly u32);
+    let n_wo = @null(&writeonly u32);
+    let n_na = @null(&noaccess u32);
+    let n_op = @null(&Opaque);
+    let n_fn = @null(&func(i32): i32);
+
+    t_assert(@is_null(n_mut), "null &u32");
+    t_assert(@is_null(n_ro), "null &readonly u32");
+    t_assert(@is_null(n_wo), "null &writeonly u32");
+    t_assert(@is_null(n_na), "null &noaccess u32");
+    t_assert(@is_null(n_op), "null &Opaque");
+    t_assert(@is_null(n_fn), "null &func");
+    t_assert(is_null_generic$[u32](n_ro), "generic null &readonly u32");
+
+    let v = var 7_u32;
+    let p_ro: &readonly u32 = v;
+    let p_wo: &writeonly u32 = v;
+    let p_na: &noaccess u32 = v;
+    let p_op: &Opaque = @bitcast(&Opaque, v);
+    let p_fn: &func(i32): i32 = is_null_test_helper;
+
+    t_assert(!@is_null(v), "non-null &u32");
+    t_assert(!@is_null(p_ro), "non-null &readonly u32");
+    t_assert(!@is_null(p_wo), "non-null &writeonly u32");
+    t_assert(!@is_null(p_na), "non-null &noaccess u32");
+    t_assert(!@is_null(p_op), "non-null &Opaque");
+    t_assert(!@is_null(p_fn), "non-null &func");
+    t_assert(!is_null_generic$[u32](p_ro), "generic non-null &readonly u32");
+}

@@ -3874,6 +3874,78 @@ static void test_semantic_s01_local_path_container_separation(void) {
     ae_source_manager_destroy(sm);
 }
 
+static void test_semantic_builtin_is_null(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *ast = ae_arena_create();
+    Arena *out = ae_arena_create();
+    SemanticOptions opts = default_opts();
+
+    /* 1. Positive: all reference permissions, incomplete pointee, func ref,
+     *    generic &T and type-param require(@is_ref(T)), compile-time const eval. */
+    {
+        const char *ok_src =
+            "struct Incomplete;\n"
+            "@const let G_VAL: &readonly i32 = var 1;\n"
+            "let C_NULL_DATA: bool = @is_null(@null(&i32));\n"
+            "let C_NULL_RO: bool = @is_null(@null(&readonly Incomplete));\n"
+            "let C_NULL_FN: bool = @is_null(@null(&func(i32): i32));\n"
+            "let C_NONNULL_NUM: bool = @is_null(@bitcast(&i32, 16u));\n"
+            "let C_ZERO_NUM: bool = @is_null(@bitcast(&i32, 0u));\n"
+            "func helper(x: i32): i32 { return x + 1; }\n"
+            "func gen_ptr$[T](p: &readonly T): bool { return @is_null(p); }\n"
+            "func gen_ref_param$[R](p: R): bool require (@is_ref(R)) { return @is_null(p); }\n"
+            "func run(inc: &Incomplete, wo: &writeonly i32, na: &noaccess i32, f: &func(i32): i32): bool {\n"
+            "    let a = var 42;\n"
+            "    let b = @is_null(a) || @is_null(G_VAL) || @is_null(inc) || @is_null(wo) || @is_null(na) || @is_null(f);\n"
+            "    let c = gen_ptr$[i32](a) || gen_ref_param$[&i32](a) || gen_ref_param$[&func(i32): i32](helper);\n"
+            "    return b || c || C_NULL_DATA || C_NULL_RO || C_NULL_FN || C_NONNULL_NUM || C_ZERO_NUM;\n"
+            "}\n";
+        SemanticAnalyzeResult r = run_single_app(sm, ast, out, ok_src, opts);
+        assert_ok_res(r, "@is_null positive");
+    }
+
+    /* 2. Negative: non-ref value, type arg instead of value, wrong arity, relocatable const eval */
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f(x: i32): bool { return @is_null(x); }\n", opts),
+        SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+        "@is_null rejects non-ref value"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "let BAD: bool = @is_null(123);\n", opts),
+        SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+        "@is_null const rejects non-ref"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f(): bool { return @is_null(&i32); }\n", opts),
+        SEMANTIC_ERROR_INVALID_VALUE_EXPRESSION,
+        "@is_null rejects type argument"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f(): bool { return @is_null(); }\n", opts),
+        SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+        "@is_null rejects 0 args"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "func f(a: &i32, b: &i32): bool { return @is_null(a, b); }\n", opts),
+        SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+        "@is_null rejects 2 args"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "@const let G: &readonly i32 = var 1;\nlet BAD: bool = @is_null(G);\n", opts),
+        SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER,
+        "@is_null const rejects relocatable global addr"
+    );
+    assert_err_res(
+        run_single_app(sm, ast, out, "func helper() {}\nlet BAD: bool = @is_null(helper);\n", opts),
+        SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER,
+        "@is_null const rejects relocatable func addr"
+    );
+
+    ae_arena_destroy(out);
+    ae_arena_destroy(ast);
+    ae_source_manager_destroy(sm);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_exe_path = (argc > 0 && argv != NULL) ? argv[0] : "test_ae_semantic";
@@ -3920,6 +3992,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_semantic_receiver_method_call);
     RUN_TEST(test_semantic_array_generic_type);
     RUN_TEST(test_semantic_s01_local_path_container_separation);
+    RUN_TEST(test_semantic_builtin_is_null);
     int rc = UNITY_END();
     destroy_real_core();
     return rc;

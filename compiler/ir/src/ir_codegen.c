@@ -584,6 +584,13 @@ static LLVMValueRef lower_builtin_expr(IrFnGen *fg, const SemanticExpr *expr) {
         LLVMTypeRef pty = ir_get_llvm_type(ctx, st->data.ref_info.pointee_type_id);
         return LLVMBuildGEP2(ctx->builder, pty, src, &idx, 1, "ptr.offset");
     }
+
+    case SEMANTIC_BUILTIN_IS_NULL: {
+        LLVMValueRef cmp = LLVMBuildICmp(
+            ctx->builder, LLVMIntEQ, src, LLVMConstPointerNull(ctx->ptr_ty), "is_null"
+        );
+        return LLVMBuildZExt(ctx->builder, cmp, ctx->i8_ty, "is_null.b");
+    }
     }
 
     ir_emit_error(ctx, IR_ERROR_UNSUPPORTED_CONSTRUCT, fg->sem_fn->source, expr->span, "unknown SemanticBuiltinOp");

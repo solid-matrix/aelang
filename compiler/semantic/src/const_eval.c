@@ -1535,6 +1535,60 @@ static bool eval_builtin_expr(
         }
     }
 
+    if (sv_eq_lit(bname, "is_null")) {
+        if (be->arguments.count != 1) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
+            return false;
+        }
+        SemaEvalVal src;
+        bool sdep = false;
+        if (!eval_expr_impl(
+                ctx, project_id, unit_index, ns, source, be->arguments.data[0],
+                allow_reloc, skip_runtime_checks, subst, fn_ctx, &src, out_is_dependent ? &sdep : NULL
+            )) {
+            return false;
+        }
+        if (sdep) {
+            if (sema_tid_is_valid(src.type_id)) {
+                SyntaxReferenceModifier rmod;
+                SemanticTypeId ptid;
+                const SemanticTypeId *fp;
+                size_t fpc;
+                SemanticCallConv fcc;
+                SemanticReturnKind frk;
+                SemanticTypeId frt;
+                bool ok = sema_unpack_ref_type(ctx, src.type_id, &rmod, &ptid) ||
+                          sema_unpack_func_type(ctx, src.type_id, &fp, &fpc, &fcc, &frk, &frt);
+                if (!ok && sema_tid_is_symbolic(src.type_id)) {
+                    const SemaSymType *sym_t = sema_get_sym_type(ctx, src.type_id);
+                    if (sym_t != NULL && sym_t->kind == SEMA_SYMTYPE_PARAM) {
+                        ok = true;
+                    }
+                }
+                if (!ok) {
+                    sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
+                    return false;
+                }
+            }
+            out_val->type_id = ctx->core_types.type_bool;
+            if (out_is_dependent != NULL) *out_is_dependent = true;
+            return true;
+        }
+        if (!sema_type_is_ref(ctx, src.type_id)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
+            return false;
+        }
+        if (sema_eval_has_reloc(&src)) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_STATIC_INITIALIZER, project_id, unit_index, source, expr->span);
+            return false;
+        }
+        uint64_t addr = (src.data.addr.kind == SEMA_ADDR_NUMERIC) ? src.data.addr.target : 0u;
+        out_val->kind = SEMA_EVAL_BOOL;
+        out_val->type_id = ctx->core_types.type_bool;
+        out_val->data.bool_val = (addr == 0u);
+        return true;
+    }
+
     if (sv_eq_lit(bname, "etoi")) {
         if (be->arguments.count != 1) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, expr->span);
