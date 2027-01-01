@@ -710,7 +710,7 @@ static bool lower_simd_reduce_and_shuffle(const IrSimdCtx *sc) {
         LLVMValueRef st0 = LLVMBuildStore(ctx->builder, tbl, buf);
         LLVMSetAlignment(st0, 16u);
         LLVMValueRef off16 = LLVMConstInt(ctx->usize_ty, 16u, 0);
-        LLVMValueRef hi_ptr = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, buf, &off16, 1, "swz.hi");
+        LLVMValueRef hi_ptr = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, buf, &off16, 1, "swz.hi");
         LLVMValueRef st1 = LLVMBuildStore(ctx->builder, LLVMConstNull(vec_ty), hi_ptr);
         LLVMSetAlignment(st1, 16u);
         LLVMValueRef clamped = simd_call_binary_intrinsic(
@@ -721,7 +721,7 @@ static bool lower_simd_reduce_and_shuffle(const IrSimdCtx *sc) {
             LLVMValueRef ci = LLVMConstInt(ctx->i32_ty, i, 0);
             LLVMValueRef lane_i = LLVMBuildExtractElement(ctx->builder, clamped, ci, "swz.li");
             LLVMValueRef z_i = LLVMBuildZExt(ctx->builder, lane_i, ctx->usize_ty, "swz.zi");
-            LLVMValueRef ep = LLVMBuildGEP2(ctx->builder, ctx->i8_ty, buf, &z_i, 1, "swz.ep");
+            LLVMValueRef ep = LLVMBuildInBoundsGEP2(ctx->builder, ctx->i8_ty, buf, &z_i, 1, "swz.ep");
             LLVMValueRef b = LLVMBuildLoad2(ctx->builder, ctx->i8_ty, ep, "swz.b");
             out = LLVMBuildInsertElement(ctx->builder, out, b, ci, "swz.out");
         }

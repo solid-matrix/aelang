@@ -192,7 +192,7 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
         if (base == NULL) return NULL;
         if (cv->data.rodata_ptr.byte_offset == 0u) return base;
         LLVMValueRef off = LLVMConstInt(ctx->usize_ty, cv->data.rodata_ptr.byte_offset, 0);
-        return LLVMConstGEP2(ctx->i8_ty, base, &off, 1);
+        return LLVMConstInBoundsGEP2(ctx->i8_ty, base, &off, 1);
     }
 
     case SEMANTIC_CONST_GLOBAL_ADDR: {
@@ -203,7 +203,7 @@ LLVMValueRef ir_lower_const_value(IrContext *ctx, const SemanticConstValue *cv) 
         LLVMValueRef base = ctx->globals[cv->data.global_addr.global_id];
         if (cv->data.global_addr.byte_offset == 0u) return base;
         LLVMValueRef off = LLVMConstInt(ctx->usize_ty, cv->data.global_addr.byte_offset, 0);
-        return LLVMConstGEP2(ctx->i8_ty, base, &off, 1);
+        return LLVMConstInBoundsGEP2(ctx->i8_ty, base, &off, 1);
     }
 
     case SEMANTIC_CONST_FUNC_ADDR:

@@ -759,6 +759,9 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         "    let fb: u32 = @bitcast(u32, f);\n"
         "    let bytes: Array$[u8, 8u] = @bitcast(Array$[u8, 8u], pr);\n"
         "    return *r + fb + @itoi(u32, bytes[0u]);\n"
+        "}\n"
+        "@export(\"proj_inbounds\") func proj_inbounds(arr: &readonly Array$[Pair, 4u], i: usize) cdecl: u32 {\n"
+        "    return *(arr[i].b);\n"
         "}\n";
 
     for (int mode_idx = 0; mode_idx < 2; ++mode_idx) {
@@ -823,6 +826,11 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         TEST_ASSERT_TRUE(sv_contains(ob_fn, "getelementptr i32"));
         TEST_ASSERT_FALSE(sv_contains(ob_fn, "getelementptr inbounds i32"));
         TEST_ASSERT_TRUE(sv_contains(ob_fn, "bitcast float "));
+
+        /* Sub-object field & checked array index projections emit inbounds GEPs */
+        StringView proj_fn = sv_extract_func_ir(ir, "@proj_inbounds(");
+        TEST_ASSERT_TRUE(sv_contains(proj_fn, "getelementptr inbounds %struct."));
+        TEST_ASSERT_TRUE(sv_contains(proj_fn, "getelementptr inbounds i8, ptr %idx.proj, i64 4"));
 
         destroy_compiled_ir(&ci);
     }
