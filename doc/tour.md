@@ -234,3 +234,10 @@ func test_counter() {
 ```
 
 Run `ae test` to compile and execute all tests in isolated subprocesses.
+
+---
+
+## Next Steps
+
+- Consult the full [Language Specification](spec.md) for complete grammar, memory/concurrency semantics, FFI rules, and `core` contracts.
+- See [Getting Started](getting-started.md) for installation, cross-compilation, and official library setup.

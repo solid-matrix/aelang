@@ -177,4 +177,5 @@ Run `ae help <subcommand>` for full flag documentation.
 ## Next Steps
 
 - Continue with the [Language Tour](tour.md) to learn aelang's syntax, memory model, permissions, `match`, generics, and C FFI in 10 minutes.
+- Need formal rules? Consult the [Language Specification](spec.md).
 - Want to hack on the compiler? See [Building from Source](building-from-source.md).
