@@ -762,6 +762,9 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         "}\n"
         "@export(\"proj_inbounds\") func proj_inbounds(arr: &readonly Array$[Pair, 4u], i: usize) cdecl: u32 {\n"
         "    return *(arr[i].b);\n"
+        "}\n"
+        "@export(\"check_is_null\") func check_is_null(p: &readonly u32, f: &func(u32) cdecl: u32) cdecl: bool {\n"
+        "    return @is_null(p) || @is_null(f);\n"
         "}\n";
 
     for (int mode_idx = 0; mode_idx < 2; ++mode_idx) {
@@ -831,6 +834,12 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
         StringView proj_fn = sv_extract_func_ir(ir, "@proj_inbounds(");
         TEST_ASSERT_TRUE(sv_contains(proj_fn, "getelementptr inbounds %struct."));
         TEST_ASSERT_TRUE(sv_contains(proj_fn, "getelementptr inbounds i8, ptr %idx.proj, i64 4"));
+
+        /* @is_null emits icmp eq ptr ..., null with NO debug null trap */
+        StringView null_fn = sv_extract_func_ir(ir, "@check_is_null(");
+        TEST_ASSERT_TRUE(sv_contains(null_fn, "icmp eq ptr "));
+        TEST_ASSERT_TRUE(sv_contains(null_fn, ", null"));
+        TEST_ASSERT_FALSE(sv_contains(null_fn, "@__ae_trap"));
 
         destroy_compiled_ir(&ci);
     }

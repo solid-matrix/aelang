@@ -772,6 +772,42 @@ static const SemanticExpr *check_builtin_expr(
         return e;
     }
 
+    if (sv_eq_lit(bname, "is_null")) {
+        if (be->arguments.count != 1) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
+            return NULL;
+        }
+        SemanticTypeId rtid = SEMANTIC_INVALID_ID;
+        const SemanticExpr *rexpr = sema_check_expr(ctx, fn_ctx, be->arguments.data[0], &rtid, false);
+        if (!sema_tid_is_valid(rtid)) return NULL;
+        SyntaxReferenceModifier rmod;
+        SemanticTypeId ptid = SEMANTIC_INVALID_ID;
+        const SemanticTypeId *fp;
+        size_t fpc;
+        SemanticCallConv fcc;
+        SemanticReturnKind frk;
+        SemanticTypeId frt;
+        bool is_ref_or_func =
+            sema_unpack_ref_type(ctx, rtid, &rmod, &ptid) ||
+            sema_unpack_func_type(ctx, rtid, &fp, &fpc, &fcc, &frk, &frt);
+        if (!is_ref_or_func && fn_ctx->is_def_check && sema_tid_is_symbolic(rtid)) {
+            const SemaSymType *sym_t = sema_get_sym_type(ctx, rtid);
+            if (sym_t != NULL && sym_t->kind == SEMA_SYMTYPE_PARAM) {
+                is_ref_or_func = true;
+            }
+        }
+        if (!is_ref_or_func) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, be->arguments.data[0]->span);
+            return NULL;
+        }
+        *out_tid = ctx->core_types.type_bool;
+        if (fn_ctx->is_def_check) return NULL;
+        SemanticExpr *e = alloc_expr(ctx, fn_ctx, SEMANTIC_EXPR_BUILTIN, ctx->core_types.type_bool, span);
+        e->data.builtin.op = SEMANTIC_BUILTIN_IS_NULL;
+        e->data.builtin.operand = rexpr;
+        return e;
+    }
+
     if (sv_eq_lit(bname, "offset")) {
         if (be->arguments.count != 2) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, span);
