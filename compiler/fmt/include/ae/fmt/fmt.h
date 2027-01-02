@@ -21,6 +21,17 @@ FmtResult ae_fmt_source(
     Arena *result_arena
 );
 
+typedef struct FmtNamedRewriteResult {
+    bool rewrite;         /* When true, emit prefix before segment[skip_segments..] */
+    StringView prefix;    /* Exact prefix text (e.g. "b::net", "c2", "<dep:c1>") */
+    size_t skip_segments; /* Leading segments of SyntaxNamed consumed by prefix */
+} FmtNamedRewriteResult;
+
+typedef FmtNamedRewriteResult (*FmtNamedRewriteFn)(
+    void *user_ctx,
+    const SyntaxNamed *named
+);
+
 /* Format a single top-level declaration as a clean public documentation signature
  * (canonical ae fmt style, no comments, no function body, no let initializer).
  * Complete struct/union declarations include only non-@internal fields (empty `{}`
@@ -31,6 +42,15 @@ StringView ae_fmt_decl_signature(
     const Source *source,
     const SyntaxNode *decl,
     bool header_only,
+    Arena *result_arena
+);
+
+StringView ae_fmt_decl_signature_ex(
+    const Source *source,
+    const SyntaxNode *decl,
+    bool header_only,
+    FmtNamedRewriteFn named_rewriter,
+    void *named_rewriter_ctx,
     Arena *result_arena
 );
 

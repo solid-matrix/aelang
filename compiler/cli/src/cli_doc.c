@@ -186,6 +186,155 @@ typedef struct DocDepEntry {
     bool need_parse;
 } DocDepEntry;
 
+static bool doc_path_char_eq(char a, char b) {
+#ifdef _WIN32
+    if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+#endif
+    return a == b;
+}
+
+static bool doc_path_sv_eq(StringView a, StringView b) {
+    if (a.length != b.length) return false;
+    for (size_t i = 0u; i < a.length; ++i) {
+        if (!doc_path_char_eq((char)a.data[i], (char)b.data[i])) return false;
+    }
+    return true;
+}
+
+static bool doc_path_has_prefix(StringView path, StringView prefix, StringView *out_suffix) {
+    size_t plen = prefix.length;
+    while (plen > 0u && prefix.data[plen - 1u] == '/') --plen;
+    if (plen == 0u || path.length <= plen) return false;
+    for (size_t i = 0u; i < plen; ++i) {
+        if (!doc_path_char_eq((char)path.data[i], (char)prefix.data[i])) return false;
+    }
+    if (path.data[plen] != '/') return false;
+    if (out_suffix != NULL) {
+        *out_suffix = (StringView){path.data + plen + 1u, path.length - plen - 1u};
+    }
+    return true;
+}
+
+static StringView doc_compute_rel_path(Arena *arena, StringView from_dir, StringView to_dir) {
+    /* Split into slash-separated segments (ignoring trailing '/') */
+    size_t flen = from_dir.length;
+    while (flen > 1u && from_dir.data[flen - 1u] == '/') --flen;
+    size_t tlen = to_dir.length;
+    while (tlen > 1u && to_dir.data[tlen - 1u] == '/') --tlen;
+
+    const uint8_t *f_segs[128];
+    size_t f_lens[128];
+    size_t f_cnt = 0u;
+    for (size_t i = 0u; i < flen && f_cnt < 128u;) {
+        while (i < flen && from_dir.data[i] == '/') ++i;
+        if (i >= flen) break;
+        size_t s = i;
+        while (i < flen && from_dir.data[i] != '/') ++i;
+        f_segs[f_cnt] = from_dir.data + s;
+        f_lens[f_cnt] = i - s;
+        f_cnt += 1u;
+    }
+
+    const uint8_t *t_segs[128];
+    size_t t_lens[128];
+    size_t t_cnt = 0u;
+    for (size_t i = 0u; i < tlen && t_cnt < 128u;) {
+        while (i < tlen && to_dir.data[i] == '/') ++i;
+        if (i >= tlen) break;
+        size_t s = i;
+        while (i < tlen && to_dir.data[i] != '/') ++i;
+        t_segs[t_cnt] = to_dir.data + s;
+        t_lens[t_cnt] = i - s;
+        t_cnt += 1u;
+    }
+
+    size_t common = 0u;
+    while (common < f_cnt && common < t_cnt &&
+           doc_path_sv_eq((StringView){f_segs[common], f_lens[common]},
+                          (StringView){t_segs[common], t_lens[common]})) {
+        common += 1u;
+    }
+
+    /* Different drive/root on Windows or completely disjoint roots -> return normalized abs path */
+    if (common == 0u) {
+        return to_dir;
+    }
+
+    size_t up_cnt = f_cnt - common;
+    size_t need = up_cnt * 3u + tlen + 8u;
+    char *buf = (char *)ae_arena_calloc(arena, need, 1u);
+    size_t pos = 0u;
+    for (size_t i = 0u; i < up_cnt; ++i) {
+        if (pos > 0u) buf[pos++] = '/';
+        buf[pos++] = '.';
+        buf[pos++] = '.';
+    }
+    for (size_t i = common; i < t_cnt; ++i) {
+        if (pos > 0u) buf[pos++] = '/';
+        memcpy(buf + pos, t_segs[i], t_lens[i]);
+        pos += t_lens[i];
+    }
+    if (pos == 0u) {
+        buf[pos++] = '.';
+    }
+    return (StringView){(const uint8_t *)buf, pos};
+}
+
+static StringView doc_format_missing_dep_hint(
+    Arena *arena,
+    StringView entry_root,
+    StringView repo_root,
+    StringView target_root
+) {
+    StringView repo_rel = {NULL, 0u};
+    if (doc_path_has_prefix(target_root, repo_root, &repo_rel) && repo_rel.length > 0u) {
+        size_t need = 8u + repo_rel.length + 2u;
+        char *buf = (char *)ae_arena_calloc(arena, need, 1u);
+        int n = snprintf(buf, need, "repo = \"%.*s\"", (int)repo_rel.length, (const char *)repo_rel.data);
+        return (n > 0) ? (StringView){(const uint8_t *)buf, (size_t)n} : (StringView){NULL, 0u};
+    }
+    StringView rel = doc_compute_rel_path(arena, entry_root, target_root);
+    size_t need = 8u + rel.length + 2u;
+    char *buf = (char *)ae_arena_calloc(arena, need, 1u);
+    int n = snprintf(buf, need, "path = \"%.*s\"", (int)rel.length, (const char *)rel.data);
+    return (n > 0) ? (StringView){(const uint8_t *)buf, (size_t)n} : (StringView){NULL, 0u};
+}
+
+static DocDepMappingInputSlice build_pkg_dep_mappings(
+    Arena *arena,
+    const Project *pkg_proj,
+    const DocDepEntry *entry_deps,
+    size_t entry_dep_cnt,
+    StringView entry_root,
+    StringView repo_root
+) {
+    size_t dcnt = pkg_proj->dependencies.count;
+    if (dcnt == 0u) {
+        return ae_doc_dep_mapping_input_slice_make(NULL, 0u);
+    }
+    DocDepMappingInput *arr = (DocDepMappingInput *)ae_arena_calloc(arena, dcnt, sizeof(DocDepMappingInput));
+    for (size_t i = 0u; i < dcnt; ++i) {
+        const ProjectDependency *pd = &pkg_proj->dependencies.data[i];
+        arr[i].dep_key_in_pkg = pd->key;
+        if (pd->target == NULL) continue;
+        bool matched = false;
+        for (size_t j = 0u; j < entry_dep_cnt; ++j) {
+            if (entry_deps[j].project != NULL &&
+                doc_path_sv_eq(entry_deps[j].project->root_dir, pd->target->root_dir)) {
+                arr[i].entry_dep_key = entry_deps[j].dep_key;
+                arr[i].entry_dep_is_test_only = entry_deps[j].is_test_dep;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            arr[i].missing_dep_hint = doc_format_missing_dep_hint(arena, entry_root, repo_root, pd->target->root_dir);
+        }
+    }
+    return ae_doc_dep_mapping_input_slice_make(arr, dcnt);
+}
+
 /* ========================================================================= */
 /* Standalone `ae doc` entry point (zero semantic analysis, zero disk write) */
 /* ========================================================================= */
@@ -324,6 +473,8 @@ int cli_run_doc_cmd(
         }
     }
 
+    char *repo_real = cli_path_real(arena, paths.repo_dir);
+    StringView repo_root_sv = ae_string_view_from_cstr(repo_real != NULL ? repo_real : paths.repo_dir);
     for (size_t d = 0u; d < dep_cnt; ++d) {
         DocPackageInput *pi = &pkgs[1u + d];
         pi->dep_key = deps[d].dep_key;
@@ -336,6 +487,9 @@ int cli_run_doc_cmd(
             if (!load_pkg_overviews(arena, dctx, deps[d].project, false, false, &pi->overviews)) {
                 goto cleanup;
             }
+            pi->deps = build_pkg_dep_mappings(
+                arena, deps[d].project, deps, dep_cnt, norm_entry->root_dir, repo_root_sv
+            );
         } else if (opts->doc_query_count == 0u) {
             /* Root view only needs each dependency's root src/doc.txt */
             if (!load_pkg_overviews(arena, dctx, deps[d].project, true, false, &pi->overviews)) {

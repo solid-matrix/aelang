@@ -1096,6 +1096,11 @@ static const SemanticExpr *check_method_call_internal(
             ctx, fn_ctx, owner_sym, owner_args, owner_arg_count, ad, mseg, callee_span, &ctid
         );
         if (!sema_tid_is_valid(ctid)) return NULL;
+        if (fn_ctx->subst == NULL || fn_ctx->is_def_check) {
+            if (!sema_check_type_direct_dependency(ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, mc->header.span, ctid)) {
+                return NULL;
+            }
+        }
     }
 
     const SemanticTypeId *ptids = NULL;
@@ -1671,7 +1676,7 @@ static const SemanticExpr *check_composite_expr(
     return NULL;
 }
 
-const SemanticExpr *sema_check_expr(
+static const SemanticExpr *check_expr_impl(
     SemaContext *ctx,
     SemaFnCtx *fn_ctx,
     const SyntaxNode *node,
@@ -1790,4 +1795,21 @@ const SemanticExpr *sema_check_expr(
         sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_VALUE_EXPRESSION, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, node->span);
         return NULL;
     }
+}
+
+const SemanticExpr *sema_check_expr(
+    SemaContext *ctx,
+    SemaFnCtx *fn_ctx,
+    const SyntaxNode *node,
+    SemanticTypeId *out_tid,
+    bool allow_void_or_never
+) {
+    const SemanticExpr *res = check_expr_impl(ctx, fn_ctx, node, out_tid, allow_void_or_never);
+    if (sema_tid_is_valid(*out_tid) && (fn_ctx->subst == NULL || fn_ctx->is_def_check)) {
+        if (!sema_check_type_direct_dependency(ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source, node->span, *out_tid)) {
+            *out_tid = SEMANTIC_INVALID_ID;
+            return NULL;
+        }
+    }
+    return res;
 }

@@ -289,7 +289,14 @@ static const SemanticStmt *check_match_stmt(
         SemanticLocalId bind_lid = SEMANTIC_INVALID_ID;
         bool pushed_binding = false;
         if (arm_has_binding && bind_ident != NULL) {
-            if (sema_check_no_shadowing(
+            bool dep_ok = true;
+            if (fn_ctx->subst == NULL || fn_ctx->is_def_check) {
+                dep_ok = sema_check_type_direct_dependency(
+                    ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->source,
+                    bind_ident->header.span, bind_tid
+                );
+            }
+            if (dep_ok && sema_check_no_shadowing(
                     ctx, fn_ctx->project_id, fn_ctx->unit_index, fn_ctx->ns, fn_ctx,
                     fn_ctx->source, bind_ident->value, bind_ident->header.span
                 )) {

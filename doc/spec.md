@@ -1012,21 +1012,21 @@ struct Context {
 }
 ```
 
-#### Member Operations on Transitive Types
+#### Direct Dependency Requirement for Cross-Project Types
 
-Explicitly naming a declaration from another project requires a direct dependency key or a mounted `core` path. However, direct dependency keys restrict lexical naming only: once an expression holds a statically known type, public member operations on that type — accessing `@public` fields (`.field`), calling `@public` receiver methods (`->method(...)`), performing `match` or `is ::Case` on a `@public` `variant`, and omitting the explicit type annotation on a local `let` — are permitted consistently with the type's and member's visibility without requiring a direct dependency on the type's originating project.
+Both explicitly naming and using a nominal type from another project require a direct dependency or a mounted `core` path. Within any project's source code, whenever a type annotation, evaluated expression type, called function/method signature, or `match` payload binding contains a nominal type from another project (checked recursively through references, function reference signatures, array elements, and generic type arguments, without expanding internal or unaccessed fields of structs/unions), that originating project must be `core`, the current project itself, or an active direct `[dependency]` of the current project; otherwise compilation fails rather than allowing implicit transitive type coupling.
 
 ```ae
 // `app` depends only on `service`; `service` depends on `model`.
-// `service::create()` returns public type `model::Item` (with public field `id` and method `get_id`).
+// `service::create()` returns public type `model::Item`.
 func example() {
-    let item = service::create();   // Valid: omitted type avoids naming `model::Item`
-    let id: u32 = item.id;          // Valid: accesses public field
-    let mid: u32 = item->get_id();  // Valid: calls public receiver method
-    service::consume(item);
-    // let x: model::Item = item;   // Compile error: `app` has no dependency key `model`
+    // let item = service::create(); // Compile error: `app` does not directly depend on `model`
+    // Adding `{ key = "m2", ... }` pointing to `model` in `app`'s [dependency] allows calling
+    // `service::create()` and explicitly naming `m2::Item`.
 }
 ```
+
+Using a direct dependency's own public types (even if they hold `@internal` fields or unaccessed fields from a third project) or calling functions whose signatures do not expose third-party types does not require depending on that third project. When instantiating a generic across projects, concrete type arguments supplied for type parameters are checked against the call site's project rather than requiring the generic definition's project to depend on the caller's types.
 
 Cross-project code must not access `@internal` fields by name or query them with `@offsetof`. Constructing a `struct` literal requires all fields to be visible; constructing a `union` literal requires only the selected field to be visible. Field visibility does not restrict whole-value copying, parameter passing, returning, writing, forming whole-object references, or applying `@sizeof`, `@alignof`, `@zeroed`, and eligible `@bitcast` operations to visible complete types.
 

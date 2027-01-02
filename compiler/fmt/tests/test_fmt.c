@@ -563,6 +563,41 @@ static void test_fmt_decl_signature(void) {
     ae_source_manager_destroy(sm);
 }
 
+static FmtNamedRewriteResult test_sig_rewriter(void *ctx, const SyntaxNamed *named) {
+    (void)ctx;
+    FmtNamedRewriteResult no_rw = {false, {NULL, 0u}, 0u};
+    if (named == NULL || named->segments.count == 0u) return no_rw;
+    const SyntaxNameSegment *first = (const SyntaxNameSegment *)named->segments.data[0];
+    if (ae_string_view_equal(first->identifier->value, AE_STRING_VIEW_LIT("Item"))) {
+        return (FmtNamedRewriteResult){true, AE_STRING_VIEW_LIT("b::net"), 0u};
+    }
+    if (named->segments.count > 1u &&
+        ae_string_view_equal(first->identifier->value, AE_STRING_VIEW_LIT("c1"))) {
+        return (FmtNamedRewriteResult){true, AE_STRING_VIEW_LIT("c2"), 1u};
+    }
+    return no_rw;
+}
+
+static void test_fmt_decl_signature_ex_rewrite(void) {
+    SourceManager *sm = ae_source_manager_create();
+    Arena *arena = ae_arena_create();
+    const char *src_txt =
+        "@public\n"
+        "func make(a: &Item, b: c1::Sub::Node$[Item]): c1::Out { return c1::Out{}; }\n";
+    const Source *src = ae_source_manager_add_buffer(sm, "rw.ae", ae_string_view_from_cstr(src_txt));
+    SyntaxParseResult pr = ae_syntax_parse(src, arena);
+    TEST_ASSERT_NOT_NULL(pr.program);
+    StringView got = ae_fmt_decl_signature_ex(
+        src, pr.program->declarations.data[0], false, test_sig_rewriter, NULL, arena
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "@public\nfunc make(a: &b::net::Item, b: c2::Sub::Node$[b::net::Item]): c2::Out;",
+        (const char *)got.data
+    );
+    ae_arena_destroy(arena);
+    ae_source_manager_destroy(sm);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_fmt_empty_bom_and_crlf);
@@ -572,5 +607,6 @@ int main(void) {
     RUN_TEST(test_fmt_syntax_error_fails_cleanly);
     RUN_TEST(test_fmt_real_core_idempotent);
     RUN_TEST(test_fmt_decl_signature);
+    RUN_TEST(test_fmt_decl_signature_ex_rewrite);
     return UNITY_END();
 }
