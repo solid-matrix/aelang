@@ -1,0 +1,361 @@
+// Linux (glibc & static musl) ELF64/ELF32 + DWARF .debug_line backtrace backend.
+// All symbols are @internal and zero-allocation.
+
+@internal @import("write")
+func rt_linux_write(fd: i32, buf: &readonly u8, count: usize) cdecl: isize;
+
+@internal @import("open")
+func rt_linux_open(path: &readonly u8, flags: i32, mode: u32) cdecl: i32;
+
+@internal @import("close")
+func rt_linux_close(fd: i32) cdecl: i32;
+
+@internal @import("dl_iterate_phdr")
+func rt_linux_dl_iterate_phdr(
+    cb: &func(&readonly u8, usize, &u8) cdecl: i32,
+    data: &u8
+) cdecl: i32;
+
+@internal
+func rt_os_write_stderr(data: &readonly u8, len: usize) {
+    if (data == @null(&readonly u8) || len == 0u) {
+        return;
+    }
+    let done = var 0u;
+    while (*done < len) {
+        let n = rt_linux_write(2_i32, @offset(data, *done), len - *done);
+        if (n <= 0i) {
+            break;
+        }
+        set done = *done + @itoi(usize, n);
+    }
+}
+
+@internal
+func rt_os_pread_raw(handle: usize, offset: u64, dst: &u8, len: usize): usize {
+    let n = rt_linux_pread(@itoi(i32, handle), dst, len, @bitcast(i64, offset));
+    if (n <= 0i) {
+        return 0u;
+    }
+    return @itoi(usize, n);
+}
+
+@internal
+func rt_linux_dl_cb(info: &readonly u8, size: usize, data: &u8) cdecl: i32 {
+    if (info == @null(&readonly u8) || data == @null(&u8)) {
+        return 1_i32;
+    }
+    let base = Memory::unaligned_load$[usize](info);
+    let name_ptr = Memory::unaligned_load$[&readonly u8](@offset(info, @sizeof(usize)));
+    if (name_ptr == @null(&readonly u8) || *name_ptr == 0_u8) {
+        Memory::unaligned_store$[usize](data, base);
+        return 1_i32;
+    }
+    return 0_i32;
+}
+
+@internal
+struct RtElfSections {
+    is_elf64: bool,
+    dbg_line_off: u64,
+    dbg_line_sz: u64,
+    symtab_off: u64,
+    symtab_sz: u64,
+    symtab_entsz: u64,
+    strtab_off: u64,
+    strtab_sz: u64,
+}
+
+@internal
+func rt_linux_parse_elf(r: &RtFileReader, out: &RtElfSections): bool {
+    let ident = var @uninit(Array$[u8, 16u]);
+    if (!rt_reader_read_at(r, 0_u64, ident[0u], 16u)) {
+        return false;
+    }
+    if (*(ident[0u]) != 0x7F_u8 || *(ident[1u]) != b'E'
+        || *(ident[2u]) != b'L' || *(ident[3u]) != b'F') {
+        return false;
+    }
+    let cls = *(ident[4u]);
+    let is64 = (cls == 2_u8);
+    if (!is64 && cls != 1_u8) {
+        return false;
+    }
+    set out.is_elf64 = is64;
+    set out.dbg_line_off = 0_u64;
+    set out.dbg_line_sz = 0_u64;
+    set out.symtab_off = 0_u64;
+    set out.symtab_sz = 0_u64;
+    set out.symtab_entsz = 0_u64;
+    set out.strtab_off = 0_u64;
+    set out.strtab_sz = 0_u64;
+
+    let e_shoff = var 0_u64;
+    let e_shentsize = var 0_u16;
+    let e_shnum = var 0_u16;
+    let e_shstrndx = var 0_u16;
+    let off = var 0_u64;
+    if (is64) {
+        set off = 40_u64;
+        if (!rt_reader_u64_le(r, off, e_shoff)) {
+            return false;
+        }
+        set off = 58_u64;
+        if (!rt_reader_u16_le(r, off, e_shentsize)
+            || !rt_reader_u16_le(r, off, e_shnum)
+            || !rt_reader_u16_le(r, off, e_shstrndx)) {
+            return false;
+        }
+    } else {
+        let sh32 = var 0_u32;
+        set off = 32_u64;
+        if (!rt_reader_u32_le(r, off, sh32)) {
+            return false;
+        }
+        set e_shoff = @itoi(u64, *sh32);
+        set off = 46_u64;
+        if (!rt_reader_u16_le(r, off, e_shentsize)
+            || !rt_reader_u16_le(r, off, e_shnum)
+            || !rt_reader_u16_le(r, off, e_shstrndx)) {
+            return false;
+        }
+    }
+    if (*e_shoff == 0_u64 || *e_shnum == 0_u16 || *e_shstrndx >= *e_shnum) {
+        return false;
+    }
+
+    // Locate .shstrtab file offset & size
+    let shstr_hdr = *e_shoff + (@itoi(u64, *e_shstrndx) * @itoi(u64, *e_shentsize));
+    let shstr_off = var 0_u64;
+    let shstr_sz = var 0_u64;
+    if (is64) {
+        set off = shstr_hdr + 24_u64;
+        if (!rt_reader_u64_le(r, off, shstr_off) || !rt_reader_u64_le(r, off, shstr_sz)) {
+            return false;
+        }
+    } else {
+        let o32 = var 0_u32;
+        let s32 = var 0_u32;
+        set off = shstr_hdr + 16_u64;
+        if (!rt_reader_u32_le(r, off, o32) || !rt_reader_u32_le(r, off, s32)) {
+            return false;
+        }
+        set shstr_off = @itoi(u64, *o32);
+        set shstr_sz = @itoi(u64, *s32);
+    }
+
+    let name_buf = var @uninit(Array$[u8, 64u]);
+    let name_len = var 0u;
+    let symtab_link = var 0_u32;
+    let i = var 0_u16;
+    while (*i < *e_shnum) {
+        let sh_off = *e_shoff + (@itoi(u64, *i) * @itoi(u64, *e_shentsize));
+        let sh_name = var 0_u32;
+        let sh_type = var 0_u32;
+        let sec_off = var 0_u64;
+        let sec_sz = var 0_u64;
+        let sh_link = var 0_u32;
+        let sh_entsz = var 0_u64;
+        set off = sh_off;
+        if (!rt_reader_u32_le(r, off, sh_name) || !rt_reader_u32_le(r, off, sh_type)) {
+            break;
+        }
+        if (is64) {
+            set off = sh_off + 24_u64;
+            rt_reader_u64_le(r, off, sec_off);
+            rt_reader_u64_le(r, off, sec_sz);
+            rt_reader_u32_le(r, off, sh_link);
+            set off = sh_off + 56_u64;
+            rt_reader_u64_le(r, off, sh_entsz);
+        } else {
+            let o32 = var 0_u32;
+            let s32 = var 0_u32;
+            let es32 = var 0_u32;
+            set off = sh_off + 16_u64;
+            rt_reader_u32_le(r, off, o32);
+            rt_reader_u32_le(r, off, s32);
+            rt_reader_u32_le(r, off, sh_link);
+            set off = sh_off + 36_u64;
+            rt_reader_u32_le(r, off, es32);
+            set sec_off = @itoi(u64, *o32);
+            set sec_sz = @itoi(u64, *s32);
+            set sh_entsz = @itoi(u64, *es32);
+        }
+
+        if (*sh_type == 2_u32) {
+            // SHT_SYMTAB
+            set out.symtab_off = *sec_off;
+            set out.symtab_sz = *sec_sz;
+            set out.symtab_entsz = *sh_entsz;
+            set symtab_link = *sh_link;
+        }
+        if (@itoi(u64, *sh_name) < *shstr_sz) {
+            let noff = var *shstr_off + @itoi(u64, *sh_name);
+            if (rt_reader_cstr(r, noff, *shstr_off + *shstr_sz, name_buf[0u], 64u, name_len)) {
+                let sname = String{ data = name_buf[0u], len = *name_len };
+                if (rt_str_eq(sname, ".debug_line")) {
+                    set out.dbg_line_off = *sec_off;
+                    set out.dbg_line_sz = *sec_sz;
+                }
+            }
+        }
+        set i = *i + 1_u16;
+    }
+
+    if (*symtab_link > 0_u32 && *symtab_link < @itoi(u32, *e_shnum)) {
+        let str_hdr = *e_shoff + (@itoi(u64, *symtab_link) * @itoi(u64, *e_shentsize));
+        if (is64) {
+            set off = str_hdr + 24_u64;
+            rt_reader_u64_le(r, off, out.strtab_off);
+            rt_reader_u64_le(r, off, out.strtab_sz);
+        } else {
+            let o32 = var 0_u32;
+            let s32 = var 0_u32;
+            set off = str_hdr + 16_u64;
+            rt_reader_u32_le(r, off, o32);
+            rt_reader_u32_le(r, off, s32);
+            set out.strtab_off = @itoi(u64, *o32);
+            set out.strtab_sz = @itoi(u64, *s32);
+        }
+    }
+    return true;
+}
+
+@internal
+func rt_linux_find_sym(
+    r: &RtFileReader,
+    sec: &readonly RtElfSections,
+    linked_addr: u64,
+    dst: &u8,
+    cap: usize
+): usize {
+    if (*(sec.symtab_sz) == 0_u64 || *(sec.symtab_entsz) == 0_u64 || *(sec.strtab_sz) == 0_u64) {
+        return 0u;
+    }
+    let entsz = *(sec.symtab_entsz);
+    let end_off = *(sec.symtab_off) + *(sec.symtab_sz);
+    let cur = var *(sec.symtab_off);
+    let best_name_off = var 0_u32;
+    let best_val = var 0_u64;
+    let found = var false;
+
+    while (*cur + entsz <= end_off) {
+        let st_name = var 0_u32;
+        let st_info = var 0_u8;
+        let st_value = var 0_u64;
+        let st_size = var 0_u64;
+        let off = var *cur;
+        if (*(sec.is_elf64)) {
+            rt_reader_u32_le(r, off, st_name);
+            rt_reader_u8(r, off, st_info);
+            set off = *cur + 8_u64;
+            rt_reader_u64_le(r, off, st_value);
+            rt_reader_u64_le(r, off, st_size);
+        } else {
+            let v32 = var 0_u32;
+            let sz32 = var 0_u32;
+            rt_reader_u32_le(r, off, st_name);
+            rt_reader_u32_le(r, off, v32);
+            rt_reader_u32_le(r, off, sz32);
+            rt_reader_u8(r, off, st_info);
+            set st_value = @itoi(u64, *v32);
+            set st_size = @itoi(u64, *sz32);
+        }
+        let st_type = *st_info & 0x0F_u8;
+        if (*st_name != 0_u32 && *st_value != 0_u64 && (st_type == 2_u8 || st_type == 0_u8)) {
+            if (*st_size > 0_u64) {
+                if (*st_value <= linked_addr && linked_addr < *st_value + *st_size) {
+                    set best_name_off = *st_name;
+                    set best_val = *st_value;
+                    set found = true;
+                    break;
+                }
+            } else if (*st_value <= linked_addr && (!*found || *st_value > *best_val)) {
+                set best_name_off = *st_name;
+                set best_val = *st_value;
+                set found = true;
+            }
+        }
+        set cur = *cur + entsz;
+    }
+
+    if (!*found || @itoi(u64, *best_name_off) >= *(sec.strtab_sz)) {
+        return 0u;
+    }
+    let raw_buf = var @uninit(Array$[u8, 256u]);
+    let raw_len = var 0u;
+    let soff = var *(sec.strtab_off) + @itoi(u64, *best_name_off);
+    if (!rt_reader_cstr(r, soff, *(sec.strtab_off) + *(sec.strtab_sz), raw_buf[0u], 256u, raw_len)) {
+        return 0u;
+    }
+    return rt_bt_demangle(String{ data = raw_buf[0u], len = *raw_len }, dst, cap);
+}
+
+@internal @noinline @cold
+func rt_bt_capture_and_print(skip_frames: usize, fp_hint: usize) {
+    let pcs = var @uninit(Array$[usize, 64u]);
+    let count = rt_bt_walk_fp(fp_hint, 0u, pcs[0u], 64u);
+    if (count == 0u) {
+        return;
+    }
+
+    let load_bias = var 0u;
+    rt_linux_dl_iterate_phdr(rt_linux_dl_cb, @bitcast(&u8, load_bias));
+
+    let exe_path: String = "/proc/self/exe\0";
+    let fd = rt_linux_open(exe_path.data, 0_i32, 0_u32);
+    let reader = var @uninit(RtFileReader);
+    let sec = var @uninit(RtElfSections);
+    let has_elf = var false;
+    if (fd >= 0_i32) {
+        rt_reader_init(reader, @itoi(usize, fd));
+        set has_elf = rt_linux_parse_elf(reader, sec);
+    }
+
+    rt_bt_write_str("stack backtrace:\n");
+    let dres = var @uninit(RtDwarfLineResult);
+    let fn_buf = var @uninit(Array$[u8, 256u]);
+    let printed = var 0u;
+    let i = var 0u;
+    while (*i < count) {
+        let adj_pc = *(pcs[*i]);
+        let fn_len = var 0u;
+        let has_line = var false;
+        if (*has_elf && adj_pc >= *load_bias) {
+            let linked_addr = @itoi(u64, adj_pc - *load_bias);
+            set fn_len = rt_linux_find_sym(reader, sec, linked_addr, fn_buf[0u], 256u);
+            if (*(sec.dbg_line_sz) > 0_u64) {
+                set has_line = rt_dwarf_find_line(reader, *(sec.dbg_line_off), *(sec.dbg_line_sz), linked_addr, dres);
+            }
+        }
+        let fname = String{ data = fn_buf[0u], len = *fn_len };
+        if (*printed == 0u && rt_bt_is_internal_rt_frame(fname)) {
+            set i = *i + 1u;
+            continue;
+        }
+        if (*printed == 0u && *i < skip_frames && *fn_len == 0u) {
+            set i = *i + 1u;
+            continue;
+        }
+        if (*printed > 0u && rt_bt_is_crt_stop_frame(fname, *has_line)) {
+            break;
+        }
+        let fdir = var String{ data = @null(&readonly u8), len = 0u };
+        let ffile = var String{ data = @null(&readonly u8), len = 0u };
+        let lnum = var 0_u64;
+        let cnum = var 0_u64;
+        if (*has_line) {
+            set fdir = String{ data = (dres.dir_buf)[0u], len = *(dres.dir_len) };
+            set ffile = String{ data = (dres.file_buf)[0u], len = *(dres.file_len) };
+            set lnum = *(dres.line);
+            set cnum = *(dres.col);
+        }
+        rt_bt_print_frame(*printed, adj_pc + 1u, *fdir, *ffile, *lnum, *cnum, fname);
+        set printed = *printed + 1u;
+        set i = *i + 1u;
+    }
+
+    if (fd >= 0_i32) {
+        rt_linux_close(fd);
+    }
+}

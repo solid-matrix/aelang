@@ -1,14 +1,2 @@
 @public @intrinsic
 func trap(message: String): never;
-
-@public
-func trap_error(prefix: String, error: Error): never {
-    let buf = var @uninit(Array$[u8, 512u]);
-    let w = var Writer::truncating(Slice$[u8]::from_array$[512u](buf));
-    if (prefix.len > 0u) {
-        Writer::write_string(w, prefix);
-        Writer::write_string(w, ": ");
-    }
-    error->format(w, "");
-    trap(Writer::buffered_string(w));
-}

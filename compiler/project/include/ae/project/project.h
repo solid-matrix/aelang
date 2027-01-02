@@ -112,6 +112,8 @@ AE_SLICE_DECLARE(ProjectLibrarySlice, ae_project_library_slice, ProjectLibrary);
 
 typedef struct Project {
     const Source *config_source;
+    StringView name;
+    StringView version;
     StringView root_dir;
     StringView sources_dir;
     StringView doc_output;

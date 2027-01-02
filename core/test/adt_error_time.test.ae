@@ -1,4 +1,4 @@
-// Tests for Ordering, Option, Result, Status, ErrorKind, Error, trap_error, Duration, Time, SeekPos.
+// Tests for Ordering, Option, Result, Status, ErrorKind, Error, Error::trap, Duration, Time, SeekPos.
 
 @internal
 func sample_domain_format(w: &Writer, kind: ErrorKind, code: u32): Status {
@@ -119,15 +119,29 @@ func test_trap_direct() {
     trap("direct_trap_msg");
 }
 
-@test @expect_trap("my_fn: fs: not found: missing.txt")
-func test_trap_error_domain() {
+@test @expect_trap("fs: not found: missing.txt")
+func test_error_trap_domain() {
     let e = Error::make(sample_domain_format, ErrorKind::NotFound, 42_u32);
-    trap_error("my_fn", e);
+    e->trap();
 }
 
 @test @expect_trap("out of range")
-func test_trap_error_empty_prefix() {
-    trap_error("", Error::from_kind(ErrorKind::OutOfRange));
+func test_error_trap_from_kind() {
+    Error::from_kind(ErrorKind::OutOfRange)->trap();
+}
+
+@test @expect_trap("fs: not found: missing.txt")
+func test_result_value_or_trap_formats_error() {
+    let e = Error::make(sample_domain_format, ErrorKind::NotFound, 42_u32);
+    let r = Result$[i32]::Error{ e };
+    let _v = r->value_or_trap();
+}
+
+@test @expect_trap("fs: not found: missing.txt")
+func test_status_trap_if_error_formats_error() {
+    let e = Error::make(sample_domain_format, ErrorKind::NotFound, 42_u32);
+    let st = Status::Error{ e };
+    st->trap_if_error();
 }
 
 @test
@@ -395,7 +409,7 @@ func test_option_value_or_trap_on_none() {
     let _x = o->value_or_trap();
 }
 
-@test @expect_trap("Result::value_or_trap: expected Value")
+@test @expect_trap("not found")
 func test_result_value_or_trap_on_error() {
     let r = Result$[i32]::Error{ Error::from_kind(ErrorKind::NotFound) };
     let _x = r->value_or_trap();
@@ -407,7 +421,7 @@ func test_result_error_or_trap_on_value() {
     let _e = r->error_or_trap();
 }
 
-@test @expect_trap("Status::trap_if_error: expected Success")
+@test @expect_trap("not found")
 func test_status_trap_if_error_on_error() {
     let st = Status::Error{ Error::from_kind(ErrorKind::NotFound) };
     st->trap_if_error();
@@ -417,4 +431,22 @@ func test_status_trap_if_error_on_error() {
 func test_status_with_trap_if_error_on_error() {
     let st = StatusWith$[u32]::Error{ 7_u32 };
     st->trap_if_error();
+}
+
+@test
+func test_file_builtin_and_rt_demangle() {
+    t_assert_eq$[String](@file(), "test/adt_error_time.test.ae", "@file canonical virtual path");
+
+    let buf = var @uninit(Array$[u8, 128u]);
+    let n1 = rt_bt_demangle("_AE_4_core_T_5_Error_D_4_trap", buf[0u], 128u);
+    t_assert_eq$[String](String::make(buf[0u], n1), "Error::trap", "demangle type method");
+
+    let n2 = rt_bt_demangle("__AE_5_entry_N_4_math_N_4_simd_D_5_floor", buf[0u], 128u);
+    t_assert_eq$[String](String::make(buf[0u], n2), "math::simd::floor", "demangle nested ns with leading underscore");
+
+    let n3 = rt_bt_demangle("_AE_5_entry_D_4_main", buf[0u], 128u);
+    t_assert_eq$[String](String::make(buf[0u], n3), "main", "demangle bare entry fn");
+
+    let n4 = rt_bt_demangle("plain_c_fn", buf[0u], 128u);
+    t_assert_eq$[String](String::make(buf[0u], n4), "plain_c_fn", "demangle fallback plain name");
 }

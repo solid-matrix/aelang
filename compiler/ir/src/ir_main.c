@@ -272,6 +272,10 @@ static void validate_inputs_or_abort(
         (int)options->code_model > (int)IR_CODE_MODEL_LARGE) {
         abort();
     }
+    if ((int)options->debug_info < (int)IR_DEBUG_INFO_DEFAULT ||
+        (int)options->debug_info > (int)IR_DEBUG_INFO_FULL) {
+        abort();
+    }
     if (program->target.pointer_size != 4 && program->target.pointer_size != 8) abort();
     if (program->has_entry && program->entry_function_id >= program->functions.count) abort();
     if (options->emit_project_id != SEMANTIC_INVALID_ID &&
@@ -499,11 +503,15 @@ IrEmitSession *ae_ir_session_create(
     sess->ptr_ty = LLVMPointerTypeInContext(sess->llvm_ctx, 0);
 
     if (options->prune_unreachable) {
+        bool emit_dbg_bt =
+            (ir_effective_debug_info_level(program, options->debug_info) != IR_DEBUG_INFO_NONE) &&
+            (options->emit_trap_runtime_any || options->emit_test_runner_any);
         ir_compute_reachability_masks(
             program,
             sess->arena,
             options->emit_entry_wrapper_any,
             options->emit_test_runner_any,
+            emit_dbg_bt,
             &sess->fn_reachable,
             &sess->global_reachable
         );
@@ -584,11 +592,15 @@ IrEmitResult ae_ir_session_emit(
             ctx.fn_reachable = session->fn_reachable;
             ctx.global_reachable = session->global_reachable;
         } else {
+            bool emit_dbg_bt =
+                (ir_effective_debug_info_level(session->program, options->debug_info) != IR_DEBUG_INFO_NONE) &&
+                (options->emit_trap_runtime || options->emit_test_runner);
             ir_compute_reachability_masks(
                 session->program,
                 mod_scratch,
                 options->emit_entry_wrapper,
                 options->emit_test_runner,
+                emit_dbg_bt,
                 &ctx.fn_reachable,
                 &ctx.global_reachable
             );
@@ -770,8 +782,10 @@ IrEmitResult ae_ir_emit(
     sopts.opt_level = options->opt_level;
     sopts.reloc_mode = options->reloc_mode;
     sopts.code_model = options->code_model;
+    sopts.debug_info = options->debug_info;
     sopts.prune_unreachable = options->prune_unreachable;
     sopts.emit_entry_wrapper_any = options->emit_entry_wrapper;
+    sopts.emit_trap_runtime_any = options->emit_trap_runtime;
     sopts.emit_test_runner_any = options->emit_test_runner;
 
     DiagnosticSlice sess_diags = ae_diagnostic_slice_make(NULL, 0u);

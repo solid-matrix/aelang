@@ -12,10 +12,16 @@
 
 #include <unity.h>
 
-/* Runtime trap symbol required by aelang safety checks */
+/* Runtime trap symbols required by aelang safety checks */
 void __ae_trap(const uint8_t *msg, size_t len);
 void __ae_trap(const uint8_t *msg, size_t len) {
     fprintf(stderr, "UNEXPECTED __ae_trap: %.*s\n", (int)len, (const char *)msg);
+    abort();
+}
+void __ae_trap_at(const uint8_t *msg, size_t len, const uint8_t *loc, size_t loc_len);
+void __ae_trap_at(const uint8_t *msg, size_t len, const uint8_t *loc, size_t loc_len) {
+    fprintf(stderr, "UNEXPECTED __ae_trap_at: %.*s at %.*s\n",
+            (int)len, (const char *)msg, (int)loc_len, (const char *)loc);
     abort();
 }
 

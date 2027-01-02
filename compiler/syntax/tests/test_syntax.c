@@ -127,20 +127,20 @@ static int run_death_case(const char *name) {
     Arena *arena = ae_arena_create();
     const uint8_t empty_buf[1] = {0};
     const size_t line0[1] = {0};
-    Source valid_empty = {"empty.ae", {empty_buf, 0}, line0, 1};
+    Source valid_empty = {"empty.ae", {empty_buf, 0}, line0, 1, NULL};
 
     if (strcmp(name, "api_003_null_source") == 0) {
         (void)ae_syntax_parse(NULL, arena);
     } else if (strcmp(name, "api_004_null_arena") == 0) {
         (void)ae_syntax_parse(&valid_empty, NULL);
     } else if (strcmp(name, "api_005_null_content_data") == 0) {
-        Source bad = {"bad.ae", {NULL, 0}, line0, 1};
+        Source bad = {"bad.ae", {NULL, 0}, line0, 1, NULL};
         (void)ae_syntax_parse(&bad, arena);
     } else if (strcmp(name, "api_006_null_line_starts") == 0) {
-        Source bad = {"bad.ae", {empty_buf, 0}, NULL, 1};
+        Source bad = {"bad.ae", {empty_buf, 0}, NULL, 1, NULL};
         (void)ae_syntax_parse(&bad, arena);
     } else if (strcmp(name, "api_007_zero_line_count") == 0) {
-        Source bad = {"bad.ae", {empty_buf, 0}, line0, 0};
+        Source bad = {"bad.ae", {empty_buf, 0}, line0, 0, NULL};
         (void)ae_syntax_parse(&bad, arena);
     }
 
@@ -200,7 +200,7 @@ static void test_api(void) {
         Arena *arena = ae_arena_create();
         const uint8_t nul[1] = {0};
         const size_t ls[1] = {0};
-        Source custom = {"custom.ae", {nul, 0}, ls, 1};
+        Source custom = {"custom.ae", {nul, 0}, ls, 1, NULL};
         SyntaxParseResult r = ae_syntax_parse(&custom, arena);
         TEST_ASSERT_NOT_NULL(r.program);
         test_assert_span(r.program->header.span, 0, 0, "API-008");

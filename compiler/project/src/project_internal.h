@@ -96,6 +96,8 @@ AE_VECTOR_DECLARE(ActiveDepEdgeVector, active_dep_vector, ActiveDepEdge);
 
 typedef struct ParsedProject {
     const Source *config_source;
+    StringView name;
+    StringView version;
     StringView root_dir;
     StringView doc_output;
     StringView build_output;

@@ -19,7 +19,7 @@ static void assert_direct_err_bytes(
     }
     buf[len] = 0;
     const size_t ls[1] = {0};
-    Source src = {"direct.ae", {buf, len}, ls, 1};
+    Source src = {"direct.ae", {buf, len}, ls, 1, NULL};
     SyntaxParseResult r = ae_syntax_parse(&src, arena);
     TEST_ASSERT_NULL_MESSAGE(r.program, label);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, r.diagnostics.count, label);

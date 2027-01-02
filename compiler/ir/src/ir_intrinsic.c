@@ -50,6 +50,17 @@ bool ir_lower_intrinsic_function(IrContext *ctx, const SemanticFunction *fn, LLV
         return true;
     }
 
+    case SEMANTIC_INTRINSIC_FRAME_ADDRESS: {
+        LLVMTypeRef p0 = ctx->ptr_ty;
+        unsigned iid = LLVMLookupIntrinsicID("llvm.frameaddress", 17);
+        LLVMValueRef ifn = LLVMGetIntrinsicDeclaration(ctx->module, iid, &p0, 1);
+        LLVMTypeRef ifn_ty = LLVMIntrinsicGetType(ctx->llvm_ctx, iid, &p0, 1);
+        LLVMValueRef zero = LLVMConstInt(ctx->i32_ty, 0, 0);
+        LLVMValueRef fp = LLVMBuildCall2(ctx->builder, ifn_ty, ifn, &zero, 1, "fp");
+        LLVMBuildRet(ctx->builder, fp);
+        return true;
+    }
+
     case SEMANTIC_INTRINSIC_COUNT_ONES:
     case SEMANTIC_INTRINSIC_LEADING_ZEROS:
     case SEMANTIC_INTRINSIC_TRAILING_ZEROS: {

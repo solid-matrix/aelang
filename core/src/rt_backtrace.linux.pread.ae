@@ -1,0 +1,9 @@
+// Linux 64-bit / musl pread binding (64-bit off_t).
+
+@internal @import("pread")
+func rt_linux_raw_pread(fd: i32, buf: &u8, count: usize, offset: i64) cdecl: isize;
+
+@internal
+func rt_linux_pread(fd: i32, buf: &u8, count: usize, offset: i64): isize {
+    return rt_linux_raw_pread(fd, buf, count, offset);
+}

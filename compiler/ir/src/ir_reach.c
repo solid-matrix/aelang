@@ -161,6 +161,7 @@ void ir_compute_reachability_masks(
     Arena *arena,
     bool emit_entry_wrapper_any,
     bool emit_test_runner_any,
+    bool emit_debug_backtrace,
     bool **out_fn_reachable,
     bool **out_global_reachable
 ) {
@@ -191,6 +192,9 @@ void ir_compute_reachability_masks(
     if (prog->has_entry &&
         (prog->kind == SEMANTIC_BUILD_KIND_NORMAL || emit_entry_wrapper_any)) {
         reach_mark_fn(&st, prog->entry_function_id);
+    }
+    if (emit_debug_backtrace && prog->rt_print_backtrace_id != SEMANTIC_INVALID_ID) {
+        reach_mark_fn(&st, prog->rt_print_backtrace_id);
     }
     for (size_t i = 0; i < fcnt; ++i) {
         if (prog->functions.data[i].linkage == SEMANTIC_LINKAGE_EXPORT) {

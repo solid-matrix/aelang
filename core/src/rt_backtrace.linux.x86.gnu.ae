@@ -1,0 +1,9 @@
+// Linux x86 (32-bit glibc) pread64 binding (64-bit off64_t).
+
+@internal @import("pread64")
+func rt_linux_raw_pread64(fd: i32, buf: &u8, count: usize, offset: i64) cdecl: isize;
+
+@internal
+func rt_linux_pread(fd: i32, buf: &u8, count: usize, offset: i64): isize {
+    return rt_linux_raw_pread64(fd, buf, count, offset);
+}

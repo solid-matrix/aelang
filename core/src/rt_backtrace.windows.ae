@@ -1,0 +1,540 @@
+// Windows (MSVC PDB via dynamic dbghelp.dll + MinGW GNU via PE DWARF) backtrace backend.
+// All symbols are @internal and zero-allocation.
+
+@internal @import("GetStdHandle")
+func rt_win_get_std_handle(std_handle: u32) system: &Opaque;
+
+@internal @import("WriteFile")
+func rt_win_write_file(
+    file: &Opaque,
+    buf: &readonly u8,
+    len: u32,
+    written: &u32,
+    overlapped: &Opaque
+) system: i32;
+
+@internal @import("GetCurrentProcess")
+func rt_win_get_current_process() system: &Opaque;
+
+@internal @import("RtlCaptureStackBackTrace")
+func rt_win_capture_stack_back_trace(
+    frames_to_skip: u32,
+    frames_to_capture: u32,
+    back_trace: &usize,
+    back_trace_hash: &u32
+) system: u16;
+
+@internal @import("LoadLibraryA")
+func rt_win_load_library_a(name: &readonly u8) system: &Opaque;
+
+@internal @import("GetProcAddress")
+func rt_win_get_proc_address(mod_h: &Opaque, proc_name: &readonly u8) system: &Opaque;
+
+@internal @import("GetModuleHandleExA")
+func rt_win_get_module_handle_ex_a(flags: u32, name_or_addr: &readonly u8, out_mod: & &Opaque) system: i32;
+
+@internal @import("GetModuleFileNameA")
+func rt_win_get_module_file_name_a(mod_h: &Opaque, buf: &u8, size: u32) system: u32;
+
+@internal @import("CreateFileA")
+func rt_win_create_file_a(
+    name: &readonly u8,
+    access: u32,
+    share_mode: u32,
+    sec_attr: &Opaque,
+    creation_disp: u32,
+    flags_and_attrs: u32,
+    tmpl: &Opaque
+) system: &Opaque;
+
+@internal @import("SetFilePointerEx")
+func rt_win_set_file_pointer_ex(
+    file: &Opaque,
+    dist: i64,
+    new_pos: &i64,
+    move_method: u32
+) system: i32;
+
+@internal @import("ReadFile")
+func rt_win_read_file(
+    file: &Opaque,
+    buf: &u8,
+    len: u32,
+    read_out: &u32,
+    overlapped: &Opaque
+) system: i32;
+
+@internal @import("CloseHandle")
+func rt_win_close_handle(h: &Opaque) system: i32;
+
+@internal
+struct RtWinImagehlpLine64 {
+    size_of_struct: u32,
+    key: &Opaque,
+    line_number: u32,
+    file_name: &readonly u8,
+    address: u64,
+}
+
+@internal
+func rt_os_write_stderr(data: &readonly u8, len: usize) {
+    if (data == @null(&readonly u8) || len == 0u) {
+        return;
+    }
+    let h = rt_win_get_std_handle(0xFFFF_FFF4_u32);
+    let inv = @bitcast(&Opaque, ~0u);
+    if (h == @null(&Opaque) || h == inv) {
+        return;
+    }
+    let done = var 0u;
+    let wrote = var 0_u32;
+    while (*done < len) {
+        let rem = len - *done;
+        let chunk = usize::min(rem, 0x7FFF_FFFFu);
+        set wrote = 0_u32;
+        let ok = rt_win_write_file(h, @offset(data, *done), @itoi(u32, chunk), wrote, @null(&Opaque));
+        if (ok == 0_i32 || *wrote == 0_u32) {
+            break;
+        }
+        set done = *done + @itoi(usize, *wrote);
+    }
+}
+
+@internal
+func rt_os_pread_raw(handle: usize, offset: u64, dst: &u8, len: usize): usize {
+    let h = @bitcast(&Opaque, handle);
+    let new_pos = var 0_i64;
+    if (rt_win_set_file_pointer_ex(h, @bitcast(i64, offset), new_pos, 0_u32) == 0_i32) {
+        return 0u;
+    }
+    let got = var 0_u32;
+    let chunk = usize::min(len, 0x7FFF_FFFFu);
+    if (rt_win_read_file(h, dst, @itoi(u32, chunk), got, @null(&Opaque)) == 0_i32) {
+        return 0u;
+    }
+    return @itoi(usize, *got);
+}
+
+@internal
+func rt_win_print_with_dbghelp(pcs: &usize, count: usize): bool {
+    let dll_name: String = "dbghelp.dll\0";
+    let h_dbg = rt_win_load_library_a(dll_name.data);
+    if (h_dbg == @null(&Opaque)) {
+        return false;
+    }
+    let s_set_opts: String = "SymSetOptions\0";
+    let s_init: String = "SymInitialize\0";
+    let s_from_addr: String = "SymFromAddr\0";
+    let s_get_line: String = "SymGetLineFromAddr64\0";
+
+    let p_set_opts = rt_win_get_proc_address(h_dbg, s_set_opts.data);
+    let p_init = rt_win_get_proc_address(h_dbg, s_init.data);
+    let p_from_addr = rt_win_get_proc_address(h_dbg, s_from_addr.data);
+    let p_get_line = rt_win_get_proc_address(h_dbg, s_get_line.data);
+    if (p_set_opts == @null(&Opaque) || p_init == @null(&Opaque)
+        || p_from_addr == @null(&Opaque) || p_get_line == @null(&Opaque)) {
+        return false;
+    }
+
+    let fn_set_opts = @bitcast(&func(u32) system: u32, p_set_opts);
+    let fn_init = @bitcast(&func(&Opaque, &readonly u8, i32) system: i32, p_init);
+    let fn_from_addr = @bitcast(&func(&Opaque, u64, &u64, &u8) system: i32, p_from_addr);
+    let fn_get_line = @bitcast(&func(&Opaque, u64, &u32, &RtWinImagehlpLine64) system: i32, p_get_line);
+
+    let proc = rt_win_get_current_process();
+    // Pass the executable's own directory as symbol search path so DbgHelp always
+    // locates basename-only /PDBALTPATH .pdb files regardless of current working dir.
+    let dir_buf = var @uninit(Array$[u8, 512u]);
+    let search_path = var @null(&readonly u8);
+    let mlen = rt_win_get_module_file_name_a(@null(&Opaque), dir_buf[0u], 511_u32);
+    if (mlen > 0_u32 && mlen < 511_u32) {
+        let last_sep = var 0u;
+        let has_sep = var false;
+        let k = var 0u;
+        let mlen_u = @itoi(usize, mlen);
+        while (*k < mlen_u) {
+            let ch = *(dir_buf[*k]);
+            if (ch == b'\\' || ch == b'/') {
+                set last_sep = *k;
+                set has_sep = true;
+            }
+            set k = *k + 1u;
+        }
+        if (*has_sep && *last_sep > 0u) {
+            set dir_buf[*last_sep] = 0_u8;
+            set search_path = dir_buf[0u];
+        }
+    }
+    // SYMOPT_DEFERRED_LOADS (0x04) | SYMOPT_LOAD_LINES (0x10)
+    (fn_set_opts)(0x14_u32);
+    if ((fn_init)(proc, *search_path, 1_i32) == 0_i32) {
+        return false;
+    }
+
+    rt_bt_write_str("stack backtrace:\n");
+    let sym_storage = var @uninit(Array$[u64, 48u]);
+    let dem_buf = var @uninit(Array$[u8, 256u]);
+    let printed = var 0u;
+    let i = var 0u;
+    while (*i < count) {
+        let raw_pc = *(@offset(pcs, *i));
+        let lookup_pc = var raw_pc;
+        if (*lookup_pc > 0u) {
+            set lookup_pc = *lookup_pc - 1u;
+        }
+        let addr64 = @itoi(u64, *lookup_pc);
+
+        let sym_bytes = @bitcast(&u8, sym_storage[0u]);
+        Memory::zero_bytes(sym_bytes, 384u);
+        // SYMBOL_INFO: SizeOfStruct = 88 at offset 0, MaxNameLen = 256 at offset 80
+        Memory::unaligned_store$[u32](sym_bytes, 88_u32);
+        Memory::unaligned_store$[u32](@offset(sym_bytes, 80u), 256_u32);
+
+        let disp64 = var 0_u64;
+        let fname = var String{ data = @null(&readonly u8), len = 0u };
+        if ((fn_from_addr)(proc, addr64, disp64, sym_bytes) != 0_i32) {
+            let nlen = @itoi(usize, Memory::unaligned_load$[u32](@offset(sym_bytes, 76u)));
+            let clamped = usize::min(nlen, 255u);
+            let raw_sym = String{ data = @offset(sym_bytes, 84u), len = clamped };
+            let dlen = rt_bt_demangle(raw_sym, dem_buf[0u], 256u);
+            set fname = String{ data = dem_buf[0u], len = dlen };
+        }
+
+        let line_info = var RtWinImagehlpLine64{
+            size_of_struct = @itoi(u32, @sizeof(RtWinImagehlpLine64)),
+            key = @null(&Opaque),
+            line_number = 0_u32,
+            file_name = @null(&readonly u8),
+            address = 0_u64,
+        };
+        let disp32 = var 0_u32;
+        let file_str = var String{ data = @null(&readonly u8), len = 0u };
+        let line_num = var 0_u64;
+        if ((fn_get_line)(proc, addr64, disp32, line_info) != 0_i32) {
+            let fn_ptr = *(line_info.file_name);
+            let flen = rt_cstr_len(fn_ptr, 512u);
+            set file_str = String{ data = fn_ptr, len = flen };
+            set line_num = @itoi(u64, *(line_info.line_number));
+        }
+
+        if (*printed == 0u && rt_bt_is_internal_rt_frame(*fname)) {
+            set i = *i + 1u;
+            continue;
+        }
+        if (*printed > 0u && rt_bt_is_crt_stop_frame(*fname, (*file_str).len > 0u)) {
+            break;
+        }
+        rt_bt_print_frame(
+            *printed,
+            raw_pc,
+            String{ data = @null(&readonly u8), len = 0u },
+            *file_str,
+            *line_num,
+            0_u64,
+            *fname
+        );
+        set printed = *printed + 1u;
+        set i = *i + 1u;
+    }
+    return true;
+}
+
+@internal
+func rt_win_pe_parse_dec_strtab_off(raw_name: &readonly u8, out_off: &u64): bool {
+    if (*raw_name != b'/') {
+        return false;
+    }
+    let acc = var 0_u64;
+    let i = var 1u;
+    let any = var false;
+    while (*i < 8u) {
+        let c = *(@offset(raw_name, *i));
+        if (c == 0_u8) {
+            break;
+        }
+        if (c < b'0' || c > b'9') {
+            return false;
+        }
+        set any = true;
+        set acc = *acc * 10_u64 + @itoi(u64, c - b'0');
+        set i = *i + 1u;
+    }
+    set out_off = *acc;
+    return *any;
+}
+
+@internal
+func rt_win_print_with_pe_dwarf(pcs: &usize, count: usize): bool {
+    let exe_path = var @uninit(Array$[u8, 512u]);
+    let plen = rt_win_get_module_file_name_a(@null(&Opaque), exe_path[0u], 511_u32);
+    if (plen == 0_u32 || plen >= 511_u32) {
+        return false;
+    }
+    set exe_path[@itoi(usize, plen)] = 0_u8;
+
+    let h_file = rt_win_create_file_a(
+        exe_path[0u],
+        0x8000_0000_u32,
+        1_u32,
+        @null(&Opaque),
+        3_u32,
+        0x80_u32,
+        @null(&Opaque)
+    );
+    let inv = @bitcast(&Opaque, ~0u);
+    if (h_file == @null(&Opaque) || h_file == inv) {
+        return false;
+    }
+
+    let reader = var @uninit(RtFileReader);
+    rt_reader_init(reader, @bitcast(usize, h_file));
+
+    let e_lfanew = var 0_u32;
+    let off = var 0x3C_u64;
+    let ok_hdr = var rt_reader_u32_le(reader, off, e_lfanew);
+    let pe_sig = var 0_u32;
+    if (*ok_hdr) {
+        set off = @itoi(u64, *e_lfanew);
+        set ok_hdr = rt_reader_u32_le(reader, off, pe_sig) && *pe_sig == 0x0000_4550_u32;
+    }
+    if (!*ok_hdr) {
+        rt_win_close_handle(h_file);
+        return false;
+    }
+
+    // COFF File Header (20 bytes after "PE\0\0")
+    let coff_off = @itoi(u64, *e_lfanew) + 4_u64;
+    let num_secs = var 0_u16;
+    let sym_ptr = var 0_u32;
+    let num_syms = var 0_u32;
+    let opt_sz = var 0_u16;
+    set off = coff_off + 2_u64;
+    rt_reader_u16_le(reader, off, num_secs);
+    set off = coff_off + 8_u64;
+    rt_reader_u32_le(reader, off, sym_ptr);
+    rt_reader_u32_le(reader, off, num_syms);
+    rt_reader_u16_le(reader, off, opt_sz);
+
+    let opt_off = coff_off + 20_u64;
+    let opt_magic = var 0_u16;
+    set off = opt_off;
+    rt_reader_u16_le(reader, off, opt_magic);
+    let image_base = var 0_u64;
+    if (*opt_magic == 0x20B_u16) {
+        // PE32+
+        set off = opt_off + 24_u64;
+        rt_reader_u64_le(reader, off, image_base);
+    } else {
+        // PE32
+        let ib32 = var 0_u32;
+        set off = opt_off + 28_u64;
+        rt_reader_u32_le(reader, off, ib32);
+        set image_base = @itoi(u64, *ib32);
+    }
+
+    let strtab_off = @itoi(u64, *sym_ptr) + (@itoi(u64, *num_syms) * 18_u64);
+    let sec_table_off = opt_off + @itoi(u64, *opt_sz);
+    let dbg_line_off = var 0_u64;
+    let dbg_line_sz = var 0_u64;
+    let sec_rvas = var @uninit(Array$[u32, 64u]);
+    let sec_cnt = var 0u;
+
+    let s = var 0_u16;
+    let sname_raw = var @uninit(Array$[u8, 8u]);
+    let sname_long = var @uninit(Array$[u8, 64u]);
+    let sname_len = var 0u;
+    while (*s < *num_secs) {
+        let sh_off = sec_table_off + (@itoi(u64, *s) * 40_u64);
+        if (!rt_reader_read_at(reader, sh_off, sname_raw[0u], 8u)) {
+            break;
+        }
+        let sec_va = var 0_u32;
+        let va_off = var sh_off + 12_u64;
+        rt_reader_u32_le(reader, va_off, sec_va);
+        if (*sec_cnt < 64u) {
+            set sec_rvas[*sec_cnt] = *sec_va;
+            set sec_cnt = *sec_cnt + 1u;
+        }
+        let sec_name = var String{ data = @null(&readonly u8), len = 0u };
+        let st_off_rel = var 0_u64;
+        if (*sym_ptr != 0_u32 && rt_win_pe_parse_dec_strtab_off(sname_raw[0u], st_off_rel)) {
+            let loff = var strtab_off + *st_off_rel;
+            if (rt_reader_cstr(reader, loff, *loff + 64_u64, sname_long[0u], 64u, sname_len)) {
+                set sec_name = String{ data = sname_long[0u], len = *sname_len };
+            }
+        } else {
+            let sl = rt_cstr_len(sname_raw[0u], 8u);
+            set sec_name = String{ data = sname_raw[0u], len = sl };
+        }
+        if (rt_str_eq(*sec_name, ".debug_line")) {
+            let vsize = var 0_u32;
+            let raw_sz = var 0_u32;
+            let raw_ptr = var 0_u32;
+            let foff = var sh_off + 8_u64;
+            rt_reader_u32_le(reader, foff, vsize);
+            set foff = sh_off + 16_u64;
+            rt_reader_u32_le(reader, foff, raw_sz);
+            rt_reader_u32_le(reader, foff, raw_ptr);
+            set dbg_line_off = @itoi(u64, *raw_ptr);
+            if (*vsize > 0_u32 && *vsize < *raw_sz) {
+                set dbg_line_sz = @itoi(u64, *vsize);
+            } else {
+                set dbg_line_sz = @itoi(u64, *raw_sz);
+            }
+        }
+        set s = *s + 1_u16;
+    }
+
+    let strtab_sz = var 0_u32;
+    if (*sym_ptr != 0_u32 && *num_syms > 0_u32) {
+        let st_off = var strtab_off;
+        rt_reader_u32_le(reader, st_off, strtab_sz);
+    }
+
+    let mod_h = var @null(&Opaque);
+    let runtime_base = var 0_u64;
+    if (rt_win_get_module_handle_ex_a(0_u32, @null(&readonly u8), mod_h) != 0_i32) {
+        set runtime_base = @itoi(u64, @bitcast(usize, *mod_h));
+    }
+
+    rt_bt_write_str("stack backtrace:\n");
+    let dres = var @uninit(RtDwarfLineResult);
+    let fn_buf = var @uninit(Array$[u8, 256u]);
+    let raw_sym_buf = var @uninit(Array$[u8, 256u]);
+    let printed = var 0u;
+    let i = var 0u;
+    while (*i < count) {
+        let raw_pc = *(@offset(pcs, *i));
+        let lookup_pc = var raw_pc;
+        if (*lookup_pc > 0u) {
+            set lookup_pc = *lookup_pc - 1u;
+        }
+        let linked_va = @itoi(u64, *lookup_pc) - *runtime_base + *image_base;
+        let has_line = var false;
+        if (*dbg_line_sz > 0_u64) {
+            set has_line = rt_dwarf_find_line(reader, *dbg_line_off, *dbg_line_sz, linked_va, dres);
+        }
+
+        // Resolve function name from COFF symbol table (best symbol <= linked_va)
+        let fn_len = var 0u;
+        if (*sym_ptr != 0_u32 && *num_syms > 0_u32) {
+            let best_va = var 0_u64;
+            let best_sym_idx = var 0_u32;
+            let found_sym = var false;
+            let sy = var 0_u32;
+            let sym_rec = var @uninit(Array$[u8, 18u]);
+            while (*sy < *num_syms) {
+                let rec_off = @itoi(u64, *sym_ptr) + (@itoi(u64, *sy) * 18_u64);
+                if (!rt_reader_read_at(reader, rec_off, sym_rec[0u], 18u)) {
+                    break;
+                }
+                let aux_cnt = *(sym_rec[17u]);
+                let sec_num = @bitcast(i16, Memory::unaligned_load$[u16](sym_rec[12u]));
+                let sclass = *(sym_rec[16u]);
+                // C_EXT (2) or C_STAT (3) in a positive 1-based section
+                if (sec_num > 0_i16 && (sclass == 2_u8 || sclass == 3_u8)) {
+                    let sidx = @itoi(usize, sec_num - 1_i16);
+                    if (sidx < *sec_cnt) {
+                        let val32 = Memory::unaligned_load$[u32](sym_rec[8u]);
+                        let sym_va = *image_base + @itoi(u64, *(sec_rvas[sidx])) + @itoi(u64, val32);
+                        if (sym_va <= linked_va && (!*found_sym || sym_va > *best_va)) {
+                            let is_dot = (*(sym_rec[0u]) == b'.');
+                            if (!is_dot) {
+                                set best_va = sym_va;
+                                set best_sym_idx = *sy;
+                                set found_sym = true;
+                            }
+                        }
+                    }
+                }
+                set sy = *sy + 1_u32 + @itoi(u32, aux_cnt);
+            }
+            if (*found_sym) {
+                let rec_off = @itoi(u64, *sym_ptr) + (@itoi(u64, *best_sym_idx) * 18_u64);
+                if (rt_reader_read_at(reader, rec_off, sym_rec[0u], 18u)) {
+                    let z = Memory::unaligned_load$[u32](sym_rec[0u]);
+                    let rlen = var 0u;
+                    if (z == 0_u32) {
+                        let st_rel = Memory::unaligned_load$[u32](sym_rec[4u]);
+                        if (st_rel < *strtab_sz) {
+                            let so = var strtab_off + @itoi(u64, st_rel);
+                            rt_reader_cstr(reader, so, strtab_off + @itoi(u64, *strtab_sz), raw_sym_buf[0u], 256u, rlen);
+                        }
+                    } else {
+                        let sl8 = rt_cstr_len(sym_rec[0u], 8u);
+                        Memory::copy_bytes(raw_sym_buf[0u], sym_rec[0u], sl8);
+                        set rlen = sl8;
+                    }
+                    if (*rlen > 0u) {
+                        set fn_len = rt_bt_demangle(String{ data = raw_sym_buf[0u], len = *rlen }, fn_buf[0u], 256u);
+                    }
+                }
+            }
+        }
+
+        let fname = String{ data = fn_buf[0u], len = *fn_len };
+        if (*printed == 0u && rt_bt_is_internal_rt_frame(fname)) {
+            set i = *i + 1u;
+            continue;
+        }
+        if (*printed > 0u && rt_bt_is_crt_stop_frame(fname, *has_line)) {
+            break;
+        }
+        let fdir = var String{ data = @null(&readonly u8), len = 0u };
+        let fname_s = var String{ data = @null(&readonly u8), len = 0u };
+        let lnum = var 0_u64;
+        let cnum = var 0_u64;
+        if (*has_line) {
+            set fdir = String{ data = (dres.dir_buf)[0u], len = *(dres.dir_len) };
+            set fname_s = String{ data = (dres.file_buf)[0u], len = *(dres.file_len) };
+            set lnum = *(dres.line);
+            set cnum = *(dres.col);
+        }
+        rt_bt_print_frame(*printed, raw_pc, *fdir, *fname_s, *lnum, *cnum, fname);
+        set printed = *printed + 1u;
+        set i = *i + 1u;
+    }
+
+    rt_win_close_handle(h_file);
+    return true;
+}
+
+@internal @noinline @cold
+func rt_bt_capture_and_print(skip_frames: usize, fp_hint: usize) {
+    let pcs = var @uninit(Array$[usize, 64u]);
+    let raw_cnt = rt_win_capture_stack_back_trace(
+        @itoi(u32, skip_frames),
+        64_u32,
+        pcs[0u],
+        @null(&u32)
+    );
+    let count = @itoi(usize, raw_cnt);
+    if (count == 0u) {
+        return;
+    }
+    if (@target_abi("msvc")) {
+        if (rt_win_print_with_dbghelp(pcs[0u], count)) {
+            return;
+        }
+    } else {
+        if (rt_win_print_with_pe_dwarf(pcs[0u], count)) {
+            return;
+        }
+    }
+
+    // Fallback: raw hex addresses (zero dependencies, never fails)
+    rt_bt_write_str("stack backtrace:\n");
+    let i = var 0u;
+    while (*i < count) {
+        rt_bt_print_frame(
+            *i,
+            *(pcs[*i]),
+            String{ data = @null(&readonly u8), len = 0u },
+            String{ data = @null(&readonly u8), len = 0u },
+            0_u64,
+            0_u64,
+            String{ data = @null(&readonly u8), len = 0u }
+        );
+        set i = *i + 1u;
+    }
+}

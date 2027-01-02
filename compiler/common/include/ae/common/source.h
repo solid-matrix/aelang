@@ -14,6 +14,7 @@ typedef struct Source {
 
     const size_t *line_starts;
     size_t line_count;
+    const char *virtual_path;
 } Source;
 
 typedef struct Span {
@@ -44,6 +45,14 @@ const Source *ae_source_manager_find_file(
     const SourceManager *manager,
     const char *path
 );
+
+void ae_source_set_virtual_path(
+    SourceManager *manager,
+    const Source *source,
+    const char *virtual_path
+);
+
+const char *ae_source_display_path(const Source *source);
 
 bool ae_source_get_location(
     const Source *source,

@@ -8,8 +8,8 @@ variant Status: u8 {
 func Status::trap_if_error(st: Status) {
     match (st)
     ::Success {}
-    ::Error {
-        trap("Status::trap_if_error: expected Success");
+    ::Error as err {
+        err->trap();
     }
 }
 

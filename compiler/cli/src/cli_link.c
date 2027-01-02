@@ -683,6 +683,7 @@ bool cli_link_artifact(
             push_arg(&argv, &argc, &cap, "/DEBUG");
             push_arg(&argv, &argc, &cap, fmt_arena(arena, "/PDB:", stage_pdb));
             push_arg(&argv, &argc, &cap, fmt_arena(arena, "/PDBALTPATH:", pdb_base));
+            push_arg(&argv, &argc, &cap, "/PDBSOURCEPATH:.");
         }
 
         if (req->artifact_type == CLI_ARTIFACT_EXE) {
@@ -1004,5 +1005,20 @@ bool cli_link_artifact(
         );
         return false;
     }
+
+#if defined(__APPLE__)
+    if (pt.os == PROJECT_OS_MACOS) {
+        size_t dcap = strlen(req->out_primary_path) + 6u;
+        char *dsym_path = (char *)ae_arena_calloc(arena, dcap, 1u);
+        snprintf(dsym_path, dcap, "%s.dSYM", req->out_primary_path);
+        if (req->emit_dsym) {
+            const char *d_argv[4] = {"dsymutil", req->out_primary_path, "-o", dsym_path};
+            CliCaptureResult dres = cli_run_process_captured(d_argv, 4u, NULL, 60000u);
+            cli_capture_result_free(&dres);
+        } else if (cli_dir_exists(dsym_path)) {
+            (void)cli_remove_dir_recursive(dsym_path);
+        }
+    }
+#endif
     return true;
 }

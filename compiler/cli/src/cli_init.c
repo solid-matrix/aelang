@@ -237,14 +237,14 @@ int cli_run_init_cmd(
           "func main() {\n"
           "    let sum = add(20_i32, 22_i32);\n"
           "    if (sum != 42_i32) {\n"
-          "        trap(@location(\"unexpected sum\"));\n"
+          "        trap(\"unexpected sum\");\n"
           "    }\n"
           "}\n";
 
     const char *test_content =
         "@test\n"
         "func test_add() {\n"
-        "    testing::assert_eq$[i32](add(2_i32, 3_i32), 5_i32, @location());\n"
+        "    testing::assert_eq$[i32](add(2_i32, 3_i32), 5_i32, \"2 + 3 should equal 5\");\n"
         "}\n";
 
     if (!cli_write_file_bytes(cfg_path, (const uint8_t *)toml_buf, (size_t)toml_len) ||

@@ -1531,6 +1531,7 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     ctx->core_view_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("View"));
     ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("StatusWith"));
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
+    ctx->core_rt_backtrace_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("__ae_rt_print_backtrace"));
     ctx->core_simd_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Simd"));
     ctx->core_simd_mask_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("SimdMask"));
     ctx->core_array_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Array"));

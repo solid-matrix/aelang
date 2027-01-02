@@ -884,6 +884,15 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
                 loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, table.lineno));
                 return false;
             }
+            for (int32_t j = 0; j < table.u.tab.size; ++j) {
+                StringView pk = {(const uint8_t *)table.u.tab.key[j], (size_t)table.u.tab.len[j]};
+                toml_datum_t pv = table.u.tab.value[j];
+                if (ae_string_view_equal(pk, AE_STRING_VIEW_LIT("name")) && pv.type == TOML_STRING) {
+                    proj->name = toml_str_sv(l->scratch, pv);
+                } else if (ae_string_view_equal(pk, AE_STRING_VIEW_LIT("version")) && pv.type == TOML_STRING) {
+                    proj->version = toml_str_sv(l->scratch, pv);
+                }
+            }
         } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("build"))) {
             if (!parse_build(l, proj, table)) return false;
         } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("doc"))) {

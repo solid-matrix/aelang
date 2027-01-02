@@ -275,45 +275,42 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
         return SEMA_QUERY_BUILTIN_OK;
     }
 
-    if (sv_eq_lit(bname, "function") || sv_eq_lit(bname, "location")) {
-        if (fn_ctx == NULL) {
+    if (sv_eq_lit(bname, "file")) {
+        if (be->arguments.count != 0) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);
             return SEMA_QUERY_BUILTIN_ERROR;
-        }
-        if (sv_eq_lit(bname, "function")) {
-            if (be->arguments.count != 0) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);
-                return SEMA_QUERY_BUILTIN_ERROR;
-            }
-            out_val->type_id = ctx->core_types.type_string;
-            if (materialize_value) {
-                *out_val = sema_eval_make_string_const(ctx, ctx->core_types.type_string, fn_ctx->qualified_name);
-            }
-            return SEMA_QUERY_BUILTIN_OK;
-        }
-        if (be->arguments.count > 1) {
-            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);
-            return SEMA_QUERY_BUILTIN_ERROR;
-        }
-        StringView prefix = {NULL, 0};
-        bool has_prefix = false;
-        if (be->arguments.count == 1) {
-            if (be->arguments.data[0]->kind != SYNTAX_KIND_STRING_LITERAL_EXPR) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
-                return SEMA_QUERY_BUILTIN_ERROR;
-            }
-            if (!sema_decode_string_literal(ctx->scratch, ((const SyntaxStringLiteralExpr *)be->arguments.data[0])->raw_value, &prefix)) {
-                sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, be->arguments.data[0]->span);
-                return SEMA_QUERY_BUILTIN_ERROR;
-            }
-            has_prefix = true;
         }
         out_val->type_id = ctx->core_types.type_string;
         if (materialize_value) {
-            StringView formatted = sema_format_location_string(
-                ctx->scratch, source, span, fn_ctx->qualified_name, prefix, has_prefix
-            );
-            *out_val = sema_eval_make_string_const(ctx, ctx->core_types.type_string, formatted);
+            const char *raw = ae_source_display_path(source);
+            StringView fpath = {NULL, 0};
+            if (raw != NULL && raw[0] != '\0') {
+                size_t len = strlen(raw);
+                char *norm = (char *)ae_arena_malloc(ctx->scratch, len + 1u);
+                for (size_t i = 0u; i < len; ++i) {
+                    norm[i] = (raw[i] == '\\') ? '/' : raw[i];
+                }
+                norm[len] = '\0';
+                const char *p = norm;
+                while (p[0] == '.' && p[1] == '/') {
+                    p += 2;
+                    len -= 2u;
+                }
+                fpath = ae_string_view_make((const uint8_t *)p, len);
+            }
+            *out_val = sema_eval_make_string_const(ctx, ctx->core_types.type_string, fpath);
+        }
+        return SEMA_QUERY_BUILTIN_OK;
+    }
+
+    if (sv_eq_lit(bname, "function")) {
+        if (fn_ctx == NULL || be->arguments.count != 0) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);
+            return SEMA_QUERY_BUILTIN_ERROR;
+        }
+        out_val->type_id = ctx->core_types.type_string;
+        if (materialize_value) {
+            *out_val = sema_eval_make_string_const(ctx, ctx->core_types.type_string, fn_ctx->qualified_name);
         }
         return SEMA_QUERY_BUILTIN_OK;
     }

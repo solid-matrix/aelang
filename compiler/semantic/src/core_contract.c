@@ -77,13 +77,20 @@ bool sema_classify_core_intrinsic_func(
         return false;
     }
 
-    /* 1. Root namespace: trap(message: String): never */
+    /* 1. Root namespace: trap(message: String): never and optional internal __ae_rt_frame_address(): &readonly u8 */
     if (ns->full_path.length == 0 && owner_type_sym == NULL) {
         if (sv_eq_lit(func_name, "trap") &&
             decl->generic_parameters.count == 0 &&
             decl->parameters.count == 1 &&
             decl->return_kind == SYNTAX_RETURN_NEVER) {
             out_info->kind = SEMANTIC_INTRINSIC_TRAP;
+            return true;
+        }
+        if (sv_eq_lit(func_name, "__ae_rt_frame_address") &&
+            decl->generic_parameters.count == 0 &&
+            decl->parameters.count == 0 &&
+            decl->return_kind == SYNTAX_RETURN_TYPE) {
+            out_info->kind = SEMANTIC_INTRINSIC_FRAME_ADDRESS;
             return true;
         }
         return false;
@@ -477,6 +484,9 @@ static bool verify_non_generic_intrinsic_signature(
     switch (fn->intrinsic.kind) {
     case SEMANTIC_INTRINSIC_TRAP:
         return ps.count == 1 && ps.data[0] == ctx->core_types.type_string && rk == SEMANTIC_RETURN_NEVER;
+    case SEMANTIC_INTRINSIC_FRAME_ADDRESS:
+        return ps.count == 0 && rk == SEMANTIC_RETURN_VALUE &&
+               rtid == sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
     case SEMANTIC_INTRINSIC_COUNT_ONES:
     case SEMANTIC_INTRINSIC_LEADING_ZEROS:
     case SEMANTIC_INTRINSIC_TRAILING_ZEROS:
@@ -1316,7 +1326,11 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
     for (size_t i = 0; i < ns->symbols.count; ++i) {
         const SemaSymbol *sym = ns->symbols.data[i];
         if (sym->anns.is_intrinsic) {
-            if (sym->visibility != SEMA_VIS_PUBLIC) {
+            bool is_internal_rt_intr = (
+                sym->kind == SEMA_SYM_FUNC && !sym->is_generic && sym->sig_resolved &&
+                ctx->functions.data[sym->func_id].intrinsic.kind == SEMANTIC_INTRINSIC_FRAME_ADDRESS
+            );
+            if (sym->visibility != SEMA_VIS_PUBLIC && !is_internal_rt_intr) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
             }
             if (sym->kind == SEMA_SYM_TYPE) {

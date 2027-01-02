@@ -80,6 +80,7 @@ typedef struct CliOptions {
     const char *sysroot_dir;
     const char *repo_dir;
     ProjectBuildMode mode;
+    IrDebugInfoLevel debug_info;
     bool emit_static_lib;
     IrEmitFlags emit_flags;
     CliDiagFormat diag_format;
@@ -182,7 +183,8 @@ typedef struct CliLinkRequest {
     const char *output_base_name; /* project build.output */
     const char *out_primary_path; /* Final artifact path in out/ */
     const char *out_implib_path;  /* Windows MSVC DLL implib path (NULL if none/no exports) */
-    const char *out_pdb_path;     /* Windows MSVC debug PDB path (NULL if release or static lib) */
+    const char *out_pdb_path;     /* Windows MSVC debug PDB path (NULL if none or static lib) */
+    bool emit_dsym;               /* macOS: generate <artifact>.dSYM bundle when debug info enabled */
     bool has_entry_exports;       /* Windows MSVC DLL: true => /IMPLIB, false => /NOIMPLIB */
     bool is_release;              /* Release mode enables safe identical code folding */
     const CliLinkInputItem *inputs;
