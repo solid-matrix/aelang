@@ -1,0 +1,205 @@
+// Hosted test runtime hooks (__ae_test_fail, __ae_test_abort, __ae_test_log)
+// and test dispatcher (__ae_rt_test_main).
+// Unreachable (0 bytes emitted) in non-test builds.
+
+@internal @static
+let rt_test_fail_count: &i32 = var 0_i32;
+
+@internal @cold @noinline
+func __ae_test_fail(msg_ptr: &readonly u8, msg_len: usize) cdecl {
+    if (msg_ptr != @null(&readonly u8) && msg_len > 0u) {
+        rt_os_write_raw(2_i32, msg_ptr, msg_len);
+        rt_write_str(2_i32, "\n");
+    }
+    if (@debug_info()) {
+        __ae_rt_print_backtrace(2u);
+    }
+    let _prev = Atomic::fetch_add_seq_cst$[i32](rt_test_fail_count, 1_i32);
+}
+
+@internal @cold @noinline
+func __ae_test_abort(msg_ptr: &readonly u8, msg_len: usize) cdecl: never {
+    if (msg_ptr != @null(&readonly u8) && msg_len > 0u) {
+        rt_os_write_raw(2_i32, msg_ptr, msg_len);
+        rt_write_str(2_i32, "\n");
+    }
+    if (@debug_info()) {
+        __ae_rt_print_backtrace(2u);
+    }
+    rt_os_terminate(135_i32);
+}
+
+@internal
+func __ae_test_log(msg_ptr: &readonly u8, msg_len: usize) cdecl {
+    if (msg_ptr != @null(&readonly u8) && msg_len > 0u) {
+        rt_os_write_raw(1_i32, msg_ptr, msg_len);
+        rt_write_str(1_i32, "\n");
+    }
+}
+
+@internal
+func rt_test_parse_u32(s: &readonly u8): i32 {
+    if (s == @null(&readonly u8) || *s == 0_u8) {
+        return -1_i32;
+    }
+    let i = var 0u;
+    let acc = var 0_i32;
+    while (true) {
+        let ch = *(@offset(s, *i));
+        if (ch == 0_u8) {
+            return *acc;
+        }
+        if (ch < b'0' || ch > b'9') {
+            return -1_i32;
+        }
+        if (*acc > 200000000_i32) {
+            return -1_i32;
+        }
+        set acc = *acc * 10_i32 + @itoi(i32, ch - b'0');
+        set i = *i + 1u;
+    }
+    return -1_i32;
+}
+
+@internal
+func rt_test_buf_append(buf: &u8, cap: usize, pos: &usize, s: String) {
+    let i = var 0u;
+    while (*i < s.len && *pos < cap) {
+        set @offset(buf, *pos) = *(@offset(s.data, *i));
+        set pos = *pos + 1u;
+        set i = *i + 1u;
+    }
+}
+
+@internal
+func rt_test_buf_append_u32(buf: &u8, cap: usize, pos: &usize, val: u32) {
+    let digits = var @uninit(Array$[u8, 16u]);
+    let n = var 0u;
+    let v = var val;
+    if (*v == 0_u32) {
+        set digits[0u] = b'0';
+        set n = 1u;
+    } else {
+        while (*v > 0_u32 && *n < 16u) {
+            let rem = *v % 10_u32;
+            set digits[*n] = @itoi(u8, rem) + b'0';
+            set v = *v / 10_u32;
+            set n = *n + 1u;
+        }
+    }
+    let k = var *n;
+    while (*k > 0u && *pos < cap) {
+        set k = *k - 1u;
+        set @offset(buf, *pos) = *(digits[*k]);
+        set pos = *pos + 1u;
+    }
+}
+
+@internal
+func rt_test_write_mark(is_end: bool, idx: i32, status: i32) {
+    let buf = var @uninit(Array$[u8, 96u]);
+    let pos = var 0u;
+    if (is_end) {
+        rt_test_buf_append(buf[0u], 96u, pos, "\n__AE_TEST_MARK_END__ ");
+        rt_test_buf_append_u32(buf[0u], 96u, pos, @bitcast(u32, idx));
+        if (status != 0_i32) {
+            rt_test_buf_append(buf[0u], 96u, pos, " 135\n");
+        } else {
+            rt_test_buf_append(buf[0u], 96u, pos, " 0\n");
+        }
+    } else {
+        rt_test_buf_append(buf[0u], 96u, pos, "\n__AE_TEST_MARK_BEGIN__ ");
+        rt_test_buf_append_u32(buf[0u], 96u, pos, @bitcast(u32, idx));
+        rt_test_buf_append(buf[0u], 96u, pos, "\n");
+    }
+    rt_os_write_raw(1_i32, buf[0u], *pos);
+    rt_os_write_raw(2_i32, buf[0u], *pos);
+}
+
+@internal
+func __ae_rt_test_main(
+    argc: i32,
+    argv: &readonly &readonly u8,
+    fns: &readonly &func(),
+    traps: &readonly u8,
+    count: usize
+) cdecl: i32 {
+    if (count == 0u) {
+        return 0_i32;
+    }
+    if (argc >= 3_i32) {
+        if (argv == @null(&readonly &readonly u8)) {
+            return 2_i32;
+        }
+        let a1 = *(@offset(argv, 1u));
+        if (a1 == @null(&readonly u8) || *a1 != b'-') {
+            return 2_i32;
+        }
+        let c1 = *(@offset(a1, 1u));
+        if (c1 != b'1' && c1 != b'b') {
+            return 2_i32;
+        }
+        if (*(@offset(a1, 2u)) != 0_u8) {
+            return 2_i32;
+        }
+        if (c1 == b'1') {
+            let a2 = *(@offset(argv, 2u));
+            let idx = rt_test_parse_u32(a2);
+            if (idx < 0_i32 || @itoi(usize, idx) >= count) {
+                return 2_i32;
+            }
+            Atomic::store_seq_cst$[i32](rt_test_fail_count, 0_i32);
+            let test_fn = *(@offset(fns, @itoi(usize, idx)));
+            test_fn();
+            if (Atomic::load_seq_cst$[i32](rt_test_fail_count) != 0_i32) {
+                return 135_i32;
+            }
+            return 0_i32;
+        }
+
+        // Batch mode: -b <idx0> <idx1> ...
+        let any_fail = var false;
+        let arg_i = var 2_i32;
+        while (*arg_i < argc) {
+            let ai = *(@offset(argv, @itoi(usize, *arg_i)));
+            let idx = rt_test_parse_u32(ai);
+            if (idx < 0_i32 || @itoi(usize, idx) >= count) {
+                return 2_i32;
+            }
+            rt_test_write_mark(false, idx, 0_i32);
+            Atomic::store_seq_cst$[i32](rt_test_fail_count, 0_i32);
+            let test_fn = *(@offset(fns, @itoi(usize, idx)));
+            test_fn();
+            let st = var 0_i32;
+            if (Atomic::load_seq_cst$[i32](rt_test_fail_count) != 0_i32) {
+                set st = 135_i32;
+                set any_fail = true;
+            }
+            rt_test_write_mark(true, idx, *st);
+            set arg_i = *arg_i + 1_i32;
+        }
+        if (*any_fail) {
+            return 135_i32;
+        }
+        return 0_i32;
+    }
+
+    // Default direct execution (argc < 3): run all non-trap tests sequentially.
+    let any_fail = var false;
+    let i = var 0u;
+    while (*i < count) {
+        if (*(@offset(traps, *i)) == 0_u8) {
+            Atomic::store_seq_cst$[i32](rt_test_fail_count, 0_i32);
+            let test_fn = *(@offset(fns, *i));
+            test_fn();
+            if (Atomic::load_seq_cst$[i32](rt_test_fail_count) != 0_i32) {
+                set any_fail = true;
+            }
+        }
+        set i = *i + 1u;
+    }
+    if (*any_fail) {
+        return 135_i32;
+    }
+    return 0_i32;
+}

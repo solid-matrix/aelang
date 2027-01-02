@@ -1645,16 +1645,25 @@ void sema_stage2_types_and_core(SemaContext *ctx) {
     register_primitives_from_core(ctx);
     if (ctx->error_count > 0) return;
 
-    /* 2. Locate core special library symbols */
+    /* 2. Locate core special library symbols & optional runtime package hooks */
     SemaNamespace *core_root = ctx->projects[ctx->core_project_id].root_ns;
     ctx->core_string_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("String"));
     ctx->core_view_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("View"));
     ctx->core_status_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("StatusWith"));
     ctx->core_trap_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("trap"));
-    ctx->core_rt_backtrace_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("__ae_rt_print_backtrace"));
     ctx->core_simd_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Simd"));
     ctx->core_simd_mask_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("SimdMask"));
     ctx->core_array_sym = sema_lookup_in_ns(core_root, AE_STRING_VIEW_LIT("Array"));
+
+    if (ctx->runtime_project_id != UINT32_MAX) {
+        SemaNamespace *rt_root = ctx->projects[ctx->runtime_project_id].root_ns;
+        ctx->rt_trap_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_trap"));
+        ctx->rt_trap_at_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_trap_at"));
+        ctx->rt_test_fail_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_test_fail"));
+        ctx->rt_test_abort_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_test_abort"));
+        ctx->rt_test_log_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_test_log"));
+        ctx->rt_test_main_sym = sema_lookup_in_ns(rt_root, AE_STRING_VIEW_LIT("__ae_rt_test_main"));
+    }
 
     /* 3. Pre-allocate concrete TypeIds for all non-generic nominal types */
     for (uint32_t p = 0; p < ctx->project_count; ++p) {

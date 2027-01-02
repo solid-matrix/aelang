@@ -47,25 +47,34 @@ static void validate_inputs_or_abort(
     Arena *result_arena,
     SemanticTargetLayout *out_layout,
     uint32_t *out_core_id,
+    uint32_t *out_runtime_id,
     uint32_t *out_entry_id
 ) {
     if (input == NULL || options == NULL || result_arena == NULL) abort();
     if (input->projects.count == 0 || input->projects.data == NULL) abort();
     if (options->mode != SEMANTIC_BUILD_MODE_DEBUG && options->mode != SEMANTIC_BUILD_MODE_RELEASE) abort();
     if (options->kind != SEMANTIC_BUILD_KIND_NORMAL && options->kind != SEMANTIC_BUILD_KIND_TEST) abort();
+    if (options->debug_info != SEMANTIC_DEBUG_INFO_DEFAULT &&
+        options->debug_info != SEMANTIC_DEBUG_INFO_NONE &&
+        options->debug_info != SEMANTIC_DEBUG_INFO_ENABLED) {
+        abort();
+    }
     if (!sema_resolve_target_layout(options->target, out_layout)) abort();
 
     size_t pcount = input->projects.count;
     if (pcount > UINT32_MAX - 1u) abort();
 
     uint32_t core_count = 0;
+    uint32_t runtime_count = 0;
     uint32_t entry_count = 0;
     *out_core_id = 0;
+    *out_runtime_id = UINT32_MAX;
     *out_entry_id = 0;
 
     for (size_t i = 0; i < pcount; ++i) {
         const SemanticProjectInput *p = &input->projects.data[i];
         if (p->project_id != (uint32_t)i) abort();
+        if (p->is_core && p->is_runtime) abort();
         if (!ae_string_view_is_valid(p->project_key) || p->project_key.length == 0) abort();
         for (size_t c = 0; c < p->project_key.length; ++c) {
             if (p->project_key.data[c] < 0x20u || p->project_key.data[c] > 0x7Eu) abort();
@@ -76,6 +85,11 @@ static void validate_inputs_or_abort(
         if (p->is_core) {
             core_count += 1;
             *out_core_id = (uint32_t)i;
+        }
+        if (p->is_runtime) {
+            runtime_count += 1;
+            *out_runtime_id = (uint32_t)i;
+            if (p->dependencies.count > 0) abort();
         }
         if (p->is_entry) {
             entry_count += 1;
@@ -127,7 +141,17 @@ static void validate_inputs_or_abort(
         }
     }
 
-    if (core_count != 1 || entry_count != 1) abort();
+    if (core_count != 1 || runtime_count > 1 || entry_count != 1) abort();
+
+    /* No project may declare a dependency on the hidden runtime package */
+    if (*out_runtime_id != UINT32_MAX) {
+        for (size_t i = 0; i < pcount; ++i) {
+            const SemanticProjectDepInputSlice deps = input->projects.data[i].dependencies;
+            for (size_t d = 0; d < deps.count; ++d) {
+                if (deps.data[d].target_project_id == *out_runtime_id) abort();
+            }
+        }
+    }
 
     /* Check project dependency graph is acyclic */
     uint8_t *color = (uint8_t *)ae_calloc(pcount, sizeof(uint8_t));
@@ -206,30 +230,85 @@ static void sort_diagnostics(Arena *scratch, SemaDiagEntryVector *diags) {
     diags->count = write_idx;
 }
 
+static SemanticFunctionId resolve_rt_hook_id(
+    SemaContext *ctx,
+    const SemaSymbol *sym,
+    SemanticCallConv exp_cc,
+    size_t exp_params,
+    const SemanticTypeId *exp_ptids,
+    SemanticReturnKind exp_rk,
+    SemanticTypeId exp_rtid
+) {
+    if (sym == NULL || sym->kind != SEMA_SYM_FUNC || sym->is_generic ||
+        !sym->sig_resolved || sym->func_id >= ctx->functions.count) {
+        return SEMANTIC_INVALID_ID;
+    }
+    const SemanticFunction *fn = &ctx->functions.data[sym->func_id];
+    const SemanticType *ft = &ctx->types.data[fn->signature_type_id];
+    if (fn->body == NULL || ft->kind != SEMANTIC_TYPE_FUNCTION ||
+        ft->data.func_info.call_conv != exp_cc ||
+        ft->data.func_info.parameter_types.count != exp_params ||
+        ft->data.func_info.return_kind != exp_rk) {
+        return SEMANTIC_INVALID_ID;
+    }
+    if (exp_rk == SEMANTIC_RETURN_VALUE && ft->data.func_info.return_type_id != exp_rtid) {
+        return SEMANTIC_INVALID_ID;
+    }
+    for (size_t i = 0; i < exp_params; ++i) {
+        if (ft->data.func_info.parameter_types.data[i] != exp_ptids[i]) {
+            return SEMANTIC_INVALID_ID;
+        }
+    }
+    return sym->func_id;
+}
+
 static SemanticProgram *freeze_program(SemaContext *ctx) {
     SemanticProgram *prog = (SemanticProgram *)ae_arena_calloc(ctx->result_arena, 1, sizeof(SemanticProgram));
     prog->target = ctx->target;
     prog->mode = ctx->options->mode;
     prog->kind = ctx->options->kind;
+    prog->debug_info_enabled = ctx->debug_info_enabled;
     prog->core_types = ctx->core_types;
     prog->project_count = ctx->project_count;
+    prog->runtime_project_id = ctx->runtime_project_id;
     prog->has_entry = ctx->has_entry;
     prog->entry_function_id = ctx->has_entry ? ctx->entry_func_id : SEMANTIC_INVALID_ID;
-    prog->rt_print_backtrace_id = SEMANTIC_INVALID_ID;
-    if (ctx->core_rt_backtrace_sym != NULL &&
-        ctx->core_rt_backtrace_sym->kind == SEMA_SYM_FUNC &&
-        !ctx->core_rt_backtrace_sym->is_generic &&
-        ctx->core_rt_backtrace_sym->sig_resolved &&
-        ctx->core_rt_backtrace_sym->func_id < ctx->functions.count) {
-        const SemanticFunction *bt_fn = &ctx->functions.data[ctx->core_rt_backtrace_sym->func_id];
-        const SemanticType *ft = &ctx->types.data[bt_fn->signature_type_id];
-        if (bt_fn->body != NULL &&
-            ft->kind == SEMANTIC_TYPE_FUNCTION &&
-            ft->data.func_info.parameter_types.count == 1u &&
-            ft->data.func_info.parameter_types.data[0] == ctx->core_types.type_usize &&
-            ft->data.func_info.return_kind == SEMANTIC_RETURN_NONE) {
-            prog->rt_print_backtrace_id = ctx->core_rt_backtrace_sym->func_id;
-        }
+    prog->rt_trap_id = SEMANTIC_INVALID_ID;
+    prog->rt_trap_at_id = SEMANTIC_INVALID_ID;
+    prog->rt_test_fail_id = SEMANTIC_INVALID_ID;
+    prog->rt_test_abort_id = SEMANTIC_INVALID_ID;
+    prog->rt_test_log_id = SEMANTIC_INVALID_ID;
+    prog->rt_test_main_id = SEMANTIC_INVALID_ID;
+
+    if (ctx->runtime_project_id != UINT32_MAX) {
+        SemanticTypeId ro_u8 = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ctx->core_types.type_u8);
+        SemanticTypeId ro_ro_u8 = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, ro_u8);
+        SemanticTypeId fn_void = sema_intern_func(ctx, NULL, 0, SEMANTIC_CALL_CONV_DEFAULT, SEMANTIC_RETURN_NONE, SEMANTIC_INVALID_ID);
+        SemanticTypeId ro_fn_void = sema_intern_ref(ctx, SYNTAX_REFERENCE_MODIFIER_READONLY, fn_void);
+
+        SemanticTypeId msg_p[2] = {ro_u8, ctx->core_types.type_usize};
+        prog->rt_trap_id = resolve_rt_hook_id(
+            ctx, ctx->rt_trap_sym, SEMANTIC_CALL_CONV_CDECL, 2, msg_p, SEMANTIC_RETURN_NEVER, SEMANTIC_INVALID_ID
+        );
+        prog->rt_test_fail_id = resolve_rt_hook_id(
+            ctx, ctx->rt_test_fail_sym, SEMANTIC_CALL_CONV_CDECL, 2, msg_p, SEMANTIC_RETURN_NONE, SEMANTIC_INVALID_ID
+        );
+        prog->rt_test_abort_id = resolve_rt_hook_id(
+            ctx, ctx->rt_test_abort_sym, SEMANTIC_CALL_CONV_CDECL, 2, msg_p, SEMANTIC_RETURN_NEVER, SEMANTIC_INVALID_ID
+        );
+        prog->rt_test_log_id = resolve_rt_hook_id(
+            ctx, ctx->rt_test_log_sym, SEMANTIC_CALL_CONV_CDECL, 2, msg_p, SEMANTIC_RETURN_NONE, SEMANTIC_INVALID_ID
+        );
+
+        SemanticTypeId trap_at_p[4] = {ro_u8, ctx->core_types.type_usize, ro_u8, ctx->core_types.type_usize};
+        prog->rt_trap_at_id = resolve_rt_hook_id(
+            ctx, ctx->rt_trap_at_sym, SEMANTIC_CALL_CONV_CDECL, 4, trap_at_p, SEMANTIC_RETURN_NEVER, SEMANTIC_INVALID_ID
+        );
+
+        SemanticTypeId tmain_p[5] = {ctx->core_types.type_i32, ro_ro_u8, ro_fn_void, ro_u8, ctx->core_types.type_usize};
+        prog->rt_test_main_id = resolve_rt_hook_id(
+            ctx, ctx->rt_test_main_sym, SEMANTIC_CALL_CONV_CDECL, 5, tmain_p, SEMANTIC_RETURN_VALUE, ctx->core_types.type_i32
+        );
     }
 
     /* Copy top-level vectors into result_arena (all inner slices/strings/exprs/stmts are already in result_arena) */
@@ -277,8 +356,9 @@ SemanticAnalyzeResult ae_semantic_analyze(
 ) {
     SemanticTargetLayout layout;
     uint32_t core_id = 0;
+    uint32_t runtime_id = UINT32_MAX;
     uint32_t entry_id = 0;
-    validate_inputs_or_abort(input, options, result_arena, &layout, &core_id, &entry_id);
+    validate_inputs_or_abort(input, options, result_arena, &layout, &core_id, &runtime_id, &entry_id);
 
     Arena *scratch = ae_arena_create();
     SemaContext ctx;
@@ -289,10 +369,15 @@ SemanticAnalyzeResult ae_semantic_analyze(
     ctx.target_feature_mask = (options->target_feature_mask != 0ull)
                                   ? options->target_feature_mask
                                   : ae_semantic_baseline_feature_mask(options->target);
+    ctx.debug_info_enabled =
+        (options->debug_info == SEMANTIC_DEBUG_INFO_ENABLED) ||
+        (options->debug_info == SEMANTIC_DEBUG_INFO_DEFAULT &&
+         options->mode == SEMANTIC_BUILD_MODE_DEBUG);
     ctx.result_arena = result_arena;
     ctx.scratch = scratch;
     ctx.project_count = (uint32_t)input->projects.count;
     ctx.core_project_id = core_id;
+    ctx.runtime_project_id = runtime_id;
     ctx.entry_project_id = entry_id;
     ctx.entry_func_id = SEMANTIC_INVALID_ID;
 

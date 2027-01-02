@@ -51,9 +51,11 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/tests"
     )
     get_filename_component(_ae_core_dir "${CMAKE_SOURCE_DIR}/../core" ABSOLUTE)
+    get_filename_component(_ae_runtime_dir "${CMAKE_SOURCE_DIR}/../runtime" ABSOLUTE)
     target_compile_definitions(test_ae_semantic
         PRIVATE
             AE_CORE_LIB_DIR="${_ae_core_dir}"
+            AE_RUNTIME_LIB_DIR="${_ae_runtime_dir}"
     )
     add_test(NAME ae_semantic_unit COMMAND test_ae_semantic)
 endif()

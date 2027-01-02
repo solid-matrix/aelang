@@ -212,10 +212,10 @@ bool sema_check_ffi_decl(
         }
     }
 
-    /* Core's @internal runtime OS imports (e.g. debug backtrace helpers) must not
+    /* Runtime's @internal OS imports (trap / test / debug backtrace helpers) must not
      * lock external C symbol linkage (static vs dynamic) against downstream projects
      * like ae/os or user FFI bindings. */
-    if (ctx->projects[project_id].input->is_core &&
+    if (ctx->projects[project_id].input->is_runtime &&
         anns->is_import &&
         anns->visibility == SEMA_VIS_INTERNAL) {
         *out_linkage = linkage;
@@ -337,7 +337,14 @@ static void assign_link_names_in_ns(SemaContext *ctx, const SemaNamespace *ns) {
             }
         } else if (sym->kind == SEMA_SYM_FUNC && !sym->is_generic && sym->sig_resolved) {
             SemanticFunction *fn = &ctx->functions.data[sym->func_id];
-            if (sym->anns.is_export || sym->anns.is_import) {
+            bool is_rt_c_hook = (sym->project_id == ctx->runtime_project_id && ns->parent == NULL &&
+                                 (sym == ctx->rt_trap_sym || sym == ctx->rt_trap_at_sym ||
+                                  sym == ctx->rt_test_fail_sym || sym == ctx->rt_test_abort_sym ||
+                                  sym == ctx->rt_test_log_sym));
+            if (is_rt_c_hook) {
+                fn->link_name = ae_string_view_clone(ctx->result_arena, sym->name);
+                fn->is_runtime_hook = true;
+            } else if (sym->anns.is_export || sym->anns.is_import) {
                 fn->link_name = ae_string_view_clone(ctx->result_arena, sym->anns.external_symbol);
             } else {
                 fn->link_name = sema_make_internal_link_name(ctx, sym->project_id, ns, NULL, sym->name, NULL, 0);

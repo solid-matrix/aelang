@@ -60,6 +60,7 @@ typedef enum CliDiagnosticCode {
     CLI_ERROR_DEPLOY_CONFLICT = 8,
     CLI_ERROR_ARTIFACT_NAME_CONFLICT = 9,
     CLI_ERROR_INIT_FAILED = 10,
+    CLI_ERROR_RUNTIME_NOT_FOUND = 11,
     CLI_WARN_MISPLACED_DOC = 20,
     CLI_WARN_DANGLING_DOC = 21,
 
@@ -77,6 +78,7 @@ typedef struct CliOptions {
     const char *target_str;
     const char *cpu_str;
     const char *core_dir;
+    const char *runtime_dir;
     const char *sysroot_dir;
     const char *repo_dir;
     ProjectBuildMode mode;
@@ -129,6 +131,7 @@ typedef struct CliResolvedPaths {
     char *exe_dir;
     char *ae_home;
     char *core_dir;
+    char *runtime_dir;
     char *sysroot_dir;
     char *repo_dir;
 } CliResolvedPaths;

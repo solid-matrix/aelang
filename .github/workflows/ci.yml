@@ -206,6 +206,7 @@ jobs:
           ctest --preset "${PRESET}" --output-on-failure
           "./build/${{ matrix.platform }}/release-static/bin/ae" version \
             --core-dir "${GITHUB_WORKSPACE}/core" \
+            --runtime-dir "${GITHUB_WORKSPACE}/runtime" \
             --sysroot-dir "${GITHUB_WORKSPACE}/sysroot"
 
       - name: Build compiler (release-static) & run ctest (Windows)
@@ -228,6 +229,7 @@ jobs:
           $ae = Join-Path $PWD "compiler\build\${{ matrix.platform }}\release-static\bin\ae.exe"
           & $ae version `
             --core-dir (Join-Path $PWD "core") `
+            --runtime-dir (Join-Path $PWD "runtime") `
             --sysroot-dir (Join-Path $PWD "sysroot")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -241,17 +243,19 @@ jobs:
           python3 compiler/scripts/ci-test.py lint \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
+            --runtime-dir "${PWD}/runtime" \
             --include-core \
             --keep-going
           python3 compiler/scripts/ci-test.py cross \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
+            --runtime-dir "${PWD}/runtime" \
             --sysroot-dir "${PWD}/sysroot" \
             --include-core \
             --mode release \
             --keep-going
 
-      - name: Run full core test matrix (Unix)
+      - name: Run full core & runtime test matrix (Unix)
         if: matrix.os_family != 'windows'
         shell: bash
         run: |
@@ -260,6 +264,7 @@ jobs:
           python3 compiler/scripts/ci-test.py test \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
+            --runtime-dir "${PWD}/runtime" \
             --sysroot-dir "${PWD}/sysroot" \
             --include-core \
             --targets "${{ matrix.test_targets }}" \
@@ -269,7 +274,7 @@ jobs:
             --timeout-ms 30000 \
             --keep-going
 
-      - name: Run full core test matrix (Windows)
+      - name: Run full core & runtime test matrix (Windows)
         if: matrix.os_family == 'windows'
         shell: pwsh
         run: |
@@ -278,6 +283,7 @@ jobs:
           & python compiler/scripts/ci-test.py test `
             --ae $ae `
             --core-dir (Join-Path $PWD "core") `
+            --runtime-dir (Join-Path $PWD "runtime") `
             --sysroot-dir (Join-Path $PWD "sysroot") `
             --include-core `
             --targets "${{ matrix.test_targets }}" `

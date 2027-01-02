@@ -1,0 +1,58 @@
+// Unit tests for runtime internal helpers (symbol demangling, test arg parsing, frame filters).
+
+func rt_assert(cond: bool, msg: String) {
+    if (!cond) {
+        trap(msg);
+    }
+}
+
+@test
+func test_rt_bt_demangle() {
+    let buf = var @uninit(Array$[u8, 128u]);
+    let n1 = rt_bt_demangle("_AE_4_core_T_5_Error_D_4_trap", buf[0u], 128u);
+    rt_assert(String::equal(String::make(buf[0u], n1), "Error::trap"), "demangle type method");
+
+    let n2 = rt_bt_demangle("__AE_5_entry_N_4_math_N_4_simd_D_5_floor", buf[0u], 128u);
+    rt_assert(
+        String::equal(String::make(buf[0u], n2), "math::simd::floor"),
+        "demangle nested ns with leading underscore"
+    );
+
+    let n3 = rt_bt_demangle("_AE_5_entry_D_4_main", buf[0u], 128u);
+    rt_assert(String::equal(String::make(buf[0u], n3), "main"), "demangle bare entry fn");
+
+    let n4 = rt_bt_demangle("plain_c_fn", buf[0u], 128u);
+    rt_assert(String::equal(String::make(buf[0u], n4), "plain_c_fn"), "demangle fallback plain name");
+}
+
+@test
+func test_rt_test_parse_u32() {
+    let s0: String = "0\0";
+    let s42: String = "42\0";
+    let sbig: String = "2000000000\0";
+    let sovf: String = "2000000010\0";
+    let sempty: String = "\0";
+    let sbad: String = "12a\0";
+    let sneg: String = "-1\0";
+
+    rt_assert(rt_test_parse_u32(s0.data) == 0_i32, "parse 0");
+    rt_assert(rt_test_parse_u32(s42.data) == 42_i32, "parse 42");
+    rt_assert(rt_test_parse_u32(sbig.data) == 2000000000_i32, "parse 2e9");
+    rt_assert(rt_test_parse_u32(sovf.data) == -1_i32, "reject overflow");
+    rt_assert(rt_test_parse_u32(sempty.data) == -1_i32, "reject empty");
+    rt_assert(rt_test_parse_u32(sbad.data) == -1_i32, "reject alpha");
+    rt_assert(rt_test_parse_u32(sneg.data) == -1_i32, "reject negative");
+    rt_assert(rt_test_parse_u32(@null(&readonly u8)) == -1_i32, "reject null");
+}
+
+@test
+func test_rt_frame_filters() {
+    rt_assert(rt_bt_is_internal_rt_frame("__ae_trap"), "filter __ae_trap");
+    rt_assert(rt_bt_is_internal_rt_frame("__ae_trap_at"), "filter __ae_trap_at");
+    rt_assert(rt_bt_is_internal_rt_frame("__ae_test_fail"), "filter __ae_test_fail");
+    rt_assert(rt_bt_is_internal_rt_frame("__ae_test_abort"), "filter __ae_test_abort");
+    rt_assert(!rt_bt_is_internal_rt_frame("user_fn"), "keep user_fn");
+    rt_assert(rt_bt_is_crt_stop_frame("__ae_rt_test_main", false), "stop at test runner");
+    rt_assert(rt_bt_is_crt_stop_frame("main", false), "stop at synthetic main");
+    rt_assert(!rt_bt_is_crt_stop_frame("main", true), "keep user @entry main with file");
+}

@@ -932,6 +932,7 @@ void sema_stage1_collect(SemaContext *ctx) {
         ctx->projects[p].root_table = sema_root_entry_vec_make(ctx->scratch);
         ctx->projects[p].root_index = ae_hash_index_make(ctx->scratch);
         if (pi->is_core) ctx->core_project_id = p;
+        if (pi->is_runtime) ctx->runtime_project_id = p;
         if (pi->is_entry) ctx->entry_project_id = p;
     }
 

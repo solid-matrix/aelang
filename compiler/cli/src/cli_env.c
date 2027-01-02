@@ -660,6 +660,21 @@ bool cli_resolve_paths(
         out_paths->core_dir = cli_path_join(arena, out_paths->ae_home, "core");
     }
 
+    if (opts->runtime_dir != NULL && opts->runtime_dir[0] != '\0') {
+        out_paths->runtime_dir = cli_path_normalize_abs(arena, cwd, opts->runtime_dir);
+    } else if (opts->core_dir != NULL && opts->core_dir[0] != '\0') {
+        char *core_parent = cli_path_dirname(arena, out_paths->core_dir);
+        char *sib_rt = cli_path_join(arena, core_parent, "runtime");
+        char *sib_toml = cli_path_join(arena, sib_rt, "project.ae.toml");
+        if (cli_file_exists(sib_toml)) {
+            out_paths->runtime_dir = sib_rt;
+        } else {
+            out_paths->runtime_dir = cli_path_join(arena, out_paths->ae_home, "runtime");
+        }
+    } else {
+        out_paths->runtime_dir = cli_path_join(arena, out_paths->ae_home, "runtime");
+    }
+
     if (opts->sysroot_dir != NULL && opts->sysroot_dir[0] != '\0') {
         out_paths->sysroot_dir = cli_path_normalize_abs(arena, cwd, opts->sysroot_dir);
     } else {

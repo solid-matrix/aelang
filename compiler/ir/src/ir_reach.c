@@ -73,10 +73,20 @@ static void reach_walk_expr(IrReachState *st, const SemanticExpr *e) {
     case SEMANTIC_EXPR_UNARY:
         reach_walk_expr(st, e->data.unary.operand);
         break;
-    case SEMANTIC_EXPR_BINARY:
+    case SEMANTIC_EXPR_BINARY: {
+        bool lv = false;
+        if (e->data.binary.op == SYNTAX_OPERATOR_LOGICAL_AND &&
+            ir_expr_const_bool(e->data.binary.left, &lv) && !lv) {
+            break;
+        }
+        if (e->data.binary.op == SYNTAX_OPERATOR_LOGICAL_OR &&
+            ir_expr_const_bool(e->data.binary.left, &lv) && lv) {
+            break;
+        }
         reach_walk_expr(st, e->data.binary.left);
         reach_walk_expr(st, e->data.binary.right);
         break;
+    }
     case SEMANTIC_EXPR_FIELD_ACCESS:
         reach_walk_expr(st, e->data.field_access.base);
         break;
@@ -125,11 +135,21 @@ static void reach_walk_stmt(IrReachState *st, const SemanticStmt *s) {
         reach_walk_expr(st, s->data.set_stmt.lhs);
         reach_walk_expr(st, s->data.set_stmt.rhs);
         break;
-    case SEMANTIC_STMT_IF:
+    case SEMANTIC_STMT_IF: {
+        bool const_cond = false;
+        if (ir_expr_const_bool(s->data.if_stmt.condition, &const_cond)) {
+            if (const_cond) {
+                reach_walk_stmt(st, s->data.if_stmt.then_block);
+            } else {
+                reach_walk_stmt(st, s->data.if_stmt.else_branch);
+            }
+            break;
+        }
         reach_walk_expr(st, s->data.if_stmt.condition);
         reach_walk_stmt(st, s->data.if_stmt.then_block);
         reach_walk_stmt(st, s->data.if_stmt.else_branch);
         break;
+    }
     case SEMANTIC_STMT_MATCH:
         reach_walk_expr(st, s->data.match_stmt.scrutinee);
         for (size_t i = 0; i < s->data.match_stmt.arms.count; ++i) {
@@ -160,8 +180,8 @@ void ir_compute_reachability_masks(
     const SemanticProgram *prog,
     Arena *arena,
     bool emit_entry_wrapper_any,
+    bool emit_trap_runtime_any,
     bool emit_test_runner_any,
-    bool emit_debug_backtrace,
     bool **out_fn_reachable,
     bool **out_global_reachable
 ) {
@@ -181,20 +201,26 @@ void ir_compute_reachability_masks(
     }
 
     /* Seed roots:
-     *  - Test builds: all entry @test cases
+     *  - Test builds: all entry @test cases + runtime test hooks/dispatcher
      *  - Normal builds: @entry (when present)
+     *  - Hosted runtime builds: __ae_trap / __ae_trap_at (backtrace pulled transitively via @debug_info())
      *  - All builds: all @export functions and globals across all projects */
     if (prog->kind == SEMANTIC_BUILD_KIND_TEST || emit_test_runner_any) {
         for (size_t i = 0; i < prog->tests.count; ++i) {
             reach_mark_fn(&st, prog->tests.data[i].function_id);
         }
+        if (prog->rt_test_fail_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_test_fail_id);
+        if (prog->rt_test_abort_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_test_abort_id);
+        if (prog->rt_test_log_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_test_log_id);
+        if (prog->rt_test_main_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_test_main_id);
     }
     if (prog->has_entry &&
         (prog->kind == SEMANTIC_BUILD_KIND_NORMAL || emit_entry_wrapper_any)) {
         reach_mark_fn(&st, prog->entry_function_id);
     }
-    if (emit_debug_backtrace && prog->rt_print_backtrace_id != SEMANTIC_INVALID_ID) {
-        reach_mark_fn(&st, prog->rt_print_backtrace_id);
+    if (emit_trap_runtime_any || emit_test_runner_any) {
+        if (prog->rt_trap_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_trap_id);
+        if (prog->rt_trap_at_id != SEMANTIC_INVALID_ID) reach_mark_fn(&st, prog->rt_trap_at_id);
     }
     for (size_t i = 0; i < fcnt; ++i) {
         if (prog->functions.data[i].linkage == SEMANTIC_LINKAGE_EXPORT) {

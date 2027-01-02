@@ -499,12 +499,14 @@ typedef struct SemaContext {
     const SemanticOptions *options;
     SemanticTargetLayout target;
     uint64_t target_feature_mask;
+    bool debug_info_enabled;
     Arena *result_arena;
     Arena *scratch;
 
     SemaProject *projects;
     uint32_t project_count;
     uint32_t core_project_id;
+    uint32_t runtime_project_id; /* UINT32_MAX when absent */
     uint32_t entry_project_id;
 
     uint32_t current_stage;
@@ -550,11 +552,18 @@ typedef struct SemaContext {
     SemaSymbol *core_view_sym;
     SemaSymbol *core_string_sym;
     SemaSymbol *core_trap_sym;
-    SemaSymbol *core_rt_backtrace_sym;
     SemaSymbol *core_simd_sym;
     SemaSymbol *core_simd_mask_sym;
     SemaSymbol *core_array_sym;
     SemaSymbol *core_prim_syms[13]; /* Indexed by SemanticTypeKind 0..12 */
+
+    /* Optional hidden runtime package hooks (resolved from runtime_project_id root ns) */
+    SemaSymbol *rt_trap_sym;
+    SemaSymbol *rt_trap_at_sym;
+    SemaSymbol *rt_test_fail_sym;
+    SemaSymbol *rt_test_abort_sym;
+    SemaSymbol *rt_test_log_sym;
+    SemaSymbol *rt_test_main_sym;
 
     bool has_entry;
     SemanticFunctionId entry_func_id;

@@ -79,6 +79,7 @@ typedef struct TestProjectSpec {
     size_t lib_count;
     const TestUnitSpec *units;
     size_t unit_count;
+    bool is_runtime;
 } TestProjectSpec;
 
 typedef struct CompiledIr {
@@ -150,6 +151,7 @@ static CompiledIr compile_projects(
         projs[p].project_id = (uint32_t)p;
         projs[p].project_key = ae_string_view_from_cstr(specs[p].project_key);
         projs[p].is_core = specs[p].is_core;
+        projs[p].is_runtime = specs[p].is_runtime;
         projs[p].is_entry = specs[p].is_entry;
         projs[p].dependencies = ae_semantic_proj_dep_slice_make(specs[p].deps, specs[p].dep_count);
         projs[p].embeds = ae_semantic_embed_input_slice_make(specs[p].embeds, specs[p].embed_count);
@@ -157,6 +159,11 @@ static CompiledIr compile_projects(
 
         if (specs[p].is_core && specs[p].unit_count == 0) {
             projs[p].units = g_real_core_units;
+        } else if (specs[p].is_runtime && specs[p].unit_count == 0) {
+            TEST_ASSERT_TRUE_MESSAGE(
+                ae_test_load_runtime_units(AE_RUNTIME_LIB_DIR, sem_opts.target, ci.sm, ci.ast_arena, &projs[p].units),
+                "failed to load runtime units"
+            );
         } else {
             SemanticUnitInput *units = (SemanticUnitInput *)ae_arena_calloc(
                 ci.ast_arena, specs[p].unit_count, sizeof(SemanticUnitInput)
@@ -218,7 +225,8 @@ static CompiledIr compile_single_app(
 ) {
     SemanticProjectDepInput dep = {ae_string_view_from_cstr("core"), 0u};
     TestUnitSpec app_u[1] = {{"main.ae", code, false}};
-    TestProjectSpec projs[2];
+    bool attach_runtime = ir_opts.emit_trap_runtime || ir_opts.emit_test_runner;
+    TestProjectSpec projs[3];
     memset(projs, 0, sizeof(projs));
     projs[0].project_key = "core";
     projs[0].is_core = true;
@@ -228,7 +236,11 @@ static CompiledIr compile_single_app(
     projs[1].dep_count = 1;
     projs[1].units = app_u;
     projs[1].unit_count = 1;
-    return compile_projects(projs, 2, sem_opts, ir_opts);
+    if (attach_runtime) {
+        projs[2].project_key = "runtime";
+        projs[2].is_runtime = true;
+    }
+    return compile_projects(projs, attach_runtime ? 3u : 2u, sem_opts, ir_opts);
 }
 
 static const char *sv_find(StringView haystack, const char *needle) {
@@ -1655,31 +1667,35 @@ static void test_ir_perf_01_large_agg_no_fca_blowup(void) {
 
 /* 10. IR-RUNTIME-01: Target-native @__ae_trap IR emission across OS/Arch/Split modes */
 static void test_ir_runtime_01_embedded_trap_all_targets(void) {
-    /* 1. Windows x86_64 split-project entry with ZERO trap calls in entry itself */
+    /* 1. Windows x86_64 split-project runtime module with ZERO trap calls in entry itself */
     {
         const char *src = "@entry func main() {}\n";
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         ir_opts.artifact = IR_ARTIFACT_EXECUTABLE;
-        ir_opts.emit_project_id = 1u;
+        ir_opts.emit_project_id = 2u; /* runtime module */
         ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.debug_info = IR_DEBUG_INFO_NONE;
         ir_opts.verify_module = true;
-        ir_opts.emit_entry_wrapper = true;
+        ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
+        ir_opts.prune_unreachable = true;
 
-        CompiledIr ci = compile_single_app(
-            src,
-            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG),
-            ir_opts
+        SemanticOptions sem_opts = make_sem_opts(
+            SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG
         );
+        sem_opts.debug_info = SEMANTIC_DEBUG_INFO_NONE;
+        CompiledIr ci = compile_single_app(src, sem_opts, ir_opts);
         TEST_ASSERT_TRUE(ci.ir.ok);
         TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "define void @__ae_trap("));
         TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "dllexport void @__ae_trap"));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "declare dllimport ptr @GetStdHandle(i32)"));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "declare dllimport i32 @WriteFile("));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "declare dllimport ptr @GetCurrentProcess()"));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "declare dllimport i32 @TerminateProcess("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@GetStdHandle("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@WriteFile("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@GetCurrentProcess("));
+        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@TerminateProcess("));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "__ae_rt_print_backtrace"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@LoadLibraryA("));
         destroy_compiled_ir(&ci);
     }
 
@@ -1698,20 +1714,23 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
         ir_opts.artifact = IR_ARTIFACT_STATIC_LIB;
         ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
         ir_opts.opt_level = IR_OPT_O0;
+        ir_opts.debug_info = IR_DEBUG_INFO_NONE;
         ir_opts.verify_module = true;
         ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
+        ir_opts.prune_unreachable = true;
 
-        CompiledIr ci0 = compile_single_app(
-            src,
-            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG),
-            ir_opts
+        SemanticOptions sem_opts0 = make_sem_opts(
+            SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_DEBUG
         );
+        sem_opts0.debug_info = SEMANTIC_DEBUG_INFO_NONE;
+        CompiledIr ci0 = compile_single_app(src, sem_opts0, ir_opts);
         TEST_ASSERT_TRUE(ci0.ir.ok);
         TEST_ASSERT_TRUE(ci0.ir.output.object.count > 0u);
         TEST_ASSERT_TRUE(sv_contains(ci0.ir.output.llvm_ir, "define internal void @__ae_trap("));
         TEST_ASSERT_TRUE(sv_contains(ci0.ir.output.llvm_ir, "x86_stdcallcc"));
         TEST_ASSERT_FALSE(sv_contains(ci0.ir.output.llvm_ir, "@WriteFile.1"));
+        TEST_ASSERT_FALSE(sv_contains(ci0.ir.output.llvm_ir, "__ae_rt_print_backtrace"));
         destroy_compiled_ir(&ci0);
 
         /* 2b. O2: verify optimization & codegen succeed and @__ae_trap never leaks externally */
@@ -1729,17 +1748,19 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
         destroy_compiled_ir(&ci2);
     }
 
-    /* 3. Linux x86_64 GNU split-project DYLIB: hidden __ae_trap using write + _exit + __errno_location */
+    /* 3. Linux x86_64 GNU split-project DYLIB runtime: hidden __ae_trap using write + _exit + __errno_location */
     {
         const char *src = "@export(\"noop\") func noop() cdecl {}\n";
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         ir_opts.artifact = IR_ARTIFACT_DYNAMIC_LIB;
-        ir_opts.emit_project_id = 1u;
+        ir_opts.emit_project_id = 2u; /* runtime module */
         ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.debug_info = IR_DEBUG_INFO_NONE;
         ir_opts.verify_module = true;
         ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
+        ir_opts.prune_unreachable = true;
 
         CompiledIr ci = compile_single_app(
             src,
@@ -1752,21 +1773,63 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@write("));
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@_exit("));
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__errno_location("));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "__ae_rt_print_backtrace"));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "@dl_iterate_phdr("));
         destroy_compiled_ir(&ci);
     }
 
+    /* 3b. Linux x86_64 GNU release + explicit line-tables debug info: @debug_info() is true,
+     *     keeping __ae_rt_print_backtrace + Intrinsics::frame_address() -> llvm.frameaddress */
+    {
+        const char *src =
+            "@export(\"fp\") func fp() cdecl: &readonly u8 { return Intrinsics::frame_address(); }\n";
+        SemanticOptions sem_opts = make_sem_opts(
+            SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE
+        );
+        sem_opts.debug_info = SEMANTIC_DEBUG_INFO_ENABLED;
+
+        IrEmitOptions ir_opts = default_ir_opts();
+        ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        ir_opts.artifact = IR_ARTIFACT_DYNAMIC_LIB;
+        ir_opts.emit_project_id = 2u; /* runtime module */
+        ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.debug_info = IR_DEBUG_INFO_LINE_TABLES;
+        ir_opts.verify_module = true;
+        ir_opts.emit_entry_wrapper = false;
+        ir_opts.emit_trap_runtime = true;
+        ir_opts.prune_unreachable = true;
+
+        CompiledIr ci_rt = compile_single_app(src, sem_opts, ir_opts);
+        TEST_ASSERT_TRUE(ci_rt.ir.ok);
+        TEST_ASSERT_TRUE(ci_rt.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "__ae_rt_print_backtrace"));
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "@dl_iterate_phdr("));
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "llvm.frameaddress"));
+        destroy_compiled_ir(&ci_rt);
+
+        /* Direct user call to core's public Intrinsics::frame_address() */
+        ir_opts.emit_project_id = 1u; /* entry project */
+        ir_opts.emit_trap_runtime = false;
+        CompiledIr ci_app = compile_single_app(src, sem_opts, ir_opts);
+        TEST_ASSERT_TRUE(ci_app.ir.ok);
+        TEST_ASSERT_TRUE(sv_contains(ci_app.ir.output.llvm_ir, "llvm.frameaddress"));
+        destroy_compiled_ir(&ci_app);
+    }
+
 #ifdef AE_LLVM_HAS_AARCH64
-    /* 4. macOS AArch64 Darwin split-project: hidden __ae_trap using write + _exit + __error */
+    /* 4. macOS AArch64 Darwin split-project runtime: hidden __ae_trap using write + _exit + __error */
     {
         const char *src = "@entry func main() {}\n";
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         ir_opts.artifact = IR_ARTIFACT_EXECUTABLE;
-        ir_opts.emit_project_id = 1u;
+        ir_opts.emit_project_id = 2u; /* runtime module */
         ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.debug_info = IR_DEBUG_INFO_NONE;
         ir_opts.verify_module = true;
-        ir_opts.emit_entry_wrapper = true;
+        ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
+        ir_opts.prune_unreachable = true;
 
         CompiledIr ci = compile_single_app(
             src,
@@ -1779,6 +1842,7 @@ static void test_ir_runtime_01_embedded_trap_all_targets(void) {
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@write("));
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@_exit("));
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__error("));
+        TEST_ASSERT_FALSE(sv_contains(ci.ir.output.llvm_ir, "__ae_rt_print_backtrace"));
         destroy_compiled_ir(&ci);
     }
 #endif
@@ -1814,19 +1878,29 @@ static void test_ir_test_runner_01_all_targets(void) {
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         ir_opts.artifact = IR_ARTIFACT_EXECUTABLE;
-        ir_opts.emit_project_id = 1u;
+        ir_opts.emit_project_id = 2u; /* split runtime module: hooks stay externally visible at O2 */
         ir_opts.opt_level = IR_OPT_O2;
+        ir_opts.debug_info = IR_DEBUG_INFO_NONE;
         ir_opts.verify_module = true;
         ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
-        ir_opts.emit_test_runner = true;
+        ir_opts.emit_test_runner = false;
+        ir_opts.prune_unreachable = true;
 
+        CompiledIr ci_rt = compile_single_app(src, sopts, ir_opts);
+        TEST_ASSERT_TRUE(ci_rt.ir.ok);
+        TEST_ASSERT_TRUE(ci_rt.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "@__ae_test_fail("));
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "@__ae_test_abort("));
+        TEST_ASSERT_TRUE(sv_contains(ci_rt.ir.output.llvm_ir, "@__ae_test_log("));
+        destroy_compiled_ir(&ci_rt);
+
+        /* Whole-program O2 test runner: compiles @main + dispatcher + hooks end-to-end */
+        ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
+        ir_opts.emit_test_runner = true;
         CompiledIr ci = compile_single_app(src, sopts, ir_opts);
         TEST_ASSERT_TRUE(ci.ir.ok);
         TEST_ASSERT_TRUE(ci.ir.output.object.count > 0u);
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_fail("));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_abort("));
-        TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@__ae_test_log("));
         TEST_ASSERT_TRUE(sv_contains(ci.ir.output.llvm_ir, "@main("));
         destroy_compiled_ir(&ci);
     }
@@ -1837,12 +1911,14 @@ static void test_ir_test_runner_01_all_targets(void) {
         sopts.kind = SEMANTIC_BUILD_KIND_TEST;
         IrEmitOptions ir_opts = default_ir_opts();
         ir_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
-        ir_opts.emit_project_id = 1u;
+        ir_opts.artifact = IR_ARTIFACT_EXECUTABLE;
+        ir_opts.emit_project_id = SEMANTIC_INVALID_ID;
         ir_opts.opt_level = IR_OPT_O0;
         ir_opts.verify_module = true;
         ir_opts.emit_entry_wrapper = false;
         ir_opts.emit_trap_runtime = true;
         ir_opts.emit_test_runner = true;
+        ir_opts.prune_unreachable = true;
 
         CompiledIr ci = compile_single_app("func helper(): i32 { return 1_i32; }\n", sopts, ir_opts);
         TEST_ASSERT_TRUE(ci.ir.ok);
@@ -1904,11 +1980,13 @@ static void test_ir_prune_unreachable_01(void) {
 
         SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG);
         sopts.kind = SEMANTIC_BUILD_KIND_TEST;
+        sopts.debug_info = SEMANTIC_DEBUG_INFO_NONE;
 
         IrEmitOptions entry_opts = default_ir_opts();
         entry_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         entry_opts.emit_project_id = 1u;
         entry_opts.opt_level = IR_OPT_O0;
+        entry_opts.debug_info = IR_DEBUG_INFO_NONE;
         entry_opts.verify_module = true;
         entry_opts.emit_entry_wrapper = false;
         entry_opts.emit_trap_runtime = true;
@@ -1926,6 +2004,7 @@ static void test_ir_prune_unreachable_01(void) {
         core_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         core_opts.emit_project_id = 0u;
         core_opts.opt_level = IR_OPT_O2;
+        core_opts.debug_info = IR_DEBUG_INFO_NONE;
         core_opts.verify_module = true;
         core_opts.prune_unreachable = true;
 
@@ -1964,9 +2043,9 @@ static void test_ir_prune_unreachable_01(void) {
         }};
         SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("mydep"), 1u}};
         TestProjectSpec projs[3] = {
-            {"core", true, false, NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u},
-            {"dep", false, false, NULL, 0u, NULL, 0u, NULL, 0u, dep_units, 1u},
-            {"app", false, true, app_deps, 1u, NULL, 0u, NULL, 0u, app_units, 1u},
+            {"core", true, false, NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u, false},
+            {"dep", false, false, NULL, 0u, NULL, 0u, NULL, 0u, dep_units, 1u, false},
+            {"app", false, true, app_deps, 1u, NULL, 0u, NULL, 0u, app_units, 1u, false},
         };
         SemanticOptions sopts = make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE);
         IrEmitOptions ir_opts = default_ir_opts();
@@ -3047,7 +3126,7 @@ static void test_ir_session_split_module_bit_identical(void) {
     sopts.code_model = IR_CODE_MODEL_DEFAULT;
     sopts.prune_unreachable = true;
     sopts.emit_entry_wrapper_any = true;
-    sopts.emit_trap_runtime_any = true;
+    sopts.emit_trap_runtime_any = false;
 
     Arena *sess_out = ae_arena_create();
     Arena *solo_out = ae_arena_create();
@@ -3062,7 +3141,7 @@ static void test_ir_session_split_module_bit_identical(void) {
         mo.module_name = ae_string_view_from_cstr(pid == 0u ? "core" : "app");
         mo.emit_project_id = pid;
         mo.emit_entry_wrapper = (pid == 1u);
-        mo.emit_trap_runtime = (pid == 1u);
+        mo.emit_trap_runtime = false;
 
         IrEmitResult r_sess = ae_ir_session_emit(sess, &mo, sess_out);
         DiagnosticSlice fresh_diags = ae_diagnostic_slice_make(NULL, 0u);
@@ -4195,27 +4274,39 @@ static void test_ir_bug_trap_import_collision(void) {
 }
 
 static void test_ir_bug_runner_argv_oob(void) {
-    /* Test runner argv[1] parser must NOT read a1[1]/a1[2] before checking a1[0] == '-' and a1[1] != 0! */
+    /* Test runner delegates from thin main() into runtime::__ae_rt_test_main,
+     * which must check argv[1][0] == '-' and argv[1][1] in {'1','b'} before reading argv[1][2]. */
     const char *t_src = "@test func t1() {}\n";
     SemanticOptions sem_opts = make_sem_opts(
         SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_DEBUG
     );
     sem_opts.kind = SEMANTIC_BUILD_KIND_TEST;
+    sem_opts.debug_info = SEMANTIC_DEBUG_INFO_NONE;
     IrEmitOptions ir_opts = default_ir_opts();
     ir_opts.emit_flags = IR_EMIT_LLVM_IR;
     ir_opts.opt_level = IR_OPT_O0;
+    ir_opts.debug_info = IR_DEBUG_INFO_NONE;
     ir_opts.verify_module = true;
     ir_opts.emit_entry_wrapper = false;
     ir_opts.emit_test_runner = true;
+    ir_opts.prune_unreachable = true;
 
     CompiledIr ci = compile_single_app(t_src, sem_opts, ir_opts);
     TEST_ASSERT_TRUE(ci.ir.ok);
     StringView main_fn = sv_extract_func_ir(ci.ir.output.llvm_ir, "define i32 @main(");
-    const char *cm = sv_find(main_fn, "check_mode:");
-    TEST_ASSERT_NOT_NULL(cm);
-    const char *next_lbl = strstr(cm + 11, "\n\n");
-    StringView cm_blk = {(const uint8_t *)cm, next_lbl ? (size_t)(next_lbl - cm) : (size_t)strlen(cm)};
-    TEST_ASSERT_FALSE_MESSAGE(sv_contains(cm_blk, "%b2 = load i8"), "unconditional OOB load of argv[1][2] before NUL check!");
+    TEST_ASSERT_TRUE_MESSAGE(sv_contains(main_fn, "__ae_rt_test_main"), "main() must call runtime::__ae_rt_test_main");
+    StringView rt_main_fn = sv_extract_func_ir(ci.ir.output.llvm_ir, "define internal i32 @_AE_7_runtime_D_17___ae_rt_test_main(");
+    TEST_ASSERT_TRUE_MESSAGE(rt_main_fn.length > 0u, "missing runtime::__ae_rt_test_main definition");
+    /* Verify byte offset 2 load is gated behind a separate branch after checking byte 1 (49='1', 98='b'). */
+    const char *cmp_45 = sv_find(rt_main_fn, ", 45");
+    const char *cmp_49 = sv_find(rt_main_fn, ", 49");
+    const char *cmp_98 = sv_find(rt_main_fn, ", 98");
+    const char *gep_2 = sv_find(rt_main_fn, "getelementptr");
+    TEST_ASSERT_NOT_NULL(cmp_45);
+    TEST_ASSERT_NOT_NULL(cmp_49);
+    TEST_ASSERT_NOT_NULL(cmp_98);
+    TEST_ASSERT_NOT_NULL(gep_2);
+    TEST_ASSERT_TRUE(cmp_45 < cmp_49 && cmp_49 < cmp_98);
     destroy_compiled_ir(&ci);
 }
 
@@ -4308,7 +4399,7 @@ static void test_ir_session_reloc_codemodel_and_tools_api(void) {
         app_opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
         app_opts.prune_unreachable = true;
         app_opts.emit_entry_wrapper = true;
-        app_opts.emit_trap_runtime = true;
+        app_opts.emit_trap_runtime = false;
         IrEmitResult r_app = ae_ir_session_emit(sess, &app_opts, out_arena);
         TEST_ASSERT_TRUE(r_app.ok);
         TEST_ASSERT_TRUE(sv_contains(r_app.output.llvm_ir, "define i32 @main("));

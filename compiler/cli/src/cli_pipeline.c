@@ -151,6 +151,74 @@ static bool verify_core_isolation(
     return ok;
 }
 
+static bool verify_runtime_isolation(
+    const CliDiagContext *dctx,
+    const ProjectGraph *entry_graph,
+    const ProjectGraph *rt_graph,
+    const Project *core_proj,
+    ProjectTarget target
+) {
+    if (rt_graph->projects.count != 1u || rt_graph->entry_project->dependencies.count != 0u) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+            PROJECT_ERROR_INVALID_FIELD_VALUE,
+            "runtime library must not declare active dependencies"
+        );
+        return false;
+    }
+    bool ci = path_is_case_insensitive(target);
+    Arena *tmp = ae_arena_create();
+    char *out_root = sv_to_cstr(tmp, entry_graph->output_root);
+    const Project *rt = rt_graph->entry_project;
+    char *rt_root = sv_to_cstr(tmp, rt->root_dir);
+    char *core_root = sv_to_cstr(tmp, core_proj->root_dir);
+    bool ok = true;
+
+    if (str_eq_path(rt_root, core_root, ci)) {
+        cli_diag_emit_simple(
+            dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+            PROJECT_ERROR_INVALID_FIELD_VALUE,
+            "runtime library directory must be distinct from core library directory"
+        );
+        ok = false;
+    }
+    for (size_t i = 0; ok && i < entry_graph->projects.count; ++i) {
+        const Project *ep = entry_graph->projects.data[i];
+        char *ep_root = sv_to_cstr(tmp, ep->root_dir);
+        if (str_eq_path(ep_root, rt_root, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INVALID_FIELD_VALUE,
+                "projects must not declare runtime as a dependency"
+            );
+            ok = false;
+        }
+    }
+    if (ok && rt->config_source != NULL && rt->config_source->path != NULL) {
+        if (path_is_within(out_root, rt->config_source->path, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INPUT_OUTPUT_CONFLICT,
+                "entry output directory overlaps runtime project.ae.toml"
+            );
+            ok = false;
+        }
+    }
+    for (size_t i = 0; ok && i < rt->sources.count; ++i) {
+        char *sp = sv_to_cstr(tmp, rt->sources.data[i].abs_path);
+        if (path_is_within(out_root, sp, ci)) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INPUT_OUTPUT_CONFLICT,
+                "entry output directory overlaps runtime source files"
+            );
+            ok = false;
+        }
+    }
+    ae_arena_destroy(tmp);
+    return ok;
+}
+
 /* ========================================================================= */
 /* Subcommand: version                                                       */
 /* ========================================================================= */
@@ -165,6 +233,7 @@ static int run_version_cmd(Arena *arena, const CliOptions *opts, const CliEnv *e
     fprintf(out, "host: %s\n", host.triple);
     fprintf(out, "ae_home: %s\n", paths.ae_home ? paths.ae_home : "");
     fprintf(out, "core: %s\n", paths.core_dir ? paths.core_dir : "");
+    fprintf(out, "runtime: %s\n", paths.runtime_dir ? paths.runtime_dir : "");
     fprintf(out, "sysroot: %s\n", paths.sysroot_dir ? paths.sysroot_dir : "");
     fprintf(out, "repo: %s\n", paths.repo_dir ? paths.repo_dir : "");
     return 0;
@@ -181,7 +250,7 @@ static void hash_build_env_header(
     bool whole_program_module,
     bool verify_module
 ) {
-    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V5");
+    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V6");
     cli_sha256_update_cstr(h, AE_VERSION_STRING);
     cli_sha256_update_cstr(h, AE_HOST_TARGET_STR);
     cli_sha256_update_u32(h, (uint32_t)sizeof(void *));
@@ -726,9 +795,20 @@ static int run_compile_pipeline(
         return 1;
     }
 
-    /* 3. Load entry project graph & core project */
+    /* 3. Load entry project graph, core project & hidden runtime package */
     char *entry_cfg = resolve_entry_config_path(arena, env, opts);
     char *core_cfg = cli_path_join(arena, paths.core_dir, "project.ae.toml");
+    char *runtime_cfg = cli_path_join(arena, paths.runtime_dir, "project.ae.toml");
+    if (!cli_file_exists(runtime_cfg)) {
+        char rt_err[512];
+        snprintf(
+            rt_err, sizeof(rt_err),
+            "runtime library not found at '%s' (expected project.ae.toml; set AE_HOME or pass --runtime-dir)",
+            paths.runtime_dir
+        );
+        cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_RUNTIME_NOT_FOUND, rt_err);
+        return 1;
+    }
 
     SourceManager *sm = ae_source_manager_create();
     DisplayMapVec dmap = {NULL, 0, 0};
@@ -754,14 +834,26 @@ static int run_compile_pipeline(
         cli_diag_emit_slice(dctx, core_plr.diagnostics);
         goto cleanup;
     }
+    ProjectLoadResult rt_plr = ae_project_load(runtime_cfg, &core_pl_opts, sm, arena);
+    if (rt_plr.graph == NULL || has_error_diag(rt_plr.diagnostics)) {
+        cli_diag_emit_slice(dctx, rt_plr.diagnostics);
+        goto cleanup;
+    }
     const ProjectGraph *graph = entry_plr.graph;
     const Project *core_proj = core_plr.graph->entry_project;
+    const Project *rt_proj = rt_plr.graph->entry_project;
+    bool ci_sys = path_is_case_insensitive(target.proj_target);
 
-    /* If entry project IS core itself, merge into a single (is_core && is_entry) project. */
+    /* Detect whether entry project IS core itself or runtime itself. */
     bool entry_is_core = str_eq_path(
         sv_to_cstr(arena, graph->entry_project->root_dir),
         sv_to_cstr(arena, core_proj->root_dir),
-        path_is_case_insensitive(target.proj_target)
+        ci_sys
+    );
+    bool entry_is_runtime = str_eq_path(
+        sv_to_cstr(arena, graph->entry_project->root_dir),
+        sv_to_cstr(arena, rt_proj->root_dir),
+        ci_sys
     );
 
     if (entry_is_core) {
@@ -773,13 +865,36 @@ static int run_compile_pipeline(
             );
             goto cleanup;
         }
-    } else if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
-        goto cleanup;
+        if (!verify_runtime_isolation(dctx, entry_plr.graph, rt_plr.graph, graph->entry_project, target.proj_target)) {
+            goto cleanup;
+        }
+    } else if (entry_is_runtime) {
+        if (graph->projects.count != 1u || graph->entry_project->dependencies.count != 0u) {
+            cli_diag_emit_simple(
+                dctx, DIAGNOSTIC_STAGE_PROJECT, DIAGNOSTIC_SEVERITY_ERROR,
+                PROJECT_ERROR_INVALID_FIELD_VALUE,
+                "runtime library must not declare active dependencies"
+            );
+            goto cleanup;
+        }
+        if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
+            goto cleanup;
+        }
+    } else {
+        if (!verify_core_isolation(dctx, entry_plr.graph, core_plr.graph, target.proj_target)) {
+            goto cleanup;
+        }
+        if (!verify_runtime_isolation(dctx, entry_plr.graph, rt_plr.graph, core_proj, target.proj_target)) {
+            goto cleanup;
+        }
     }
 
-    size_t total_projs = entry_is_core ? 1u : (1u + graph->projects.count);
+    /* Layout:
+     *  - entry_is_core:    pid 0 = core (entry), pid 1 = runtime
+     *  - entry_is_runtime: pid 0 = core,         pid 1 = runtime (entry)
+     *  - normal:           pid 0 = core,         pid 1..N = graph->projects, pid N+1 = runtime */
+    size_t total_projs = (entry_is_core || entry_is_runtime) ? 2u : (1u + graph->projects.count + 1u);
 
-    /* Index 0 = core; when !entry_is_core, 1..total_projs-1 = graph->projects[0..count-1] */
     const Project **proj_table = (const Project **)ae_arena_calloc(arena, total_projs, sizeof(const Project *));
     char **proj_keys = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
     char **proj_vlabels = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
@@ -788,7 +903,21 @@ static int run_compile_pipeline(
     proj_vlabels[0] = cli_arena_strdup(arena, "core");
 
     uint32_t entry_sem_id = entry_is_core ? 0u : 1u;
-    if (!entry_is_core) {
+    uint32_t runtime_sem_id = (uint32_t)(total_projs - 1u);
+
+    if (entry_is_runtime) {
+        proj_table[1] = graph->entry_project;
+        proj_keys[1] = cli_arena_strdup(arena, "runtime");
+        proj_vlabels[1] = cli_arena_strdup(arena, "");
+        entry_sem_id = 1u;
+        runtime_sem_id = 1u;
+    } else if (entry_is_core) {
+        proj_table[1] = rt_proj;
+        proj_keys[1] = cli_arena_strdup(arena, "runtime");
+        proj_vlabels[1] = cli_arena_strdup(arena, "runtime");
+        entry_sem_id = 0u;
+        runtime_sem_id = 1u;
+    } else {
         for (size_t i = 0; i < graph->projects.count; ++i) {
             const Project *p = graph->projects.data[i];
             size_t pid = i + 1u;
@@ -851,6 +980,9 @@ static int run_compile_pipeline(
                 proj_vlabels[pid] = cli_arena_strdup(arena, cand);
             }
         }
+        proj_table[runtime_sem_id] = rt_proj;
+        proj_keys[runtime_sem_id] = cli_arena_strdup(arena, "runtime");
+        proj_vlabels[runtime_sem_id] = cli_arena_strdup(arena, "runtime");
     }
 
     /* 4. Load & parse all selected .ae files + read active [embed] bytes */
@@ -865,6 +997,7 @@ static int run_compile_pipeline(
         sem_projs[pid].project_id = (uint32_t)pid;
         sem_projs[pid].project_key = ae_string_view_from_cstr(proj_keys[pid]);
         sem_projs[pid].is_core = (pid == 0u);
+        sem_projs[pid].is_runtime = (pid == (size_t)runtime_sem_id);
         sem_projs[pid].is_entry = is_entry_proj;
 
         if (p->config_source != NULL) {
@@ -1011,6 +1144,11 @@ static int run_compile_pipeline(
     }
 
     /* 5. Full-program semantic analysis & monomorphization */
+    IrDebugInfoLevel eff_debug_info =
+        (opts->debug_info != IR_DEBUG_INFO_DEFAULT)
+            ? opts->debug_info
+            : ((opts->mode == PROJECT_BUILD_MODE_DEBUG) ? IR_DEBUG_INFO_FULL : IR_DEBUG_INFO_NONE);
+
     SemanticInput sem_in;
     sem_in.projects = ae_semantic_proj_input_slice_make(sem_projs, total_projs);
 
@@ -1021,6 +1159,9 @@ static int run_compile_pipeline(
                         ? SEMANTIC_BUILD_MODE_RELEASE
                         : SEMANTIC_BUILD_MODE_DEBUG;
     sem_opts.kind = is_test ? SEMANTIC_BUILD_KIND_TEST : SEMANTIC_BUILD_KIND_NORMAL;
+    sem_opts.debug_info = (eff_debug_info != IR_DEBUG_INFO_NONE)
+                              ? SEMANTIC_DEBUG_INFO_ENABLED
+                              : SEMANTIC_DEBUG_INFO_NONE;
     sem_opts.target_feature_mask = target_feature_mask;
 
     SemanticAnalyzeResult sem_res = ae_semantic_analyze(&sem_in, &sem_opts, arena);
@@ -1076,11 +1217,6 @@ static int run_compile_pipeline(
         reserved_implib_name = (char *)ae_arena_calloc(arena, nl, 1u);
         snprintf(reserved_implib_name, nl, "%s.lib", base_output);
     }
-    IrDebugInfoLevel eff_debug_info =
-        (opts->debug_info != IR_DEBUG_INFO_DEFAULT)
-            ? opts->debug_info
-            : ((opts->mode == PROJECT_BUILD_MODE_DEBUG) ? IR_DEBUG_INFO_FULL : IR_DEBUG_INFO_NONE);
-
     char *reserved_pdb_name = NULL;
     if (art_type != CLI_ARTIFACT_STATIC_LIB &&
         eff_debug_info != IR_DEBUG_INFO_NONE &&
@@ -1183,48 +1319,60 @@ static int run_compile_pipeline(
         for (size_t pid = 0u; pid < total_projs; ++pid) {
             if (pid == (size_t)entry_sem_id) continue;
             const Project *dp = proj_table[pid];
+            bool is_rt_obj = (pid == (size_t)runtime_sem_id);
 
             char obj_name[128];
-            snprintf(obj_name, sizeof(obj_name), "dep_%zu%s", pid, obj_ext);
+            if (is_rt_obj) {
+                snprintf(obj_name, sizeof(obj_name), "runtime%s", obj_ext);
+            } else {
+                snprintf(obj_name, sizeof(obj_name), "dep_%zu%s", pid, obj_ext);
+            }
             dep_obj_paths[pid] = cli_path_join(arena, obj_dir, obj_name);
 
             char stamp_name[128];
-            snprintf(stamp_name, sizeof(stamp_name), "dep_%zu.sha256", pid);
+            if (is_rt_obj) {
+                snprintf(stamp_name, sizeof(stamp_name), "runtime.sha256");
+            } else {
+                snprintf(stamp_name, sizeof(stamp_name), "dep_%zu.sha256", pid);
+            }
             dep_stamp_paths[pid] = cli_path_join(arena, obj_dir, stamp_name);
 
-            /* Deterministic collision-safe dep/ archive filename: <pre><output>-<hash16><suf> */
-            char *dep_base = sv_to_cstr(arena, dp->build_output);
-            uint64_t rhash = cli_fnv1a_64(dp->root_dir.data, dp->root_dir.length);
-            char cand_name[256];
-            snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx%s", lib_pre, dep_base, (unsigned long long)rhash, lib_suf);
+            if (!is_rt_obj) {
+                /* Deterministic collision-safe dep/ archive filename: <pre><output>-<hash16><suf> */
+                char *dep_base = sv_to_cstr(arena, dp->build_output);
+                uint64_t rhash = cli_fnv1a_64(dp->root_dir.data, dp->root_dir.length);
+                char cand_name[256];
+                snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx%s", lib_pre, dep_base, (unsigned long long)rhash, lib_suf);
 
-            unsigned suffix_idx = 2u;
-            for (;;) {
-                bool collides = false;
-                for (size_t k = 0; k < used_dep_cnt; ++k) {
-                    if (str_eq_path(used_dep_names[k], cand_name, ci_paths)) {
-                        collides = true;
-                        break;
+                unsigned suffix_idx = 2u;
+                for (;;) {
+                    bool collides = false;
+                    for (size_t k = 0; k < used_dep_cnt; ++k) {
+                        if (str_eq_path(used_dep_names[k], cand_name, ci_paths)) {
+                            collides = true;
+                            break;
+                        }
                     }
+                    if (!collides) break;
+                    if (suffix_idx > 1000u) {
+                        cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_ARTIFACT_NAME_CONFLICT, "unable to resolve dep/ archive name collision");
+                        goto cleanup;
+                    }
+                    snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx-%u%s", lib_pre, dep_base, (unsigned long long)rhash, suffix_idx++, lib_suf);
                 }
-                if (!collides) break;
-                if (suffix_idx > 1000u) {
-                    cli_diag_emit_simple(dctx, DIAGNOSTIC_STAGE_DRIVER, DIAGNOSTIC_SEVERITY_ERROR, CLI_ERROR_ARTIFACT_NAME_CONFLICT, "unable to resolve dep/ archive name collision");
-                    goto cleanup;
-                }
-                snprintf(cand_name, sizeof(cand_name), "%s%s-%016llx-%u%s", lib_pre, dep_base, (unsigned long long)rhash, suffix_idx++, lib_suf);
+                used_dep_names[used_dep_cnt++] = cli_arena_strdup(arena, cand_name);
+                dep_lib_paths[pid] = cli_path_join(arena, deps_dir, cand_name);
             }
-            used_dep_names[used_dep_cnt++] = cli_arena_strdup(arena, cand_name);
-            dep_lib_paths[pid] = cli_path_join(arena, deps_dir, cand_name);
 
             char s_l1[65], s_l2[65];
             if (cli_cache_read_stamp_pair(arena, dep_stamp_paths[pid], s_l1, s_l2)) {
                 memcpy(dep_saved_fine[pid], s_l1, 65u);
-                if (strcmp(s_l2, whole_inputs_hex) == 0 &&
-                    cli_file_exists(dep_obj_paths[pid]) &&
-                    cli_file_exists(dep_lib_paths[pid])) {
+                bool out_exists = is_rt_obj
+                                      ? cli_file_exists(dep_obj_paths[pid])
+                                      : (cli_file_exists(dep_obj_paths[pid]) && cli_file_exists(dep_lib_paths[pid]));
+                if (strcmp(s_l2, whole_inputs_hex) == 0 && out_exists) {
                     dep_fast_hit[pid] = true;
-                    proj_artifact_paths[pid] = dep_lib_paths[pid];
+                    proj_artifact_paths[pid] = is_rt_obj ? dep_obj_paths[pid] : dep_lib_paths[pid];
                 }
             }
             if (!dep_fast_hit[pid]) {
@@ -1320,6 +1468,8 @@ static int run_compile_pipeline(
         for (size_t pid = 0u; pid < total_projs; ++pid) {
             if (pid == (size_t)entry_sem_id) continue;
             if (dep_fast_hit[pid]) continue;
+            bool is_rt_obj = (pid == (size_t)runtime_sem_id);
+            char *art_out_path = is_rt_obj ? dep_obj_paths[pid] : dep_lib_paths[pid];
 
             char dep_closure_hex[65];
             compute_dep_closure_hash(arena, pid, total_projs, sem_projs, proj_content_hex, dep_closure_hex);
@@ -1329,9 +1479,9 @@ static int run_compile_pipeline(
                 CliSha256 dh;
                 cli_sha256_init(&dh);
                 hash_build_env_header(&dh, target, opts, eff_debug_info, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
-                cli_sha256_update_cstr(&dh, "DEP-FINE");
+                cli_sha256_update_cstr(&dh, is_rt_obj ? "RT-FINE" : "DEP-FINE");
                 cli_sha256_update_u64(&dh, (uint64_t)pid);
-                cli_sha256_update_cstr(&dh, dep_lib_paths[pid]);
+                cli_sha256_update_cstr(&dh, art_out_path);
                 cli_sha256_update(&dh, dep_closure_hex, 64u);
 
                 const SemanticFunction **dep_fns = (const SemanticFunction **)ae_arena_calloc(
@@ -1421,12 +1571,14 @@ static int run_compile_pipeline(
                 cli_sha256_final_hex(&dh, dep_fine_hex);
             }
 
+            bool out_exists = is_rt_obj
+                                  ? cli_file_exists(dep_obj_paths[pid])
+                                  : (cli_file_exists(dep_obj_paths[pid]) && cli_file_exists(dep_lib_paths[pid]));
             if (dep_saved_fine[pid][0] != '\0' &&
                 strcmp(dep_saved_fine[pid], dep_fine_hex) == 0 &&
-                cli_file_exists(dep_obj_paths[pid]) &&
-                cli_file_exists(dep_lib_paths[pid])) {
+                out_exists) {
                 (void)cli_cache_write_stamp_pair(dep_stamp_paths[pid], dep_fine_hex, whole_inputs_hex);
-                proj_artifact_paths[pid] = dep_lib_paths[pid];
+                proj_artifact_paths[pid] = art_out_path;
                 continue;
             }
 
@@ -1443,7 +1595,7 @@ static int run_compile_pipeline(
             ir_opts.debug_info = eff_debug_info;
             ir_opts.verify_module = verify_ir;
             ir_opts.emit_entry_wrapper = false;
-            ir_opts.emit_trap_runtime = false;
+            ir_opts.emit_trap_runtime = is_rt_obj;
             ir_opts.prune_unreachable = true;
 
             Arena *ir_arena = ae_arena_create();
@@ -1463,13 +1615,15 @@ static int run_compile_pipeline(
             }
             ae_arena_destroy(ir_arena);
 
-            const char *objs_one[1] = {dep_obj_paths[pid]};
-            if (!cli_archive_static_lib(arena, dctx, target, &paths, dep_lib_paths[pid], objs_one, 1u)) {
-                ae_ir_session_destroy(ir_sess);
-                goto cleanup;
+            if (!is_rt_obj) {
+                const char *objs_one[1] = {dep_obj_paths[pid]};
+                if (!cli_archive_static_lib(arena, dctx, target, &paths, dep_lib_paths[pid], objs_one, 1u)) {
+                    ae_ir_session_destroy(ir_sess);
+                    goto cleanup;
+                }
             }
             (void)cli_cache_write_stamp_pair(dep_stamp_paths[pid], dep_fine_hex, whole_inputs_hex);
-            proj_artifact_paths[pid] = dep_lib_paths[pid];
+            proj_artifact_paths[pid] = art_out_path;
             any_obj_rebuilt = true;
         }
     }
@@ -1491,7 +1645,7 @@ static int run_compile_pipeline(
         ir_opts.debug_info = eff_debug_info;
         ir_opts.verify_module = verify_ir;
         ir_opts.emit_entry_wrapper = (!is_test && art_type == CLI_ARTIFACT_EXE);
-        ir_opts.emit_trap_runtime = true;
+        ir_opts.emit_trap_runtime = whole_program_module || (entry_sem_id == runtime_sem_id);
         ir_opts.emit_test_runner = is_test;
         ir_opts.prune_unreachable = true;
 
@@ -1585,10 +1739,12 @@ static int run_compile_pipeline(
         );
         size_t licnt = 0;
 
-        /* Order: when !entry_is_core, graph->projects[0..count-1] (topological: entry -> deps), then core (pid=0);
-         * when entry_is_core, total_projs == 1 and only core (pid=0) exists. */
+        /* Order:
+         *  - entry_is_core: core (pid=0, entry .o) -> runtime (pid=1, .o)
+         *  - otherwise:     entry (pid=1) -> deps (pid=2..N) -> runtime (.o) -> core (pid=0, .a)
+         * Passing runtime as an object file before core.a ensures single-pass acyclic linking. */
         for (size_t step = 0; step < total_projs; ++step) {
-            size_t pid = (step + 1u < total_projs) ? (step + 1u) : 0u;
+            size_t pid = entry_is_core ? step : ((step + 1u < total_projs) ? (step + 1u) : 0u);
             const Project *p = proj_table[pid];
             if (proj_artifact_paths[pid] != NULL) {
                 linputs[licnt].kind = CLI_LINK_INPUT_FILE;

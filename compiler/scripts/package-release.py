@@ -3,11 +3,12 @@
 Package self-contained aelang release archives and SHA256SUMS.txt.
 
 Expected prebuilt static binaries under compiler/build/<platform>/release-static/bin/ae(.exe).
-Each archive follows the $AE_HOME 4-directory layout:
+Each archive follows the $AE_HOME 5-directory layout:
   aelang-<version>-<platform>/
   ├── README.md
   ├── bin/ae(.exe)
   ├── core/
+  ├── runtime/
   ├── sysroot/
   └── repo/       (empty directory for user/official repository packages)
 """
@@ -27,7 +28,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-IGNORED_NAMES = {".git", ".gitattributes", ".DS_Store", "Thumbs.db", "__pycache__"}
+IGNORED_NAMES = {".git", ".gitattributes", ".DS_Store", "Thumbs.db", "__pycache__", "build"}
 
 
 def detect_version(version_file: Path) -> str:
@@ -107,12 +108,13 @@ Self-contained, zero-dependency release of the `ae` compiler toolchain.
 ```text
 aelang-{version}-{platform}/
 ├── bin/{exe:<14} # Standalone compiler + embedded LLVM & LLD
-├── core/              # Built-in core library
+├── core/              # Built-in OS-independent core library
+├── runtime/           # Built-in hosted runtime (trap, test runner, debug backtrace)
 ├── sysroot/           # 11 open-source target sysroots (musl / glibc 2.28 / MinGW-w64 UCRT / Darwin)
 └── repo/              # Optional package repository root (empty by default)
 ```
 
-`ae` automatically locates `core/`, `sysroot/`, and `repo/` relative to `bin/{exe}`
+`ae` automatically locates `core/`, `runtime/`, `sysroot/`, and `repo/` relative to `bin/{exe}`
 (no `AE_HOME` environment variable required unless you relocate components).
 
 ## Quick Start
@@ -169,6 +171,7 @@ def write_zip_release(
     staged_bin: Path,
     readme_bytes: bytes,
     core_files: list[tuple[str, Path]],
+    runtime_files: list[tuple[str, Path]],
     sysroot_files: list[tuple[str, Path]],
 ) -> None:
     fixed_dt = (2026, 1, 1, 0, 0, 0)
@@ -191,6 +194,8 @@ def write_zip_release(
         add_file(f"bin/{bin_name}", staged_bin, mode=0o755)
         for rel_path, src_path in core_files:
             add_file(rel_path, src_path, mode=0o644)
+        for rel_path, src_path in runtime_files:
+            add_file(rel_path, src_path, mode=0o644)
         for rel_path, src_path in sysroot_files:
             add_file(rel_path, src_path, mode=0o644)
         add_dir("repo")
@@ -203,6 +208,7 @@ def write_targz_release(
     staged_bin: Path,
     readme_bytes: bytes,
     core_files: list[tuple[str, Path]],
+    runtime_files: list[tuple[str, Path]],
     sysroot_files: list[tuple[str, Path]],
 ) -> None:
     fixed_mtime = 1767225600  # 2026-01-01T00:00:00Z
@@ -271,6 +277,8 @@ def write_targz_release(
         add_file(f"bin/{bin_name}", staged_bin, mode=0o755)
         for rel_path, src_path in core_files:
             add_file(rel_path, src_path, mode=0o644)
+        for rel_path, src_path in runtime_files:
+            add_file(rel_path, src_path, mode=0o644)
         for rel_path, src_path in sysroot_files:
             add_file(rel_path, src_path, mode=0o644)
         ensure_dir("repo")
@@ -324,9 +332,13 @@ def main() -> int:
     args = ap.parse_args()
 
     core_dir = repo_root / "core"
+    runtime_dir = repo_root / "runtime"
     sysroot_dir = repo_root / "sysroot"
     if not (core_dir / "project.ae.toml").is_file():
         print(f"Error: core library not found at {core_dir}", file=sys.stderr)
+        return 1
+    if not (runtime_dir / "project.ae.toml").is_file():
+        print(f"Error: runtime library not found at {runtime_dir}", file=sys.stderr)
         return 1
     if not sysroot_dir.is_dir():
         print(f"Error: sysroot directory not found at {sysroot_dir}", file=sys.stderr)
@@ -344,9 +356,13 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     core_files = collect_tree_files(core_dir, "core")
+    runtime_files = collect_tree_files(runtime_dir, "runtime")
     sysroot_files = collect_tree_files(sysroot_dir, "sysroot")
     print(f"Packaging aelang {args.version} -> {out_dir}")
-    print(f"  core files: {len(core_files)}, sysroot files: {len(sysroot_files)}")
+    print(
+        f"  core files: {len(core_files)}, runtime files: {len(runtime_files)}, "
+        f"sysroot files: {len(sysroot_files)}"
+    )
 
     produced: list[Path] = []
     with tempfile.TemporaryDirectory(prefix="aelang-pkg-") as tmp:
@@ -366,10 +382,16 @@ def main() -> int:
 
             if is_win:
                 archive_path = out_dir / f"{top_dir}.zip"
-                write_zip_release(archive_path, top_dir, bin_name, staged_bin, readme_bytes, core_files, sysroot_files)
+                write_zip_release(
+                    archive_path, top_dir, bin_name, staged_bin, readme_bytes,
+                    core_files, runtime_files, sysroot_files,
+                )
             else:
                 archive_path = out_dir / f"{top_dir}.tar.gz"
-                write_targz_release(archive_path, top_dir, bin_name, staged_bin, readme_bytes, core_files, sysroot_files)
+                write_targz_release(
+                    archive_path, top_dir, bin_name, staged_bin, readme_bytes,
+                    core_files, runtime_files, sysroot_files,
+                )
 
             arch_mb = archive_path.stat().st_size / (1024 * 1024)
             print(

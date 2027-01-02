@@ -6,6 +6,10 @@
 @public
 struct Intrinsics;
 
+/// Returns the current function's stack frame pointer address (`llvm.frameaddress(0)`).
+@public @intrinsic
+func Intrinsics::frame_address(): &readonly u8;
+
 /// 返回 `left * right` 的 128 位无符号乘积的高 64 位。
 @public @intrinsic
 func Intrinsics::mul_high_u64(left: u64, right: u64): u64;

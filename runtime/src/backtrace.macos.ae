@@ -1,9 +1,6 @@
 // macOS (Darwin x86_64 & aarch64) Mach-O 64-bit + .dSYM DWARF .debug_line backtrace backend.
 // All symbols are @internal and zero-allocation.
 
-@internal @import("write")
-func rt_mac_write(fd: i32, buf: &readonly u8, count: usize) cdecl: isize;
-
 @internal @import("open")
 func rt_mac_open(path: &readonly u8, flags: i32, mode: u32) cdecl: i32;
 
@@ -18,21 +15,6 @@ func rt_mac_get_exe_path(buf: &u8, bufsize: &u32) cdecl: i32;
 
 @internal @import("_dyld_get_image_vmaddr_slide")
 func rt_mac_get_slide(image_index: u32) cdecl: isize;
-
-@internal
-func rt_os_write_stderr(data: &readonly u8, len: usize) {
-    if (data == @null(&readonly u8) || len == 0u) {
-        return;
-    }
-    let done = var 0u;
-    while (*done < len) {
-        let n = rt_mac_write(2_i32, @offset(data, *done), len - *done);
-        if (n <= 0i) {
-            break;
-        }
-        set done = *done + @itoi(usize, n);
-    }
-}
 
 @internal
 func rt_os_pread_raw(handle: usize, offset: u64, dst: &u8, len: usize): usize {

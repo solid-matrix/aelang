@@ -1,0 +1,37 @@
+// Hosted trap runtime hooks (__ae_trap, __ae_trap_at).
+// Strictly zero-allocation and lock-free.
+
+@internal
+func rt_write_str(fd_kind: i32, s: String) {
+    rt_os_write_raw(fd_kind, s.data, s.len);
+}
+
+@internal @cold @noinline
+func __ae_trap_at(
+    msg_ptr: &readonly u8,
+    msg_len: usize,
+    loc_ptr: &readonly u8,
+    loc_len: usize
+) cdecl: never {
+    if (msg_ptr != @null(&readonly u8) && msg_len > 0u) {
+        rt_write_str(2_i32, "trap: ");
+        rt_os_write_raw(2_i32, msg_ptr, msg_len);
+        rt_write_str(2_i32, "\n");
+    } else {
+        rt_write_str(2_i32, "trap\n");
+    }
+    if (loc_ptr != @null(&readonly u8) && loc_len > 0u) {
+        rt_write_str(2_i32, "  at ");
+        rt_os_write_raw(2_i32, loc_ptr, loc_len);
+        rt_write_str(2_i32, "\n");
+    }
+    if (@debug_info()) {
+        __ae_rt_print_backtrace(2u);
+    }
+    rt_os_terminate(134_i32);
+}
+
+@internal @cold @noinline
+func __ae_trap(msg_ptr: &readonly u8, msg_len: usize) cdecl: never {
+    __ae_trap_at(msg_ptr, msg_len, @null(&readonly u8), 0u);
+}

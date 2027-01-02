@@ -1,0 +1,48 @@
+// Linux (glibc & static musl) minimal OS primitives for trap, test runner, and backtrace runtime.
+// All symbols are @internal and strictly zero-allocation.
+
+@internal @import("write")
+func rt_linux_write(fd: i32, buf: &readonly u8, count: usize) cdecl: isize;
+
+@internal @import("_exit")
+func rt_linux_exit(code: i32) cdecl;
+
+@internal @import("__errno_location")
+func rt_linux_errno_location() cdecl: &i32;
+
+@internal
+func rt_os_write_raw(fd_kind: i32, data: &readonly u8, len: usize) {
+    if (data == @null(&readonly u8) || len == 0u) {
+        return;
+    }
+    let fd = var 2_i32;
+    if (fd_kind == 1_i32) {
+        set fd = 1_i32;
+    }
+    let done = var 0u;
+    while (*done < len) {
+        let n = rt_linux_write(*fd, @offset(data, *done), len - *done);
+        if (n > 0i) {
+            set done = *done + @itoi(usize, n);
+        } else if (n == 0i) {
+            break;
+        } else {
+            let ep = rt_linux_errno_location();
+            if (ep != @null(&i32) && *ep == 4_i32) {
+                continue;
+            }
+            break;
+        }
+    }
+}
+
+@internal
+func rt_os_write_stderr(data: &readonly u8, len: usize) {
+    rt_os_write_raw(2_i32, data, len);
+}
+
+@internal @cold @noinline
+func rt_os_terminate(code: i32): never {
+    rt_linux_exit(code);
+    while (true) {}
+}

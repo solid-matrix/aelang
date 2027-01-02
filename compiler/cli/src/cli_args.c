@@ -154,6 +154,7 @@ bool cli_parse_args(
     bool seen_cpu = false;
     bool seen_static = false;
     bool seen_core = false;
+    bool seen_runtime = false;
     bool seen_sysroot = false;
     bool seen_repo = false;
     bool seen_diag_fmt = false;
@@ -576,6 +577,25 @@ bool cli_parse_args(
             continue;
         }
 
+        if (match_opt_with_value(arg, "--runtime-dir", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
+                snprintf(err_buf, err_buf_sz, "option '--runtime-dir' is not valid for this subcommand");
+                return false;
+            }
+            if (missing || val[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "option '--runtime-dir' requires a non-empty path");
+                return false;
+            }
+            if (seen_runtime) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--runtime-dir'");
+                return false;
+            }
+            seen_runtime = true;
+            out_opts->runtime_dir = val;
+            continue;
+        }
+
         if (match_opt_with_value(arg, "--sysroot-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
                 cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
@@ -741,6 +761,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --static                        Check non-entry project as static library\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --runtime-dir <path>            Override runtime library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
@@ -761,6 +782,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  --static                        Build non-entry project as static library\n"
                 "  --emit <ir,bc,obj,asm>          Emit extra debug artifacts into obj/\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --runtime-dir <path>            Override runtime library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
@@ -779,6 +801,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  --target <os>-<arch>-<abi>      Host-compatible target triple (default: host)\n"
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --runtime-dir <path>            Override runtime library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
@@ -803,6 +826,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  -j, --jobs <N>                  Maximum parallel test subprocesses (default: 1)\n"
                 "  --timeout <ms>                  Per-subprocess timeout in milliseconds (default: 0 = none)\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --runtime-dir <path>            Override runtime library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  --diag-format <text|jsonl>      Output and diagnostic format (default: text)\n"
@@ -825,6 +849,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Print toolchain version, default host target, and resolved AE_HOME/core/repo paths.\n\n"
                 "Options:\n"
                 "  --core-dir <path>               Override core library directory\n"
+                "  --runtime-dir <path>            Override runtime library directory\n"
                 "  --sysroot-dir <path>            Override target sysroot directory\n"
                 "  --repo-dir <path>               Override project repository root directory\n"
                 "  -h, --help                      Show this help\n");
@@ -847,7 +872,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "  version     Print version, host target, and resolved AE_HOME paths\n"
                 "  help        Show help for ae or a subcommand\n\n"
                 "Environment:\n"
-                "  AE_HOME  Toolchain root directory (bin/, core/, sysroot/, repo/)\n"
+                "  AE_HOME  Toolchain root directory (bin/, core/, runtime/, sysroot/, repo/)\n"
                 "  NO_COLOR    Disable ANSI colors in text diagnostics when non-empty\n\n"
                 "Run 'ae help <subcommand>' for subcommand options.\n");
         break;
