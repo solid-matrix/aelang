@@ -77,20 +77,13 @@ bool sema_classify_core_intrinsic_func(
         return false;
     }
 
-    /* 1. Root namespace: trap(message: String): never and optional internal __ae_rt_frame_address(): &readonly u8 */
+    /* 1. Core root namespace: trap(message: String): never */
     if (ns->full_path.length == 0 && owner_type_sym == NULL) {
         if (sv_eq_lit(func_name, "trap") &&
             decl->generic_parameters.count == 0 &&
             decl->parameters.count == 1 &&
             decl->return_kind == SYNTAX_RETURN_NEVER) {
             out_info->kind = SEMANTIC_INTRINSIC_TRAP;
-            return true;
-        }
-        if (sv_eq_lit(func_name, "__ae_rt_frame_address") &&
-            decl->generic_parameters.count == 0 &&
-            decl->parameters.count == 0 &&
-            decl->return_kind == SYNTAX_RETURN_TYPE) {
-            out_info->kind = SEMANTIC_INTRINSIC_FRAME_ADDRESS;
             return true;
         }
         return false;
@@ -276,6 +269,10 @@ bool sema_classify_core_intrinsic_func(
             }
             if (decl->generic_parameters.count != 0) {
                 return false;
+            }
+            if (sv_eq_lit(func_name, "frame_address") && decl->parameters.count == 0u) {
+                out_info->kind = SEMANTIC_INTRINSIC_FRAME_ADDRESS;
+                return true;
             }
             static const struct {
                 const char *name;
@@ -1156,8 +1153,9 @@ static void verify_all_required_core_intrinsics(SemaContext *ctx, const SemaName
         require_core_assoc_intrinsic(ctx, core_root, fsym, "abs", false, SEMANTIC_INTRINSIC_FABS);
         require_core_assoc_intrinsic(ctx, core_root, fsym, "copysign", false, SEMANTIC_INTRINSIC_COPYSIGN);
     }
-    /* 4. Intrinsics::* (16 scalar + 6 generic SIMD hardware math & wide-mul intrinsics) */
+    /* 4. Intrinsics::* (frame_address + 16 scalar + 6 generic SIMD hardware intrinsics) */
     const SemaSymbol *intr_sym = require_core_incomplete_struct(ctx, core_root, "Intrinsics");
+    require_core_assoc_intrinsic(ctx, core_root, intr_sym, "frame_address", false, SEMANTIC_INTRINSIC_FRAME_ADDRESS);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_u64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_high_i64", false, SEMANTIC_INTRINSIC_MUL_HIGH);
     require_core_assoc_intrinsic(ctx, core_root, intr_sym, "mul_add_f32", false, SEMANTIC_INTRINSIC_MUL_ADD);
@@ -1326,11 +1324,7 @@ static void check_all_core_intrinsics_in_ns(SemaContext *ctx, const SemaNamespac
     for (size_t i = 0; i < ns->symbols.count; ++i) {
         const SemaSymbol *sym = ns->symbols.data[i];
         if (sym->anns.is_intrinsic) {
-            bool is_internal_rt_intr = (
-                sym->kind == SEMA_SYM_FUNC && !sym->is_generic && sym->sig_resolved &&
-                ctx->functions.data[sym->func_id].intrinsic.kind == SEMANTIC_INTRINSIC_FRAME_ADDRESS
-            );
-            if (sym->visibility != SEMA_VIS_PUBLIC && !is_internal_rt_intr) {
+            if (sym->visibility != SEMA_VIS_PUBLIC) {
                 sema_emit_error(ctx, SEMANTIC_ERROR_CORE_CONTRACT_MISMATCH, sym->project_id, sym->unit_index, sym->source, sym->span);
             }
             if (sym->kind == SEMA_SYM_TYPE) {
@@ -1484,7 +1478,7 @@ void sema_verify_core_contract(SemaContext *ctx) {
             "invalid core::StatusWith$[E] layout contract");
     }
 
-    /* Validate every @intrinsic declaration in core & require all 90 trusted intrinsics exist */
+    /* Validate every @intrinsic declaration in core & require all trusted core intrinsics exist */
     check_all_core_intrinsics_in_ns(ctx, core_root);
     verify_all_required_core_intrinsics(ctx, core_root);
 }

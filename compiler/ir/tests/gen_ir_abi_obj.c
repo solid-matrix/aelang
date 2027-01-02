@@ -329,6 +329,7 @@ int main(int argc, char **argv) {
     dep.target_project_id = 0u;
 
     SemanticProjectInput projs[2];
+    memset(projs, 0, sizeof(projs));
     projs[0].project_id = 0u;
     projs[0].project_key = ae_string_view_from_cstr("core");
     projs[0].is_core = true;

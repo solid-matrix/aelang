@@ -1846,6 +1846,15 @@ static void lower_stmt(IrFnGen *fg, const SemanticStmt *stmt) {
     }
 
     case SEMANTIC_STMT_IF: {
+        bool const_cond = false;
+        if (ir_expr_const_bool(stmt->data.if_stmt.condition, &const_cond)) {
+            if (const_cond) {
+                lower_stmt(fg, stmt->data.if_stmt.then_block);
+            } else if (stmt->data.if_stmt.else_branch != NULL) {
+                lower_stmt(fg, stmt->data.if_stmt.else_branch);
+            }
+            return;
+        }
         size_t expr_lt_mark = fg->expr_lifetime_count;
         LLVMValueRef cond_b = lower_expr(fg, stmt->data.if_stmt.condition);
         if (cond_b == NULL || ctx->has_error) {
@@ -2226,7 +2235,14 @@ bool ir_declare_functions(IrContext *ctx) {
                 }
                 ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
             }
-            ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, true);
+            if (fn->is_runtime_hook && ir_is_split_module(ctx) &&
+                ctx->program->target.target.os == SEMANTIC_OS_WINDOWS) {
+                LLVMSetLinkage(lfn, LLVMExternalLinkage);
+                LLVMSetVisibility(lfn, LLVMDefaultVisibility);
+                LLVMSetDLLStorageClass(lfn, LLVMDefaultStorageClass);
+            } else {
+                ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, true);
+            }
             apply_func_opt_attrs(ctx, lfn, fn);
             ir_add_fn_unwind_attrs(ctx, lfn);
             ctx->functions[i] = lfn;
@@ -2235,7 +2251,14 @@ bool ir_declare_functions(IrContext *ctx) {
 
         LLVMValueRef lfn = LLVMAddFunction(ctx->module, lname, sig->llvm_fn_type);
         ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
-        ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, is_def);
+        if (fn->is_runtime_hook && is_def && ir_is_split_module(ctx) &&
+            ctx->program->target.target.os == SEMANTIC_OS_WINDOWS) {
+            LLVMSetLinkage(lfn, LLVMExternalLinkage);
+            LLVMSetVisibility(lfn, LLVMDefaultVisibility);
+            LLVMSetDLLStorageClass(lfn, LLVMDefaultStorageClass);
+        } else {
+            ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, is_def);
+        }
         apply_func_opt_attrs(ctx, lfn, fn);
         if (is_def) {
             ir_add_fn_unwind_attrs(ctx, lfn);

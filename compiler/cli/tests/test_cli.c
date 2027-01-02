@@ -297,20 +297,27 @@ static void test_cli_env_and_version(void) {
         assert_contains(c.out_text, "host: " AE_HOST_TARGET_STR, "host triple");
         assert_contains(c.out_text, "ae_home: ", "ae_home line");
         assert_contains(c.out_text, "core: ", "core line");
+        assert_contains(c.out_text, "runtime: ", "runtime line");
         assert_contains(c.out_text, "repo: ", "repo line");
     }
 
-    /* --core-dir and --repo-dir override AE_HOME */
+    /* --core-dir, --runtime-dir and --repo-dir override AE_HOME */
     {
         char custom_core[512];
+        char custom_runtime[512];
         char custom_repo[512];
         make_path(custom_core, sizeof(custom_core), g_test_root, "ovr_core");
+        make_path(custom_runtime, sizeof(custom_runtime), g_test_root, "ovr_runtime");
         make_path(custom_repo, sizeof(custom_repo), g_test_root, "ovr_repo");
 
-        const char *argv[] = {"ae", "version", "--core-dir", custom_core, "--repo-dir", custom_repo};
-        CliRunCapture c = run_cli(a, 6, argv, g_test_root, g_fake_home, NULL, false);
+        const char *argv[] = {
+            "ae", "version", "--core-dir", custom_core,
+            "--runtime-dir", custom_runtime, "--repo-dir", custom_repo
+        };
+        CliRunCapture c = run_cli(a, 8, argv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(0, c.rc);
         assert_contains(c.out_text, "ovr_core", "core override");
+        assert_contains(c.out_text, "ovr_runtime", "runtime override");
         assert_contains(c.out_text, "ovr_repo", "repo override");
     }
 
@@ -330,10 +337,11 @@ static void test_cli_env_and_version(void) {
         char err_buf[256];
         TEST_ASSERT_TRUE(cli_resolve_paths(a, &env, &opts, cli_host_target(), &paths, false, err_buf, sizeof(err_buf)));
         TEST_ASSERT_NOT_NULL(strstr(paths.core_dir, "/core"));
+        TEST_ASSERT_NOT_NULL(strstr(paths.runtime_dir, "/runtime"));
         TEST_ASSERT_NOT_NULL(strstr(paths.repo_dir, "/repo"));
     }
 
-    /* Missing core library -> DRIVER-0003 */
+    /* Missing core library -> DRIVER-0003; missing runtime library -> DRIVER-0011 */
     {
         char empty_home[512];
         char proj_dir[512];
@@ -351,6 +359,15 @@ static void test_cli_env_and_version(void) {
         CliRunCapture c = run_cli(a, 4, argv, g_test_root, empty_home, NULL, false);
         TEST_ASSERT_EQUAL_INT(1, c.rc);
         assert_contains(c.err_text, "DRIVER-0003", "missing core");
+
+        const char *argv_rt[] = {
+            "ae", "check", "-p", proj_dir,
+            "--core-dir", AE_CORE_LIB_DIR,
+            "--runtime-dir", empty_home
+        };
+        CliRunCapture crt = run_cli(a, 8, argv_rt, g_test_root, empty_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT(1, crt.rc);
+        assert_contains(crt.err_text, "DRIVER-0011", "missing runtime");
     }
 
     ae_arena_destroy(a);
@@ -829,6 +846,8 @@ static void test_cli_e2e_trap_debug_and_release(void) {
                 assert_contains(pr.captured_output, "stack backtrace:", "debug trap must emit backtrace");
                 assert_contains(pr.captured_output, "src/main.ae:2", "debug backtrace includes explode line");
                 assert_contains(pr.captured_output, "src/main.ae:5", "debug backtrace includes main caller line");
+                TEST_ASSERT_NULL_MESSAGE(strstr(pr.captured_output, "__ae_rt_print_backtrace"), "backtrace must hide internal wrapper");
+                TEST_ASSERT_NULL_MESSAGE(strstr(pr.captured_output, "__ae_trap_at"), "backtrace must hide __ae_trap_at");
             } else {
                 TEST_ASSERT_NULL_MESSAGE(strstr(pr.captured_output, "stack backtrace:"), "release default must omit backtrace");
             }
@@ -841,6 +860,30 @@ static void test_cli_e2e_trap_debug_and_release(void) {
             };
             CliRunCapture rc = run_cli(a, 8, rargv, g_test_root, g_fake_home, NULL, false);
             TEST_ASSERT_EQUAL_INT(134, rc.rc);
+        }
+
+        /* Release + --debug-info line-tables: @debug_info() becomes true and invalidates runtime.o cache */
+        {
+            const char *bargv[] = {
+                "ae", "build", "-p", pdir,
+                "--mode", "release",
+                "--debug-info", "line-tables",
+                "--core-dir", AE_CORE_LIB_DIR,
+            };
+            CliRunCapture bc = run_cli(a, 10, bargv, g_test_root, g_fake_home, NULL, false);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text);
+
+            char exename[64], exe_path[512];
+            host_exe_name("trapexp", exename, sizeof(exename));
+            snprintf(exe_path, sizeof(exe_path), "%s/build/%s/release/out/%s", pdir, AE_HOST_TARGET_STR, exename);
+            const char *run_v[1] = {exe_path};
+            CliProcessResult pr = cli_run_process(a, run_v, 1u, pdir, true);
+            TEST_ASSERT_TRUE(pr.spawned);
+            TEST_ASSERT_EQUAL_INT(134, pr.exit_code);
+            TEST_ASSERT_NOT_NULL(pr.captured_output);
+            assert_contains(pr.captured_output, "trap: boom_explicit", "release+line-tables trap message");
+            assert_contains(pr.captured_output, "stack backtrace:", "release+line-tables must emit backtrace");
+            assert_contains(pr.captured_output, "src/main.ae:2", "release+line-tables backtrace includes explode line");
         }
     }
 
@@ -1764,13 +1807,13 @@ static void test_cli_e2e_test_framework(void) {
             "}\n"
         );
 
-        const char *targv[] = {"ae", "test", "-p", cdir, "--core-dir", cdir};
-        CliRunCapture tc = run_cli(a, 6, targv, g_test_root, g_fake_home, NULL, false);
+        const char *targv[] = {"ae", "test", "-p", cdir, "--core-dir", cdir, "--runtime-dir", AE_RUNTIME_LIB_DIR};
+        CliRunCapture tc = run_cli(a, 8, targv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, tc.rc, tc.err_text[0] ? tc.err_text : tc.out_text);
         assert_contains(tc.out_text, "2 passed; 0 failed", "entry_is_core ae test passed");
 
-        const char *bargv[] = {"ae", "build", "-p", cdir, "--core-dir", cdir};
-        CliRunCapture bc = run_cli(a, 6, bargv, g_test_root, g_fake_home, NULL, false);
+        const char *bargv[] = {"ae", "build", "-p", cdir, "--core-dir", cdir, "--runtime-dir", AE_RUNTIME_LIB_DIR};
+        CliRunCapture bc = run_cli(a, 8, bargv, g_test_root, g_fake_home, NULL, false);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, bc.rc, bc.err_text[0] ? bc.err_text : bc.out_text);
     }
 

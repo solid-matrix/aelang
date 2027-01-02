@@ -190,14 +190,15 @@ jobs:
           if [[ "${{ matrix.run_lint_and_cross }}" == "true" ]]; then
             python3 compiler/scripts/bump-version.py --check
             python3 compiler/scripts/ci-test.py lint \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --include-core
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --runtime-dir "${PWD}/runtime" --include-core
             python3 compiler/scripts/ci-test.py cross \
-              --ae "${AE_BIN}" --core-dir "${PWD}/core" --sysroot-dir "${PWD}/sysroot" --include-core --mode release
+              --ae "${AE_BIN}" --core-dir "${PWD}/core" --runtime-dir "${PWD}/runtime" --sysroot-dir "${PWD}/sysroot" --include-core --mode release
           fi
 
           python3 compiler/scripts/ci-test.py test \
             --ae "${AE_BIN}" \
             --core-dir "${PWD}/core" \
+            --runtime-dir "${PWD}/runtime" \
             --sysroot-dir "${PWD}/sysroot" \
             --include-core \
             --targets "${{ matrix.test_targets }}" \
@@ -218,6 +219,7 @@ jobs:
           UNPACKED="${SMOKE_DIR}/aelang-${VER}-${PLAT}"
           "${UNPACKED}/bin/ae" version
           "${UNPACKED}/bin/ae" test -p "${UNPACKED}/core" --mode release -j 4
+          "${UNPACKED}/bin/ae" test -p "${UNPACKED}/runtime" --mode release -j 4
 
       - name: Build, test, package & smoke-test release archive (Windows)
         if: matrix.os_family == 'windows'
@@ -241,6 +243,7 @@ jobs:
           & python compiler/scripts/ci-test.py test `
             --ae $ae `
             --core-dir (Join-Path $PWD "core") `
+            --runtime-dir (Join-Path $PWD "runtime") `
             --sysroot-dir (Join-Path $PWD "sysroot") `
             --include-core `
             --targets "${{ matrix.test_targets }}" `
@@ -264,6 +267,8 @@ jobs:
           & (Join-Path $unpacked "bin\ae.exe") version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $unpacked "bin\ae.exe") test -p (Join-Path $unpacked "core") --mode release -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $unpacked "bin\ae.exe") test -p (Join-Path $unpacked "runtime") --mode release -j 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload packaged release archive

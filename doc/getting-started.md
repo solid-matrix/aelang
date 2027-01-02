@@ -12,12 +12,13 @@ Download the archive for your host platform from [GitHub Releases](https://githu
 - Linux: `aelang-<version>-linux-x86_64.tar.gz` or `aelang-<version>-linux-aarch64.tar.gz`
 - macOS: `aelang-<version>-macos-aarch64.tar.gz` or `aelang-<version>-macos-x86_64.tar.gz`
 
-Extract the archive to any directory of your choice. Every release follows a relocatable 4-directory `$AE_HOME` layout:
+Extract the archive to any directory of your choice. Every release follows a relocatable 5-directory `$AE_HOME` layout:
 
 ```text
 aelang-<version>-<platform>/
 ├── bin/ae(.exe)    # Compiler CLI
-├── core/           # Built-in core library
+├── core/           # Built-in OS-independent core library
+├── runtime/        # Built-in hosted runtime (trap, test runner, debug backtrace)
 ├── sysroot/        # Bundled target sysroots for cross-compilation
 └── repo/           # Local package repository root (for solid-matrix/ae, etc.)
 ```
@@ -36,7 +37,7 @@ export PATH="/path/to/aelang/bin:$PATH"
 ae version
 ```
 
-`ae` automatically locates `core/`, `sysroot/`, and `repo/` relative to `bin/ae` — setting `AE_HOME` is only needed if you relocate components separately.
+`ae` automatically locates `core/`, `runtime/`, `sysroot/`, and `repo/` relative to `bin/ae` — setting `AE_HOME` is only needed if you relocate components separately.
 
 ---
 

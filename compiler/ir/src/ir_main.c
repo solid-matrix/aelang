@@ -503,15 +503,12 @@ IrEmitSession *ae_ir_session_create(
     sess->ptr_ty = LLVMPointerTypeInContext(sess->llvm_ctx, 0);
 
     if (options->prune_unreachable) {
-        bool emit_dbg_bt =
-            (ir_effective_debug_info_level(program, options->debug_info) != IR_DEBUG_INFO_NONE) &&
-            (options->emit_trap_runtime_any || options->emit_test_runner_any);
         ir_compute_reachability_masks(
             program,
             sess->arena,
             options->emit_entry_wrapper_any,
+            options->emit_trap_runtime_any,
             options->emit_test_runner_any,
-            emit_dbg_bt,
             &sess->fn_reachable,
             &sess->global_reachable
         );
@@ -592,15 +589,12 @@ IrEmitResult ae_ir_session_emit(
             ctx.fn_reachable = session->fn_reachable;
             ctx.global_reachable = session->global_reachable;
         } else {
-            bool emit_dbg_bt =
-                (ir_effective_debug_info_level(session->program, options->debug_info) != IR_DEBUG_INFO_NONE) &&
-                (options->emit_trap_runtime || options->emit_test_runner);
             ir_compute_reachability_masks(
                 session->program,
                 mod_scratch,
                 options->emit_entry_wrapper,
+                options->emit_trap_runtime,
                 options->emit_test_runner,
-                emit_dbg_bt,
                 &ctx.fn_reachable,
                 &ctx.global_reachable
             );

@@ -183,6 +183,7 @@ bool ir_type_is_signed_int(SemanticTypeKind kind);
 bool ir_type_is_unsigned_int(SemanticTypeKind kind);
 bool ir_type_is_int(SemanticTypeKind kind);
 bool ir_type_is_float(SemanticTypeKind kind);
+bool ir_expr_const_bool(const SemanticExpr *e, bool *out_val);
 unsigned ir_type_int_bits(const IrContext *ctx, SemanticTypeKind kind);
 unsigned ir_align_u(uint64_t align);
 bool ir_is_mem_agg(const IrContext *ctx, SemanticTypeId tid);
@@ -217,8 +218,8 @@ void ir_compute_reachability_masks(
     const SemanticProgram *prog,
     Arena *arena,
     bool emit_entry_wrapper_any,
+    bool emit_trap_runtime_any,
     bool emit_test_runner_any,
-    bool emit_debug_backtrace,
     bool **out_fn_reachable,
     bool **out_global_reachable
 );

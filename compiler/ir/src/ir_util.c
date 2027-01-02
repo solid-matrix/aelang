@@ -59,6 +59,50 @@ bool ir_type_is_float(SemanticTypeKind kind) {
     return kind == SEMANTIC_TYPE_F32 || kind == SEMANTIC_TYPE_F64;
 }
 
+bool ir_expr_const_bool(const SemanticExpr *e, bool *out_val) {
+    if (e == NULL) return false;
+    switch (e->kind) {
+    case SEMANTIC_EXPR_CONST:
+        if (e->data.const_val.kind == SEMANTIC_CONST_BOOL) {
+            if (out_val != NULL) *out_val = e->data.const_val.data.bool_val;
+            return true;
+        }
+        return false;
+    case SEMANTIC_EXPR_UNARY:
+        if (e->data.unary.op == SYNTAX_OPERATOR_LOGICAL_NOT) {
+            bool v = false;
+            if (ir_expr_const_bool(e->data.unary.operand, &v)) {
+                if (out_val != NULL) *out_val = !v;
+                return true;
+            }
+        }
+        return false;
+    case SEMANTIC_EXPR_BINARY:
+        if (e->data.binary.op == SYNTAX_OPERATOR_LOGICAL_AND) {
+            bool lv = false;
+            if (ir_expr_const_bool(e->data.binary.left, &lv)) {
+                if (!lv) {
+                    if (out_val != NULL) *out_val = false;
+                    return true;
+                }
+                return ir_expr_const_bool(e->data.binary.right, out_val);
+            }
+        } else if (e->data.binary.op == SYNTAX_OPERATOR_LOGICAL_OR) {
+            bool lv = false;
+            if (ir_expr_const_bool(e->data.binary.left, &lv)) {
+                if (lv) {
+                    if (out_val != NULL) *out_val = true;
+                    return true;
+                }
+                return ir_expr_const_bool(e->data.binary.right, out_val);
+            }
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
 unsigned ir_type_int_bits(const IrContext *ctx, SemanticTypeKind kind) {
     switch (kind) {
     case SEMANTIC_TYPE_I8:

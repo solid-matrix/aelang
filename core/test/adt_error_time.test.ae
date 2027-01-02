@@ -434,19 +434,6 @@ func test_status_with_trap_if_error_on_error() {
 }
 
 @test
-func test_file_builtin_and_rt_demangle() {
+func test_file_builtin() {
     t_assert_eq$[String](@file(), "test/adt_error_time.test.ae", "@file canonical virtual path");
-
-    let buf = var @uninit(Array$[u8, 128u]);
-    let n1 = rt_bt_demangle("_AE_4_core_T_5_Error_D_4_trap", buf[0u], 128u);
-    t_assert_eq$[String](String::make(buf[0u], n1), "Error::trap", "demangle type method");
-
-    let n2 = rt_bt_demangle("__AE_5_entry_N_4_math_N_4_simd_D_5_floor", buf[0u], 128u);
-    t_assert_eq$[String](String::make(buf[0u], n2), "math::simd::floor", "demangle nested ns with leading underscore");
-
-    let n3 = rt_bt_demangle("_AE_5_entry_D_4_main", buf[0u], 128u);
-    t_assert_eq$[String](String::make(buf[0u], n3), "main", "demangle bare entry fn");
-
-    let n4 = rt_bt_demangle("plain_c_fn", buf[0u], 128u);
-    t_assert_eq$[String](String::make(buf[0u], n4), "plain_c_fn", "demangle fallback plain name");
 }

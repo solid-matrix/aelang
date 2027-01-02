@@ -1620,8 +1620,47 @@ static void test_semantic_core_01_full_real_core_and_negative_contracts(void) {
         Arena *ast = ae_arena_create();
         Arena *out = ae_arena_create();
 
-        /* @intrinsic outside core -> 9 */
+        /* @intrinsic outside core -> 9 (ordinary app AND hidden runtime package) */
         assert_err_res(run_single_app(sm, ast, out, "@intrinsic func bad();\n", default_opts()), SEMANTIC_ERROR_INTRINSIC_OUTSIDE_CORE, "CORE-01 intrinsic outside core");
+        {
+            ensure_real_core_loaded();
+            const Source *rt_src = ae_source_manager_add_buffer(
+                sm, "rt_intr_bad.ae", AE_STRING_VIEW_LIT("@internal @intrinsic func bad();\n")
+            );
+            SyntaxParseResult rt_pr = ae_syntax_parse(rt_src, ast);
+            TEST_ASSERT_NOT_NULL(rt_pr.program);
+            const Source *app_src = ae_source_manager_add_buffer(
+                sm, "rt_intr_app.ae", AE_STRING_VIEW_LIT("@entry func main() {}\n")
+            );
+            SyntaxParseResult app_pr = ae_syntax_parse(app_src, ast);
+            TEST_ASSERT_NOT_NULL(app_pr.program);
+
+            SemanticUnitInput rt_u = {rt_src, rt_pr.program, AE_STRING_VIEW_LIT("src/rt.ae"), false};
+            SemanticUnitInput app_u = {app_src, app_pr.program, AE_STRING_VIEW_LIT("src/main.ae"), false};
+            SemanticProjectInput pi[3];
+            memset(pi, 0, sizeof(pi));
+            pi[0].project_id = 0u;
+            pi[0].project_key = AE_STRING_VIEW_LIT("core");
+            pi[0].is_core = true;
+            pi[0].units = g_real_core_units;
+            pi[1].project_id = 1u;
+            pi[1].project_key = AE_STRING_VIEW_LIT("app");
+            pi[1].is_entry = true;
+            pi[1].units = ae_semantic_unit_input_slice_make(&app_u, 1u);
+            pi[2].project_id = 2u;
+            pi[2].project_key = AE_STRING_VIEW_LIT("runtime");
+            pi[2].is_runtime = true;
+            pi[2].units = ae_semantic_unit_input_slice_make(&rt_u, 1u);
+
+            SemanticInput sin;
+            sin.projects = ae_semantic_proj_input_slice_make(pi, 3u);
+            SemanticOptions sopts = default_opts();
+            assert_err_res(
+                ae_semantic_analyze(&sin, &sopts, out),
+                SEMANTIC_ERROR_INTRINSIC_OUTSIDE_CORE,
+                "CORE-01 intrinsic forbidden in runtime package"
+            );
+        }
 
         /* Atomic::fetch_add_relaxed$[&u32] violates integer-only require -> 604 */
         assert_err_res(
@@ -2598,6 +2637,63 @@ static void test_semantic_cold_noinline_and_target_feature(void) {
             TEST_ASSERT_TRUE(res.diagnostics.count > 0u);
             TEST_ASSERT_EQUAL_INT((int)cases[i].code, (int)res.diagnostics.data[0].code);
         }
+    }
+
+    /* 5. @debug_info() const-eval, explicit overrides, negative args, and Intrinsics::frame_address() */
+    {
+        const char *src =
+            "@const let HAS_DBG: &readonly bool = var @debug_info();\n"
+            "func get_fp(): &readonly u8 { return Intrinsics::frame_address(); }\n";
+
+        /* Default in DEBUG -> true */
+        SemanticOptions dbg_def = default_opts();
+        SemanticAnalyzeResult r1 = run_single_app(sm, ast, out, src, dbg_def);
+        assert_ok_res(r1, "@debug_info() debug default");
+        TEST_ASSERT_TRUE(r1.program->debug_info_enabled);
+        TEST_ASSERT_TRUE(find_global_by_dname(r1.program, "HAS_DBG")->initializer.data.bool_val);
+
+        /* Default in RELEASE -> false */
+        SemanticOptions rel_def = make_opts(
+            SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU,
+            SEMANTIC_BUILD_MODE_RELEASE, SEMANTIC_BUILD_KIND_NORMAL
+        );
+        SemanticAnalyzeResult r2 = run_single_app(sm, ast, out, src, rel_def);
+        assert_ok_res(r2, "@debug_info() release default");
+        TEST_ASSERT_FALSE(r2.program->debug_info_enabled);
+        TEST_ASSERT_FALSE(find_global_by_dname(r2.program, "HAS_DBG")->initializer.data.bool_val);
+
+        /* Explicit NONE override in DEBUG -> false */
+        SemanticOptions dbg_none = dbg_def;
+        dbg_none.debug_info = SEMANTIC_DEBUG_INFO_NONE;
+        SemanticAnalyzeResult r3 = run_single_app(sm, ast, out, src, dbg_none);
+        assert_ok_res(r3, "@debug_info() debug none override");
+        TEST_ASSERT_FALSE(r3.program->debug_info_enabled);
+        TEST_ASSERT_FALSE(find_global_by_dname(r3.program, "HAS_DBG")->initializer.data.bool_val);
+
+        /* Explicit ENABLED override in RELEASE -> true */
+        SemanticOptions rel_on = rel_def;
+        rel_on.debug_info = SEMANTIC_DEBUG_INFO_ENABLED;
+        SemanticAnalyzeResult r4 = run_single_app(sm, ast, out, src, rel_on);
+        assert_ok_res(r4, "@debug_info() release enabled override");
+        TEST_ASSERT_TRUE(r4.program->debug_info_enabled);
+        TEST_ASSERT_TRUE(find_global_by_dname(r4.program, "HAS_DBG")->initializer.data.bool_val);
+
+        /* Negative tests: rejects any argument; dead branch still statically type-checked */
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: bool = @debug_info(\"full\");\n", dbg_def),
+            SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+            "@debug_info rejects string arg"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "let X: bool = @debug_info(1);\n", dbg_def),
+            SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS,
+            "@debug_info rejects int arg"
+        );
+        assert_err_res(
+            run_single_app(sm, ast, out, "func f(): i32 { if (@debug_info()) { let bad: i32 = \"nope\"; return bad; } return 0; }\n", rel_def),
+            SEMANTIC_ERROR_TYPE_MISMATCH,
+            "@debug_info dead branch still type-checked"
+        );
     }
 
     ae_arena_destroy(out);

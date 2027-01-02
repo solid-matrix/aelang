@@ -1,9 +1,6 @@
 // Linux (glibc & static musl) ELF64/ELF32 + DWARF .debug_line backtrace backend.
 // All symbols are @internal and zero-allocation.
 
-@internal @import("write")
-func rt_linux_write(fd: i32, buf: &readonly u8, count: usize) cdecl: isize;
-
 @internal @import("open")
 func rt_linux_open(path: &readonly u8, flags: i32, mode: u32) cdecl: i32;
 
@@ -15,21 +12,6 @@ func rt_linux_dl_iterate_phdr(
     cb: &func(&readonly u8, usize, &u8) cdecl: i32,
     data: &u8
 ) cdecl: i32;
-
-@internal
-func rt_os_write_stderr(data: &readonly u8, len: usize) {
-    if (data == @null(&readonly u8) || len == 0u) {
-        return;
-    }
-    let done = var 0u;
-    while (*done < len) {
-        let n = rt_linux_write(2_i32, @offset(data, *done), len - *done);
-        if (n <= 0i) {
-            break;
-        }
-        set done = *done + @itoi(usize, n);
-    }
-}
 
 @internal
 func rt_os_pread_raw(handle: usize, offset: u64, dst: &u8, len: usize): usize {

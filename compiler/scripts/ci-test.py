@@ -65,6 +65,7 @@ def cpu_applies_to_target(cpu: str, triple: str, host_arch: str) -> bool:
 def discover_projects(
     include_core: bool,
     core_dir: Path | None,
+    runtime_dir: Path | None,
     repo_dir: Path | None,
 ) -> list[tuple[str, Path]]:
     projects: list[tuple[str, Path]] = []
@@ -72,6 +73,9 @@ def discover_projects(
         if core_dir is None or not (core_dir / "project.ae.toml").is_file():
             raise RuntimeError(f"core project not found at: {core_dir}")
         projects.append(("core", core_dir.resolve()))
+        eff_rt = runtime_dir if runtime_dir is not None else (core_dir.resolve().parent / "runtime")
+        if (eff_rt / "project.ae.toml").is_file():
+            projects.append(("runtime", eff_rt.resolve()))
 
     if repo_dir is not None:
         ae_ns = repo_dir / "ae"
@@ -84,6 +88,7 @@ def discover_projects(
 
 def common_path_args(
     core_dir: Path | None,
+    runtime_dir: Path | None,
     sysroot_dir: Path | None,
     repo_dir: Path | None,
     include_sysroot: bool = True,
@@ -91,6 +96,8 @@ def common_path_args(
     args: list[str] = []
     if core_dir is not None:
         args.extend(["--core-dir", str(core_dir.resolve())])
+    if runtime_dir is not None:
+        args.extend(["--runtime-dir", str(runtime_dir.resolve())])
     if include_sysroot and sysroot_dir is not None:
         args.extend(["--sysroot-dir", str(sysroot_dir.resolve())])
     if repo_dir is not None:
@@ -129,10 +136,11 @@ def clean_project(
     ae_bin: Path,
     proj_dir: Path,
     core_dir: Path | None,
+    runtime_dir: Path | None,
     repo_dir: Path | None,
 ) -> None:
+    del core_dir, runtime_dir, repo_dir
     cmd = [str(ae_bin), "clean", "-p", str(proj_dir)]
-    cmd.extend(common_path_args(core_dir, None, repo_dir, include_sysroot=False))
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -162,6 +170,7 @@ def cmd_lint(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int:
 def cmd_cross(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int:
     ae_bin = Path(args.ae).resolve()
     core_dir = Path(args.core_dir) if args.core_dir else None
+    runtime_dir = Path(args.runtime_dir) if args.runtime_dir else None
     sysroot_dir = Path(args.sysroot_dir) if args.sysroot_dir else None
     repo_dir = Path(args.repo_dir) if args.repo_dir else None
     targets = [t.strip() for t in args.targets.split(",") if t.strip()] if args.targets else OPEN_SOURCE_TARGETS
@@ -185,7 +194,7 @@ def cmd_cross(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int
                 "--mode",
                 mode,
             ]
-            cmd.extend(common_path_args(core_dir, sysroot_dir, repo_dir))
+            cmd.extend(common_path_args(core_dir, runtime_dir, sysroot_dir, repo_dir))
             ok, _ = run_step(
                 f"build [{name}] target={target} mode={mode}",
                 cmd,
@@ -194,9 +203,9 @@ def cmd_cross(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int
             if not ok:
                 failures.append(f"{name}@{target}")
                 if not args.keep_going:
-                    clean_project(ae_bin, pdir, core_dir, repo_dir)
+                    clean_project(ae_bin, pdir, core_dir, runtime_dir, repo_dir)
                     return 1
-        clean_project(ae_bin, pdir, core_dir, repo_dir)
+        clean_project(ae_bin, pdir, core_dir, runtime_dir, repo_dir)
 
     dt = time.monotonic() - t_start
     print(f"\nCross-build summary: {total - len(failures)}/{total} passed in {dt:.2f}s", flush=True)
@@ -209,6 +218,7 @@ def cmd_cross(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int
 def cmd_test(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int:
     ae_bin = Path(args.ae).resolve()
     core_dir = Path(args.core_dir) if args.core_dir else None
+    runtime_dir = Path(args.runtime_dir) if args.runtime_dir else None
     sysroot_dir = Path(args.sysroot_dir) if args.sysroot_dir else None
     repo_dir = Path(args.repo_dir) if args.repo_dir else None
     targets = [t.strip() for t in args.targets.split(",") if t.strip()]
@@ -248,15 +258,15 @@ def cmd_test(args: argparse.Namespace, projects: list[tuple[str, Path]]) -> int:
                     ]
                     if args.timeout_ms > 0:
                         cmd.extend(["--timeout", str(args.timeout_ms)])
-                    cmd.extend(common_path_args(core_dir, sysroot_dir, repo_dir))
+                    cmd.extend(common_path_args(core_dir, runtime_dir, sysroot_dir, repo_dir))
                     label = f"test [{name}] target={target} mode={mode} cpu={cpu}"
                     ok, _ = run_step(label, cmd, env=build_child_env(target, host_arch))
                     if not ok:
                         failures.append(f"{name}@{target}/{mode}/{cpu}")
                         if not args.keep_going:
-                            clean_project(ae_bin, pdir, core_dir, repo_dir)
+                            clean_project(ae_bin, pdir, core_dir, runtime_dir, repo_dir)
                             return 1
-        clean_project(ae_bin, pdir, core_dir, repo_dir)
+        clean_project(ae_bin, pdir, core_dir, runtime_dir, repo_dir)
 
     dt = time.monotonic() - t_start
     print(f"\nTest matrix summary: {total - len(failures)}/{total} passed in {dt:.2f}s", flush=True)
@@ -273,9 +283,10 @@ def main() -> int:
     def add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--ae", required=True, help="Path to ae(.exe) binary")
         p.add_argument("--core-dir", default="", help="Path to core library directory (optional if auto-resolved)")
+        p.add_argument("--runtime-dir", default="", help="Path to runtime library directory (optional if auto-resolved)")
         p.add_argument("--sysroot-dir", default="", help="Path to sysroot directory (optional if auto-resolved)")
         p.add_argument("--repo-dir", default="", help="Path to repo root containing ae/*")
-        p.add_argument("--include-core", action="store_true", help="Include core project in runs")
+        p.add_argument("--include-core", action="store_true", help="Include core and runtime projects in runs")
         p.add_argument("--keep-going", action="store_true", help="Run all remaining items even after failures")
 
     p_lint = sub.add_parser("lint", help="Run ae fmt --check")
@@ -297,8 +308,9 @@ def main() -> int:
     args = ap.parse_args()
 
     core_dir = Path(args.core_dir) if args.core_dir else None
+    runtime_dir = Path(args.runtime_dir) if args.runtime_dir else None
     repo_dir = Path(args.repo_dir) if args.repo_dir else None
-    projects = discover_projects(args.include_core, core_dir, repo_dir)
+    projects = discover_projects(args.include_core, core_dir, runtime_dir, repo_dir)
     if not projects:
         print("Error: no projects discovered to run", file=sys.stderr)
         return 2

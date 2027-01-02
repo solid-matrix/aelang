@@ -230,9 +230,11 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/tests"
     )
     get_filename_component(_ae_core_dir "${CMAKE_SOURCE_DIR}/../core" ABSOLUTE)
+    get_filename_component(_ae_runtime_dir "${CMAKE_SOURCE_DIR}/../runtime" ABSOLUTE)
     target_compile_definitions(test_ae_ir
         PRIVATE
             AE_CORE_LIB_DIR="${_ae_core_dir}"
+            AE_RUNTIME_LIB_DIR="${_ae_runtime_dir}"
             AE_LLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR}
     )
     if(AE_LLVM_RUNTIME_DLL)
@@ -265,6 +267,7 @@ if(BUILD_TESTING)
     target_compile_definitions(gen_ir_abi_obj
         PRIVATE
             AE_CORE_LIB_DIR="${_ae_core_dir}"
+            AE_RUNTIME_LIB_DIR="${_ae_runtime_dir}"
     )
     if(AE_LLVM_RUNTIME_DLL)
         add_custom_command(TARGET gen_ir_abi_obj POST_BUILD

@@ -76,6 +76,7 @@ if(BUILD_TESTING)
         PRIVATE
             AE_VERSION_STRING="${AE_VERSION_STRING}"
             AE_CORE_LIB_DIR="${CMAKE_SOURCE_DIR}/../core"
+            AE_RUNTIME_LIB_DIR="${CMAKE_SOURCE_DIR}/../runtime"
             AE_SYSROOT_LIB_DIR="${AE_SYSROOT_LIB_DIR}"
             AE_BUILD_ROOT_DIR="${CMAKE_BINARY_DIR}"
             AE_HOST_TARGET_STR="${AE_HOST_TARGET}"

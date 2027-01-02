@@ -2,9 +2,6 @@
 // All symbols in this file are @internal and unreachable (pruned to 0 bytes)
 // in release builds when debug info is disabled.
 
-@internal @intrinsic
-func __ae_rt_frame_address(): &readonly u8;
-
 @internal
 struct RtFileReader {
     handle: usize,
@@ -397,7 +394,8 @@ func rt_bt_is_crt_stop_frame(func_name: String, has_file: bool): bool {
     if (!has_file && rt_str_eq(func_name, "main")) {
         return true;
     }
-    if (rt_str_eq(func_name, "mainCRTStartup")
+    if (rt_str_eq(func_name, "__ae_rt_test_main")
+        || rt_str_eq(func_name, "mainCRTStartup")
         || rt_str_eq(func_name, "__scrt_common_main_seh")
         || rt_str_eq(func_name, "__tmainCRTStartup")
         || rt_str_eq(func_name, "__libc_start_main")
@@ -572,7 +570,7 @@ func rt_bt_walk_fp(
 
 @internal @noinline @cold
 func __ae_rt_print_backtrace(skip_frames: usize) {
-    let fp_ptr = __ae_rt_frame_address();
+    let fp_ptr = Intrinsics::frame_address();
     let fp_addr = @bitcast(usize, fp_ptr);
     rt_bt_capture_and_print(skip_frames, fp_addr);
 }

@@ -260,6 +260,19 @@ SemaQueryBuiltinStatus sema_try_eval_query_builtin(
         return eval_target_or_mode_query(ctx, project_id, unit_index, source, be, bname, materialize_value, out_val);
     }
 
+    if (sv_eq_lit(bname, "debug_info")) {
+        if (be->arguments.count != 0) {
+            sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);
+            return SEMA_QUERY_BUILTIN_ERROR;
+        }
+        out_val->type_id = ctx->core_types.type_bool;
+        if (materialize_value) {
+            out_val->kind = SEMA_EVAL_BOOL;
+            out_val->data.bool_val = ctx->debug_info_enabled;
+        }
+        return SEMA_QUERY_BUILTIN_OK;
+    }
+
     if (sv_eq_lit(bname, "line") || sv_eq_lit(bname, "column")) {
         if (be->arguments.count != 0) {
             sema_emit_error(ctx, SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, project_id, unit_index, source, span);

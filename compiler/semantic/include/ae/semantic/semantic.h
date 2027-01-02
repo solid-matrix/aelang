@@ -97,10 +97,17 @@ typedef enum SemanticTargetFeature {
     SEMANTIC_FEATURE_DOTPROD   = 1ull << 18,
 } SemanticTargetFeature;
 
+typedef enum SemanticDebugInfo {
+    SEMANTIC_DEBUG_INFO_DEFAULT = 0, /* Enabled in debug mode, disabled in release mode */
+    SEMANTIC_DEBUG_INFO_NONE = 1,
+    SEMANTIC_DEBUG_INFO_ENABLED = 2,
+} SemanticDebugInfo;
+
 typedef struct SemanticOptions {
     SemanticTarget target;
     SemanticBuildMode mode;
     SemanticBuildKind kind;
+    SemanticDebugInfo debug_info;
     uint64_t target_feature_mask; /* Bitwise OR of SemanticTargetFeature; 0 => baseline for target */
 } SemanticOptions;
 
@@ -141,6 +148,7 @@ typedef struct SemanticProjectInput {
     uint32_t project_id;    /* Must equal index in SemanticInput.projects */
     StringView project_key; /* Stable unique ASCII identifier for internal symbol mangling */
     bool is_core;
+    bool is_runtime;        /* Optional hidden compiler runtime package (depends only on core) */
     bool is_entry;
     SemanticProjectDepInputSlice dependencies;
     SemanticEmbedInputSlice embeds;
@@ -693,6 +701,7 @@ typedef struct SemanticFunction {
     SemanticLinkage linkage;
     SemanticIntrinsicInfo intrinsic;
     bool is_entry;
+    bool is_runtime_hook; /* True for C-ABI runtime hooks (__ae_trap*, __ae_test_*) */
     bool is_cold;
     bool is_noinline;
     uint32_t parameter_count;
@@ -721,11 +730,18 @@ typedef struct SemanticProgram {
     SemanticTargetLayout target;
     SemanticBuildMode mode;
     SemanticBuildKind kind;
+    bool debug_info_enabled;
     SemanticCoreTypes core_types;
-    uint32_t project_count; /* Number of projects in SemanticInput.projects */
+    uint32_t project_count;                   /* Number of projects in SemanticInput.projects */
+    uint32_t runtime_project_id;              /* UINT32_MAX when no runtime project is present */
     bool has_entry;
     SemanticFunctionId entry_function_id;     /* SEMANTIC_INVALID_ID when !has_entry */
-    SemanticFunctionId rt_print_backtrace_id; /* Optional core::__ae_rt_print_backtrace hook */
+    SemanticFunctionId rt_trap_id;            /* Optional runtime::__ae_trap hook */
+    SemanticFunctionId rt_trap_at_id;         /* Optional runtime::__ae_trap_at hook */
+    SemanticFunctionId rt_test_fail_id;       /* Optional runtime::__ae_test_fail hook */
+    SemanticFunctionId rt_test_abort_id;      /* Optional runtime::__ae_test_abort hook */
+    SemanticFunctionId rt_test_log_id;        /* Optional runtime::__ae_test_log hook */
+    SemanticFunctionId rt_test_main_id;       /* Optional runtime::__ae_rt_test_main hook */
     SemanticTypeSlice types;
     SemanticRodataSlice rodata;
     SemanticGlobalSlice globals;

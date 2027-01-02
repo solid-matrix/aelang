@@ -1,21 +1,6 @@
 // Windows (MSVC PDB via dynamic dbghelp.dll + MinGW GNU via PE DWARF) backtrace backend.
 // All symbols are @internal and zero-allocation.
 
-@internal @import("GetStdHandle")
-func rt_win_get_std_handle(std_handle: u32) system: &Opaque;
-
-@internal @import("WriteFile")
-func rt_win_write_file(
-    file: &Opaque,
-    buf: &readonly u8,
-    len: u32,
-    written: &u32,
-    overlapped: &Opaque
-) system: i32;
-
-@internal @import("GetCurrentProcess")
-func rt_win_get_current_process() system: &Opaque;
-
 @internal @import("RtlCaptureStackBackTrace")
 func rt_win_capture_stack_back_trace(
     frames_to_skip: u32,
@@ -74,30 +59,6 @@ struct RtWinImagehlpLine64 {
     line_number: u32,
     file_name: &readonly u8,
     address: u64,
-}
-
-@internal
-func rt_os_write_stderr(data: &readonly u8, len: usize) {
-    if (data == @null(&readonly u8) || len == 0u) {
-        return;
-    }
-    let h = rt_win_get_std_handle(0xFFFF_FFF4_u32);
-    let inv = @bitcast(&Opaque, ~0u);
-    if (h == @null(&Opaque) || h == inv) {
-        return;
-    }
-    let done = var 0u;
-    let wrote = var 0_u32;
-    while (*done < len) {
-        let rem = len - *done;
-        let chunk = usize::min(rem, 0x7FFF_FFFFu);
-        set wrote = 0_u32;
-        let ok = rt_win_write_file(h, @offset(data, *done), @itoi(u32, chunk), wrote, @null(&Opaque));
-        if (ok == 0_i32 || *wrote == 0_u32) {
-            break;
-        }
-        set done = *done + @itoi(usize, *wrote);
-    }
 }
 
 @internal

@@ -101,7 +101,7 @@ compiler/build/<os>-<arch>/release-static/bin/ae(.exe)
 
 ---
 
-## 4. Running the `core` Test & Lint Matrix
+## 4. Running the `core` & `runtime` Test & Lint Matrix
 
 From the repository root:
 
@@ -109,14 +109,16 @@ From the repository root:
 # Verify VERSION single source of truth
 python3 compiler/scripts/bump-version.py --check
 
-# Format & doc-comment lint on core
+# Format & doc-comment lint on core and runtime
 python3 compiler/scripts/ci-test.py lint \
   --ae compiler/build/<os>-<arch>/release-static/bin/ae \
-  --core-dir core --include-core
+  --core-dir core --runtime-dir runtime --include-core
 
-# Run core tests on your host target
+# Run core & runtime tests on your host target
 compiler/build/<os>-<arch>/release-static/bin/ae test \
-  -p core --core-dir core --sysroot-dir sysroot --mode release -j 4
+  -p core --core-dir core --runtime-dir runtime --sysroot-dir sysroot --mode release -j 4
+compiler/build/<os>-<arch>/release-static/bin/ae test \
+  -p runtime --core-dir core --runtime-dir runtime --sysroot-dir sysroot --mode release -j 4
 ```
 
 ---
