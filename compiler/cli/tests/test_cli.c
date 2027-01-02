@@ -2423,11 +2423,74 @@ static void test_cli_doc(void) {
         assert_contains(cb.out_text, "=== dep::OpaqueTag (type) ===\n/// Incomplete opaque tag.\n@public\nstruct OpaqueTag;\n", "OpaqueTag incomplete");
         assert_contains(cb.out_text, "=== dep::Mode (type) ===\n/// Access mode.\n@public\nenum Mode: u8 {\n    Read = 0_u8,\n    Write = 1_u8,\n}\n", "Mode enum raw source");
         assert_contains(cb.out_text, "=== dep::Val (type) ===\n/// Result value.\n@public\nvariant Val: u8 {\n    Empty,\n    Num: i32,\n}\n", "Val variant");
-        assert_contains(cb.out_text, "=== dep::Counter::make (func) ===\n/// Construct a counter.\n/// Traps: if `limit == 0u`.\n@public\nfunc Counter::make(limit: usize): Counter;\n", "Counter::make omits @cold");
+        assert_contains(cb.out_text, "=== dep::Counter::make (func) ===\n/// Construct a counter.\n/// Traps: if `limit == 0u`.\n@public\nfunc Counter::make(limit: usize): dep::Counter;\n", "Counter::make omits @cold and qualifies return type");
         assert_contains(cb.out_text, "=== [test] testing::assert_ok (func) ===\n/// Assert condition holds.\n@public\nfunc assert_ok(cond: bool);\n", "testing [test] prefix");
         assert_contains(cb.out_text, "=== core::String ===\nNot found.\n", "core:: unsupported");
         assert_contains(cb.out_text, "=== . ===\nNot found.\n", "dot unsupported");
         assert_contains(cb.out_text, "=== dep::Missing ===\nNot found.\n", "missing not found");
+
+        /* 2d. Entry-perspective semantic qualification across transitive deps:
+         *     svc uses key `m1` -> model (which app mounts as `m2`),
+         *     `rx` -> repo `ae/extra` (NOT in app),
+         *     `lx` -> local `../local_extra` (NOT in app). */
+        char model_dir[512], svc_dir[512], local_extra_dir[512], repo_extra_dir[512], app2_dir[512];
+        make_path(model_dir, sizeof(model_dir), ws, "model_pkg");
+        make_path(svc_dir, sizeof(svc_dir), ws, "svc_pkg");
+        make_path(local_extra_dir, sizeof(local_extra_dir), ws, "local_extra");
+        make_path(repo_extra_dir, sizeof(repo_extra_dir), doc_home, "repo/ae/extra");
+        make_path(app2_dir, sizeof(app2_dir), ws, "app2");
+
+        write_text_file(cli_path_join(a, model_dir, "project.ae.toml"), "[source]\ndir = \"src\"\n");
+        write_text_file(cli_path_join(a, model_dir, "src/lib.ae"), "@public\nstruct Item { id: u32 }\n");
+        write_text_file(cli_path_join(a, local_extra_dir, "project.ae.toml"), "[source]\ndir = \"src\"\n");
+        write_text_file(cli_path_join(a, local_extra_dir, "src/lib.ae"), "@public\nstruct LocalVal { v: u32 }\n");
+        write_text_file(cli_path_join(a, repo_extra_dir, "project.ae.toml"), "[source]\ndir = \"src\"\n");
+        write_text_file(cli_path_join(a, repo_extra_dir, "src/lib.ae"), "@public\nstruct RepoVal { v: u32 }\n");
+
+        write_text_file(
+            cli_path_join(a, svc_dir, "project.ae.toml"),
+            "[source]\ndir = \"src\"\n"
+            "[dependency]\n"
+            "select = [\n"
+            "    { key = \"m1\", path = \"../model_pkg\" },\n"
+            "    { key = \"rx\", repo = \"ae/extra\" },\n"
+            "    { key = \"lx\", path = \"../local_extra\" },\n"
+            "]\n"
+        );
+        write_text_file(cli_path_join(a, svc_dir, "src/root.ae"), "@public\nstruct Cfg { n: u32 }\n");
+        write_text_file(
+            cli_path_join(a, svc_dir, "src/net/api.ae"),
+            "@public\nstruct Resp { ok: bool }\n"
+            "/// Connect and return response.\n"
+            "@public\n"
+            "func connect(cfg: Cfg, item: m1::Item, rv: rx::RepoVal, lv: lx::LocalVal): Resp {\n"
+            "    return Resp{ ok = true };\n"
+            "}\n"
+        );
+        write_text_file(
+            cli_path_join(a, app2_dir, "project.ae.toml"),
+            "[build]\noutput = \"app2\"\n"
+            "[dependency]\n"
+            "select = [\n"
+            "    { key = \"svc\", path = \"../svc_pkg\" },\n"
+            "    { key = \"m2\", path = \"../model_pkg\" },\n"
+            "]\n"
+        );
+        write_text_file(cli_path_join(a, app2_dir, "src/main.ae"), "BROKEN SYNTAX {{{\n");
+
+        const char *q2_argv[] = {"ae", "doc", "-p", app2_dir, "svc::net::connect"};
+        CliRunCapture cq2 = run_cli(a, 5, q2_argv, ws, doc_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, cq2.rc, cq2.err_text);
+        assert_contains(
+            cq2.out_text,
+            "=== svc::net::connect (func) ===\n"
+            "/// Connect and return response.\n"
+            "@public\n"
+            "func connect(cfg: svc::Cfg, item: m2::Item, rv: <dep:rx>::RepoVal, lv: <dep:lx>::LocalVal): svc::net::Resp;\n",
+            "entry-perspective rewritten signature"
+        );
+        assert_contains(cq2.out_text, "// missing direct dependency <dep:rx>: repo = \"ae/extra\"\n", "missing repo dep hint");
+        assert_contains(cq2.out_text, "// missing direct dependency <dep:lx>: path = \"../local_extra\"\n", "missing local path dep hint");
     }
 
     /* 3. Real-world smoke test against real repo core via AE_HOME = parent(AE_CORE_LIB_DIR) */

@@ -829,6 +829,126 @@ bool sema_check_public_type_exposure(
     return true;
 }
 
+bool sema_project_can_access_project(
+    const SemaContext *ctx,
+    uint32_t from_project_id,
+    uint32_t target_project_id
+) {
+    if (target_project_id == from_project_id || target_project_id == ctx->core_project_id) {
+        return true;
+    }
+    if (from_project_id >= ctx->project_count) {
+        return false;
+    }
+    const SemaProject *proj = &ctx->projects[from_project_id];
+    for (size_t i = 0; i < proj->input->dependencies.count; ++i) {
+        if (proj->input->dependencies.data[i].target_project_id == target_project_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void emit_missing_direct_dep_error(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const Source *source,
+    Span span,
+    const SemaSymbol *sym
+) {
+    StringView owner_key = (sym->project_id < ctx->project_count)
+                               ? ctx->projects[sym->project_id].input->project_key
+                               : AE_STRING_VIEW_LIT("<unknown>");
+    StringView msg = sema_arena_printf(
+        ctx->scratch,
+        "type '%.*s' belongs to project '%.*s', which is not a direct dependency; add it to [dependency] in project.ae.toml",
+        (int)sym->name.length, (const char *)sym->name.data,
+        (int)owner_key.length, (const char *)owner_key.data
+    );
+    sema_emit_error_msg(
+        ctx,
+        SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY,
+        project_id,
+        unit_index,
+        source,
+        span,
+        (const char *)msg.data
+    );
+}
+
+bool sema_check_type_direct_dependency(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const Source *source,
+    Span span,
+    SemanticTypeId tid
+) {
+    if (!sema_tid_is_valid(tid)) return true;
+
+    SyntaxReferenceModifier mod;
+    SemanticTypeId pointee;
+    if (sema_unpack_ref_type(ctx, tid, &mod, &pointee)) {
+        return sema_check_type_direct_dependency(ctx, project_id, unit_index, source, span, pointee);
+    }
+
+    SemanticTypeId elem;
+    bool has_len;
+    uint64_t len;
+    if (sema_unpack_array_type(ctx, tid, &elem, &has_len, &len)) {
+        return sema_check_type_direct_dependency(ctx, project_id, unit_index, source, span, elem);
+    }
+
+    const SemanticTypeId *params;
+    size_t pcount;
+    SemanticCallConv cc;
+    SemanticReturnKind rk;
+    SemanticTypeId rtid;
+    if (sema_unpack_func_type(ctx, tid, &params, &pcount, &cc, &rk, &rtid)) {
+        for (size_t i = 0; i < pcount; ++i) {
+            if (!sema_check_type_direct_dependency(ctx, project_id, unit_index, source, span, params[i])) {
+                return false;
+            }
+        }
+        if (rk == SEMANTIC_RETURN_VALUE) {
+            if (!sema_check_type_direct_dependency(ctx, project_id, unit_index, source, span, rtid)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    SemaSymbol *gsym = NULL;
+    const SemaGenericArg *gargs = NULL;
+    size_t gcount = 0;
+    if (sema_unpack_generic_nominal(ctx, tid, &gsym, &gargs, &gcount)) {
+        if (!sema_project_can_access_project(ctx, project_id, gsym->project_id)) {
+            emit_missing_direct_dep_error(ctx, project_id, unit_index, source, span, gsym);
+            return false;
+        }
+        for (size_t i = 0; i < gcount; ++i) {
+            if (!gargs[i].is_const) {
+                if (!sema_check_type_direct_dependency(ctx, project_id, unit_index, source, span, gargs[i].type_id)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    if (sema_tid_is_symbolic(tid)) {
+        return true; /* Generic type parameter T is validated at the call site */
+    }
+
+    SemaSymbol *origin = sema_type_origin_sym(ctx, tid, NULL);
+    if (origin != NULL && !sema_project_can_access_project(ctx, project_id, origin->project_id)) {
+        emit_missing_direct_dep_error(ctx, project_id, unit_index, source, span, origin);
+        return false;
+    }
+    return true;
+}
+
 bool sema_field_visible_from(
     const SemaContext *ctx,
     SemanticTypeId tid,

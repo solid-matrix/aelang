@@ -2125,7 +2125,7 @@ static bool eval_named_expr(
 /* Evaluate a syntax expression in compile-time context.
  * When `skip_runtime_checks == true`, evaluates inside the untaken RHS of `&&` / `||`:
  * still validates names, types, const-expr formation, and static dependency cycles! */
-static bool eval_expr_impl(
+static bool eval_expr_body(
     SemaContext *ctx,
     uint32_t project_id,
     uint32_t unit_index,
@@ -2235,6 +2235,33 @@ static bool eval_expr_impl(
         sema_emit_error(ctx, SEMANTIC_ERROR_NOT_CONSTANT_EXPRESSION, project_id, unit_index, source, expr->span);
         return false;
     }
+}
+
+static bool eval_expr_impl(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const SemaNamespace *ns,
+    const Source *source,
+    const SyntaxNode *expr,
+    bool allow_reloc,
+    bool skip_runtime_checks,
+    const SemaTypeSubst *subst,
+    SemaFnCtx *fn_ctx,
+    SemaEvalVal *out_val,
+    bool *out_is_dependent
+) {
+    bool ok = eval_expr_body(
+        ctx, project_id, unit_index, ns, source, expr,
+        allow_reloc, skip_runtime_checks, subst, fn_ctx, out_val, out_is_dependent
+    );
+    if (ok && sema_tid_is_valid(out_val->type_id) &&
+        (subst == NULL || out_is_dependent != NULL || (fn_ctx != NULL && fn_ctx->is_def_check))) {
+        if (!sema_check_type_direct_dependency(ctx, project_id, unit_index, source, expr->span, out_val->type_id)) {
+            return false;
+        }
+    }
+    return ok;
 }
 
 bool sema_eval_const_expr(

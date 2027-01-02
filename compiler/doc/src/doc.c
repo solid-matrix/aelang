@@ -7,6 +7,7 @@
 
 AE_SLICE_DEFINE(DocUnitInputSlice, ae_doc_unit_input_slice, DocUnitInput)
 AE_SLICE_DEFINE(DocOverviewInputSlice, ae_doc_overview_input_slice, DocOverviewInput)
+AE_SLICE_DEFINE(DocDepMappingInputSlice, ae_doc_dep_mapping_input_slice, DocDepMappingInput)
 AE_SLICE_DEFINE(DocPackageInputSlice, ae_doc_package_input_slice, DocPackageInput)
 AE_SLICE_DEFINE(DocQuerySlice, ae_doc_query_slice, StringView)
 
@@ -250,9 +251,19 @@ static StringView decl_name(const SyntaxNode *decl) {
 /* ========================================================================= */
 /* In-memory namespace tree                                                  */
 /* ========================================================================= */
+typedef struct DocNamespace DocNamespace;
+
+typedef struct DocPackageRuntime {
+    DocNamespace *base_ns;
+    bool is_core;
+    bool is_test_dep;
+    DocDepMappingInputSlice deps;
+} DocPackageRuntime;
+
 typedef struct DocItem {
     const Source *source;
     const SyntaxNode *decl;
+    const DocNamespace *owner_ns;
     StringView name;
     StringView owner_type; /* Non-empty for associated let/func */
     StringView doc_body;
@@ -283,14 +294,19 @@ typedef struct DocTypeGroup {
     DocItemVec assoc_funcs;
 } DocTypeGroup;
 
-typedef struct DocNamespace DocNamespace;
 struct DocNamespace {
     char *segment;      /* Single segment name ("" for root, "ds", "windows", ...) */
     char *full_display; /* Qualified display path ("" for root, "ds", "os::windows", ...) */
     bool is_dep_root;   /* Direct external dependency root under root_ns */
     bool is_test_dep;   /* Belongs to a when = { test = true } dependency */
     bool visible;       /* Computed during finalize: non-empty or is_dep_root */
+    const DocPackageRuntime *pkg;
     StringView overview_text;
+
+    /* All non-@test, non-associated top-level decl names (public + internal) for scope lookup */
+    StringView *all_decl_names;
+    size_t all_decl_name_count;
+    size_t all_decl_name_cap;
 
     DocTypeGroup *types;
     size_t type_count;
@@ -305,6 +321,42 @@ struct DocNamespace {
     size_t child_count;
     size_t child_cap;
 };
+
+static void ns_push_all_decl_name(DocNamespace *ns, StringView name) {
+    if (name.length == 0u || name.data == NULL) return;
+    for (size_t i = 0u; i < ns->all_decl_name_count; ++i) {
+        if (ae_string_view_equal(ns->all_decl_names[i], name)) return;
+    }
+    if (ns->all_decl_name_count == ns->all_decl_name_cap) {
+        size_t ncap = (ns->all_decl_name_cap == 0u) ? 8u : (ns->all_decl_name_cap * 2u);
+        StringView *nd = (StringView *)ae_malloc(ncap * sizeof(StringView));
+        if (ns->all_decl_name_count > 0u) {
+            memcpy(nd, ns->all_decl_names, ns->all_decl_name_count * sizeof(StringView));
+        }
+        ae_free(ns->all_decl_names);
+        ns->all_decl_names = nd;
+        ns->all_decl_name_cap = ncap;
+    }
+    ns->all_decl_names[ns->all_decl_name_count++] = name;
+}
+
+static bool ns_has_any_decl_name(const DocNamespace *ns, StringView name) {
+    if (ns == NULL) return false;
+    for (size_t i = 0u; i < ns->all_decl_name_count; ++i) {
+        if (ae_string_view_equal(ns->all_decl_names[i], name)) return true;
+    }
+    return false;
+}
+
+static bool ns_has_own_child_ns(const DocNamespace *base, bool is_core, StringView seg) {
+    if (base == NULL) return false;
+    for (size_t i = 0u; i < base->child_count; ++i) {
+        const DocNamespace *ch = base->children[i];
+        if (is_core && ch->is_dep_root) continue;
+        if (ae_string_view_equal(ae_string_view_from_cstr(ch->segment), seg)) return true;
+    }
+    return false;
+}
 
 static DocTypeGroup *ns_push_type(DocNamespace *ns, DocItem item, bool is_primitive) {
     if (ns->type_count == ns->type_cap) {
@@ -327,12 +379,14 @@ static DocNamespace *ns_find_or_create_child(
     DocNamespace *parent,
     StringView seg,
     bool is_dep_root,
-    bool is_test_dep
+    bool is_test_dep,
+    const DocPackageRuntime *pkg
 ) {
     for (size_t i = 0u; i < parent->child_count; ++i) {
         DocNamespace *ch = parent->children[i];
         if (ae_string_view_equal(ae_string_view_from_cstr(ch->segment), seg)) {
             if (is_dep_root) ch->is_dep_root = true;
+            if (ch->pkg == NULL && pkg != NULL) ch->pkg = pkg;
             return ch;
         }
     }
@@ -362,6 +416,7 @@ static DocNamespace *ns_find_or_create_child(
     }
     ch->is_dep_root = is_dep_root;
     ch->is_test_dep = is_test_dep;
+    ch->pkg = pkg;
     parent->children[parent->child_count++] = ch;
     return ch;
 }
@@ -370,7 +425,8 @@ static DocNamespace *ns_walk_rel_dir(
     Arena *arena,
     DocNamespace *base,
     StringView ns_rel,
-    bool is_test_dep
+    bool is_test_dep,
+    const DocPackageRuntime *pkg
 ) {
     DocNamespace *cur = base;
     size_t pos = 0u;
@@ -380,7 +436,7 @@ static DocNamespace *ns_walk_rel_dir(
         size_t start = pos;
         while (pos < ns_rel.length && ns_rel.data[pos] != '/') ++pos;
         StringView seg = {ns_rel.data + start, pos - start};
-        cur = ns_find_or_create_child(arena, cur, seg, false, is_test_dep);
+        cur = ns_find_or_create_child(arena, cur, seg, false, is_test_dep, pkg);
     }
     return cur;
 }
@@ -400,6 +456,7 @@ static StringView extract_ns_rel_dir(StringView rel_path) {
 }
 
 static void ns_free_recursive(DocNamespace *ns) {
+    ae_free(ns->all_decl_names);
     for (size_t i = 0u; i < ns->type_count; ++i) {
         ae_free(ns->types[i].assoc_lets.data);
         ae_free(ns->types[i].assoc_funcs.data);
@@ -710,14 +767,209 @@ static void render_indented_overview(DocBuf *b, StringView md) {
     }
 }
 
+typedef struct DocQueryNotes {
+    const DocDepMappingInput **missing_deps;
+    size_t missing_count;
+    size_t missing_cap;
+    const DocDepMappingInput **test_only_deps;
+    size_t test_only_count;
+    size_t test_only_cap;
+} DocQueryNotes;
+
+static void notes_free(DocQueryNotes *n) {
+    ae_free(n->missing_deps);
+    ae_free(n->test_only_deps);
+    memset(n, 0, sizeof(*n));
+}
+
+static void notes_push_unique_missing(DocQueryNotes *n, const DocDepMappingInput *dm) {
+    if (n == NULL || dm == NULL) return;
+    for (size_t i = 0u; i < n->missing_count; ++i) {
+        if (ae_string_view_equal(n->missing_deps[i]->dep_key_in_pkg, dm->dep_key_in_pkg)) return;
+    }
+    if (n->missing_count == n->missing_cap) {
+        size_t ncap = (n->missing_cap == 0u) ? 4u : (n->missing_cap * 2u);
+        const DocDepMappingInput **nl = (const DocDepMappingInput **)ae_malloc(ncap * sizeof(const DocDepMappingInput *));
+        if (n->missing_count > 0u) memcpy(nl, n->missing_deps, n->missing_count * sizeof(const DocDepMappingInput *));
+        ae_free(n->missing_deps);
+        n->missing_deps = nl;
+        n->missing_cap = ncap;
+    }
+    n->missing_deps[n->missing_count++] = dm;
+}
+
+static void notes_push_unique_test_only(DocQueryNotes *n, const DocDepMappingInput *dm) {
+    if (n == NULL || dm == NULL) return;
+    for (size_t i = 0u; i < n->test_only_count; ++i) {
+        if (ae_string_view_equal(n->test_only_deps[i]->entry_dep_key, dm->entry_dep_key)) return;
+    }
+    if (n->test_only_count == n->test_only_cap) {
+        size_t ncap = (n->test_only_cap == 0u) ? 4u : (n->test_only_cap * 2u);
+        const DocDepMappingInput **nl = (const DocDepMappingInput **)ae_malloc(ncap * sizeof(const DocDepMappingInput *));
+        if (n->test_only_count > 0u) memcpy(nl, n->test_only_deps, n->test_only_count * sizeof(const DocDepMappingInput *));
+        ae_free(n->test_only_deps);
+        n->test_only_deps = nl;
+        n->test_only_cap = ncap;
+    }
+    n->test_only_deps[n->test_only_count++] = dm;
+}
+
+static void render_query_notes(DocBuf *b, const DocQueryNotes *notes) {
+    if (notes == NULL) return;
+    for (size_t i = 0u; i < notes->missing_count; ++i) {
+        const DocDepMappingInput *dm = notes->missing_deps[i];
+        db_puts(b, "// missing direct dependency <dep:");
+        db_put_sv(b, dm->dep_key_in_pkg);
+        db_putc(b, '>');
+        if (dm->missing_dep_hint.length > 0u) {
+            db_puts(b, ": ");
+            db_put_sv(b, dm->missing_dep_hint);
+        }
+        db_putc(b, '\n');
+    }
+    for (size_t i = 0u; i < notes->test_only_count; ++i) {
+        const DocDepMappingInput *dm = notes->test_only_deps[i];
+        db_puts(b, "// note: direct dependency '");
+        db_put_sv(b, dm->entry_dep_key);
+        db_puts(b, "' is test-only (when = { test = true })\n");
+    }
+}
+
+typedef struct DocRewriteCtx {
+    Arena *scratch;
+    const DocNamespace *ns;
+    const StringView *gparams;
+    size_t gparam_count;
+    DocQueryNotes *notes;
+} DocRewriteCtx;
+
+static FmtNamedRewriteResult doc_named_rewriter(void *user_ctx, const SyntaxNamed *named) {
+    FmtNamedRewriteResult no_rw = {false, {NULL, 0u}, 0u};
+    const DocRewriteCtx *rctx = (const DocRewriteCtx *)user_ctx;
+    if (rctx == NULL || named == NULL || named->segments.count == 0u) return no_rw;
+
+    const SyntaxNameSegment *first = (const SyntaxNameSegment *)named->segments.data[0];
+    StringView seg0 = first->identifier->value;
+
+    /* 1. Enclosing declaration generic parameters (type or const param) */
+    for (size_t i = 0u; i < rctx->gparam_count; ++i) {
+        if (ae_string_view_equal(rctx->gparams[i], seg0)) {
+            return no_rw;
+        }
+    }
+
+    const DocNamespace *ns = rctx->ns;
+    const DocPackageRuntime *pkg = (ns != NULL) ? ns->pkg : NULL;
+    if (ns == NULL || pkg == NULL) return no_rw;
+
+    /* 2. Current namespace direct declarations (NOT child sub-namespaces) */
+    if (ns_has_any_decl_name(ns, seg0)) {
+        if (ns->full_display[0] != '\0') {
+            return (FmtNamedRewriteResult){true, ae_string_view_from_cstr(ns->full_display), 0u};
+        }
+        return no_rw;
+    }
+
+    /* 3. Package root table: own root decls, own root sub-namespaces, own direct dep keys */
+    const DocNamespace *base = pkg->base_ns;
+    if (ns_has_any_decl_name(base, seg0) || ns_has_own_child_ns(base, pkg->is_core, seg0)) {
+        if (base->full_display[0] != '\0') {
+            return (FmtNamedRewriteResult){true, ae_string_view_from_cstr(base->full_display), 0u};
+        }
+        return no_rw;
+    }
+
+    if (!pkg->is_core && named->segments.count > 1u) {
+        for (size_t i = 0u; i < pkg->deps.count; ++i) {
+            const DocDepMappingInput *dm = &pkg->deps.data[i];
+            if (ae_string_view_equal(dm->dep_key_in_pkg, seg0)) {
+                if (dm->entry_dep_key.length > 0u) {
+                    if (!pkg->is_test_dep && dm->entry_dep_is_test_only) {
+                        notes_push_unique_test_only(rctx->notes, dm);
+                    }
+                    return (FmtNamedRewriteResult){true, dm->entry_dep_key, 1u};
+                }
+                notes_push_unique_missing(rctx->notes, dm);
+                size_t dlen = dm->dep_key_in_pkg.length;
+                char *tag = (char *)ae_arena_calloc(rctx->scratch, dlen + 7u, 1u);
+                memcpy(tag, "<dep:", 5u);
+                memcpy(tag + 5u, dm->dep_key_in_pkg.data, dlen);
+                tag[5u + dlen] = '>';
+                return (FmtNamedRewriteResult){true, (StringView){(const uint8_t *)tag, dlen + 6u}, 1u};
+            }
+        }
+    }
+
+    /* 4. Core mounted root symbol or sub-namespace -> unchanged in entry project perspective */
+    return no_rw;
+}
+
+static size_t collect_decl_gparams(
+    Arena *scratch,
+    const SyntaxNode *decl,
+    StringView **out_names
+) {
+    *out_names = NULL;
+    if (decl == NULL) return 0u;
+
+    SyntaxNodeSlice gparams = {NULL, 0u};
+    SyntaxNodeSlice assoc_names = {NULL, 0u};
+
+    switch (decl->kind) {
+    case SYNTAX_KIND_STRUCT_DECL:
+        gparams = ((const SyntaxStructDecl *)decl)->generic_parameters;
+        break;
+    case SYNTAX_KIND_UNION_DECL:
+        gparams = ((const SyntaxUnionDecl *)decl)->generic_parameters;
+        break;
+    case SYNTAX_KIND_VARIANT_DECL:
+        gparams = ((const SyntaxVariantDecl *)decl)->generic_parameters;
+        break;
+    case SYNTAX_KIND_LET_DECL: {
+        const SyntaxLetDecl *ld = (const SyntaxLetDecl *)decl;
+        if (ld->associated != NULL) assoc_names = ld->associated->generic_names;
+        break;
+    }
+    case SYNTAX_KIND_FUNC_DECL: {
+        const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
+        if (fd->associated != NULL) assoc_names = fd->associated->generic_names;
+        gparams = fd->generic_parameters;
+        break;
+    }
+    default:
+        break;
+    }
+
+    size_t total = assoc_names.count + gparams.count;
+    if (total == 0u) return 0u;
+    StringView *arr = (StringView *)ae_arena_calloc(scratch, total, sizeof(StringView));
+    size_t idx = 0u;
+    for (size_t i = 0u; i < assoc_names.count; ++i) {
+        const SyntaxIdentifier *id = (const SyntaxIdentifier *)assoc_names.data[i];
+        arr[idx++] = id->value;
+    }
+    for (size_t i = 0u; i < gparams.count; ++i) {
+        const SyntaxGenericParameter *gp = (const SyntaxGenericParameter *)gparams.data[i];
+        arr[idx++] = gp->name->value;
+    }
+    *out_names = arr;
+    return idx;
+}
+
 static void render_single_decl(
     Arena *scratch,
     DocBuf *b,
     const DocItem *item,
-    bool header_only
+    bool header_only,
+    DocQueryNotes *notes
 ) {
     render_doc_comment(b, item->doc_body);
-    StringView sig = ae_fmt_decl_signature(item->source, item->decl, header_only, scratch);
+    StringView *gparams = NULL;
+    size_t gparam_cnt = collect_decl_gparams(scratch, item->decl, &gparams);
+    DocRewriteCtx rctx = {scratch, item->owner_ns, gparams, gparam_cnt, notes};
+    StringView sig = ae_fmt_decl_signature_ex(
+        item->source, item->decl, header_only, doc_named_rewriter, &rctx, scratch
+    );
     db_put_sv(b, sig);
     db_putc(b, '\n');
 }
@@ -726,7 +978,8 @@ static void render_namespace_content(
     Arena *scratch,
     DocBuf *b,
     const DocNamespace *ns,
-    bool is_root
+    bool is_root,
+    DocQueryNotes *notes
 ) {
     bool wrote_any = false;
 
@@ -765,21 +1018,21 @@ static void render_namespace_content(
         const DocTypeGroup *tg = &ns->types[i];
         if (tg->is_primitive) continue;
         if (wrote_any) db_putc(b, '\n');
-        render_single_decl(scratch, b, &tg->type_item, true);
+        render_single_decl(scratch, b, &tg->type_item, true, notes);
         wrote_any = true;
     }
 
     /* 4. Non-associated @public functions (full /// + full signature) */
     for (size_t i = 0u; i < ns->free_funcs.count; ++i) {
         if (wrote_any) db_putc(b, '\n');
-        render_single_decl(scratch, b, &ns->free_funcs.data[i], false);
+        render_single_decl(scratch, b, &ns->free_funcs.data[i], false, notes);
         wrote_any = true;
     }
 
     /* 5. Non-associated @public lets (full /// + type declaration) */
     for (size_t i = 0u; i < ns->free_lets.count; ++i) {
         if (wrote_any) db_putc(b, '\n');
-        render_single_decl(scratch, b, &ns->free_lets.data[i], false);
+        render_single_decl(scratch, b, &ns->free_lets.data[i], false, notes);
         wrote_any = true;
     }
 
@@ -802,24 +1055,25 @@ static void render_namespace_content(
 static void render_type_content(
     Arena *scratch,
     DocBuf *b,
-    const DocTypeGroup *tg
+    const DocTypeGroup *tg,
+    DocQueryNotes *notes
 ) {
     bool wrote_any = false;
 
     if (!tg->is_primitive) {
-        render_single_decl(scratch, b, &tg->type_item, false);
+        render_single_decl(scratch, b, &tg->type_item, false, notes);
         wrote_any = true;
     }
 
     for (size_t i = 0u; i < tg->assoc_lets.count; ++i) {
         if (wrote_any) db_putc(b, '\n');
-        render_single_decl(scratch, b, &tg->assoc_lets.data[i], false);
+        render_single_decl(scratch, b, &tg->assoc_lets.data[i], false, notes);
         wrote_any = true;
     }
 
     for (size_t i = 0u; i < tg->assoc_funcs.count; ++i) {
         if (wrote_any) db_putc(b, '\n');
-        render_single_decl(scratch, b, &tg->assoc_funcs.data[i], false);
+        render_single_decl(scratch, b, &tg->assoc_funcs.data[i], false, notes);
         wrote_any = true;
     }
 }
@@ -856,21 +1110,33 @@ DocQueryResult ae_doc_query(
     root_ns->segment = doc_arena_strdup(scratch, "");
     root_ns->full_display = doc_arena_strdup(scratch, "");
 
+    DocPackageRuntime *pkg_rts = (packages.count > 0u)
+                                     ? (DocPackageRuntime *)ae_arena_calloc(scratch, packages.count, sizeof(DocPackageRuntime))
+                                     : NULL;
+
     /* 1. Build unified namespace tree (core at root + external deps under dep_key) */
     for (size_t p = 0u; p < packages.count; ++p) {
         const DocPackageInput *pkg = &packages.data[p];
+        DocPackageRuntime *rt = &pkg_rts[p];
+        rt->is_core = pkg->is_core;
+        rt->is_test_dep = pkg->is_test_dep;
+        rt->deps = pkg->deps;
+
         DocNamespace *base_ns = root_ns;
         if (!pkg->is_core) {
             if (pkg->dep_key.length == 0u || pkg->dep_key.data == NULL) continue;
-            base_ns = ns_find_or_create_child(scratch, root_ns, pkg->dep_key, true, pkg->is_test_dep);
+            base_ns = ns_find_or_create_child(scratch, root_ns, pkg->dep_key, true, pkg->is_test_dep, rt);
+        } else {
+            root_ns->pkg = rt;
         }
+        rt->base_ns = base_ns;
 
         for (size_t u = 0u; u < pkg->units.count; ++u) {
             const DocUnitInput *unit = &pkg->units.data[u];
             if (unit->source == NULL || unit->ast == NULL) continue;
 
             StringView ns_rel = extract_ns_rel_dir(unit->rel_path);
-            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, ns_rel, pkg->is_test_dep);
+            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, ns_rel, pkg->is_test_dep, rt);
 
             size_t dcnt = unit->ast->declarations.count;
             StringView *decl_docs = (dcnt > 0u)
@@ -882,13 +1148,27 @@ DocQueryResult ae_doc_query(
                 const SyntaxNode *decl = unit->ast->declarations.data[k];
                 SyntaxNodeSlice anns = decl_annotations(decl);
                 if (decl_has_annotation(anns, "test")) continue;
+
+                /* Record every non-associated top-level decl name (public + internal) for scope lookup */
+                bool is_assoc = false;
+                if (decl->kind == SYNTAX_KIND_LET_DECL && ((const SyntaxLetDecl *)decl)->associated != NULL) {
+                    is_assoc = true;
+                } else if (decl->kind == SYNTAX_KIND_FUNC_DECL && ((const SyntaxFuncDecl *)decl)->associated != NULL) {
+                    is_assoc = true;
+                }
+                StringView dname = decl_name(decl);
+                if (!is_assoc) {
+                    ns_push_all_decl_name(ns, dname);
+                }
+
                 if (!decl_has_annotation(anns, "public")) continue;
 
                 DocItem item;
                 memset(&item, 0, sizeof(item));
                 item.source = unit->source;
                 item.decl = decl;
-                item.name = decl_name(decl);
+                item.owner_ns = ns;
+                item.name = dname;
                 item.doc_body = decl_docs[k];
 
                 switch (decl->kind) {
@@ -932,7 +1212,7 @@ DocQueryResult ae_doc_query(
             if (pkg->is_core && oi->ns_rel.length == 0u) continue;
             StringView norm = normalize_doc_bytes(scratch, oi->text.data, oi->text.length);
             if (norm.length == 0u) continue;
-            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, oi->ns_rel, pkg->is_test_dep);
+            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, oi->ns_rel, pkg->is_test_dep, rt);
             ns->overview_text = norm;
         }
     }
@@ -943,7 +1223,11 @@ DocQueryResult ae_doc_query(
     DocBuf out = {NULL, 0u, 0u};
 
     if (queries.count == 0u) {
-        render_namespace_content(scratch, &out, root_ns, true);
+        DocQueryNotes notes;
+        memset(&notes, 0, sizeof(notes));
+        render_namespace_content(scratch, &out, root_ns, true, &notes);
+        render_query_notes(&out, &notes);
+        notes_free(&notes);
     } else {
         for (size_t i = 0u; i < queries.count; ++i) {
             if (i > 0u) db_putc(&out, '\n');
@@ -964,20 +1248,24 @@ DocQueryResult ae_doc_query(
             db_puts(&out, target_kind_label(tgt.kind));
             db_puts(&out, ") ===\n");
 
+            DocQueryNotes notes;
+            memset(&notes, 0, sizeof(notes));
             switch (tgt.kind) {
             case DOC_TARGET_NAMESPACE:
-                render_namespace_content(scratch, &out, tgt.ns, false);
+                render_namespace_content(scratch, &out, tgt.ns, false, &notes);
                 break;
             case DOC_TARGET_TYPE:
-                render_type_content(scratch, &out, tgt.type_group);
+                render_type_content(scratch, &out, tgt.type_group, &notes);
                 break;
             case DOC_TARGET_FUNC:
             case DOC_TARGET_VALUE:
-                render_single_decl(scratch, &out, tgt.item, false);
+                render_single_decl(scratch, &out, tgt.item, false, &notes);
                 break;
             default:
                 break;
             }
+            render_query_notes(&out, &notes);
+            notes_free(&notes);
         }
     }
 

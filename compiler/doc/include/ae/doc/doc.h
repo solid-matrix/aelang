@@ -21,8 +21,16 @@ typedef struct DocOverviewInput {
     StringView text;     /* Raw UTF-8 bytes of <ns>/doc.txt */
 } DocOverviewInput;
 
+typedef struct DocDepMappingInput {
+    StringView dep_key_in_pkg;   /* Dependency key declared in this package (e.g. "c1") */
+    StringView entry_dep_key;    /* Matching direct dependency key in entry project (e.g. "c2"), or empty if absent */
+    bool entry_dep_is_test_only; /* True iff matched entry dep is test-only while this pkg is non-test */
+    StringView missing_dep_hint; /* Hint when absent, e.g. `repo = "ae/c"` or `path = "../c"` */
+} DocDepMappingInput;
+
 AE_SLICE_DECLARE(DocUnitInputSlice, ae_doc_unit_input_slice, DocUnitInput);
 AE_SLICE_DECLARE(DocOverviewInputSlice, ae_doc_overview_input_slice, DocOverviewInput);
+AE_SLICE_DECLARE(DocDepMappingInputSlice, ae_doc_dep_mapping_input_slice, DocDepMappingInput);
 
 typedef struct DocPackageInput {
     StringView dep_key;              /* Empty "" for implicit core; dependency key for external deps */
@@ -30,6 +38,7 @@ typedef struct DocPackageInput {
     bool is_test_dep;                /* True iff activated only via when = { test = true } */
     DocUnitInputSlice units;         /* Selected [source] units for current target/mode */
     DocOverviewInputSlice overviews; /* Optional <ns>/doc.txt files (ignored for core root) */
+    DocDepMappingInputSlice deps;    /* Package's direct dependencies mapped into entry project's namespace */
 } DocPackageInput;
 
 AE_SLICE_DECLARE(DocPackageInputSlice, ae_doc_package_input_slice, DocPackageInput);

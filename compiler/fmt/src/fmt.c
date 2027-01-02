@@ -71,6 +71,9 @@ typedef struct FmtCtx {
     size_t comment_count;
     size_t comment_idx;
 
+    FmtNamedRewriteFn named_rewriter;
+    void *named_rewriter_ctx;
+
     FmtBuf out;
 } FmtCtx;
 
@@ -418,10 +421,21 @@ static void fmt_name_segment(FmtCtx *f, const SyntaxNameSegment *seg, uint32_t i
 }
 
 static void fmt_named(FmtCtx *f, const SyntaxNamed *named, uint32_t indent) {
-    for (size_t i = 0u; i < named->segments.count; ++i) {
-        if (i > 0u) buf_puts(&f->out, "::");
+    size_t start_seg = 0u;
+    bool emitted_any = false;
+    if (f->named_rewriter != NULL) {
+        FmtNamedRewriteResult rw = f->named_rewriter(f->named_rewriter_ctx, named);
+        if (rw.rewrite && rw.prefix.length > 0u) {
+            buf_put_sv(&f->out, rw.prefix);
+            emitted_any = true;
+            start_seg = (rw.skip_segments <= named->segments.count) ? rw.skip_segments : named->segments.count;
+        }
+    }
+    for (size_t i = start_seg; i < named->segments.count; ++i) {
+        if (emitted_any || i > start_seg) buf_puts(&f->out, "::");
         const SyntaxNameSegment *seg = (const SyntaxNameSegment *)named->segments.data[i];
         fmt_name_segment(f, seg, indent);
+        emitted_any = true;
     }
 }
 
@@ -1247,8 +1261,11 @@ static void fmt_node(FmtCtx *f, const SyntaxNode *node, uint32_t indent) {
         fmt_inline_annotations(f, em->annotations, em->name->header.span.begin, indent);
         buf_put_sv(&f->out, em->name->value);
         if (em->value != NULL) {
+            FmtNamedRewriteFn saved_rw = f->named_rewriter;
+            f->named_rewriter = NULL;
             buf_puts(&f->out, " = ");
             fmt_expr(f, em->value, indent, indent + 1u, false);
+            f->named_rewriter = saved_rw;
         }
         break;
     }
@@ -1462,10 +1479,12 @@ static void fmt_doc_func_annotations(FmtCtx *f, SyntaxNodeSlice anns) {
     if (emitted) buf_putc(&f->out, '\n');
 }
 
-StringView ae_fmt_decl_signature(
+StringView ae_fmt_decl_signature_ex(
     const Source *source,
     const SyntaxNode *decl,
     bool header_only,
+    FmtNamedRewriteFn named_rewriter,
+    void *named_rewriter_ctx,
     Arena *result_arena
 ) {
     if (source == NULL || decl == NULL || result_arena == NULL) {
@@ -1480,6 +1499,8 @@ StringView ae_fmt_decl_signature(
     ctx.scratch = scratch;
     ctx.line_starts = source->line_starts;
     ctx.line_count = source->line_count;
+    ctx.named_rewriter = named_rewriter;
+    ctx.named_rewriter_ctx = named_rewriter_ctx;
     /* Intentionally leave comments empty so no source comments leak into doc signatures */
 
     switch (decl->kind) {
@@ -1640,4 +1661,13 @@ StringView ae_fmt_decl_signature(
     ae_free(ctx.out.data);
     ae_arena_destroy(scratch);
     return out;
+}
+
+StringView ae_fmt_decl_signature(
+    const Source *source,
+    const SyntaxNode *decl,
+    bool header_only,
+    Arena *result_arena
+) {
+    return ae_fmt_decl_signature_ex(source, decl, header_only, NULL, NULL, result_arena);
 }

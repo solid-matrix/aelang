@@ -805,6 +805,19 @@ bool sema_check_public_type_exposure(
     Span span,
     SemanticTypeId tid
 );
+bool sema_project_can_access_project(
+    const SemaContext *ctx,
+    uint32_t from_project_id,
+    uint32_t target_project_id
+);
+bool sema_check_type_direct_dependency(
+    SemaContext *ctx,
+    uint32_t project_id,
+    uint32_t unit_index,
+    const Source *source,
+    Span span,
+    SemanticTypeId tid
+);
 bool sema_field_visible_from(
     const SemaContext *ctx,
     SemanticTypeId tid,

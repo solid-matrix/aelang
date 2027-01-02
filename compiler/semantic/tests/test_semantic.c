@@ -423,8 +423,11 @@ static void test_semantic_api_02_preconditions_death(void) {
 /* ========================================================================= */
 static void test_semantic_ns_01_namespaces_core_mount_visibility(void) {
     /* Core has a private subns "secret" (NOT mounted) and public subns "pubns" (mounted).
-       Dep2 exposes HiddenType; Dep1 returns HiddenType value; App depends ONLY on Dep1:
-       App can read public field of HiddenType value, cannot read internal field (103), cannot name HiddenType (102). */
+       Dep2 exposes HiddenType; Dep1 returns HiddenType value & exposes Wrap with @internal HiddenType.
+       App depends ONLY on Dep1:
+       - App can use Dep1's own types even if they hold @internal Dep2 fields;
+       - App CANNOT call d1::get() returning Dep2::HiddenType without directly depending on Dep2 (109);
+       - App CANNOT call @internal func in Dep1 (103) or name d2::HiddenType (102). */
     SourceManager *sm = ae_source_manager_create();
     Arena *ast = ae_arena_create();
     Arena *out = ae_arena_create();
@@ -438,12 +441,17 @@ static void test_semantic_ns_01_namespaces_core_mount_visibility(void) {
         {"t.ae", "@public struct HiddenType { @public x: i32, @internal y: i32 }\n@public func make(): HiddenType { return HiddenType{ x = 3, y = 4 }; }\n", false},
     };
     TestUnitSpec dep1_u[1] = {
-        {"a.ae", "@public func get(): d2::HiddenType { return d2::make(); }\n@internal func hidden_fn(): i32 { return 1; }\n", false},
+        {"a.ae",
+         "@public struct OpaqueWrap { @public n: i32, @internal h: d2::HiddenType }\n"
+         "@public func make_wrap(): OpaqueWrap { return OpaqueWrap{ n = 5, h = d2::make() }; }\n"
+         "@public func get(): d2::HiddenType { return d2::make(); }\n"
+         "@internal func hidden_fn(): i32 { return 1; }\n",
+         false},
     };
     TestUnitSpec app_u[2] = {
         {"math/ops.ae",
          "let secret: i32 = 99;\n" /* Legal: core::secret has no public descendant so NOT mounted! */
-         "func calc(): i32 { let h: i32 = d1::get().x; return h + pubns::PUB_CORE + secret; }\n",
+         "func calc(): i32 { let h: i32 = d1::make_wrap().n; return h + pubns::PUB_CORE + secret; }\n",
          false},
         {"math/ops_test.ae",
          "func test_it(): i32 { return calc(); }\n", /* Shares namespace math with production unit */
@@ -463,18 +471,23 @@ static void test_semantic_ns_01_namespaces_core_mount_visibility(void) {
     SemanticAnalyzeResult r = run_projects(sm, ast, out, projs, 4, topts);
     assert_ok_res(r, "NS-01 valid");
 
-    /* Negative 1: reading @internal field on non-transitive type -> 103 */
-    TestUnitSpec app_bad_field[1] = {{"main.ae", "func f(): i32 { return d1::get().y; }\n", false}};
-    projs[3].units = app_bad_field;
+    /* Negative 1: calling d1::get() returning non-direct dep2::HiddenType -> 109 */
+    TestUnitSpec app_bad_dep[1] = {{"main.ae", "func f(): i32 { return d1::get().x; }\n", false}};
+    projs[3].units = app_bad_dep;
     projs[3].unit_count = 1;
+    assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "NS-01 missing direct dep");
+
+    /* Negative 2: reading @internal field on d1::OpaqueWrap -> 103 */
+    TestUnitSpec app_bad_field[1] = {{"main.ae", "func f() { let _ = d1::make_wrap().h; }\n", false}};
+    projs[3].units = app_bad_field;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "NS-01 internal field");
 
-    /* Negative 2: calling @internal func in dep1 -> 103 */
+    /* Negative 3: calling @internal func in dep1 -> 103 */
     TestUnitSpec app_bad_fn[1] = {{"main.ae", "func f(): i32 { return d1::hidden_fn(); }\n", false}};
     projs[3].units = app_bad_fn;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "NS-01 internal fn");
 
-    /* Negative 3: directly naming non-transitive dep2 -> 102 */
+    /* Negative 4: directly naming non-transitive dep2 -> 102 */
     TestUnitSpec app_bad_nt[1] = {{"main.ae", "func f(): d2::HiddenType { return d1::get(); }\n", false}};
     projs[3].units = app_bad_nt;
     assert_err_res(run_projects(sm, ast, out, projs, 4, default_opts()), SEMANTIC_ERROR_UNRESOLVED_NAME, "NS-01 non-transitive name");
@@ -2695,8 +2708,11 @@ static void test_semantic_edge_comprehensive_pass(void) {
         assert_err_res(run_single_app(sm, ast, out, "func f() { defer { defer {} } }\n", opts), SEMANTIC_ERROR_INVALID_DEFER_STATEMENT, "nested defer");
     }
 
-    /* 4. Cross-project non-transitive type access (app -> service -> model):
-     * S-08.2: .field, ->method(), match/is/as ::Case, and type-omitted local let all work orthogonally */
+    /* 4. Cross-project direct dependency requirement (app -> service -> model):
+     * - Without direct dependency on model, using service::create(), accessing wrap.item,
+     *   binding variant payload of type model::Item, or const-eval of model::Item all fail with 109.
+     * - Unaccessed public/internal fields & generic passthrough of app's own direct deps succeed.
+     * - Adding model under a different key (m2) makes all operations and explicit m2::Item work! */
     {
         TestUnitSpec core_u[1] = {{"core.ae", kMinimalCoreSource, false}};
         TestUnitSpec model_u[1] = {{
@@ -2704,48 +2720,118 @@ static void test_semantic_edge_comprehensive_pass(void) {
             "@public struct Item { @public id: u32, @internal secret: u32 }\n"
             "@public func Item::get_id(self: Item): u32 { return self.id; }\n"
             "@public variant Tag: u8 { None, Val: u32 }\n"
+            "@public let CONST_ITEM: Item = Item{ id = 11u32, secret = 12u32 };\n"
             "@public func make(): Item { return Item{ id = 7u32, secret = 9u32 }; }\n"
             "@public func make_tag(): Tag { return Tag::Val{ 3u32 }; }\n",
             false
         }};
         TestUnitSpec svc_u[1] = {{
             "service.ae",
+            "@public struct Wrap { @public count: u32, @public item: model::Item, @internal secret_item: model::Item }\n"
+            "@public variant Holder: u8 { Empty, HasItem: model::Item }\n"
+            "@public let SVC_CONST: model::Item = model::CONST_ITEM;\n"
+            "@public func Wrap::get_item(self: Wrap): model::Item { return self.item; }\n"
+            "@public func make_wrap(): Wrap { return Wrap{ count = 4u32, item = model::make(), secret_item = model::make() }; }\n"
+            "@public func make_holder(): Holder { return Holder::HasItem{ model::make() }; }\n"
             "@public func create(): model::Item { return model::make(); }\n"
             "@public func consume(x: model::Item): u32 { return x.id; }\n"
-            "@public func create_tag(): model::Tag { return model::make_tag(); }\n",
+            "@public func create_tag(): model::Tag { return model::make_tag(); }\n"
+            "@public func identity$[T](x: T): T { return x; }\n",
             false
         }};
-        TestUnitSpec app_ok_u[1] = {{
-            "main.ae",
-            "func run(): u32 {\n"
-            "    let item = service::create();\n"
-            "    let id: u32 = item.id;\n"
-            "    let mid: u32 = item->get_id();\n"
-            "    let tag = service::create_tag();\n"
-            "    let acc = var 0u32;\n"
-            "    match (tag) ::Val as v { set acc = v; } ::None {}\n"
-            "    if (tag is ::Val) { set acc = *acc + 1u32; }\n"
-            "    return service::consume(item) + id + mid + *acc;\n"
-            "}\n",
+        TestUnitSpec extra_u[1] = {{
+            "extra.ae",
+            "@public struct Extra { @public v: u32 }\n",
             false
         }};
         SemanticProjectDepInput svc_deps[1] = {{AE_STRING_VIEW_LIT("model"), 1}};
-        SemanticProjectDepInput app_deps[1] = {{AE_STRING_VIEW_LIT("service"), 2}};
-        TestProjectSpec projs[4];
+        SemanticProjectDepInput app_deps_no_model[2] = {
+            {AE_STRING_VIEW_LIT("service"), 2},
+            {AE_STRING_VIEW_LIT("extra"), 3},
+        };
+        SemanticProjectDepInput app_deps_with_m2[3] = {
+            {AE_STRING_VIEW_LIT("service"), 2},
+            {AE_STRING_VIEW_LIT("extra"), 3},
+            {AE_STRING_VIEW_LIT("m2"), 1},
+        };
+        TestProjectSpec projs[5];
         memset(projs, 0, sizeof(projs));
         projs[0].project_key = "core"; projs[0].is_core = true; projs[0].units = core_u; projs[0].unit_count = 1;
         projs[1].project_key = "model"; projs[1].units = model_u; projs[1].unit_count = 1;
         projs[2].project_key = "service"; projs[2].deps = svc_deps; projs[2].dep_count = 1; projs[2].units = svc_u; projs[2].unit_count = 1;
-        projs[3].project_key = "app"; projs[3].is_entry = true; projs[3].deps = app_deps; projs[3].dep_count = 1; projs[3].units = app_ok_u; projs[3].unit_count = 1;
-        assert_ok_res(run_projects(sm, ast, out, projs, 4, opts), "non-transitive pub field/method/variant ok");
+        projs[3].project_key = "extra"; projs[3].units = extra_u; projs[3].unit_count = 1;
+        projs[4].project_key = "app"; projs[4].is_entry = true; projs[4].deps = app_deps_no_model; projs[4].dep_count = 2; projs[4].unit_count = 1;
+
+        /* 4a. Without direct dep on model: untouched wrap fields, non-binding match, and generic passthrough of extra::Extra are OK */
+        TestUnitSpec app_no_touch[1] = {{
+            "main.ae",
+            "func run(): u32 {\n"
+            "    let w = service::make_wrap();\n"
+            "    let h = service::make_holder();\n"
+            "    let e = service::identity$[extra::Extra](extra::Extra{ v = 2u32 });\n"
+            "    let acc = var 0u32;\n"
+            "    match (h) ::Empty { set acc = 1u32; } else { set acc = 2u32; }\n"
+            "    return w.count + e.v + *acc;\n"
+            "}\n",
+            false
+        }};
+        projs[4].units = app_no_touch;
+        assert_ok_res(run_projects(sm, ast, out, projs, 5, opts), "no-touch wrap + generic passthrough ok");
+
+        /* 4b. Calling function returning model::Item without direct dep -> 109 */
+        TestUnitSpec app_bad_call[1] = {{"main.ae", "func run(): u32 { let item = service::create(); return item.id; }\n", false}};
+        projs[4].units = app_bad_call;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "missing direct dep on call");
+
+        /* 4c. Accessing public field of type model::Item without direct dep -> 109 */
+        TestUnitSpec app_bad_field[1] = {{"main.ae", "func run(): u32 { return service::make_wrap().item.id; }\n", false}};
+        projs[4].units = app_bad_field;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "missing direct dep on field");
+
+        /* 4d. Calling method returning model::Item (discarded as stmt) without direct dep -> 109 */
+        TestUnitSpec app_bad_method[1] = {{"main.ae", "func run() { let w = service::make_wrap(); w->get_item(); }\n", false}};
+        projs[4].units = app_bad_method;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "missing direct dep on method stmt");
+
+        /* 4e. Binding variant payload of type model::Item without direct dep -> 109 */
+        TestUnitSpec app_bad_match[1] = {{"main.ae", "func run() { let h = service::make_holder(); match (h) ::HasItem as it { let _ = it; } ::Empty {} }\n", false}};
+        projs[4].units = app_bad_match;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "missing direct dep on match payload");
+
+        /* 4f. Compile-time const touching model::Item without direct dep -> 109 */
+        TestUnitSpec app_bad_const[1] = {{"main.ae", "let X: u32 = service::SVC_CONST.id;\nfunc run(): u32 { return X; }\n", false}};
+        projs[4].units = app_bad_const;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_MISSING_DIRECT_DEPENDENCY, "missing direct dep on const expr");
+
+        /* 4g. Directly naming undeclared model key -> 102 */
+        TestUnitSpec app_bad_path[1] = {{"main.ae", "func run() { let x: model::Item = service::create(); }\n", false}};
+        projs[4].units = app_bad_path;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_UNRESOLVED_NAME, "undeclared direct path");
+
+        /* 4h. With direct dep `m2 -> model`, everything works with explicit m2::Item / m2::Tag, while @internal fields stay 103 */
+        projs[4].deps = app_deps_with_m2;
+        projs[4].dep_count = 3;
+        TestUnitSpec app_ok_u[1] = {{
+            "main.ae",
+            "let X: u32 = service::SVC_CONST.id;\n"
+            "func run(): u32 {\n"
+            "    let item: m2::Item = service::create();\n"
+            "    let id: u32 = item.id;\n"
+            "    let mid: u32 = item->get_id();\n"
+            "    let tag: m2::Tag = service::create_tag();\n"
+            "    let acc = var 0u32;\n"
+            "    match (tag) ::Val as v { set acc = v; } ::None {}\n"
+            "    if (tag is ::Val) { set acc = *acc + 1u32; }\n"
+            "    return service::consume(item) + id + mid + *acc + X;\n"
+            "}\n",
+            false
+        }};
+        projs[4].units = app_ok_u;
+        assert_ok_res(run_projects(sm, ast, out, projs, 5, opts), "direct dep m2 allows full usage");
 
         TestUnitSpec app_bad_priv[1] = {{"main.ae", "func run(): u32 { return service::create().secret; }\n", false}};
-        projs[3].units = app_bad_priv;
-        assert_err_res(run_projects(sm, ast, out, projs, 4, opts), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "non-transitive priv field");
-
-        TestUnitSpec app_bad_path[1] = {{"main.ae", "func run() { let x: model::Item = service::create(); }\n", false}};
-        projs[3].units = app_bad_path;
-        assert_err_res(run_projects(sm, ast, out, projs, 4, opts), SEMANTIC_ERROR_UNRESOLVED_NAME, "non-transitive direct path");
+        projs[4].units = app_bad_priv;
+        assert_err_res(run_projects(sm, ast, out, projs, 5, opts), SEMANTIC_ERROR_INACCESSIBLE_SYMBOL, "direct dep still denies @internal field");
     }
 
     /* 5. Indirect generic recursive instantiation cycle (A$[T] -> &B$[T] -> &A$[&T]) */
