@@ -48,6 +48,13 @@ typedef enum IrCodeModel {
     IR_CODE_MODEL_LARGE   = 3,
 } IrCodeModel;
 
+typedef enum IrDebugInfoLevel {
+    IR_DEBUG_INFO_DEFAULT     = 0, /* Follows program->mode: DEBUG -> FULL, RELEASE -> NONE */
+    IR_DEBUG_INFO_NONE        = 1, /* Emit zero debug metadata */
+    IR_DEBUG_INFO_LINE_TABLES = 2, /* Emit functions, lines/cols, and inlinedAt only */
+    IR_DEBUG_INFO_FULL        = 3, /* Emit full types, locals, globals, lexical blocks, and lines */
+} IrDebugInfoLevel;
+
 typedef struct IrEmitOptions {
     StringView module_name;    /* LLVM module name; defaults to "ae_module" when empty */
     StringView cpu;            /* Target CPU profile: empty/"baseline", "native", or LLVM CPU name */
@@ -57,6 +64,7 @@ typedef struct IrEmitOptions {
     IrOptLevel opt_level;
     IrRelocMode reloc_mode;
     IrCodeModel code_model;
+    IrDebugInfoLevel debug_info;
     bool verify_module;        /* Whether to run LLVMVerifyModule (recommended true in debug) */
     bool emit_entry_wrapper;   /* When program->has_entry, emit C ABI main() wrapper */
     bool emit_trap_runtime;    /* Emit target-native @__ae_trap definition inside this module */
@@ -105,8 +113,10 @@ typedef struct IrSessionOptions {
     IrOptLevel opt_level;
     IrRelocMode reloc_mode;
     IrCodeModel code_model;
+    IrDebugInfoLevel debug_info;
     bool prune_unreachable;
     bool emit_entry_wrapper_any;
+    bool emit_trap_runtime_any;
     bool emit_test_runner_any;
 } IrSessionOptions;
 

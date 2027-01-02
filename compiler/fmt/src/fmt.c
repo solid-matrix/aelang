@@ -1438,7 +1438,7 @@ static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
         StringView bn = bi->name->value;
         if (ae_string_view_equal(bn, AE_STRING_VIEW_LIT("uninit")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("embed")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("location")) ||
+            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("file")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("function")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("line")) ||
             ae_string_view_equal(bn, AE_STRING_VIEW_LIT("column"))) {

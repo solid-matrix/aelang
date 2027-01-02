@@ -128,16 +128,16 @@ static int run_death_case(const char *name) {
     }
     else if (strcmp(name, "src_loc_null_content") == 0) {
         size_t ls[1] = {0};
-        Source bad = {"x.ae", {NULL, 0}, ls, 1};
+        Source bad = {"x.ae", {NULL, 0}, ls, 1, NULL};
         (void)ae_source_get_location(&bad, 0, &loc);
     }
     else if (strcmp(name, "src_loc_null_lines") == 0) {
-        Source bad = {"x.ae", sv, NULL, 1};
+        Source bad = {"x.ae", sv, NULL, 1, NULL};
         (void)ae_source_get_location(&bad, 0, &loc);
     }
     else if (strcmp(name, "src_loc_zero_lines") == 0) {
         size_t ls[1] = {0};
-        Source bad = {"x.ae", sv, ls, 0};
+        Source bad = {"x.ae", sv, ls, 0, NULL};
         (void)ae_source_get_location(&bad, 0, &loc);
     }
     else if (strcmp(name, "span_make_rev") == 0) { (void)ae_span_make(5, 2); }

@@ -186,6 +186,7 @@ typedef enum SemanticMemoryOrder {
 typedef enum SemanticIntrinsicKind {
     SEMANTIC_INTRINSIC_NONE = 0,
     SEMANTIC_INTRINSIC_TRAP,
+    SEMANTIC_INTRINSIC_FRAME_ADDRESS,
     SEMANTIC_INTRINSIC_COUNT_ONES,
     SEMANTIC_INTRINSIC_LEADING_ZEROS,
     SEMANTIC_INTRINSIC_TRAILING_ZEROS,
@@ -723,7 +724,8 @@ typedef struct SemanticProgram {
     SemanticCoreTypes core_types;
     uint32_t project_count; /* Number of projects in SemanticInput.projects */
     bool has_entry;
-    SemanticFunctionId entry_function_id; /* SEMANTIC_INVALID_ID when !has_entry */
+    SemanticFunctionId entry_function_id;     /* SEMANTIC_INVALID_ID when !has_entry */
+    SemanticFunctionId rt_print_backtrace_id; /* Optional core::__ae_rt_print_backtrace hook */
     SemanticTypeSlice types;
     SemanticRodataSlice rodata;
     SemanticGlobalSlice globals;

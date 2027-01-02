@@ -878,20 +878,22 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
         {"res.ae",
          "@public func get_res$[T](): View$[u8] { return @embed(\"data\"); }\n"
          "@public func get_empty(): View$[u8] { return @embed(\"empty\"); }\n"
-         "@public func get_loc$[T](): String { return @location(\"hi\"); }\n",
+         "@public func get_file$[T](): String { return @file(); }\n",
          false},
     };
     TestUnitSpec app_u[1] = {
         {"main.ae",
          "let IS_LIN: bool = @target_os(\"linux\") && @target_arch(\"x86_64\") && @target_abi(\"gnu\") && @build_mode(\"debug\");\n"
+         "let TOP_FILE: String = @file();\n"
          "func run(): String {\n"
          "    let s1: View$[u8] = dep::get_res$[u8]();\n"
          "    let s2: View$[u8] = dep::get_empty();\n"
          "    let dup: String = \"ABC\";\n" /* Shares rodata with dep's @embed("data")! */
          "    let fn_name: String = @function();\n"
+         "    let cur_file: String = @file();\n"
          "    let ln: usize = @line();\n"
          "    let cl: usize = @column();\n"
-         "    return dep::get_loc$[u8]();\n"
+         "    return dep::get_file$[u8]();\n"
          "}\n",
          false},
     };
@@ -905,26 +907,72 @@ static void test_semantic_const_03_queries_location_embed_rodata(void) {
     SemanticAnalyzeResult r = run_projects(sm, ast, out, projs, 3, default_opts());
     assert_ok_res(r, "CONST-03 valid");
 
-    /* Verify "ABC" rodata deduplicated once! */
+    /* Verify "ABC" rodata deduplicated once and @file() emits normalized source path! */
     size_t abc_count = 0;
-    bool found_loc = false;
+    bool found_dep_file = false;
+    bool found_app_file = false;
+    const char *dep_suf = "/dep/res.ae";
+    const char *app_suf = "/app/main.ae";
+    size_t dep_slen = strlen(dep_suf);
+    size_t app_slen = strlen(app_suf);
     for (size_t i = 0; i < r.program->rodata.count; ++i) {
         StringView b = r.program->rodata.data[i].bytes;
         if (ae_string_view_equal(b, AE_STRING_VIEW_LIT("ABC"))) abc_count += 1;
-        if (ae_string_view_starts_with(b, AE_STRING_VIEW_LIT("get_loc[3,")) &&
-            ae_string_view_ends_with(b, AE_STRING_VIEW_LIT("]: hi"))) {
-            found_loc = true;
+        if (b.length >= dep_slen && memcmp(b.data + (b.length - dep_slen), dep_suf, dep_slen) == 0) {
+            found_dep_file = true;
+        }
+        if (b.length >= app_slen && memcmp(b.data + (b.length - app_slen), app_suf, app_slen) == 0) {
+            found_app_file = true;
         }
     }
     TEST_ASSERT_EQUAL_size_t(1u, abc_count);
-    TEST_ASSERT_TRUE(found_loc);
+    TEST_ASSERT_TRUE(found_dep_file);
+    TEST_ASSERT_TRUE(found_app_file);
+
+    /* Explicit virtual_path on Source overrides physical path in @file() */
+    {
+        SourceManager *vsm = ae_source_manager_create();
+        const Source *vsrc = ae_source_manager_add_buffer(
+            vsm, "C:\\secret\\host\\src\\v.ae",
+            AE_STRING_VIEW_LIT("let F: String = @file();\n")
+        );
+        ae_source_set_virtual_path(vsm, vsrc, "src/v.ae");
+        SyntaxParseResult vpr = ae_syntax_parse(vsrc, ast);
+        TEST_ASSERT_NOT_NULL(vpr.program);
+        ensure_real_core_loaded();
+        SemanticProjectInput vprojs[2];
+        memset(vprojs, 0, sizeof(vprojs));
+        vprojs[0].project_id = 0u;
+        vprojs[0].project_key = AE_STRING_VIEW_LIT("core");
+        vprojs[0].is_core = true;
+        vprojs[0].units = g_real_core_units;
+        SemanticUnitInput vu[1] = {{vsrc, vpr.program, AE_STRING_VIEW_LIT("v.ae"), false}};
+        vprojs[1].project_id = 1u;
+        vprojs[1].project_key = AE_STRING_VIEW_LIT("app");
+        vprojs[1].is_entry = true;
+        vprojs[1].units = ae_semantic_unit_input_slice_make(vu, 1u);
+        SemanticInput vin = {ae_semantic_proj_input_slice_make(vprojs, 2u)};
+        SemanticOptions vopts = default_opts();
+        SemanticAnalyzeResult vr = ae_semantic_analyze(&vin, &vopts, out);
+        assert_ok_res(vr, "CONST-03 virtual_path @file");
+        bool found_vpath = false;
+        for (size_t i = 0; i < vr.program->rodata.count; ++i) {
+            if (ae_string_view_equal(vr.program->rodata.data[i].bytes, AE_STRING_VIEW_LIT("src/v.ae"))) {
+                found_vpath = true;
+            }
+        }
+        TEST_ASSERT_TRUE(found_vpath);
+        ae_source_manager_destroy(vsm);
+    }
 
     /* Missing embed key -> 307 */
     assert_err_res(run_single_app(sm, ast, out, "func f(): View$[u8] { return @embed(\"missing\"); }\n", default_opts()), SEMANTIC_ERROR_UNKNOWN_EMBED_KEY, "CONST-03 missing embed");
     /* Invalid target_os string -> 306 */
     assert_err_res(run_single_app(sm, ast, out, "let B: bool = @target_os(\"freebsd\");\n", default_opts()), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "CONST-03 bad target_os");
-    /* @location with non-literal -> 306 */
-    assert_err_res(run_single_app(sm, ast, out, "func f(): String { let s: String = \"x\"; return @location(s); }\n", default_opts()), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "CONST-03 non-literal location");
+    /* @file with arguments -> 306 */
+    assert_err_res(run_single_app(sm, ast, out, "func f(): String { return @file(\"x\"); }\n", default_opts()), SEMANTIC_ERROR_INVALID_BUILTIN_ARGUMENTS, "CONST-03 @file args");
+    /* Removed @location -> 305 (UNKNOWN_BUILTIN) */
+    assert_err_res(run_single_app(sm, ast, out, "func f(): String { return @location(); }\n", default_opts()), SEMANTIC_ERROR_UNKNOWN_BUILTIN, "CONST-03 removed @location");
 
     ae_arena_destroy(out);
     ae_arena_destroy(ast);
@@ -2624,7 +2672,7 @@ static void test_semantic_edge_comprehensive_pass(void) {
     /* 3. Defer control-flow edges */
     {
         const char *ok_defer =
-            "func die(): never { trap(@location()); }\n"
+            "func die(): never { trap(\"die\"); }\n"
             "func ok(): i32 {\n"
             "    defer {\n"
             "        let i = var 0;\n"
@@ -3029,7 +3077,7 @@ static void test_semantic_targets_locals_and_capability_forwarding(void) {
             "let x = void_call()"
         );
         assert_err_res(
-            run_single_app(sm, ast, out, "func die(): never { trap(@location()); }\nfunc f() { let x = die(); }\n", opts),
+            run_single_app(sm, ast, out, "func die(): never { trap(\"die\"); }\nfunc f() { let x = die(); }\n", opts),
             SEMANTIC_ERROR_VOID_OR_NEVER_VALUE_USE,
             "let x = never_call()"
         );

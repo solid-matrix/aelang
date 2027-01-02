@@ -110,6 +110,7 @@ bool cli_parse_args(
 ) {
     memset(out_opts, 0, sizeof(*out_opts));
     out_opts->mode = PROJECT_BUILD_MODE_DEBUG;
+    out_opts->debug_info = IR_DEBUG_INFO_DEFAULT;
     out_opts->diag_format = CLI_DIAG_FORMAT_TEXT;
     out_opts->color_mode = CLI_COLOR_AUTO;
     out_opts->test_jobs = 1u;
@@ -148,6 +149,7 @@ bool cli_parse_args(
 
     bool seen_project = false;
     bool seen_mode = false;
+    bool seen_debug_info = false;
     bool seen_target = false;
     bool seen_cpu = false;
     bool seen_static = false;
@@ -363,6 +365,34 @@ bool cli_parse_args(
                 return false;
             }
             seen_mode = true;
+            continue;
+        }
+
+        if (match_opt_with_value(arg, "--debug-info", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
+                cmd != CLI_CMD_TEST) {
+                snprintf(err_buf, err_buf_sz, "option '--debug-info' is not valid for this subcommand");
+                return false;
+            }
+            if (missing) {
+                snprintf(err_buf, err_buf_sz, "option '--debug-info' requires 'none', 'line-tables', or 'full'");
+                return false;
+            }
+            if (seen_debug_info) {
+                snprintf(err_buf, err_buf_sz, "duplicate option '--debug-info'");
+                return false;
+            }
+            if (strcmp(val, "none") == 0) {
+                out_opts->debug_info = IR_DEBUG_INFO_NONE;
+            } else if (strcmp(val, "line-tables") == 0) {
+                out_opts->debug_info = IR_DEBUG_INFO_LINE_TABLES;
+            } else if (strcmp(val, "full") == 0) {
+                out_opts->debug_info = IR_DEBUG_INFO_FULL;
+            } else {
+                snprintf(err_buf, err_buf_sz, "invalid --debug-info '%s' (expected 'none', 'line-tables', or 'full')", val);
+                return false;
+            }
+            seen_debug_info = true;
             continue;
         }
 
@@ -714,6 +744,8 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --debug-info <none|line-tables|full>\n"
+                "                                  Debug info level (default: full in debug, none in release)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --static                        Check non-entry project as static library\n"
@@ -731,6 +763,8 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --debug-info <none|line-tables|full>\n"
+                "                                  Debug info level (default: full in debug, none in release)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --static                        Build non-entry project as static library\n"
@@ -749,6 +783,8 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --debug-info <none|line-tables|full>\n"
+                "                                  Debug info level (default: full in debug, none in release)\n"
                 "  --target <os>-<arch>-<abi>      Host-compatible target triple (default: host)\n"
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --core-dir <path>               Override core library directory\n"
@@ -765,6 +801,8 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
                 "  --mode <debug|release>          Build mode (default: debug)\n"
+                "  --debug-info <none|line-tables|full>\n"
+                "                                  Debug info level (default: full in debug, none in release)\n"
                 "  --target <os>-<arch>-<abi>      Target triple (default: host)\n"
                 "  --cpu <profile>                 Target CPU profile: baseline, native, or LLVM CPU name (default: baseline)\n"
                 "  --filter <substr>               Only run tests whose qualified name contains <substr>\n"

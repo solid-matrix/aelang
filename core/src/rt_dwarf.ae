@@ -1,0 +1,353 @@
+// Zero-allocation DWARF v2/v3/v4 .debug_line state-machine decoder.
+// Shared across Linux (glibc & static musl), macOS, and Windows GNU targets.
+
+@internal
+struct RtDwarfLineResult {
+    found: bool,
+    line: u64,
+    col: u64,
+    dir_len: usize,
+    file_len: usize,
+    dir_buf: Array$[u8, 256u],
+    file_buf: Array$[u8, 256u],
+}
+
+@internal
+func rt_dwarf_resolve_v4_file(
+    r: &RtFileReader,
+    include_dirs_off: u64,
+    file_names_off: u64,
+    header_end: u64,
+    file_index_1based: u64,
+    out: &RtDwarfLineResult
+): bool {
+    if (file_index_1based == 0_u64) {
+        return false;
+    }
+    let off = var file_names_off;
+    let cur = var 1_u64;
+    let fbuf = var @uninit(Array$[u8, 256u]);
+    let flen = var 0u;
+    let dir_idx = var 0_u64;
+    let dummy = var 0_u64;
+
+    while (*off < header_end) {
+        if (!rt_reader_cstr(r, off, header_end, fbuf[0u], 256u, flen)) {
+            return false;
+        }
+        if (*flen == 0u) {
+            return false;
+        }
+        if (!rt_reader_uleb128(r, off, header_end, dir_idx)) {
+            return false;
+        }
+        if (!rt_reader_uleb128(r, off, header_end, dummy)) {
+            return false;
+        }
+        if (!rt_reader_uleb128(r, off, header_end, dummy)) {
+            return false;
+        }
+        if (*cur == file_index_1based) {
+            Memory::copy_bytes((out.file_buf)[0u], fbuf[0u], *flen);
+            set out.file_len = *flen;
+            set out.dir_len = 0u;
+            if (*dir_idx > 0_u64) {
+                let doff = var include_dirs_off;
+                let dcur = var 1_u64;
+                let dlen = var 0u;
+                while (*doff < file_names_off) {
+                    if (!rt_reader_cstr(r, doff, file_names_off, (out.dir_buf)[0u], 256u, dlen)) {
+                        break;
+                    }
+                    if (*dlen == 0u) {
+                        break;
+                    }
+                    if (*dcur == *dir_idx) {
+                        set out.dir_len = *dlen;
+                        break;
+                    }
+                    set dcur = *dcur + 1_u64;
+                }
+            }
+            return true;
+        }
+        set cur = *cur + 1_u64;
+    }
+    return false;
+}
+
+@internal
+func rt_dwarf_find_line(
+    r: &RtFileReader,
+    section_off: u64,
+    section_size: u64,
+    target_addr: u64,
+    out: &RtDwarfLineResult
+): bool {
+    set out.found = false;
+    set out.line = 0_u64;
+    set out.col = 0_u64;
+    set out.dir_len = 0u;
+    set out.file_len = 0u;
+
+    let sec_end = section_off + section_size;
+    let cu_off = var section_off;
+
+    while (*cu_off + 4_u64 <= sec_end) {
+        let off = var *cu_off;
+        let len32 = var 0_u32;
+        if (!rt_reader_u32_le(r, off, len32)) {
+            return false;
+        }
+        if (*len32 == 0_u32) {
+            break;
+        }
+        let is_dwarf64 = (*len32 == 0xFFFF_FFFF_u32);
+        let unit_len = var @itoi(u64, *len32);
+        if (is_dwarf64) {
+            if (!rt_reader_u64_le(r, off, unit_len)) {
+                return false;
+            }
+        }
+        let unit_end = *off + *unit_len;
+        if (unit_end > sec_end || unit_end <= *off) {
+            return false;
+        }
+        set cu_off = unit_end;
+
+        let version = var 0_u16;
+        if (!rt_reader_u16_le(r, off, version)) {
+            continue;
+        }
+        if (*version < 2_u16 || *version > 4_u16) {
+            continue;
+        }
+
+        let header_len = var 0_u64;
+        if (is_dwarf64) {
+            if (!rt_reader_u64_le(r, off, header_len)) {
+                continue;
+            }
+        } else {
+            let hl32 = var 0_u32;
+            if (!rt_reader_u32_le(r, off, hl32)) {
+                continue;
+            }
+            set header_len = @itoi(u64, *hl32);
+        }
+        let prog_start = *off + *header_len;
+        if (prog_start > unit_end) {
+            continue;
+        }
+
+        let min_inst_len = var 0_u8;
+        let max_ops_per_inst = var 1_u8;
+        let default_is_stmt = var 0_u8;
+        let line_base_u8 = var 0_u8;
+        let line_range = var 0_u8;
+        let opcode_base = var 0_u8;
+
+        if (!rt_reader_u8(r, off, min_inst_len)) {
+            continue;
+        }
+        if (*version >= 4_u16) {
+            if (!rt_reader_u8(r, off, max_ops_per_inst)) {
+                continue;
+            }
+        }
+        if (!rt_reader_u8(r, off, default_is_stmt)
+            || !rt_reader_u8(r, off, line_base_u8)
+            || !rt_reader_u8(r, off, line_range)
+            || !rt_reader_u8(r, off, opcode_base)) {
+            continue;
+        }
+        if (*min_inst_len == 0_u8 || *line_range == 0_u8 || *opcode_base == 0_u8) {
+            continue;
+        }
+        let line_base: i64 = @itoi(i64, @bitcast(i8, *line_base_u8));
+        let std_op_count = @itoi(usize, *opcode_base - 1_u8);
+        let std_op_lens = var @uninit(Array$[u8, 32u]);
+        let si = var 0u;
+        let hdr_ok = var true;
+        while (*si < std_op_count) {
+            let b = var 0_u8;
+            if (!rt_reader_u8(r, off, b)) {
+                set hdr_ok = false;
+                break;
+            }
+            if (*si < 32u) {
+                set std_op_lens[*si] = *b;
+            }
+            set si = *si + 1u;
+        }
+        if (!*hdr_ok) {
+            continue;
+        }
+
+        let include_dirs_off = *off;
+        let skip_buf = var @uninit(Array$[u8, 16u]);
+        let skip_len = var 0u;
+        while (*off < prog_start) {
+            if (!rt_reader_cstr(r, off, prog_start, skip_buf[0u], 16u, skip_len)) {
+                set hdr_ok = false;
+                break;
+            }
+            if (*skip_len == 0u) {
+                break;
+            }
+        }
+        if (!*hdr_ok) {
+            continue;
+        }
+        let file_names_off = *off;
+
+        set off = prog_start;
+        let address = var 0_u64;
+        let file = var 1_u64;
+        let line = var 1_u64;
+        let column = var 0_u64;
+        let has_prev = var false;
+        let prev_addr = var 0_u64;
+        let prev_file = var 1_u64;
+        let prev_line = var 1_u64;
+        let prev_col = var 0_u64;
+
+        let op = var 0_u8;
+        while (*off < unit_end) {
+            if (!rt_reader_u8(r, off, op)) {
+                break;
+            }
+            if (*op >= *opcode_base) {
+                let adj = @itoi(u64, *op - *opcode_base);
+                let addr_inc = (adj / @itoi(u64, *line_range)) * @itoi(u64, *min_inst_len);
+                let line_inc = line_base + @itoi(i64, adj % @itoi(u64, *line_range));
+                set address = *address + addr_inc;
+                set line = @bitcast(u64, @bitcast(i64, *line) + line_inc);
+                if (*has_prev && *prev_addr <= target_addr && target_addr < *address) {
+                    set out.found = true;
+                    set out.line = *prev_line;
+                    set out.col = *prev_col;
+                    rt_dwarf_resolve_v4_file(r, include_dirs_off, file_names_off, prog_start, *prev_file, out);
+                    return true;
+                }
+                set has_prev = true;
+                set prev_addr = *address;
+                set prev_file = *file;
+                set prev_line = *line;
+                set prev_col = *column;
+            } else if (*op == 0_u8) {
+                let ext_len = var 0_u64;
+                if (!rt_reader_uleb128(r, off, unit_end, ext_len) || *ext_len == 0_u64) {
+                    break;
+                }
+                let ext_end = *off + *ext_len;
+                if (ext_end > unit_end) {
+                    break;
+                }
+                let ext_op = var 0_u8;
+                if (!rt_reader_u8(r, off, ext_op)) {
+                    break;
+                }
+                if (*ext_op == 1_u8) {
+                    if (*has_prev && *prev_addr <= target_addr && target_addr < *address) {
+                        set out.found = true;
+                        set out.line = *prev_line;
+                        set out.col = *prev_col;
+                        rt_dwarf_resolve_v4_file(r, include_dirs_off, file_names_off, prog_start, *prev_file, out);
+                        return true;
+                    }
+                    set address = 0_u64;
+                    set file = 1_u64;
+                    set line = 1_u64;
+                    set column = 0_u64;
+                    set has_prev = false;
+                } else if (*ext_op == 2_u8) {
+                    let addr_bytes = ext_end - *off;
+                    if (addr_bytes == 8_u64) {
+                        let a64 = var 0_u64;
+                        if (!rt_reader_u64_le(r, off, a64)) {
+                            break;
+                        }
+                        set address = *a64;
+                    } else if (addr_bytes == 4_u64) {
+                        let a32 = var 0_u32;
+                        if (!rt_reader_u32_le(r, off, a32)) {
+                            break;
+                        }
+                        set address = @itoi(u64, *a32);
+                    }
+                }
+                set off = ext_end;
+            } else if (*op == 1_u8) {
+                if (*has_prev && *prev_addr <= target_addr && target_addr < *address) {
+                    set out.found = true;
+                    set out.line = *prev_line;
+                    set out.col = *prev_col;
+                    rt_dwarf_resolve_v4_file(r, include_dirs_off, file_names_off, prog_start, *prev_file, out);
+                    return true;
+                }
+                set has_prev = true;
+                set prev_addr = *address;
+                set prev_file = *file;
+                set prev_line = *line;
+                set prev_col = *column;
+            } else if (*op == 2_u8) {
+                let adv = var 0_u64;
+                if (!rt_reader_uleb128(r, off, unit_end, adv)) {
+                    break;
+                }
+                set address = *address + (*adv * @itoi(u64, *min_inst_len));
+            } else if (*op == 3_u8) {
+                let dl = var 0_i64;
+                if (!rt_reader_sleb128(r, off, unit_end, dl)) {
+                    break;
+                }
+                set line = @bitcast(u64, @bitcast(i64, *line) + *dl);
+            } else if (*op == 4_u8) {
+                let nf = var 0_u64;
+                if (!rt_reader_uleb128(r, off, unit_end, nf)) {
+                    break;
+                }
+                set file = *nf;
+            } else if (*op == 5_u8) {
+                let nc = var 0_u64;
+                if (!rt_reader_uleb128(r, off, unit_end, nc)) {
+                    break;
+                }
+                set column = *nc;
+            } else if (*op == 6_u8 || *op == 7_u8 || *op == 10_u8 || *op == 11_u8) {
+                // 0 operands
+            } else if (*op == 8_u8) {
+                let adj = @itoi(u64, 255_u8 - *opcode_base);
+                let addr_inc = (adj / @itoi(u64, *line_range)) * @itoi(u64, *min_inst_len);
+                set address = *address + addr_inc;
+            } else if (*op == 9_u8) {
+                let fadv = var 0_u16;
+                if (!rt_reader_u16_le(r, off, fadv)) {
+                    break;
+                }
+                set address = *address + @itoi(u64, *fadv);
+            } else if (*op == 12_u8) {
+                let isa = var 0_u64;
+                if (!rt_reader_uleb128(r, off, unit_end, isa)) {
+                    break;
+                }
+            } else {
+                let op_idx = @itoi(usize, *op - 1_u8);
+                let argc = var 0u;
+                if (op_idx < 32u) {
+                    set argc = @itoi(usize, *(std_op_lens[op_idx]));
+                }
+                let a = var 0u;
+                let skip_u = var 0_u64;
+                while (*a < *argc) {
+                    if (!rt_reader_uleb128(r, off, unit_end, skip_u)) {
+                        break;
+                    }
+                    set a = *a + 1u;
+                }
+            }
+        }
+    }
+    return false;
+}

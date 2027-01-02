@@ -190,6 +190,8 @@ static const ProjectGraph *assemble(Loader *l, const size_t *topo_order) {
         Project *fp = final_by_loaded[idx];
 
         fp->config_source = pp->config_source;
+        fp->name = dup_sv(result_arena, pp->name);
+        fp->version = dup_sv(result_arena, pp->version);
         fp->root_dir = dup_sv(result_arena, pp->root_dir);
         fp->sources_dir = dup_sv(result_arena, pp->sources_dir);
         fp->doc_output = dup_sv(result_arena, pp->doc_output);

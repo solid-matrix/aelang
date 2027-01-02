@@ -215,6 +215,22 @@ static SemanticProgram *freeze_program(SemaContext *ctx) {
     prog->project_count = ctx->project_count;
     prog->has_entry = ctx->has_entry;
     prog->entry_function_id = ctx->has_entry ? ctx->entry_func_id : SEMANTIC_INVALID_ID;
+    prog->rt_print_backtrace_id = SEMANTIC_INVALID_ID;
+    if (ctx->core_rt_backtrace_sym != NULL &&
+        ctx->core_rt_backtrace_sym->kind == SEMA_SYM_FUNC &&
+        !ctx->core_rt_backtrace_sym->is_generic &&
+        ctx->core_rt_backtrace_sym->sig_resolved &&
+        ctx->core_rt_backtrace_sym->func_id < ctx->functions.count) {
+        const SemanticFunction *bt_fn = &ctx->functions.data[ctx->core_rt_backtrace_sym->func_id];
+        const SemanticType *ft = &ctx->types.data[bt_fn->signature_type_id];
+        if (bt_fn->body != NULL &&
+            ft->kind == SEMANTIC_TYPE_FUNCTION &&
+            ft->data.func_info.parameter_types.count == 1u &&
+            ft->data.func_info.parameter_types.data[0] == ctx->core_types.type_usize &&
+            ft->data.func_info.return_kind == SEMANTIC_RETURN_NONE) {
+            prog->rt_print_backtrace_id = ctx->core_rt_backtrace_sym->func_id;
+        }
+    }
 
     /* Copy top-level vectors into result_arena (all inner slices/strings/exprs/stmts are already in result_arena) */
     if (ctx->types.count > 0) {

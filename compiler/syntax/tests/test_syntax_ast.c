@@ -776,7 +776,7 @@ static void test_builtin_forms(void) {
     TEST_ASSERT_TRUE(((const SyntaxAnnotation *)fn->annotations.data[1])->has_argument_list);
 
     fn = (const SyntaxFuncDecl *)parse_single_decl(
-        sm, arena, "queries.ae", "func f(){@line();@column();@function();@location();}", SYNTAX_KIND_FUNC_DECL
+        sm, arena, "queries.ae", "func f(){@file();@line();@column();@function();}", SYNTAX_KIND_FUNC_DECL
     );
     TEST_ASSERT_EQUAL_size_t(4, fn->body->statements.count);
     for (size_t i = 0; i < 4; ++i) {
@@ -787,8 +787,8 @@ static void test_builtin_forms(void) {
         TEST_ASSERT_EQUAL_size_t(0, query->arguments.count);
     }
     static const char *const calls[] = {
-        "func f(){trap(@location(\"bad\"));}",
-        "func f():never {trap(@location());}",
+        "func f(){trap(@function());}",
+        "func f():never {trap(@file());}",
     };
     for (size_t i = 0; i < 2; ++i) {
         fn = (const SyntaxFuncDecl *)parse_single_decl(
@@ -802,9 +802,9 @@ static void test_builtin_forms(void) {
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_NAMED, call->callee->kind);
         TEST_ASSERT_EQUAL_size_t(1, call->arguments.count);
         TEST_ASSERT_EQUAL_INT(SYNTAX_KIND_BUILTIN_EXPR, call->arguments.data[0]->kind);
-        if (i == 0) test_assert_span(call->arguments.data[0]->span, 14, 30, "location");
+        if (i == 0) test_assert_span(call->arguments.data[0]->span, 14, 25, "function");
     }
-    test_assert_ok_str("func f(){@location(x);}");
+    test_assert_ok_str("func f(){@custom_builtin(x);}");
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }

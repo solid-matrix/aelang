@@ -287,6 +287,22 @@ static LLVMValueRef lower_call_expr_into(IrFnGen *fg, const SemanticExpr *expr, 
         }
     }
 
+    if (is_direct_core_trap && expr->data.call.arguments.count == 1u) {
+        LLVMValueRef msg_val = lower_expr(fg, expr->data.call.arguments.data[0]);
+        if (msg_val == NULL || ctx->has_error) return NULL;
+        SemanticTypeId str_tid = ctx->program->core_types.type_string;
+        uint32_t data_idx = ctx->struct_maps[str_tid].llvm_indices[0];
+        uint32_t len_idx = ctx->struct_maps[str_tid].llvm_indices[1];
+        LLVMValueRef msg_data = LLVMBuildExtractValue(ctx->builder, msg_val, data_idx, "trap.data");
+        LLVMValueRef msg_len = LLVMBuildExtractValue(ctx->builder, msg_val, len_idx, "trap.len");
+        ir_debug_set_location(ctx, fg->cur_di_scope, fg->sem_fn->source, expr->span);
+        ir_emit_direct_trap_call(
+            ctx, fg->sem_fn->source, fg->sem_fn->qualified_name,
+            msg_data, msg_len, expr->span
+        );
+        return NULL;
+    }
+
     const SemanticType *ft = &ctx->program->types.data[callee_expr->type_id];
     const IrAbiFnSig *csig = ir_abi_get_fn_sig(ctx, callee_expr->type_id);
     if (csig == NULL) return NULL;
@@ -2186,6 +2202,11 @@ bool ir_declare_functions(IrContext *ctx) {
         LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, lname);
         if (existing != NULL) {
             if (!is_def) {
+                bool is_windows = (ctx->program->target.target.os == SEMANTIC_OS_WINDOWS);
+                if (is_windows && fn->linkage == SEMANTIC_LINKAGE_IMPORT_DYNAMIC &&
+                    LLVMCountBasicBlocks(existing) == 0u) {
+                    LLVMSetDLLStorageClass(existing, LLVMDLLImportStorageClass);
+                }
                 apply_func_opt_attrs(ctx, existing, fn);
                 ctx->functions[i] = existing;
                 continue;
@@ -2207,6 +2228,7 @@ bool ir_declare_functions(IrContext *ctx) {
             }
             ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, true);
             apply_func_opt_attrs(ctx, lfn, fn);
+            ir_add_fn_unwind_attrs(ctx, lfn);
             ctx->functions[i] = lfn;
             continue;
         }
@@ -2215,6 +2237,9 @@ bool ir_declare_functions(IrContext *ctx) {
         ir_abi_apply_fn_attrs(ctx, lfn, sig, is_guaranteed_noreturn);
         ir_apply_linkage_and_vis(ctx, lfn, fn->linkage, fn->is_entry_project, is_def);
         apply_func_opt_attrs(ctx, lfn, fn);
+        if (is_def) {
+            ir_add_fn_unwind_attrs(ctx, lfn);
+        }
         ctx->functions[i] = lfn;
     }
     return true;

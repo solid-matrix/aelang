@@ -58,19 +58,25 @@ static LLVMMetadataRef create_file_from_path(IrContext *ctx, const char *raw_pat
         norm[--len] = '\0';
     }
 
-    const char *slash = strrchr(norm, '/');
-    const char *fname = norm;
+    const char *base = norm;
+    while (len >= 2u && base[0] == '.' && base[1] == '/') {
+        base += 2;
+        len -= 2u;
+    }
+
+    const char *slash = strrchr(base, '/');
+    const char *fname = base;
     size_t flen = len;
     const char *dir = ".";
     size_t dlen = 1u;
 
     if (slash != NULL) {
-        size_t sep = (size_t)(slash - norm);
+        size_t sep = (size_t)(slash - base);
         if (sep == 0u) {
             dir = "/";
             dlen = 1u;
         } else {
-            dir = norm;
+            dir = base;
             dlen = sep;
         }
         fname = slash + 1;
@@ -87,7 +93,8 @@ static LLVMMetadataRef create_file_from_path(IrContext *ctx, const char *raw_pat
 
 LLVMMetadataRef ir_debug_get_file(IrContext *ctx, const Source *source) {
     if (!ctx->emit_debug_info || ctx->di_builder == NULL) return NULL;
-    if (source == NULL || source->path == NULL || source->path[0] == '\0') {
+    const char *dpath = ae_source_display_path(source);
+    if (dpath == NULL || dpath[0] == '\0') {
         return ctx->di_default_file;
     }
 
@@ -97,7 +104,7 @@ LLVMMetadataRef ir_debug_get_file(IrContext *ctx, const Source *source) {
         return ctx->di_files.data[found].di_file;
     }
 
-    LLVMMetadataRef df = create_file_from_path(ctx, source->path);
+    LLVMMetadataRef df = create_file_from_path(ctx, dpath);
     uint32_t idx = (uint32_t)ctx->di_files.count;
     IrDiFileEntry entry = {source, df};
     ir_di_file_vec_push(&ctx->di_files, entry);
@@ -134,7 +141,8 @@ static const Source *find_primary_module_source(const IrContext *ctx) {
 }
 
 void ir_debug_init(IrContext *ctx, bool is_optimized) {
-    if (ctx->program->mode != SEMANTIC_BUILD_MODE_DEBUG || ctx->skip_all_decls) {
+    IrDebugInfoLevel eff = ir_effective_debug_info_level(ctx->program, ctx->options->debug_info);
+    if (eff == IR_DEBUG_INFO_NONE || ctx->skip_all_decls) {
         return;
     }
 
@@ -147,6 +155,12 @@ void ir_debug_init(IrContext *ctx, bool is_optimized) {
         LLVMModuleFlagBehaviorWarning,
         "Debug Info Version", 18u,
         LLVMValueAsMetadata(LLVMConstInt(ctx->i32_ty, (uint64_t)LLVMDebugMetadataVersion(), 0))
+    );
+    LLVMAddModuleFlag(
+        ctx->module,
+        LLVMModuleFlagBehaviorWarning,
+        "uwtable", 7u,
+        LLVMValueAsMetadata(LLVMConstInt(ctx->i32_ty, 2u, 0))
     );
 
     bool is_msvc = (ctx->program->target.target.os == SEMANTIC_OS_WINDOWS &&
@@ -168,12 +182,13 @@ void ir_debug_init(IrContext *ctx, bool is_optimized) {
     }
 
     ctx->emit_debug_info = true;
+    ctx->di_line_tables_only = (eff == IR_DEBUG_INFO_LINE_TABLES);
     ctx->di_finalized = false;
     ctx->di_is_optimized = is_optimized;
     ctx->di_builder = LLVMCreateDIBuilder(ctx->module);
     ctx->di_files = ir_di_file_vec_make(ctx->scratch_arena);
     ctx->di_files_index = ae_hash_index_make(ctx->scratch_arena);
-    if (ctx->program->types.count > 0u) {
+    if (!ctx->di_line_tables_only && ctx->program->types.count > 0u) {
         ctx->di_types = (LLVMMetadataRef *)ae_arena_calloc(
             ctx->scratch_arena, ctx->program->types.count, sizeof(LLVMMetadataRef)
         );
@@ -190,17 +205,31 @@ void ir_debug_init(IrContext *ctx, bool is_optimized) {
         ctx->di_default_file = create_file_from_path(ctx, mname);
     }
 
+    /* Anchor DW_AT_comp_dir at "." so every real file's canonical virtual directory
+     * (e.g. "src", "@core/src") is preserved explicitly in DWARF .debug_line include_directories
+     * rather than collapsed to dir_idx=0. */
+    const char *cu_fname = "ae_module.ae";
+    if (ctx->options->module_name.length > 0u) {
+        cu_fname = ir_sv_to_cstr(ctx->scratch_arena, ctx->options->module_name);
+    }
+    LLVMMetadataRef cu_root_file = LLVMDIBuilderCreateFile(
+        ctx->di_builder, cu_fname, strlen(cu_fname), ".", 1u
+    );
+
     const char *producer = "aelang " AE_VERSION_STRING;
+    LLVMDWARFEmissionKind emit_kind = ctx->di_line_tables_only
+                                          ? LLVMDWARFEmissionLineTablesOnly
+                                          : LLVMDWARFEmissionFull;
     ctx->di_cu = LLVMDIBuilderCreateCompileUnit(
         ctx->di_builder,
         LLVMDWARFSourceLanguageC11,
-        ctx->di_default_file,
+        cu_root_file,
         producer, strlen(producer),
         is_optimized ? 1 : 0,
         "", 0u,
         0u,
         "", 0u,
-        LLVMDWARFEmissionFull,
+        emit_kind,
         0u,
         0,
         0,
@@ -586,7 +615,7 @@ LLVMMetadataRef ir_debug_get_type(IrContext *ctx, SemanticTypeId tid) {
 }
 
 void ir_debug_emit_global(IrContext *ctx, const SemanticGlobal *g, LLVMValueRef gv) {
-    if (!ctx->emit_debug_info || ctx->di_builder == NULL || g == NULL || gv == NULL) return;
+    if (!ctx->emit_debug_info || ctx->di_line_tables_only || ctx->di_builder == NULL || g == NULL || gv == NULL) return;
     if (g->storage_type_id >= ctx->program->types.count) return;
     const SemanticType *st = &ctx->program->types.data[g->storage_type_id];
     if (!st->is_complete) return;
@@ -645,7 +674,9 @@ LLVMMetadataRef ir_debug_begin_function(
         scope_loc = resolve_span_loc(fn->source, fn->body->span);
     }
 
-    LLVMMetadataRef subr_ty = create_subroutine_type(ctx, fn->signature_type_id, di_file);
+    LLVMMetadataRef subr_ty = ctx->di_line_tables_only
+                                  ? LLVMDIBuilderCreateSubroutineType(ctx->di_builder, di_file, NULL, 0u, LLVMDIFlagZero)
+                                  : create_subroutine_type(ctx, fn->signature_type_id, di_file);
 
     size_t lname_len = 0u;
     const char *lname = LLVMGetValueName2(llvm_fn, &lname_len);
@@ -697,7 +728,7 @@ LLVMMetadataRef ir_debug_create_lexical_block(
     const Source *source,
     Span span
 ) {
-    if (!ctx->emit_debug_info || ctx->di_builder == NULL || parent_scope == NULL) {
+    if (!ctx->emit_debug_info || ctx->di_line_tables_only || ctx->di_builder == NULL || parent_scope == NULL) {
         return parent_scope;
     }
     SourceLocation loc = resolve_span_loc(source, span);
@@ -768,7 +799,7 @@ void ir_debug_declare_param(
     bool is_alloca_or_byval,
     bool is_indirect_ptr
 ) {
-    if (!ctx->emit_debug_info || ctx->di_builder == NULL || fn_scope == NULL ||
+    if (!ctx->emit_debug_info || ctx->di_line_tables_only || ctx->di_builder == NULL || fn_scope == NULL ||
         param == NULL || val_or_storage == NULL || param->name.length == 0u) {
         return;
     }
@@ -818,7 +849,7 @@ void ir_debug_declare_local(
     LLVMValueRef val_or_storage,
     bool is_alloca
 ) {
-    if (!ctx->emit_debug_info || ctx->di_builder == NULL || scope == NULL ||
+    if (!ctx->emit_debug_info || ctx->di_line_tables_only || ctx->di_builder == NULL || scope == NULL ||
         local == NULL || val_or_storage == NULL || local->name.length == 0u) {
         return;
     }

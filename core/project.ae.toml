@@ -1,5 +1,13 @@
 [source]
 dir = "src"
+select = [
+    { files = ["*.ae", "!*.windows.ae", "!*.linux.ae", "!*.linux.*.ae", "!*.macos.ae"] },
+    { files = "*.windows.ae", when = { os = "windows" } },
+    { files = ["*.linux.ae", "*.linux.pread.ae"], when = { os = "linux", arch = ["x86_64", "aarch64"] } },
+    { files = ["*.linux.ae", "*.linux.pread.ae"], when = { os = "linux", arch = "x86", abi = "musl" } },
+    { files = ["*.linux.ae", "*.linux.x86.gnu.ae"], when = { os = "linux", arch = "x86", abi = "gnu" } },
+    { files = "*.macos.ae", when = { os = "macos" } },
+]
 
 [test]
 dir = "test"

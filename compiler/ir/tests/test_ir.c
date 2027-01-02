@@ -792,7 +792,7 @@ static void test_ir_op_01_arithmetic_shifts_floats_casts(void) {
 
         /* Div/rem traps ALWAYS on in both DEBUG and RELEASE */
         StringView div_fn = sv_extract_func_ir(ir, "@int_div(");
-        TEST_ASSERT_TRUE(sv_contains(div_fn, "call void @__ae_trap("));
+        TEST_ASSERT_TRUE(sv_contains(div_fn, "call void @__ae_trap_at("));
         TEST_ASSERT_TRUE(sv_contains(ir, "division by zero"));
         TEST_ASSERT_TRUE(sv_contains(ir, "integer division overflow"));
         TEST_ASSERT_TRUE(sv_contains(div_fn, "sdiv i32"));
@@ -918,12 +918,12 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         StringView ir = ci.ir.output.llvm_ir;
 
         /* Null checks emitted in DEBUG for deref, set, field, index, match ref, indirect call */
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_deref_set[") && sv_contains(ir, "]: null pointer dereference"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "]: null pointer write"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_field[") && sv_contains(ir, "]: null pointer field projection"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: null pointer index projection"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_match_ref[") && sv_contains(ir, "]: null pointer match"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_ind_call[") && sv_contains(ir, "]: null function call"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_deref_set") && sv_contains(ir, "null pointer dereference"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "null pointer write"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_field") && sv_contains(ir, "null pointer field projection"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_arr_ref") && sv_contains(ir, "null pointer index projection"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_match_ref") && sv_contains(ir, "null pointer match"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_ind_call") && sv_contains(ir, "null function call"));
 
         /* In chk_arr_ref: null check MUST precede bounds check */
         StringView arr_fn = sv_extract_func_ir(ir, "@chk_arr_ref(");
@@ -934,8 +934,8 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_TRUE_MESSAGE(null_pos < oob_pos, "p[i] must check null before bounds");
 
         /* Always-on checks */
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_arr_ref") && sv_contains(ir, "index out of bounds"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_never") && sv_contains(ir, "never function returned"));
 
         /* @zeroed(Padded) emits full-size (8 bytes) llvm.memset 0 */
         StringView z_fn = sv_extract_func_ir(ir, "@chk_zeroed(");
@@ -964,8 +964,8 @@ static void test_ir_safety_01_debug_vs_release_and_zeroed(void) {
         TEST_ASSERT_FALSE(sv_contains(ir, "null function"));
 
         /* Bounds, never return guard, and @zeroed memset RETAINED in RELEASE */
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_arr_ref[") && sv_contains(ir, "]: index out of bounds"));
-        TEST_ASSERT_TRUE(sv_contains(ir, "chk_never[") && sv_contains(ir, "]: never function returned"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_arr_ref") && sv_contains(ir, "index out of bounds"));
+        TEST_ASSERT_TRUE(sv_contains(ir, "in chk_never") && sv_contains(ir, "never function returned"));
         StringView z_fn = sv_extract_func_ir(ir, "@chk_zeroed(");
         TEST_ASSERT_TRUE(sv_contains(z_fn, "llvm.memset"));
         destroy_compiled_ir(&ci);
@@ -1067,8 +1067,8 @@ static void test_ir_ctrl_01_eval_order_defer_never_entry(void) {
 
     /* : never fallthrough traps WITHOUT executing outer_never_defer */
     StringView nf_fn = sv_extract_func_ir(ir, "@never_fall(");
-    TEST_ASSERT_TRUE(sv_contains(nf_fn, "call void @__ae_trap("));
-    TEST_ASSERT_TRUE(sv_contains(ir, "never_fall[") && sv_contains(ir, "]: never function fell through"));
+    TEST_ASSERT_TRUE(sv_contains(nf_fn, "call void @__ae_trap_at("));
+    TEST_ASSERT_TRUE(sv_contains(ir, "in never_fall") && sv_contains(ir, "never function fell through"));
     TEST_ASSERT_FALSE_MESSAGE(sv_contains(nf_fn, "@outer_never_defer"), "never fallthrough must NOT run outer defer");
 
     /* @entry wrapper emits external i32 @main(i32, ptr) returning 0 */
@@ -1096,7 +1096,7 @@ static void test_ir_ctrl_01_eval_order_defer_never_entry(void) {
     );
     TEST_ASSERT_TRUE(ci_ne.ir.ok);
     StringView ne_main = sv_extract_func_ir(ci_ne.ir.output.llvm_ir, "define i32 @main(");
-    TEST_ASSERT_TRUE(sv_contains(ne_main, "call void @__ae_trap("));
+    TEST_ASSERT_TRUE(sv_contains(ne_main, "call void @__ae_trap_at("));
     TEST_ASSERT_TRUE(sv_contains(ne_main, "unreachable"));
     destroy_compiled_ir(&ci_ne);
 }
@@ -2794,12 +2794,12 @@ static void test_ir_attrs_lifetime_simd_cast_and_fastcc(void) {
          * indirect : never call MUST NOT get noreturn (preserve unexpected-return trap). */
         StringView entry_fn = sv_extract_func_ir(ir, "@attr_entry(");
         TEST_ASSERT_TRUE(entry_fn.length > 0u);
-        TEST_ASSERT_TRUE(sv_contains(entry_fn, "call void @__ae_trap("));
+        TEST_ASSERT_TRUE(sv_contains(entry_fn, "call void @__ae_trap_at("));
         TEST_ASSERT_TRUE(sv_extract_line(ir, "declare void @ext_never()", line, sizeof(line)));
         TEST_ASSERT_NULL_MESSAGE(strstr(line, "noreturn"), line);
         StringView ind_fn = sv_extract_func_ir(ir, "call_indirect_never(");
         TEST_ASSERT_TRUE(ind_fn.length > 0u);
-        TEST_ASSERT_TRUE(sv_contains(ind_fn, "call void @__ae_trap("));
+        TEST_ASSERT_TRUE(sv_contains(ind_fn, "call void @__ae_trap_at("));
 
         destroy_compiled_ir(&ci);
     }
@@ -3047,6 +3047,7 @@ static void test_ir_session_split_module_bit_identical(void) {
     sopts.code_model = IR_CODE_MODEL_DEFAULT;
     sopts.prune_unreachable = true;
     sopts.emit_entry_wrapper_any = true;
+    sopts.emit_trap_runtime_any = true;
 
     Arena *sess_out = ae_arena_create();
     Arena *solo_out = ae_arena_create();
@@ -3064,7 +3065,11 @@ static void test_ir_session_split_module_bit_identical(void) {
         mo.emit_trap_runtime = (pid == 1u);
 
         IrEmitResult r_sess = ae_ir_session_emit(sess, &mo, sess_out);
-        IrEmitResult r_solo = ae_ir_emit(prog, &mo, solo_out);
+        DiagnosticSlice fresh_diags = ae_diagnostic_slice_make(NULL, 0u);
+        IrEmitSession *fresh_sess = ae_ir_session_create(prog, &sopts, solo_out, &fresh_diags);
+        TEST_ASSERT_NOT_NULL(fresh_sess);
+        IrEmitResult r_solo = ae_ir_session_emit(fresh_sess, &mo, solo_out);
+        ae_ir_session_destroy(fresh_sess);
         TEST_ASSERT_TRUE(r_sess.ok);
         TEST_ASSERT_TRUE(r_solo.ok);
         TEST_ASSERT_EQUAL_UINT64((uint64_t)r_solo.output.llvm_ir.length, (uint64_t)r_sess.output.llvm_ir.length);
@@ -3172,6 +3177,8 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"acc\""), "missing local var acc");
         TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"big\""), "missing param var big");
         TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "name: \"G_COUNTER\""), "missing global var G_COUNTER");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "uwtable") && sv_contains(ir, "\"uwtable\", i32 2"), "debug build missing uwtable(async)");
+        TEST_ASSERT_TRUE_MESSAGE(sv_contains(ir, "\"frame-pointer\"=\"all\""), "debug build missing frame-pointer=all");
 
         /* Assembly contains DWARF .file / .loc directives and .debug_info section */
         TEST_ASSERT_TRUE_MESSAGE(
@@ -3268,6 +3275,7 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "!DISubprogram("));
         TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "!dbg"));
         TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "\"Dwarf Version\""));
+        TEST_ASSERT_FALSE(sv_contains(ci_lin.ir.output.llvm_ir, "\"frame-pointer\"=\"all\""));
         destroy_compiled_ir(&ci_lin);
 
         CompiledIr ci_win = compile_single_app(
@@ -3281,6 +3289,44 @@ static void test_ir_debug_info_dwarf_and_codeview(void) {
         StringView wobj = {(const uint8_t *)ci_win.ir.output.object.data, ci_win.ir.output.object.count};
         TEST_ASSERT_FALSE(sv_contains(wobj, ".debug$S"));
         destroy_compiled_ir(&ci_win);
+    }
+
+    /* 5. RELEASE + IR_DEBUG_INFO_LINE_TABLES emits LineTablesOnly, uwtable, frame-pointer, NO locals/globals */
+    {
+        IrEmitOptions opts = default_ir_opts();
+        opts.emit_flags = IR_EMIT_LLVM_IR | IR_EMIT_OBJECT;
+        opts.opt_level = IR_OPT_O2;
+        opts.debug_info = IR_DEBUG_INFO_LINE_TABLES;
+        opts.verify_module = true;
+        opts.emit_entry_wrapper = true;
+        opts.emit_trap_runtime = true;
+
+        CompiledIr ci_lt_lin = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_LINUX, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_GNU, SEMANTIC_BUILD_MODE_RELEASE),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci_lt_lin.ir.ok);
+        TEST_ASSERT_TRUE(ci_lt_lin.ir.output.object.count > 0u);
+        StringView ir_lt = ci_lt_lin.ir.output.llvm_ir;
+        TEST_ASSERT_TRUE(sv_contains(ir_lt, "emissionKind: LineTablesOnly"));
+        TEST_ASSERT_TRUE(sv_contains(ir_lt, "!DISubprogram("));
+        TEST_ASSERT_TRUE(sv_contains(ir_lt, "uwtable") && sv_contains(ir_lt, "\"uwtable\", i32 2"));
+        TEST_ASSERT_TRUE(sv_contains(ir_lt, "\"frame-pointer\"=\"all\""));
+        TEST_ASSERT_FALSE(sv_contains(ir_lt, "!DILocalVariable("));
+        TEST_ASSERT_FALSE(sv_contains(ir_lt, "!DIGlobalVariableExpression("));
+        destroy_compiled_ir(&ci_lt_lin);
+
+        CompiledIr ci_lt_win = compile_single_app(
+            src,
+            make_sem_opts(SEMANTIC_OS_WINDOWS, SEMANTIC_ARCH_X86_64, SEMANTIC_ABI_MSVC, SEMANTIC_BUILD_MODE_RELEASE),
+            opts
+        );
+        TEST_ASSERT_TRUE(ci_lt_win.ir.ok);
+        TEST_ASSERT_TRUE(ci_lt_win.ir.output.object.count > 0u);
+        TEST_ASSERT_TRUE(sv_contains(ci_lt_win.ir.output.llvm_ir, "emissionKind: LineTablesOnly"));
+        TEST_ASSERT_TRUE(sv_contains(ci_lt_win.ir.output.llvm_ir, "\"CodeView\", i32 1"));
+        destroy_compiled_ir(&ci_lt_win);
     }
 }
 

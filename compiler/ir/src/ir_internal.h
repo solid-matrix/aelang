@@ -134,9 +134,13 @@ typedef struct IrContext {
     bool *global_reachable;
     bool skip_all_decls; /* True when a split module has zero reachable local defs & no runtime hooks */
 
-    /* Runtime trap declaration: declare void @__ae_trap(ptr, usize) noreturn cold */
+    /* Runtime trap declarations:
+     *   declare void @__ae_trap(ptr, usize) noreturn cold
+     *   declare void @__ae_trap_at(ptr, usize, ptr, usize) noreturn cold */
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_fn_ty;
+    LLVMValueRef trap_at_fn;
+    LLVMTypeRef trap_at_fn_ty;
 
     /* Cached branch-weight metadata for cold trap / unlikely paths */
     unsigned prof_md_kind_id;
@@ -147,8 +151,9 @@ typedef struct IrContext {
     IrStringCacheVec string_cache;
     AeHashIndex string_cache_index;
 
-    /* Per-module debug info state (populated iff mode == DEBUG && !skip_all_decls) */
+    /* Per-module debug info state (populated iff eff_debug_info != NONE && !skip_all_decls) */
     bool emit_debug_info;
+    bool di_line_tables_only;
     bool di_finalized;
     bool di_is_optimized;
     LLVMDIBuilderRef di_builder;
@@ -192,7 +197,9 @@ void ir_apply_linkage_and_vis(
     bool is_entry_project,
     bool is_definition
 );
+IrDebugInfoLevel ir_effective_debug_info_level(const SemanticProgram *prog, IrDebugInfoLevel req);
 void ir_add_fn_nounwind(IrContext *ctx, LLVMValueRef fn);
+void ir_add_fn_unwind_attrs(IrContext *ctx, LLVMValueRef fn);
 void ir_add_call_nounwind(IrContext *ctx, LLVMValueRef call_inst);
 void ir_emit_memcpy_typed(
     IrContext *ctx,
@@ -211,6 +218,7 @@ void ir_compute_reachability_masks(
     Arena *arena,
     bool emit_entry_wrapper_any,
     bool emit_test_runner_any,
+    bool emit_debug_backtrace,
     bool **out_fn_reachable,
     bool **out_global_reachable
 );
@@ -316,8 +324,17 @@ void ir_debug_declare_local(
 /* ir_runtime.c (trap hooks, @entry wrapper, trap runtime & test runner)     */
 /* ========================================================================= */
 void ir_ensure_trap_decl(IrContext *ctx);
+void ir_ensure_trap_at_decl(IrContext *ctx);
 void ir_mark_branch_unlikely(IrContext *ctx, LLVMValueRef br_inst);
 void ir_mark_branch_likely(IrContext *ctx, LLVMValueRef br_inst);
+void ir_emit_direct_trap_call(
+    IrContext *ctx,
+    const Source *source,
+    StringView qualified_name,
+    LLVMValueRef msg_ptr,
+    LLVMValueRef msg_len,
+    Span span
+);
 void ir_emit_trap_with_reason(
     IrContext *ctx,
     const Source *source,

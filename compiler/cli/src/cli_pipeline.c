@@ -174,13 +174,14 @@ static void hash_build_env_header(
     CliSha256 *h,
     CliTargetSpec target,
     const CliOptions *opts,
+    IrDebugInfoLevel eff_debug_info,
     uint64_t target_feature_mask,
     CliArtifactType art_type,
     bool is_test,
     bool whole_program_module,
     bool verify_module
 ) {
-    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V4");
+    cli_sha256_update_cstr(h, "AE-OBJ-CACHE-V5");
     cli_sha256_update_cstr(h, AE_VERSION_STRING);
     cli_sha256_update_cstr(h, AE_HOST_TARGET_STR);
     cli_sha256_update_u32(h, (uint32_t)sizeof(void *));
@@ -189,6 +190,7 @@ static void hash_build_env_header(
     cli_sha256_update_cstr(h, opts->cpu_str != NULL ? opts->cpu_str : "");
     cli_sha256_update_u64(h, target_feature_mask);
     cli_sha256_update_u32(h, (uint32_t)opts->mode);
+    cli_sha256_update_u32(h, (uint32_t)eff_debug_info);
     cli_sha256_update_u32(h, (uint32_t)art_type);
     cli_sha256_update_u32(h, is_test ? 1u : 0u);
     cli_sha256_update_u32(h, whole_program_module ? 1u : 0u);
@@ -780,22 +782,73 @@ static int run_compile_pipeline(
     /* Index 0 = core; when !entry_is_core, 1..total_projs-1 = graph->projects[0..count-1] */
     const Project **proj_table = (const Project **)ae_arena_calloc(arena, total_projs, sizeof(const Project *));
     char **proj_keys = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
+    char **proj_vlabels = (char **)ae_arena_calloc(arena, total_projs, sizeof(char *));
     proj_table[0] = entry_is_core ? graph->entry_project : core_proj;
     proj_keys[0] = cli_arena_strdup(arena, "core");
+    proj_vlabels[0] = cli_arena_strdup(arena, "core");
 
     uint32_t entry_sem_id = entry_is_core ? 0u : 1u;
     if (!entry_is_core) {
         for (size_t i = 0; i < graph->projects.count; ++i) {
             const Project *p = graph->projects.data[i];
-            proj_table[i + 1u] = p;
+            size_t pid = i + 1u;
+            proj_table[pid] = p;
             if (p->is_entry) {
-                entry_sem_id = (uint32_t)(i + 1u);
-                proj_keys[i + 1u] = cli_arena_strdup(arena, "entry");
+                entry_sem_id = (uint32_t)pid;
+                proj_keys[pid] = cli_arena_strdup(arena, "entry");
+                proj_vlabels[pid] = cli_arena_strdup(arena, "");
             } else {
                 uint64_t h = cli_fnv1a_64(p->root_dir.data, p->root_dir.length);
                 char kb[64];
                 snprintf(kb, sizeof(kb), "dep_%016llx", (unsigned long long)h);
-                proj_keys[i + 1u] = cli_arena_strdup(arena, kb);
+                proj_keys[pid] = cli_arena_strdup(arena, kb);
+
+                /* Human- & AI-readable deterministic package label for Canonical Virtual Paths (@<label>/...) */
+                const char *base_lbl = NULL;
+                if (p->name.length > 0u) {
+                    base_lbl = sv_to_cstr(arena, p->name);
+                } else if (p->build_output.length > 0u &&
+                           !ae_string_view_equal(p->build_output, AE_STRING_VIEW_LIT("output"))) {
+                    base_lbl = sv_to_cstr(arena, p->build_output);
+                } else if (p->root_dir.length > 0u) {
+                    const char *rd = sv_to_cstr(arena, p->root_dir);
+                    const char *sl = strrchr(rd, '/');
+                    base_lbl = (sl != NULL && sl[1] != '\0') ? (sl + 1) : rd;
+                } else {
+                    base_lbl = "dep";
+                }
+                char cand[128];
+                snprintf(cand, sizeof(cand), "%s", base_lbl);
+                bool dup = false;
+                for (size_t k = 0; k < pid; ++k) {
+                    if (proj_vlabels[k] != NULL && strcmp(proj_vlabels[k], cand) == 0) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup && p->version.length > 0u) {
+                    char *ver = sv_to_cstr(arena, p->version);
+                    snprintf(cand, sizeof(cand), "%s-%s", base_lbl, ver);
+                    dup = false;
+                    for (size_t k = 0; k < pid; ++k) {
+                        if (proj_vlabels[k] != NULL && strcmp(proj_vlabels[k], cand) == 0) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                }
+                unsigned disambig = 2u;
+                while (dup) {
+                    snprintf(cand, sizeof(cand), "%s-%u", base_lbl, disambig++);
+                    dup = false;
+                    for (size_t k = 0; k < pid; ++k) {
+                        if (proj_vlabels[k] != NULL && strcmp(proj_vlabels[k], cand) == 0) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                }
+                proj_vlabels[pid] = cli_arena_strdup(arena, cand);
             }
         }
     }
@@ -819,10 +872,11 @@ static int run_compile_pipeline(
             if (is_entry_proj) {
                 cfg_disp = cli_arena_strdup(arena, "project.ae.toml");
             } else {
-                char buf[128];
-                snprintf(buf, sizeof(buf), "%s:project.ae.toml", proj_keys[pid]);
-                cfg_disp = cli_arena_strdup(arena, buf);
+                size_t cl = 1u + strlen(proj_vlabels[pid]) + 1u + strlen("project.ae.toml") + 1u;
+                cfg_disp = (char *)ae_arena_calloc(arena, cl, 1u);
+                snprintf(cfg_disp, cl, "@%s/project.ae.toml", proj_vlabels[pid]);
             }
+            ae_source_set_virtual_path(sm, p->config_source, cfg_disp);
             dmap_push(&dmap, p->config_source, cfg_disp);
         }
 
@@ -925,10 +979,11 @@ static int run_compile_pipeline(
                 if (is_entry_proj) {
                     disp = proj_rel;
                 } else {
-                    size_t dl = strlen(proj_keys[pid]) + 1u + strlen(proj_rel) + 1u;
+                    size_t dl = 1u + strlen(proj_vlabels[pid]) + 1u + strlen(proj_rel) + 1u;
                     disp = (char *)ae_arena_calloc(arena, dl, 1u);
-                    snprintf(disp, dl, "%s:%s", proj_keys[pid], proj_rel);
+                    snprintf(disp, dl, "@%s/%s", proj_vlabels[pid], proj_rel);
                 }
+                ae_source_set_virtual_path(sm, src, disp);
                 dmap_push(&dmap, src, disp);
 
                 bool need_comments = (opts->command == CLI_CMD_DOC) && is_entry_proj && !is_test_u;
@@ -1034,9 +1089,14 @@ static int run_compile_pipeline(
         reserved_implib_name = (char *)ae_arena_calloc(arena, nl, 1u);
         snprintf(reserved_implib_name, nl, "%s.lib", base_output);
     }
+    IrDebugInfoLevel eff_debug_info =
+        (opts->debug_info != IR_DEBUG_INFO_DEFAULT)
+            ? opts->debug_info
+            : ((opts->mode == PROJECT_BUILD_MODE_DEBUG) ? IR_DEBUG_INFO_FULL : IR_DEBUG_INFO_NONE);
+
     char *reserved_pdb_name = NULL;
     if (art_type != CLI_ARTIFACT_STATIC_LIB &&
-        opts->mode == PROJECT_BUILD_MODE_DEBUG &&
+        eff_debug_info != IR_DEBUG_INFO_NONE &&
         target.proj_target.os == PROJECT_OS_WINDOWS &&
         target.proj_target.abi == PROJECT_ABI_MSVC) {
         size_t nl = strlen(artifact_base) + 5u;
@@ -1112,7 +1172,7 @@ static int run_compile_pipeline(
     {
         CliSha256 wh;
         cli_sha256_init(&wh);
-        hash_build_env_header(&wh, target, opts, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
+        hash_build_env_header(&wh, target, opts, eff_debug_info, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
         cli_sha256_update_u64(&wh, (uint64_t)total_projs);
         cli_sha256_update_u32(&wh, entry_sem_id);
         for (size_t pid = 0u; pid < total_projs; ++pid) {
@@ -1251,8 +1311,10 @@ static int run_compile_pipeline(
         sopts.opt_level = IR_OPT_DEFAULT;
         sopts.reloc_mode = IR_RELOC_DEFAULT;
         sopts.code_model = IR_CODE_MODEL_DEFAULT;
+        sopts.debug_info = eff_debug_info;
         sopts.prune_unreachable = true;
         sopts.emit_entry_wrapper_any = (!is_test && art_type == CLI_ARTIFACT_EXE);
+        sopts.emit_trap_runtime_any = true;
         sopts.emit_test_runner_any = is_test;
 
         DiagnosticSlice sess_diags = ae_diagnostic_slice_make(NULL, 0u);
@@ -1279,7 +1341,7 @@ static int run_compile_pipeline(
             {
                 CliSha256 dh;
                 cli_sha256_init(&dh);
-                hash_build_env_header(&dh, target, opts, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
+                hash_build_env_header(&dh, target, opts, eff_debug_info, target_feature_mask, art_type, is_test, whole_program_module, verify_ir);
                 cli_sha256_update_cstr(&dh, "DEP-FINE");
                 cli_sha256_update_u64(&dh, (uint64_t)pid);
                 cli_sha256_update_cstr(&dh, dep_lib_paths[pid]);
@@ -1391,6 +1453,7 @@ static int run_compile_pipeline(
             ir_opts.opt_level = IR_OPT_DEFAULT;
             ir_opts.reloc_mode = IR_RELOC_DEFAULT;
             ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+            ir_opts.debug_info = eff_debug_info;
             ir_opts.verify_module = verify_ir;
             ir_opts.emit_entry_wrapper = false;
             ir_opts.emit_trap_runtime = false;
@@ -1438,6 +1501,7 @@ static int run_compile_pipeline(
         ir_opts.opt_level = IR_OPT_DEFAULT;
         ir_opts.reloc_mode = IR_RELOC_DEFAULT;
         ir_opts.code_model = IR_CODE_MODEL_DEFAULT;
+        ir_opts.debug_info = eff_debug_info;
         ir_opts.verify_module = verify_ir;
         ir_opts.emit_entry_wrapper = (!is_test && art_type == CLI_ARTIFACT_EXE);
         ir_opts.emit_trap_runtime = true;
@@ -1592,6 +1656,7 @@ static int run_compile_pipeline(
         lreq.out_primary_path = out_primary_path;
         lreq.out_implib_path = (reserved_implib_name != NULL) ? cli_path_join(arena, run_dir, reserved_implib_name) : NULL;
         lreq.out_pdb_path = (reserved_pdb_name != NULL) ? cli_path_join(arena, run_dir, reserved_pdb_name) : NULL;
+        lreq.emit_dsym = (target.proj_target.os == PROJECT_OS_MACOS && eff_debug_info != IR_DEBUG_INFO_NONE);
         lreq.has_entry_exports = has_entry_exports;
         lreq.is_release = (opts->mode == PROJECT_BUILD_MODE_RELEASE);
         lreq.inputs = linputs;
@@ -1610,6 +1675,7 @@ static int run_compile_pipeline(
             cli_sha256_update_cstr(&lh, lreq.out_primary_path);
             cli_sha256_update_cstr(&lh, lreq.out_implib_path);
             cli_sha256_update_cstr(&lh, lreq.out_pdb_path);
+            cli_sha256_update_u32(&lh, lreq.emit_dsym ? 1u : 0u);
             cli_sha256_update_u32(&lh, lreq.has_entry_exports ? 1u : 0u);
             cli_sha256_update_u32(&lh, lreq.is_release ? 1u : 0u);
             cli_sha256_update_cstr(&lh, paths.sysroot_dir);
@@ -1646,13 +1712,23 @@ static int run_compile_pipeline(
 
         bool need_implib = (lreq.out_implib_path != NULL && lreq.has_entry_exports);
         bool need_pdb = (lreq.out_pdb_path != NULL);
+        bool dsym_ready = true;
+#if defined(__APPLE__)
+        if (lreq.emit_dsym) {
+            size_t dcap = strlen(out_primary_path) + 6u;
+            char *dpath = (char *)ae_arena_calloc(arena, dcap, 1u);
+            snprintf(dpath, dcap, "%s.dSYM", out_primary_path);
+            dsym_ready = cli_dir_exists(dpath);
+        }
+#endif
         char l_l1[65];
         bool link_hit = !any_obj_rebuilt && ext_libs_readable &&
                         cli_cache_read_stamp_pair(arena, link_stamp_path, l_l1, NULL) &&
                         strcmp(l_l1, link_hex) == 0 &&
                         cli_file_exists(out_primary_path) &&
                         (!need_implib || cli_file_exists(lreq.out_implib_path)) &&
-                        (!need_pdb || cli_file_exists(lreq.out_pdb_path));
+                        (!need_pdb || cli_file_exists(lreq.out_pdb_path)) &&
+                        dsym_ready;
         if (!link_hit) {
             if (!cli_link_artifact(arena, dctx, &lreq)) {
                 goto cleanup;

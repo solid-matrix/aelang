@@ -178,6 +178,15 @@ void ir_apply_linkage_and_vis(
     }
 }
 
+IrDebugInfoLevel ir_effective_debug_info_level(const SemanticProgram *prog, IrDebugInfoLevel req) {
+    if (req != IR_DEBUG_INFO_DEFAULT) {
+        return req;
+    }
+    return (prog != NULL && prog->mode == SEMANTIC_BUILD_MODE_DEBUG)
+               ? IR_DEBUG_INFO_FULL
+               : IR_DEBUG_INFO_NONE;
+}
+
 void ir_add_fn_nounwind(IrContext *ctx, LLVMValueRef fn) {
     unsigned k_nw = LLVMGetEnumAttributeKindForName("nounwind", 8);
     if (k_nw != 0u) {
@@ -186,6 +195,24 @@ void ir_add_fn_nounwind(IrContext *ctx, LLVMValueRef fn) {
             LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nw, 0)
         );
     }
+}
+
+void ir_add_fn_unwind_attrs(IrContext *ctx, LLVMValueRef fn) {
+    if (!ctx->emit_debug_info || fn == NULL) {
+        return;
+    }
+    unsigned k_uw = LLVMGetEnumAttributeKindForName("uwtable", 7);
+    if (k_uw != 0u) {
+        /* 2 = Async unwind table (standard modern default for debuggers & profilers) */
+        LLVMAddAttributeAtIndex(
+            fn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+            LLVMCreateEnumAttribute(ctx->llvm_ctx, k_uw, 2)
+        );
+    }
+    LLVMAddAttributeAtIndex(
+        fn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+        LLVMCreateStringAttribute(ctx->llvm_ctx, "frame-pointer", 13, "all", 3)
+    );
 }
 
 void ir_add_call_nounwind(IrContext *ctx, LLVMValueRef call_inst) {

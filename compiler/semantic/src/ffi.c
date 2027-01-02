@@ -212,6 +212,16 @@ bool sema_check_ffi_decl(
         }
     }
 
+    /* Core's @internal runtime OS imports (e.g. debug backtrace helpers) must not
+     * lock external C symbol linkage (static vs dynamic) against downstream projects
+     * like ae/os or user FFI bindings. */
+    if (ctx->projects[project_id].input->is_core &&
+        anns->is_import &&
+        anns->visibility == SEMA_VIS_INTERNAL) {
+        *out_linkage = linkage;
+        return true;
+    }
+
     /* Cross-project external symbol consistency table */
     uint64_t ext_hash = ae_hash_sv(anns->external_symbol);
     uint32_t ext_idx = ae_hash_index_find(

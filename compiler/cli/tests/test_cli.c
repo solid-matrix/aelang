@@ -612,16 +612,16 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let a: i32 = rdep::add_ten(11_i32);\n"
             "    let b: i32 = ldep::mul_two(a);\n"
             "    if (b != 42_i32) {\n"
-            "        trap(@location(\"math mismatch\"));\n"
+            "        trap(\"math mismatch\");\n"
             "    }\n"
             "    let raw: View$[u8] = @embed(\"banner\");\n"
             "    if (raw.len != 6u) {\n"
-            "        trap(@location(\"embed len mismatch\"));\n"
+            "        trap(\"embed len mismatch\");\n"
             "    }\n"
             "    let first: u8 = *View$[u8]::at(raw, 0u);\n"
             "    let last: u8 = *View$[u8]::at(raw, 5u);\n"
             "    if (first != 65_u8 || last != 33_u8) {\n"
-            "        trap(@location(\"embed byte mismatch\"));\n"
+            "        trap(\"embed byte mismatch\");\n"
             "    }\n"
             "    let p2_32: &f32 = var 2.0_f32;\n"
             "    let p2_64: &f64 = var 2.0_f64;\n"
@@ -640,25 +640,28 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let vsub_32: f32 = Memory::volatile_load$[f32](psub_32);\n"
             "    let vsub_64: f64 = Memory::volatile_load$[f64](psub_64);\n"
             "    if (Intrinsics::sqrt_f32(4.0_f32) != 2.0_f32 || Intrinsics::sqrt_f64(9.0_f64) != 3.0_f64) {\n"
-            "        trap(@location(\"sqrt basic mismatch\"));\n"
+            "        trap(\"sqrt basic mismatch\");\n"
             "    }\n"
             "    if (f32::to_bits(Intrinsics::sqrt_f32(v2_32)) != 0x3FB5_04F3_u32 ||\n"
             "        f64::to_bits(Intrinsics::sqrt_f64(v2_64)) != 0x3FF6_A09E_667F_3BCD_u64) {\n"
-            "        trap(@location(\"sqrt ulp mismatch\"));\n"
+            "        trap(\"sqrt ulp mismatch\");\n"
             "    }\n"
             "    if (f32::to_bits(Intrinsics::sqrt_f32(vnz_32)) != 0x8000_0000_u32 ||\n"
             "        f64::to_bits(Intrinsics::sqrt_f64(vnz_64)) != 0x8000_0000_0000_0000_u64 ||\n"
             "        f64::to_bits(Intrinsics::sqrt_f64(0.0_f64)) != 0_u64) {\n"
-            "        trap(@location(\"sqrt zero sign mismatch\"));\n"
+            "        trap(\"sqrt zero sign mismatch\");\n"
             "    }\n"
             "    if (Intrinsics::sqrt_f64(f64::INF) != f64::INF || Intrinsics::sqrt_f32(f32::INF) != f32::INF ||\n"
             "        !f64::is_nan(Intrinsics::sqrt_f64(vneg_64)) || !f32::is_nan(Intrinsics::sqrt_f32(vneg_32)) ||\n"
             "        !f64::is_nan(Intrinsics::sqrt_f64(f64::NAN)) || !f32::is_nan(Intrinsics::sqrt_f32(f32::NAN))) {\n"
-            "        trap(@location(\"sqrt special mismatch\"));\n"
+            "        trap(\"sqrt special mismatch\");\n"
             "    }\n"
             "    if (f32::to_bits(Intrinsics::sqrt_f32(vsub_32)) != 0x1A80_0000_u32 ||\n"
             "        f64::to_bits(Intrinsics::sqrt_f64(vsub_64)) != 0x1E60_0000_0000_0000_u64) {\n"
-            "        trap(@location(\"sqrt subnormal mismatch\"));\n"
+            "        trap(\"sqrt subnormal mismatch\");\n"
+            "    }\n"
+            "    if (!String::equal(@file(), \"src/main.ae\")) {\n"
+            "        trap(\"canonical @file() mismatch\");\n"
             "    }\n"
             "    check_core_primitives();\n"
             "}\n"
@@ -682,17 +685,17 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "        Intrinsics::mul_high_u64(vm_hi1, vm_hi1) != 0x4000_0000_0000_0001_u64 ||\n"
             "        Intrinsics::mul_high_u64(vm_max, vm_hi3) != 0x8000_0000_0000_0002_u64 ||\n"
             "        Intrinsics::mul_high_u64(vm_hi1, vm_two) != 1_u64) {\n"
-            "        trap(@location(\"Intrinsics::mul_high_u64 mismatch\"));\n"
+            "        trap(\"Intrinsics::mul_high_u64 mismatch\");\n"
             "    }\n"
             "    let cm_ok = u64::checked_mul(0xFFFF_FFFF_u64, 0x1_0000_0001_u64);\n"
             "    if (!(cm_ok is ::Value) || cm_ok->value_or_trap() != u64::MAX) {\n"
-            "        trap(@location(\"u64::checked_mul exact max mismatch\"));\n"
+            "        trap(\"u64::checked_mul exact max mismatch\");\n"
             "    }\n"
             "    let cm_ov1 = u64::checked_mul(vm_max, vm_two);\n"
             "    let cm_ov2 = u64::checked_mul(1_u64 << 32u, 1_u64 << 32u);\n"
             "    if (!(cm_ov1 is ::Error) || cm_ov1->error_or_trap().kind != ErrorKind::Overflow ||\n"
             "        !(cm_ov2 is ::Error) || cm_ov2->error_or_trap().kind != ErrorKind::Overflow) {\n"
-            "        trap(@location(\"u64::checked_mul overflow mismatch\"));\n"
+            "        trap(\"u64::checked_mul overflow mismatch\");\n"
             "    }\n"
             "    let secret = var Array$[u8, 8u]{ 0xAA_u8, 0xBB_u8, 0xCC_u8, 0xDD_u8, 0xEE_u8, 0xFF_u8, 0x11_u8, 0x22_u8 };\n"
             "    Memory::volatile_zero_bytes(secret[0u], 8u);\n"
@@ -700,7 +703,7 @@ static void test_cli_e2e_build_run_multi_project(void) {
             "    let zi = var 0u;\n"
             "    while (*zi < 8u) {\n"
             "        if (Memory::volatile_load$[u8](@offset(secret[0u], @itoi(isize, *zi))) != 0_u8) {\n"
-            "            trap(@location(\"Memory::volatile_zero_bytes mismatch\"));\n"
+            "            trap(\"Memory::volatile_zero_bytes mismatch\");\n"
             "        }\n"
             "        set zi = *zi + 1u;\n"
             "    }\n"
@@ -785,14 +788,22 @@ static void test_cli_e2e_build_run_multi_project(void) {
 static void test_cli_e2e_trap_debug_and_release(void) {
     Arena *a = ae_arena_create();
 
-    /* Explicit trap(@location("boom_explicit")) in debug AND release */
+    /* Explicit trap("boom_explicit") in debug (with backtrace) AND release (no backtrace) */
     {
         char pdir[512], cfg[512], src[512];
         make_path(pdir, sizeof(pdir), g_test_root, "e2e_trap_explicit");
         make_path(cfg, sizeof(cfg), pdir, "project.ae.toml");
         make_path(src, sizeof(src), pdir, "src/main.ae");
         write_text_file(cfg, "[build]\noutput = \"trapexp\"\n[source]\ndir = \"src\"\n");
-        write_text_file(src, "@entry func main(): never {\n    trap(@location(\"boom_explicit\"));\n}\n");
+        write_text_file(
+            src,
+            "@noinline func explode(): never {\n"
+            "    trap(\"boom_explicit\");\n"
+            "}\n"
+            "@entry func main(): never {\n"
+            "    explode();\n"
+            "}\n"
+        );
 
         const char *modes[2] = {"debug", "release"};
         for (int m = 0; m < 2; ++m) {
@@ -812,7 +823,15 @@ static void test_cli_e2e_trap_debug_and_release(void) {
             TEST_ASSERT_TRUE(pr.spawned);
             TEST_ASSERT_EQUAL_INT(134, pr.exit_code);
             TEST_ASSERT_NOT_NULL(pr.captured_output);
-            assert_contains(pr.captured_output, "main[2,10]: boom_explicit", "trap location and message in stderr");
+            assert_contains(pr.captured_output, "trap: boom_explicit", "trap message in stderr");
+            assert_contains(pr.captured_output, "at src/main.ae:2:5 in explode", "canonical virtual path + line:col");
+            if (m == 0) {
+                assert_contains(pr.captured_output, "stack backtrace:", "debug trap must emit backtrace");
+                assert_contains(pr.captured_output, "src/main.ae:2", "debug backtrace includes explode line");
+                assert_contains(pr.captured_output, "src/main.ae:5", "debug backtrace includes main caller line");
+            } else {
+                TEST_ASSERT_NULL_MESSAGE(strstr(pr.captured_output, "stack backtrace:"), "release default must omit backtrace");
+            }
 
             /* Also verify ae run forwards exit code 134 */
             const char *rargv[] = {
@@ -950,7 +969,7 @@ static void test_cli_e2e_library_modes_and_not_runnable(void) {
             "func solslib_check(x: i32) cdecl: i32;\n"
             "@entry func main() {\n"
             "    if (!String::equal(\"a\", \"a\") || solslib_check(35_i32) != 42_i32) {\n"
-            "        trap(@location(\"slib mismatch\"));\n"
+            "        trap(\"slib mismatch\");\n"
             "    }\n"
             "}\n"
         );
@@ -1102,7 +1121,7 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
         "@entry func main() {\n"
         "    let res: i32 = dynlib_compute(4_i32, 2_i32);\n"
         "    if (res != 42_i32) {\n"
-        "        trap(@location(\"dylib compute mismatch\"));\n"
+        "        trap(\"dylib compute mismatch\");\n"
         "    }\n"
         "}\n"
     );
@@ -1138,7 +1157,7 @@ static void test_cli_e2e_dynamic_library_interop_and_gui(void) {
             "func get_pid() system: u32;\n"
             "@entry func main() {\n"
             "    if (get_pid() == 0_u32) {\n"
-            "        trap(@location(\"unexpected zero pid\"));\n"
+            "        trap(\"unexpected zero pid\");\n"
             "    }\n"
             "}\n"
         );
@@ -1174,7 +1193,7 @@ static void test_cli_e2e_cross_compile_matrix(void) {
         src,
         "@entry func main() {\n"
         "    if (!String::equal(\"aelang\", \"aelang\")) {\n"
-        "        trap(@location(\"unreachable\"));\n"
+        "        trap(\"unreachable\");\n"
         "    }\n"
         "}\n"
     );
@@ -1556,17 +1575,17 @@ static void test_cli_e2e_test_framework(void) {
             "func add(a: i32, b: i32): i32 { return a + b; }\n"
             "@entry func main() { let _x: i32 = add(1_i32, 2_i32); }\n"
             "@test func inline_pass() {\n"
-            "    testing::assert(add(2_i32, 3_i32) == 5_i32, @location());\n"
+            "    testing::assert(add(2_i32, 3_i32) == 5_i32, \"\");\n"
             "    testing::log(\"inline_ok_log\");\n"
             "}\n"
         );
         write_text_file(
             t_pass,
             "@test func ok_batch_1() {\n"
-            "    testing::expect(add(10_i32, 20_i32) == 30_i32, @location());\n"
+            "    testing::expect(add(10_i32, 20_i32) == 30_i32, \"\");\n"
             "}\n"
             "@test @expect_trap(\"div zero\") func ok_trap_msg() {\n"
-            "    trap(@location(\"div zero\"));\n"
+            "    trap(\"div zero\");\n"
             "}\n"
             "@test @expect_trap func ok_trap_any() {\n"
             "    trap(\"anything\");\n"
@@ -1585,7 +1604,7 @@ static void test_cli_e2e_test_framework(void) {
             "    trap(\"surprise_trap_err\");\n"
             "}\n"
             "@test func ok_after_batch_failures() {\n"
-            "    testing::assert(true, @location());\n"
+            "    testing::assert(true, \"\");\n"
             "}\n"
             "@test @expect_trap(\"wanted_sub\") func fail_trap_wrong_msg() {\n"
             "    trap(\"actual_other_msg\");\n"
@@ -3112,7 +3131,7 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
     write_text_file(cfg, "[build]\noutput = \"dbgapp\"\n[source]\ndir = \"src\"\n");
     write_text_file(
         src,
-        "func compute(a: i32, b: i32): i32 {\n"
+        "@noinline @export(\"dbg_compute\") func compute(a: i32, b: i32) cdecl: i32 {\n"
         "    let sum = var a + b;\n"
         "    return *sum;\n"
         "}\n"
@@ -3142,6 +3161,7 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
         TEST_ASSERT_NOT_NULL(dbytes);
         TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(dbytes, dlen, ".debug_info"), "ELF debug missing .debug_info");
         TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(dbytes, dlen, ".debug_line"), "ELF debug missing .debug_line");
+        TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(dbytes, dlen, "dbg_info_ws"), "ELF debug must not leak host workspace path");
 
         const char *argv_rel[] = {
             "ae", "build", "-p", app_dir,
@@ -3159,6 +3179,22 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
         TEST_ASSERT_NOT_NULL(rbytes);
         TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(rbytes, rlen, ".debug_info"), "ELF release must not contain .debug_info");
         TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(rbytes, rlen, ".debug_line"), "ELF release must not contain .debug_line");
+
+        /* Release with --debug-info=line-tables DOES emit .debug_line and zero host paths */
+        const char *argv_lt[] = {
+            "ae", "build", "-p", app_dir,
+            "--target", "linux-x86_64-musl",
+            "--mode", "release",
+            "--debug-info", "line-tables",
+            "--core-dir", AE_CORE_LIB_DIR
+        };
+        CliRunCapture clt = run_cli(a, 12, argv_lt, ws, g_fake_home, NULL, false);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, clt.rc, clt.err_text);
+        size_t ltlen = 0u;
+        uint8_t *ltbytes = cli_read_file_bytes(a, elf_rel, &ltlen);
+        TEST_ASSERT_NOT_NULL(ltbytes);
+        TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(ltbytes, ltlen, ".debug_line"), "ELF release line-tables missing .debug_line");
+        TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(ltbytes, ltlen, "dbg_info_ws"), "ELF line-tables must not leak host workspace path");
     }
 
     /* 2. [copy_to_output] conflict check reserves <output>.pdb in windows-*-msvc debug mode ONLY */
@@ -3235,12 +3271,24 @@ static void test_cli_debug_info_and_msvc_pdb(void) {
         TEST_ASSERT_TRUE(cli_file_exists(exe_path));
         TEST_ASSERT_TRUE_MESSAGE(cli_file_exists(pdb_path), "MSVC debug exe must emit dbgapp.pdb");
 
-        /* PE binary must embed deterministic basename 'dbgapp.pdb' and NEVER leak '.ae_stage' */
+        /* PE binary must embed deterministic basename 'dbgapp.pdb' and NEVER leak '.ae_stage' or host paths */
         size_t elen = 0u;
         uint8_t *ebytes = cli_read_file_bytes(a, exe_path, &elen);
         TEST_ASSERT_NOT_NULL(ebytes);
         TEST_ASSERT_TRUE_MESSAGE(bytes_contain_str(ebytes, elen, "dbgapp.pdb"), "PE missing RSDS pdb basename");
         TEST_ASSERT_FALSE_MESSAGE(bytes_contain_str(ebytes, elen, ".ae_stage"), "PE leaked .ae_stage path");
+        size_t plen = 0u;
+        uint8_t *pbytes = cli_read_file_bytes(a, pdb_path, &plen);
+        TEST_ASSERT_NOT_NULL(pbytes);
+        TEST_ASSERT_TRUE_MESSAGE(
+            bytes_contain_str(pbytes, plen, "src\\main.ae") || bytes_contain_str(pbytes, plen, "src/main.ae"),
+            "PDB missing canonical virtual source path"
+        );
+        TEST_ASSERT_FALSE_MESSAGE(
+            bytes_contain_str(pbytes, plen, "dbgapp\\src\\main.ae") ||
+                bytes_contain_str(pbytes, plen, "dbgapp/src/main.ae"),
+            "PDB must not leak host source file path"
+        );
 
         /* Deleting .pdb must trigger link cache miss and regenerate .pdb */
         cli_remove_file_if_exists(pdb_path);

@@ -46,6 +46,26 @@ void ir_ensure_trap_decl(IrContext *ctx) {
     }
 }
 
+void ir_ensure_trap_at_decl(IrContext *ctx) {
+    if (ctx->trap_at_fn != NULL) return;
+    LLVMTypeRef params[4] = {ctx->ptr_ty, ctx->usize_ty, ctx->ptr_ty, ctx->usize_ty};
+    ctx->trap_at_fn_ty = LLVMFunctionType(ctx->void_ty, params, 4, 0);
+    ctx->trap_at_fn = get_or_replace_rt_fn(ctx, "__ae_trap_at", ctx->trap_at_fn_ty);
+    LLVMSetLinkage(ctx->trap_at_fn, LLVMExternalLinkage);
+    LLVMSetFunctionCallConv(ctx->trap_at_fn, LLVMCCallConv);
+    ir_add_fn_nounwind(ctx, ctx->trap_at_fn);
+    unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
+    unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
+    if (k_nr != 0u) {
+        LLVMAddAttributeAtIndex(ctx->trap_at_fn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_nr, 0));
+    }
+    if (k_cold != 0u) {
+        LLVMAddAttributeAtIndex(ctx->trap_at_fn, (LLVMAttributeIndex)LLVMAttributeFunctionIndex,
+                                LLVMCreateEnumAttribute(ctx->llvm_ctx, k_cold, 0));
+    }
+}
+
 static void ensure_branch_weight_md(IrContext *ctx) {
     if (ctx->unlikely_branch_md != NULL) return;
     ctx->prof_md_kind_id = LLVMGetMDKindIDInContext(ctx->llvm_ctx, "prof", 4);
@@ -74,6 +94,77 @@ void ir_mark_branch_likely(IrContext *ctx, LLVMValueRef br_inst) {
     LLVMSetMetadata(br_inst, ctx->prof_md_kind_id, ctx->likely_branch_md);
 }
 
+static size_t format_trap_location(
+    char *buf,
+    size_t cap,
+    const Source *source,
+    StringView qualified_name,
+    Span span
+) {
+    SourceLocation loc = {1, 1};
+    if (source != NULL) {
+        (void)ae_source_get_location(source, span.begin, &loc);
+        if (loc.line == 0u) loc.line = 1u;
+        if (loc.column == 0u) loc.column = 1u;
+    }
+    const char *raw_path = ae_source_display_path(source);
+    char pbuf[256];
+    const char *vpath = NULL;
+    if (raw_path != NULL && raw_path[0] != '\0') {
+        size_t plen = strlen(raw_path);
+        if (plen >= sizeof(pbuf)) plen = sizeof(pbuf) - 1u;
+        for (size_t i = 0u; i < plen; ++i) {
+            pbuf[i] = (raw_path[i] == '\\') ? '/' : raw_path[i];
+        }
+        pbuf[plen] = '\0';
+        const char *p = pbuf;
+        while (p[0] == '.' && p[1] == '/') {
+            p += 2;
+        }
+        if (p[0] != '\0') vpath = p;
+    }
+
+    int n = 0;
+    if (vpath != NULL && qualified_name.length > 0u && qualified_name.data != NULL) {
+        n = snprintf(
+            buf, cap, "%s:%zu:%zu in %.*s",
+            vpath, loc.line, loc.column,
+            (int)qualified_name.length, (const char *)qualified_name.data
+        );
+    } else if (vpath != NULL) {
+        n = snprintf(buf, cap, "%s:%zu:%zu", vpath, loc.line, loc.column);
+    } else {
+        n = snprintf(
+            buf, cap, "%.*s:%zu:%zu",
+            (int)qualified_name.length,
+            qualified_name.data ? (const char *)qualified_name.data : "<unknown>",
+            loc.line, loc.column
+        );
+    }
+    if (n <= 0) return 0u;
+    return ((size_t)n < cap) ? (size_t)n : (cap - 1u);
+}
+
+void ir_emit_direct_trap_call(
+    IrContext *ctx,
+    const Source *source,
+    StringView qualified_name,
+    LLVMValueRef msg_ptr,
+    LLVMValueRef msg_len,
+    Span span
+) {
+    ir_ensure_trap_at_decl(ctx);
+    char loc_buf[512];
+    size_t loc_len = format_trap_location(loc_buf, sizeof(loc_buf), source, qualified_name, span);
+    StringView loc_sv = {(const uint8_t *)loc_buf, loc_len};
+    LLVMValueRef loc_ptr = ir_get_or_create_string_global(ctx, loc_sv);
+    LLVMValueRef args[4] = {
+        msg_ptr, msg_len, loc_ptr, LLVMConstInt(ctx->usize_ty, (uint64_t)loc_len, 0)
+    };
+    LLVMBuildCall2(ctx->builder, ctx->trap_at_fn_ty, ctx->trap_at_fn, args, 4, "");
+    LLVMBuildUnreachable(ctx->builder);
+}
+
 void ir_emit_trap_with_reason(
     IrContext *ctx,
     const Source *source,
@@ -81,25 +172,13 @@ void ir_emit_trap_with_reason(
     const char *reason,
     Span span
 ) {
-    ir_ensure_trap_decl(ctx);
-    SourceLocation loc = {1, 1};
-    if (source != NULL) {
-        (void)ae_source_get_location(source, span.begin, &loc);
-    }
-    char buf[512];
-    int n = snprintf(
-        buf, sizeof(buf), "%.*s[%zu,%zu]: %s",
-        (int)qualified_name.length,
-        qualified_name.data ? (const char *)qualified_name.data : "",
-        loc.line, loc.column,
-        reason
+    size_t rlen = (reason != NULL) ? strlen(reason) : 0u;
+    StringView msg_sv = {(const uint8_t *)(reason != NULL ? reason : ""), rlen};
+    LLVMValueRef msg_ptr = ir_get_or_create_string_global(ctx, msg_sv);
+    ir_emit_direct_trap_call(
+        ctx, source, qualified_name,
+        msg_ptr, LLVMConstInt(ctx->usize_ty, (uint64_t)rlen, 0), span
     );
-    size_t len = (n > 0) ? ((size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1u) : 0u;
-    StringView msg_sv = {(const uint8_t *)buf, len};
-    LLVMValueRef str_ptr = ir_get_or_create_string_global(ctx, msg_sv);
-    LLVMValueRef args[2] = {str_ptr, LLVMConstInt(ctx->usize_ty, (uint64_t)len, 0)};
-    LLVMBuildCall2(ctx->builder, ctx->trap_fn_ty, ctx->trap_fn, args, 2, "");
-    LLVMBuildUnreachable(ctx->builder);
 }
 
 static void set_rt_hook_visibility(IrContext *ctx, LLVMValueRef gv_or_fn) {
@@ -187,6 +266,7 @@ bool ir_emit_entry_wrapper(IrContext *ctx) {
     LLVMSetLinkage(main_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(main_fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, main_fn);
+    ir_add_fn_unwind_attrs(ctx, main_fn);
 
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, main_fn, "entry");
     LLVMPositionBuilderAtEnd(ctx->builder, entry);
@@ -219,6 +299,9 @@ static LLVMValueRef get_or_declare_rt_extern(
 ) {
     LLVMValueRef existing = LLVMGetNamedFunction(ctx->module, name);
     if (existing != NULL) {
+        if (is_dllimport && LLVMCountBasicBlocks(existing) == 0u) {
+            LLVMSetDLLStorageClass(existing, LLVMDLLImportStorageClass);
+        }
         return existing;
     }
     LLVMValueRef fn = LLVMAddFunction(ctx->module, name, fn_ty);
@@ -327,6 +410,7 @@ static LLVMValueRef get_or_emit_rt_write_raw(IrContext *ctx, LLVMTypeRef *out_ty
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
+    ir_add_fn_unwind_attrs(ctx, fn);
 
     LLVMValueRef fd_kind = LLVMGetParam(fn, 0);
     LLVMValueRef buf_ptr = LLVMGetParam(fn, 1);
@@ -460,6 +544,7 @@ static LLVMValueRef get_or_emit_rt_terminate(IrContext *ctx, LLVMTypeRef *out_ty
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
+    ir_add_fn_unwind_attrs(ctx, fn);
     unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
     if (k_nr != 0u) {
         LLVMAddAttributeAtIndex(
@@ -509,6 +594,21 @@ static LLVMValueRef get_or_emit_rt_terminate(IrContext *ctx, LLVMTypeRef *out_ty
     return fn;
 }
 
+static void emit_optional_rt_backtrace_call(IrContext *ctx, uint64_t skip_frames) {
+    if (!ctx->emit_debug_info) return;
+    SemanticFunctionId btid = ctx->program->rt_print_backtrace_id;
+    if (btid == SEMANTIC_INVALID_ID || btid >= ctx->program->functions.count) return;
+    if (ctx->functions == NULL || ctx->functions[btid] == NULL) return;
+    const SemanticFunction *bt_sem = &ctx->program->functions.data[btid];
+    const IrAbiFnSig *bt_sig = ir_abi_get_fn_sig(ctx, bt_sem->signature_type_id);
+    if (bt_sig == NULL) return;
+    LLVMValueRef skip_val = LLVMConstInt(ctx->usize_ty, skip_frames, 0);
+    LLVMValueRef call_inst = LLVMBuildCall2(
+        ctx->builder, bt_sig->llvm_fn_type, ctx->functions[btid], &skip_val, 1, ""
+    );
+    ir_abi_apply_call_attrs(ctx, call_inst, bt_sig, false);
+}
+
 bool ir_emit_trap_runtime(IrContext *ctx) {
     if (!ctx->options->emit_trap_runtime) {
         return true;
@@ -516,42 +616,125 @@ bool ir_emit_trap_runtime(IrContext *ctx) {
 
     ensure_rt_arg_globals(ctx, NULL, NULL);
     ir_ensure_trap_decl(ctx);
-    LLVMValueRef fn = ctx->trap_fn;
-    if (LLVMCountBasicBlocks(fn) > 0u) {
-        return true;
-    }
-
-    set_rt_hook_visibility(ctx, fn);
-
-    LLVMValueRef msg_ptr = LLVMGetParam(fn, 0);
-    LLVMValueRef msg_len = LLVMGetParam(fn, 1);
-    LLVMSetValueName2(msg_ptr, "msg_ptr", 7);
-    LLVMSetValueName2(msg_len, "msg_len", 7);
+    ir_ensure_trap_at_decl(ctx);
 
     LLVMTypeRef write_raw_ty = NULL;
     LLVMValueRef write_raw_fn = get_or_emit_rt_write_raw(ctx, &write_raw_ty);
     LLVMTypeRef term_ty = NULL;
     LLVMValueRef term_fn = get_or_emit_rt_terminate(ctx, &term_ty);
 
-    StringView nl_sv = {(const uint8_t *)"\n", 1u};
-    LLVMValueRef nl_ptr = ir_get_or_create_string_global(ctx, nl_sv);
+    /* 1. __ae_trap_at(ptr msg_ptr, usize msg_len, ptr loc_ptr, usize loc_len) noreturn */
+    LLVMValueRef at_fn = ctx->trap_at_fn;
+    if (LLVMCountBasicBlocks(at_fn) == 0u) {
+        set_rt_hook_visibility(ctx, at_fn);
+        ir_add_fn_unwind_attrs(ctx, at_fn);
 
-    LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
-    LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        LLVMValueRef msg_ptr = LLVMGetParam(at_fn, 0);
+        LLVMValueRef msg_len = LLVMGetParam(at_fn, 1);
+        LLVMValueRef loc_ptr = LLVMGetParam(at_fn, 2);
+        LLVMValueRef loc_len = LLVMGetParam(at_fn, 3);
+        LLVMSetValueName2(msg_ptr, "msg_ptr", 7);
+        LLVMSetValueName2(msg_len, "msg_len", 7);
+        LLVMSetValueName2(loc_ptr, "loc_ptr", 7);
+        LLVMSetValueName2(loc_len, "loc_len", 7);
 
-    LLVMValueRef fd2 = LLVMConstInt(ctx->i32_ty, 2, 0);
-    LLVMValueRef w1[3] = {fd2, msg_ptr, msg_len};
-    LLVMValueRef c1 = LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, w1, 3, "");
-    LLVMSetInstructionCallConv(c1, LLVMCCallConv);
+        static const char kTrapPre[] = "trap: ";
+        static const char kTrapBare[] = "trap\n";
+        static const char kAtPre[] = "  at ";
+        static const char kNl[] = "\n";
+        LLVMValueRef pre_ptr = ir_get_or_create_string_global(ctx, (StringView){(const uint8_t *)kTrapPre, sizeof(kTrapPre) - 1u});
+        LLVMValueRef bare_ptr = ir_get_or_create_string_global(ctx, (StringView){(const uint8_t *)kTrapBare, sizeof(kTrapBare) - 1u});
+        LLVMValueRef at_pre_ptr = ir_get_or_create_string_global(ctx, (StringView){(const uint8_t *)kAtPre, sizeof(kAtPre) - 1u});
+        LLVMValueRef nl_ptr = ir_get_or_create_string_global(ctx, (StringView){(const uint8_t *)kNl, 1u});
 
-    LLVMValueRef w2[3] = {fd2, nl_ptr, LLVMConstInt(ctx->usize_ty, 1, 0)};
-    LLVMValueRef c2 = LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, w2, 3, "");
-    LLVMSetInstructionCallConv(c2, LLVMCCallConv);
+        LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "entry");
+        LLVMBasicBlockRef msg_nonempty_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "msg.nonempty");
+        LLVMBasicBlockRef msg_empty_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "msg.empty");
+        LLVMBasicBlockRef loc_check_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "loc.check");
+        LLVMBasicBlockRef loc_emit_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "loc.emit");
+        LLVMBasicBlockRef bt_term_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, at_fn, "bt.term");
 
-    LLVMValueRef code134 = LLVMConstInt(ctx->i32_ty, 134u, 0);
-    LLVMValueRef ct = LLVMBuildCall2(ctx->builder, term_ty, term_fn, &code134, 1, "");
-    LLVMSetInstructionCallConv(ct, LLVMCCallConv);
-    LLVMBuildUnreachable(ctx->builder);
+        LLVMValueRef fd2 = LLVMConstInt(ctx->i32_ty, 2, 0);
+        LLVMValueRef zero_u = LLVMConstInt(ctx->usize_ty, 0, 0);
+        LLVMValueRef null_p = LLVMConstPointerNull(ctx->ptr_ty);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        LLVMValueRef has_msg = LLVMBuildAnd(
+            ctx->builder,
+            LLVMBuildICmp(ctx->builder, LLVMIntNE, msg_ptr, null_p, "mp.nn"),
+            LLVMBuildICmp(ctx->builder, LLVMIntNE, msg_len, zero_u, "ml.nz"),
+            "has_msg"
+        );
+        LLVMBuildCondBr(ctx->builder, has_msg, msg_nonempty_bb, msg_empty_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, msg_nonempty_bb);
+        {
+            LLVMValueRef a1[3] = {fd2, pre_ptr, LLVMConstInt(ctx->usize_ty, sizeof(kTrapPre) - 1u, 0)};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a1, 3, ""), LLVMCCallConv);
+            LLVMValueRef a2[3] = {fd2, msg_ptr, msg_len};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a2, 3, ""), LLVMCCallConv);
+            LLVMValueRef a3[3] = {fd2, nl_ptr, LLVMConstInt(ctx->usize_ty, 1, 0)};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a3, 3, ""), LLVMCCallConv);
+            LLVMBuildBr(ctx->builder, loc_check_bb);
+        }
+
+        LLVMPositionBuilderAtEnd(ctx->builder, msg_empty_bb);
+        {
+            LLVMValueRef a1[3] = {fd2, bare_ptr, LLVMConstInt(ctx->usize_ty, sizeof(kTrapBare) - 1u, 0)};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a1, 3, ""), LLVMCCallConv);
+            LLVMBuildBr(ctx->builder, loc_check_bb);
+        }
+
+        LLVMPositionBuilderAtEnd(ctx->builder, loc_check_bb);
+        LLVMValueRef has_loc = LLVMBuildAnd(
+            ctx->builder,
+            LLVMBuildICmp(ctx->builder, LLVMIntNE, loc_ptr, null_p, "lp.nn"),
+            LLVMBuildICmp(ctx->builder, LLVMIntNE, loc_len, zero_u, "ll.nz"),
+            "has_loc"
+        );
+        LLVMBuildCondBr(ctx->builder, has_loc, loc_emit_bb, bt_term_bb);
+
+        LLVMPositionBuilderAtEnd(ctx->builder, loc_emit_bb);
+        {
+            LLVMValueRef a1[3] = {fd2, at_pre_ptr, LLVMConstInt(ctx->usize_ty, sizeof(kAtPre) - 1u, 0)};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a1, 3, ""), LLVMCCallConv);
+            LLVMValueRef a2[3] = {fd2, loc_ptr, loc_len};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a2, 3, ""), LLVMCCallConv);
+            LLVMValueRef a3[3] = {fd2, nl_ptr, LLVMConstInt(ctx->usize_ty, 1, 0)};
+            LLVMSetInstructionCallConv(LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, a3, 3, ""), LLVMCCallConv);
+            LLVMBuildBr(ctx->builder, bt_term_bb);
+        }
+
+        LLVMPositionBuilderAtEnd(ctx->builder, bt_term_bb);
+        emit_optional_rt_backtrace_call(ctx, 2u);
+        LLVMValueRef code134 = LLVMConstInt(ctx->i32_ty, 134u, 0);
+        LLVMValueRef ct = LLVMBuildCall2(ctx->builder, term_ty, term_fn, &code134, 1, "");
+        LLVMSetInstructionCallConv(ct, LLVMCCallConv);
+        LLVMBuildUnreachable(ctx->builder);
+    }
+
+    /* 2. __ae_trap(ptr msg_ptr, usize msg_len) noreturn -> forwards to __ae_trap_at(msg, NULL, 0) */
+    LLVMValueRef fn = ctx->trap_fn;
+    if (LLVMCountBasicBlocks(fn) == 0u) {
+        set_rt_hook_visibility(ctx, fn);
+        ir_add_fn_unwind_attrs(ctx, fn);
+
+        LLVMValueRef msg_ptr = LLVMGetParam(fn, 0);
+        LLVMValueRef msg_len = LLVMGetParam(fn, 1);
+        LLVMSetValueName2(msg_ptr, "msg_ptr", 7);
+        LLVMSetValueName2(msg_len, "msg_len", 7);
+
+        LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
+        LLVMPositionBuilderAtEnd(ctx->builder, entry_bb);
+        LLVMValueRef args[4] = {
+            msg_ptr, msg_len,
+            LLVMConstPointerNull(ctx->ptr_ty),
+            LLVMConstInt(ctx->usize_ty, 0, 0)
+        };
+        LLVMValueRef c = LLVMBuildCall2(ctx->builder, ctx->trap_at_fn_ty, ctx->trap_at_fn, args, 4, "");
+        LLVMSetInstructionCallConv(c, LLVMCCallConv);
+        LLVMBuildUnreachable(ctx->builder);
+    }
     return true;
 }
 
@@ -567,6 +750,7 @@ static LLVMValueRef emit_test_parse_u32_helper(IrContext *ctx, LLVMTypeRef *out_
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
+    ir_add_fn_unwind_attrs(ctx, fn);
 
     LLVMValueRef s_ptr = LLVMGetParam(fn, 0);
     LLVMBasicBlockRef entry_bb = LLVMAppendBasicBlockInContext(ctx->llvm_ctx, fn, "entry");
@@ -637,6 +821,7 @@ static LLVMValueRef emit_test_write_mark_helper(
     LLVMSetLinkage(fn, LLVMInternalLinkage);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
+    ir_add_fn_unwind_attrs(ctx, fn);
 
     LLVMValueRef is_end = LLVMGetParam(fn, 0);
     LLVMValueRef idx_val = LLVMGetParam(fn, 1);
@@ -735,6 +920,7 @@ static LLVMValueRef get_or_add_test_hook_fn(IrContext *ctx, const char *name, LL
     set_rt_hook_visibility(ctx, fn);
     LLVMSetFunctionCallConv(fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, fn);
+    ir_add_fn_unwind_attrs(ctx, fn);
     if (is_noreturn) {
         unsigned k_nr = LLVMGetEnumAttributeKindForName("noreturn", 8);
         unsigned k_cold = LLVMGetEnumAttributeKindForName("cold", 4);
@@ -793,6 +979,8 @@ bool ir_emit_test_runner(IrContext *ctx) {
             LLVMValueRef c2 = LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, w2, 3, "");
             LLVMSetInstructionCallConv(c2, LLVMCCallConv);
 
+            emit_optional_rt_backtrace_call(ctx, 2u);
+
             LLVMValueRef rmw = LLVMBuildAtomicRMW(
                 ctx->builder, LLVMAtomicRMWBinOpAdd, fail_count_g,
                 LLVMConstInt(ctx->i32_ty, 1, 0), LLVMAtomicOrderingSequentiallyConsistent, 0
@@ -818,6 +1006,8 @@ bool ir_emit_test_runner(IrContext *ctx) {
             LLVMValueRef w2[3] = {fd2, nl_ptr, LLVMConstInt(ctx->usize_ty, 1, 0)};
             LLVMValueRef c2 = LLVMBuildCall2(ctx->builder, write_raw_ty, write_raw_fn, w2, 3, "");
             LLVMSetInstructionCallConv(c2, LLVMCCallConv);
+
+            emit_optional_rt_backtrace_call(ctx, 2u);
 
             LLVMValueRef code135 = LLVMConstInt(ctx->i32_ty, 135u, 0);
             LLVMValueRef ct = LLVMBuildCall2(ctx->builder, term_ty, term_fn, &code135, 1, "");
@@ -853,6 +1043,7 @@ bool ir_emit_test_runner(IrContext *ctx) {
     LLVMSetLinkage(main_fn, LLVMExternalLinkage);
     LLVMSetFunctionCallConv(main_fn, LLVMCCallConv);
     ir_add_fn_nounwind(ctx, main_fn);
+    ir_add_fn_unwind_attrs(ctx, main_fn);
 
     size_t test_count = ctx->program->tests.count;
     if (test_count == 0u) {

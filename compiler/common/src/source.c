@@ -16,7 +16,7 @@
 #include <ae/common/memory.h>
 #include <ae/common/vector.h>
 
-AE_VECTOR_DEFINE_STATIC(SourcePtrVector, source_ptr_vector, const Source *)
+AE_VECTOR_DEFINE_STATIC(SourcePtrVector, source_ptr_vector, Source *)
 
 struct SourceManager {
     Arena *arena;
@@ -100,6 +100,7 @@ static const Source *register_bytes(
 
     Source *source = (Source *)ae_arena_malloc(manager->arena, sizeof(Source));
     source->path = path_copy;
+    source->virtual_path = NULL;
     source->content.data = buf;
     source->content.length = content_len;
     source->line_starts = line_starts;
@@ -143,6 +144,42 @@ const Source *ae_source_manager_find_file(
     }
     errno = saved_errno;
     return NULL;
+}
+
+void ae_source_set_virtual_path(
+    SourceManager *manager,
+    const Source *source,
+    const char *virtual_path
+) {
+    if (manager == NULL || source == NULL) {
+        return;
+    }
+    Source *mut_src = NULL;
+    for (size_t i = 0; i < manager->sources.count; ++i) {
+        if (manager->sources.data[i] == source) {
+            mut_src = manager->sources.data[i];
+            break;
+        }
+    }
+    if (mut_src == NULL) {
+        return;
+    }
+    if (virtual_path == NULL || virtual_path[0] == '\0') {
+        mut_src->virtual_path = NULL;
+        return;
+    }
+    size_t len = strlen(virtual_path);
+    mut_src->virtual_path = ae_arena_strndup(manager->arena, virtual_path, len);
+}
+
+const char *ae_source_display_path(const Source *source) {
+    if (source == NULL) {
+        return NULL;
+    }
+    if (source->virtual_path != NULL && source->virtual_path[0] != '\0') {
+        return source->virtual_path;
+    }
+    return source->path;
 }
 
 const Source *ae_source_manager_add_buffer(

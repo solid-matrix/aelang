@@ -1742,12 +1742,11 @@ Build queries do not exempt unentered branches from full static type and semanti
 
 All location queries report the exact source position of the operator's `@` token; generic instantiation and inlining never alter the result, and queries inside `defer` report their written site.
 
+- `@file()` returns the canonical virtual source path as a compile-time `String` using `/` separators without exposing host filesystem directories (e.g., `src/parser/expr.ae` in the entry project, `@core/src/option.ae` in `core`, or `@<pkg>/src/reader.ae` in a dependency).
 - `@line()` and `@column()` return 1-based `usize` compile-time constants. Each CRLF, standalone CR, or LF advances the line count by 1; columns count UTF-8 bytes within the line (tabs count as 1; a leading BOM is excluded).
 - `@function()` returns the enclosing function's project-internal qualified name joining namespace segments, owner type (if any), and function name with `::`, omitting the empty root namespace and excluding project names, dependency keys, and generic parameters/arguments.
-- `@location()` returns `qualified_function[line,column]` with unpadded decimal integers.
-- `@location(msg)` takes a single direct string literal and yields `qualified_function[line,column]: <decoded msg>` (a binding initialized to a string literal cannot substitute for the literal).
 
-`@function` and `@location` are valid only inside function bodies, return `String` (with no file path), and obey the storage and static-initializer rules of string literals. For example, if `trap(@location("invalid input"));` has its `@` at line 42, column 9 of `json::Parser::parse`, the resulting message is `"json::Parser::parse[42,9]: invalid input"`.
+`@file` and `@function` return `String` and obey the storage and static-initializer rules of string literals. `@file`, `@line`, and `@column` are valid in both function bodies and static initializers; `@function` is valid only inside function bodies.
 
 #### Static Resource Embedding
 
@@ -1998,10 +1997,14 @@ Explicit `trap` calls, failed runtime safety checks, and `: never` return-contra
 - **Hosted OS targets**: In both `debug` and `release` modes, the runtime attempts to write the trap message to standard error and then aborts the process; write failure must not prevent termination. Messages are length-delimited byte sequences that may contain NUL bytes and need not be NUL-terminated or valid UTF-8.
 - **Bare-metal targets**: The message expression is evaluated and may be discarded, followed by a target trap instruction or equivalent halt with no required diagnostic output.
 
-Direct and indirect calls to `trap` output the supplied message verbatim without implicitly prepending a source location (use `@location` explicitly when desired). Runtime safety failures and `: never` contract violations supply a runtime reason formatted like `@location(msg)` (anchored at the failing operation, the closing `}` of a `: never` function, or the call site of an unexpectedly returning `: never` call):
+Direct calls to `trap`, runtime safety failures, and `: never` contract violations output the trap reason alongside the call-site canonical virtual path, line, column, and enclosing qualified function name (anchored at the call site, failing operation, or closing `}` of a `: never` function). Indirect calls through a function reference output the message without an implicit call-site line. When debug information is enabled (the default in `debug` mode, or in `release` mode with `--debug-info=line-tables|full`), the hosted runtime additionally prints a zero-allocation stack backtrace using the same canonical virtual paths:
 
 ```text
-math::Vector::scale[12,5]: division by zero
+trap: division by zero
+  at src/math/vector.ae:12:5 in math::Vector::scale
+stack backtrace:
+  #0  src/math/vector.ae:12:5       math::Vector::scale
+  #1  src/main.ae:40:9              main
 ```
 
 ### Foreign Function Interface (FFI)

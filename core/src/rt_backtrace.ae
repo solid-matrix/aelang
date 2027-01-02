@@ -1,0 +1,578 @@
+// Zero-allocation, zero-external-dependency debug stack backtrace runtime.
+// All symbols in this file are @internal and unreachable (pruned to 0 bytes)
+// in release builds when debug info is disabled.
+
+@internal @intrinsic
+func __ae_rt_frame_address(): &readonly u8;
+
+@internal
+struct RtFileReader {
+    handle: usize,
+    is_valid: bool,
+    buf_off: u64,
+    buf_len: usize,
+    buf: Array$[u8, 4096u],
+}
+
+@internal
+func rt_reader_init(r: &RtFileReader, handle: usize) {
+    set r.handle = handle;
+    set r.is_valid = true;
+    set r.buf_off = 0_u64;
+    set r.buf_len = 0u;
+}
+
+@internal
+func rt_reader_read_at(r: &RtFileReader, file_off: u64, dst: &u8, len: usize): bool {
+    if (!*(r.is_valid)) {
+        return false;
+    }
+    if (len == 0u) {
+        return true;
+    }
+    let done = var 0u;
+    while (*done < len) {
+        let cur_off = file_off + @itoi(u64, *done);
+        let b_off = *(r.buf_off);
+        let b_len = *(r.buf_len);
+        let b_end = b_off + @itoi(u64, b_len);
+        if (b_len == 0u || cur_off < b_off || cur_off >= b_end) {
+            let got = rt_os_pread_raw(*(r.handle), cur_off, (r.buf)[0u], 4096u);
+            if (got == 0u) {
+                return false;
+            }
+            set r.buf_off = cur_off;
+            set r.buf_len = got;
+        }
+        let rel = @itoi(usize, cur_off - *(r.buf_off));
+        let avail = *(r.buf_len) - rel;
+        let rem = len - *done;
+        let take = usize::min(avail, rem);
+        Memory::copy_bytes(@offset(dst, *done), @offset((r.buf)[0u], rel), take);
+        set done = *done + take;
+    }
+    return true;
+}
+
+@internal
+func rt_reader_u8(r: &RtFileReader, off: &u64, out: &u8): bool {
+    if (!rt_reader_read_at(r, *off, out, 1u)) {
+        return false;
+    }
+    set off = *off + 1_u64;
+    return true;
+}
+
+@internal
+func rt_reader_u16_le(r: &RtFileReader, off: &u64, out: &u16): bool {
+    let raw = var @uninit(Array$[u8, 2u]);
+    if (!rt_reader_read_at(r, *off, raw[0u], 2u)) {
+        return false;
+    }
+    set off = *off + 2_u64;
+    let b0 = @itoi(u16, *(raw[0u]));
+    let b1 = @itoi(u16, *(raw[1u]));
+    set out = b0 | (b1 << 8u);
+    return true;
+}
+
+@internal
+func rt_reader_u32_le(r: &RtFileReader, off: &u64, out: &u32): bool {
+    let raw = var @uninit(Array$[u8, 4u]);
+    if (!rt_reader_read_at(r, *off, raw[0u], 4u)) {
+        return false;
+    }
+    set off = *off + 4_u64;
+    let b0 = @itoi(u32, *(raw[0u]));
+    let b1 = @itoi(u32, *(raw[1u]));
+    let b2 = @itoi(u32, *(raw[2u]));
+    let b3 = @itoi(u32, *(raw[3u]));
+    set out = b0 | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
+    return true;
+}
+
+@internal
+func rt_reader_u64_le(r: &RtFileReader, off: &u64, out: &u64): bool {
+    let lo = var 0_u32;
+    let hi = var 0_u32;
+    if (!rt_reader_u32_le(r, off, lo) || !rt_reader_u32_le(r, off, hi)) {
+        return false;
+    }
+    set out = @itoi(u64, *lo) | (@itoi(u64, *hi) << 32u);
+    return true;
+}
+
+@internal
+func rt_reader_uleb128(r: &RtFileReader, off: &u64, end_off: u64, out: &u64): bool {
+    let result = var 0_u64;
+    let shift = var 0u;
+    let byte = var 0_u8;
+    while (*off < end_off) {
+        if (!rt_reader_u8(r, off, byte)) {
+            return false;
+        }
+        let low = @itoi(u64, *byte & 0x7F_u8);
+        if (*shift < 64u) {
+            set result = *result | (low << *shift);
+        }
+        if ((*byte & 0x80_u8) == 0_u8) {
+            set out = *result;
+            return true;
+        }
+        set shift = *shift + 7u;
+        if (*shift > 70u) {
+            return false;
+        }
+    }
+    return false;
+}
+
+@internal
+func rt_reader_sleb128(r: &RtFileReader, off: &u64, end_off: u64, out: &i64): bool {
+    let result = var 0_u64;
+    let shift = var 0u;
+    let byte = var 0_u8;
+    while (*off < end_off) {
+        if (!rt_reader_u8(r, off, byte)) {
+            return false;
+        }
+        let low = @itoi(u64, *byte & 0x7F_u8);
+        if (*shift < 64u) {
+            set result = *result | (low << *shift);
+        }
+        set shift = *shift + 7u;
+        if ((*byte & 0x80_u8) == 0_u8) {
+            if (*shift < 64u && (*byte & 0x40_u8) != 0_u8) {
+                set result = *result | (~0_u64 << *shift);
+            }
+            set out = @bitcast(i64, *result);
+            return true;
+        }
+        if (*shift > 70u) {
+            return false;
+        }
+    }
+    return false;
+}
+
+@internal
+func rt_reader_cstr(
+    r: &RtFileReader,
+    off: &u64,
+    end_off: u64,
+    dst: &u8,
+    cap: usize,
+    out_len: &usize
+): bool {
+    let w = var 0u;
+    let ch = var 0_u8;
+    while (*off < end_off) {
+        if (!rt_reader_u8(r, off, ch)) {
+            return false;
+        }
+        if (*ch == 0_u8) {
+            set out_len = *w;
+            return true;
+        }
+        if (*w < cap) {
+            set @offset(dst, *w) = *ch;
+            set w = *w + 1u;
+        }
+    }
+    set out_len = *w;
+    return false;
+}
+
+@internal
+func rt_cstr_len(p: &readonly u8, max_len: usize): usize {
+    if (p == @null(&readonly u8)) {
+        return 0u;
+    }
+    let i = var 0u;
+    while (*i < max_len) {
+        if (*(@offset(p, *i)) == 0_u8) {
+            return *i;
+        }
+        set i = *i + 1u;
+    }
+    return *i;
+}
+
+@internal
+func rt_str_eq(a: String, b: String): bool {
+    if (a.len != b.len) {
+        return false;
+    }
+    let i = var 0u;
+    while (*i < a.len) {
+        if (*(@offset(a.data, *i)) != *(@offset(b.data, *i))) {
+            return false;
+        }
+        set i = *i + 1u;
+    }
+    return true;
+}
+
+@internal
+func rt_bt_write_str(s: String) {
+    if (s.len > 0u && s.data != @null(&readonly u8)) {
+        rt_os_write_stderr(s.data, s.len);
+    }
+}
+
+@internal
+func rt_bt_buf_push(buf: &u8, cap: usize, pos: &usize, ch: u8) {
+    if (*pos < cap) {
+        set @offset(buf, *pos) = ch;
+        set pos = *pos + 1u;
+    }
+}
+
+@internal
+func rt_bt_buf_push_str(buf: &u8, cap: usize, pos: &usize, s: String) {
+    let i = var 0u;
+    while (*i < s.len && *pos < cap) {
+        set @offset(buf, *pos) = *(@offset(s.data, *i));
+        set pos = *pos + 1u;
+        set i = *i + 1u;
+    }
+}
+
+@internal
+func rt_bt_buf_push_u64_dec(buf: &u8, cap: usize, pos: &usize, val: u64) {
+    let tmp = var @uninit(Array$[u8, 24u]);
+    let n = var 0u;
+    let v = var val;
+    if (*v == 0_u64) {
+        rt_bt_buf_push(buf, cap, pos, b'0');
+        return;
+    }
+    while (*v > 0_u64 && *n < 24u) {
+        let d = @itoi(u8, *v % 10_u64);
+        set tmp[*n] = b'0' + d;
+        set n = *n + 1u;
+        set v = *v / 10_u64;
+    }
+    while (*n > 0u) {
+        set n = *n - 1u;
+        rt_bt_buf_push(buf, cap, pos, *(tmp[*n]));
+    }
+}
+
+@internal
+func rt_bt_buf_push_hex(buf: &u8, cap: usize, pos: &usize, val: usize) {
+    let digits: String = "0123456789abcdef";
+    rt_bt_buf_push(buf, cap, pos, b'0');
+    rt_bt_buf_push(buf, cap, pos, b'x');
+    let nibbles: usize = @sizeof(usize) * 2u;
+    let i = var 0u;
+    while (*i < nibbles) {
+        let shift = (nibbles - 1u - *i) * 4u;
+        let nib = (val >> shift) & 0xFu;
+        rt_bt_buf_push(buf, cap, pos, *(@offset(digits.data, nib)));
+        set i = *i + 1u;
+    }
+}
+
+// Parse a decimal length-prefixed segment "_<len>_<bytes>" from an _AE_ mangled name.
+@internal
+func rt_demangle_read_part(
+    raw: String,
+    idx: &usize,
+    out_ptr: & &readonly u8,
+    out_len: &usize
+): bool {
+    if (*idx >= raw.len || *(@offset(raw.data, *idx)) != b'_') {
+        return false;
+    }
+    set idx = *idx + 1u;
+    let n = var 0u;
+    let has_digit = var false;
+    while (*idx < raw.len) {
+        let c = *(@offset(raw.data, *idx));
+        if (c >= b'0' && c <= b'9') {
+            set has_digit = true;
+            if (*n > 10000u) {
+                return false;
+            }
+            set n = *n * 10u + @itoi(usize, c - b'0');
+            set idx = *idx + 1u;
+        } else {
+            break;
+        }
+    }
+    if (!*has_digit || *idx >= raw.len || *(@offset(raw.data, *idx)) != b'_') {
+        return false;
+    }
+    set idx = *idx + 1u;
+    if (*idx + *n > raw.len) {
+        return false;
+    }
+    set out_ptr = @offset(raw.data, *idx);
+    set out_len = *n;
+    set idx = *idx + *n;
+    return true;
+}
+
+// Demangle aelang internal link name `_AE_<proj>(_N_<ns>)*(_T_<owner>)?_D_<name>...`
+// into human-readable `ns::Owner::name`.
+@internal
+func rt_bt_demangle(raw: String, dst: &u8, cap: usize): usize {
+    if (raw.len == 0u || raw.data == @null(&readonly u8)) {
+        return 0u;
+    }
+    let start = var 0u;
+    // Strip leading '_' on macOS / Win32 x86 C-mangled names like "__AE_..."
+    if (raw.len >= 5u && *(@offset(raw.data, 0u)) == b'_' && *(@offset(raw.data, 1u)) == b'_'
+        && *(@offset(raw.data, 2u)) == b'A' && *(@offset(raw.data, 3u)) == b'E'
+        && *(@offset(raw.data, 4u)) == b'_') {
+        set start = 1u;
+    }
+    let view = String{ data = @offset(raw.data, *start), len = raw.len - *start };
+    if (view.len >= 4u && *(@offset(view.data, 0u)) == b'_'
+        && *(@offset(view.data, 1u)) == b'A' && *(@offset(view.data, 2u)) == b'E'
+        && *(@offset(view.data, 3u)) == b'_') {
+        let idx = var 3u;
+        let part_p = var @null(&readonly u8);
+        let part_l = var 0u;
+        // Skip project key (e.g. "core", "entry", "dep_...")
+        if (!rt_demangle_read_part(view, idx, part_p, part_l)) {
+            let pos = var 0u;
+            rt_bt_buf_push_str(dst, cap, pos, raw);
+            return *pos;
+        }
+        let pos = var 0u;
+        let first = var true;
+        // Zero or more _N_<ns> segments
+        while (*idx + 2u < view.len && *(@offset(view.data, *idx)) == b'_'
+            && *(@offset(view.data, *idx + 1u)) == b'N' && *(@offset(view.data, *idx + 2u)) == b'_') {
+            set idx = *idx + 2u;
+            if (!rt_demangle_read_part(view, idx, part_p, part_l)) {
+                break;
+            }
+            if (!*first) {
+                rt_bt_buf_push_str(dst, cap, pos, "::");
+            }
+            set first = false;
+            rt_bt_buf_push_str(dst, cap, pos, String{ data = *part_p, len = *part_l });
+        }
+        // Optional _T_<owner_type>
+        if (*idx + 2u < view.len && *(@offset(view.data, *idx)) == b'_'
+            && *(@offset(view.data, *idx + 1u)) == b'T' && *(@offset(view.data, *idx + 2u)) == b'_') {
+            set idx = *idx + 2u;
+            if (rt_demangle_read_part(view, idx, part_p, part_l)) {
+                if (!*first) {
+                    rt_bt_buf_push_str(dst, cap, pos, "::");
+                }
+                set first = false;
+                rt_bt_buf_push_str(dst, cap, pos, String{ data = *part_p, len = *part_l });
+            }
+        }
+        // Required _D_<decl_name>
+        if (*idx + 2u < view.len && *(@offset(view.data, *idx)) == b'_'
+            && *(@offset(view.data, *idx + 1u)) == b'D' && *(@offset(view.data, *idx + 2u)) == b'_') {
+            set idx = *idx + 2u;
+            if (rt_demangle_read_part(view, idx, part_p, part_l)) {
+                if (!*first) {
+                    rt_bt_buf_push_str(dst, cap, pos, "::");
+                }
+                rt_bt_buf_push_str(dst, cap, pos, String{ data = *part_p, len = *part_l });
+                return *pos;
+            }
+        }
+    }
+
+    // Fallback: copy raw name (strip single leading '_' on macOS for C symbols like _main)
+    let copy_start = var 0u;
+    if (@target_os("macos") && raw.len > 1u && *(@offset(raw.data, 0u)) == b'_') {
+        set copy_start = 1u;
+    }
+    let pos = var 0u;
+    rt_bt_buf_push_str(dst, cap, pos, String{ data = @offset(raw.data, *copy_start), len = raw.len - *copy_start });
+    return *pos;
+}
+
+@internal
+func rt_bt_is_crt_stop_frame(func_name: String, has_file: bool): bool {
+    if (!has_file && rt_str_eq(func_name, "main")) {
+        return true;
+    }
+    if (rt_str_eq(func_name, "mainCRTStartup")
+        || rt_str_eq(func_name, "__scrt_common_main_seh")
+        || rt_str_eq(func_name, "__tmainCRTStartup")
+        || rt_str_eq(func_name, "__libc_start_main")
+        || rt_str_eq(func_name, "__libc_start_call_main")
+        || rt_str_eq(func_name, "libc_start_main_stage2")
+        || rt_str_eq(func_name, "_start")
+        || rt_str_eq(func_name, "start")
+        || rt_str_eq(func_name, "BaseThreadInitThunk")
+        || rt_str_eq(func_name, "RtlUserThreadStart")) {
+        return true;
+    }
+    return false;
+}
+
+@internal
+func rt_bt_is_internal_rt_frame(func_name: String): bool {
+    if (rt_str_eq(func_name, "__ae_trap")
+        || rt_str_eq(func_name, "_ae_trap")
+        || rt_str_eq(func_name, "__ae_trap_at")
+        || rt_str_eq(func_name, "_ae_trap_at")
+        || rt_str_eq(func_name, "__ae_test_fail")
+        || rt_str_eq(func_name, "_ae_test_fail")
+        || rt_str_eq(func_name, "__ae_test_abort")
+        || rt_str_eq(func_name, "_ae_test_abort")
+        || rt_str_eq(func_name, "__ae_rt_print_backtrace")
+        || rt_str_eq(func_name, "rt_bt_capture_and_print")) {
+        return true;
+    }
+    return false;
+}
+
+// Push a normalized POSIX path (converting '\' to '/' and stripping leading "./").
+@internal
+func rt_bt_push_norm_path(buf: &u8, cap: usize, pos: &usize, dir: String, file: String) {
+    let tmp = var @uninit(Array$[u8, 512u]);
+    let tlen = var 0u;
+    let use_dir = dir.len > 0u && !rt_str_eq(dir, ".");
+    if (use_dir) {
+        let i = var 0u;
+        while (*i < dir.len && *tlen < 512u) {
+            let c = *(@offset(dir.data, *i));
+            if (c == b'\\') {
+                set tmp[*tlen] = b'/';
+            } else {
+                set tmp[*tlen] = c;
+            }
+            set tlen = *tlen + 1u;
+            set i = *i + 1u;
+        }
+        if (*tlen > 0u && *(tmp[*tlen - 1u]) != b'/' && *tlen < 512u) {
+            set tmp[*tlen] = b'/';
+            set tlen = *tlen + 1u;
+        }
+    }
+    let j = var 0u;
+    while (*j < file.len && *tlen < 512u) {
+        let c = *(@offset(file.data, *j));
+        if (c == b'\\') {
+            set tmp[*tlen] = b'/';
+        } else {
+            set tmp[*tlen] = c;
+        }
+        set tlen = *tlen + 1u;
+        set j = *j + 1u;
+    }
+    let start = var 0u;
+    while (*start + 2u <= *tlen && *(tmp[*start]) == b'.' && *(tmp[*start + 1u]) == b'/') {
+        set start = *start + 2u;
+    }
+    let k = var *start;
+    while (*k < *tlen) {
+        rt_bt_buf_push(buf, cap, pos, *(tmp[*k]));
+        set k = *k + 1u;
+    }
+}
+
+@internal
+func rt_bt_print_frame(
+    frame_idx: usize,
+    addr: usize,
+    file_dir: String,
+    file_name: String,
+    line: u64,
+    col: u64,
+    func_name: String
+) {
+    let line_buf = var @uninit(Array$[u8, 768u]);
+    let pos = var 0u;
+    rt_bt_buf_push_str(line_buf[0u], 768u, pos, "  #");
+    rt_bt_buf_push_u64_dec(line_buf[0u], 768u, pos, @itoi(u64, frame_idx));
+    if (frame_idx < 10u) {
+        rt_bt_buf_push_str(line_buf[0u], 768u, pos, "  ");
+    } else {
+        rt_bt_buf_push(line_buf[0u], 768u, pos, b' ');
+    }
+
+    let loc_start = *pos;
+    if (file_name.len > 0u) {
+        rt_bt_push_norm_path(line_buf[0u], 768u, pos, file_dir, file_name);
+        if (line > 0_u64) {
+            rt_bt_buf_push(line_buf[0u], 768u, pos, b':');
+            rt_bt_buf_push_u64_dec(line_buf[0u], 768u, pos, line);
+            if (col > 0_u64) {
+                rt_bt_buf_push(line_buf[0u], 768u, pos, b':');
+                rt_bt_buf_push_u64_dec(line_buf[0u], 768u, pos, col);
+            }
+        }
+    } else {
+        rt_bt_buf_push_hex(line_buf[0u], 768u, pos, addr);
+    }
+
+    let loc_len = *pos - loc_start;
+    let pad_target: usize = 32u;
+    if (loc_len < pad_target) {
+        let p = var loc_len;
+        while (*p < pad_target) {
+            rt_bt_buf_push(line_buf[0u], 768u, pos, b' ');
+            set p = *p + 1u;
+        }
+    } else {
+        rt_bt_buf_push_str(line_buf[0u], 768u, pos, "  ");
+    }
+
+    if (func_name.len > 0u) {
+        rt_bt_buf_push_str(line_buf[0u], 768u, pos, func_name);
+    } else {
+        rt_bt_buf_push_str(line_buf[0u], 768u, pos, "<unknown>");
+    }
+    rt_bt_buf_push(line_buf[0u], 768u, pos, b'\n');
+    rt_os_write_stderr(line_buf[0u], *pos);
+}
+
+// Safe monotonic frame-pointer chain walker (x86 ebp, x86_64 rbp, aarch64 x29).
+// Stores adjusted call-site PCs (return_addr - 1) into out_pcs.
+@internal
+func rt_bt_walk_fp(
+    start_fp: usize,
+    skip_frames: usize,
+    out_pcs: &usize,
+    max_frames: usize
+): usize {
+    let ptr_sz: usize = @sizeof(usize);
+    let align_mask: usize = ptr_sz - 1u;
+    let max_frame_step: usize = 16u * 1024u * 1024u;
+    let fp = var start_fp;
+    let skipped = var 0u;
+    let count = var 0u;
+
+    while (*count < max_frames) {
+        if (*fp < 0x10000u || (*fp & align_mask) != 0u) {
+            break;
+        }
+        let fp_ptr = @bitcast(&readonly u8, *fp);
+        let next_fp = Memory::unaligned_load$[usize](fp_ptr);
+        let ret_addr = Memory::unaligned_load$[usize](@offset(fp_ptr, ptr_sz));
+        if (ret_addr < 0x10000u) {
+            break;
+        }
+        if (*skipped < skip_frames) {
+            set skipped = *skipped + 1u;
+        } else {
+            set @offset(out_pcs, *count) = ret_addr - 1u;
+            set count = *count + 1u;
+        }
+        if (next_fp <= *fp || next_fp - *fp > max_frame_step) {
+            break;
+        }
+        set fp = next_fp;
+    }
+    return *count;
+}
+
+@internal @noinline @cold
+func __ae_rt_print_backtrace(skip_frames: usize) {
+    let fp_ptr = __ae_rt_frame_address();
+    let fp_addr = @bitcast(usize, fp_ptr);
+    rt_bt_capture_and_print(skip_frames, fp_addr);
+}

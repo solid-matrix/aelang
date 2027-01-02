@@ -10,8 +10,8 @@ func Result$[T]::value_or_trap(res: Result$[T]): T {
     ::Value as val {
         return val;
     }
-    ::Error {
-        trap("Result::value_or_trap: expected Value");
+    ::Error as err {
+        err->trap();
     }
 }
 
@@ -21,8 +21,8 @@ func Result$[T]::value_or_trap_ref(res: &Result$[T]): &T {
     ::Value as val {
         return val;
     }
-    ::Error {
-        trap("Result::value_or_trap_ref: expected Value");
+    ::Error as err {
+        (*err)->trap();
     }
 }
 
@@ -32,8 +32,8 @@ func Result$[T]::value_or_trap_readonly(res: &readonly Result$[T]): &readonly T 
     ::Value as val {
         return val;
     }
-    ::Error {
-        trap("Result::value_or_trap_readonly: expected Value");
+    ::Error as err {
+        (*err)->trap();
     }
 }
 

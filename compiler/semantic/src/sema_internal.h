@@ -550,6 +550,7 @@ typedef struct SemaContext {
     SemaSymbol *core_view_sym;
     SemaSymbol *core_string_sym;
     SemaSymbol *core_trap_sym;
+    SemaSymbol *core_rt_backtrace_sym;
     SemaSymbol *core_simd_sym;
     SemaSymbol *core_simd_mask_sym;
     SemaSymbol *core_array_sym;
@@ -620,14 +621,6 @@ StringView sema_make_internal_link_name(
     StringView decl_name,
     const SemaGenericArg *args,
     size_t arg_count
-);
-StringView sema_format_location_string(
-    Arena *arena,
-    const Source *source,
-    Span span,
-    StringView qualified_name,
-    StringView prefix_msg,
-    bool has_prefix
 );
 
 /* ========================================================================= */
