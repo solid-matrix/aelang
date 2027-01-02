@@ -99,7 +99,6 @@ typedef struct ParsedProject {
     StringView name;
     StringView version;
     StringView root_dir;
-    StringView doc_output;
     StringView build_output;
     StringView build_dir;
     bool has_supported_targets;

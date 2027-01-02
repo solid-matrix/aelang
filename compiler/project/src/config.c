@@ -474,39 +474,6 @@ static bool parse_build(Loader *l, ParsedProject *proj, toml_datum_t table) {
     return true;
 }
 
-static bool parse_doc(Loader *l, ParsedProject *proj, toml_datum_t table) {
-    const Source *src = proj->config_source;
-    if (table.type != TOML_TABLE) {
-        loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, table.lineno));
-        return false;
-    }
-    for (int32_t i = 0; i < table.u.tab.size; ++i) {
-        StringView k = {(const uint8_t *)table.u.tab.key[i], (size_t)table.u.tab.len[i]};
-        set_site(l, src, dup_sv(l->scratch, k), (StringView){0});
-        toml_datum_t v = table.u.tab.value[i];
-        if (ae_string_view_equal(k, AE_STRING_VIEW_LIT("output"))) {
-            if (v.type != TOML_STRING) {
-                loader_fail(l, PROJECT_ERROR_INVALID_FIELD_TYPE, src, line_span_in_source(src, v.lineno));
-                return false;
-            }
-            StringView raw = toml_str_sv(l->scratch, v);
-            if (!ae_project_normalize_rel_path(l->scratch, raw, false, &proj->doc_output)) {
-                loader_fail(
-                    l,
-                    PROJECT_ERROR_INVALID_RELATIVE_PATH,
-                    src,
-                    line_span_in_source(src, v.lineno)
-                );
-                return false;
-            }
-        } else {
-            loader_fail(l, PROJECT_ERROR_UNKNOWN_FIELD, src, line_span_in_source(src, v.lineno));
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool parse_dependencies(Loader *l, ParsedProject *proj, toml_datum_t table) {
     const Source *src = proj->config_source;
     if (table.type != TOML_TABLE) {
@@ -895,8 +862,6 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
             }
         } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("build"))) {
             if (!parse_build(l, proj, table)) return false;
-        } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("doc"))) {
-            if (!parse_doc(l, proj, table)) return false;
         } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("dependency"))) {
             if (!parse_dependencies(l, proj, table)) return false;
         } else if (ae_string_view_equal(key, AE_STRING_VIEW_LIT("embed"))) {
@@ -925,18 +890,6 @@ static bool parse_config(Loader *l, ParsedProject *proj, toml_datum_t top) {
             loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, (Span){0});
             return false;
         }
-        if (dirs[i].length && ae_project_dirs_overlap(proj->doc_output, dirs[i])) {
-            set_site(l, src, fields[i], dirs[i]);
-            l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("doc.output"), proj->doc_output};
-            loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, (Span){0});
-            return false;
-        }
-    }
-    if (ae_project_dirs_overlap(proj->build_dir, proj->doc_output)) {
-        set_site(l, src, AE_STRING_VIEW_LIT("doc.output"), proj->doc_output);
-        l->related = (ProjectErrorSite){l->primary.config_path, AE_STRING_VIEW_LIT("build.dir"), proj->build_dir};
-        loader_fail(l, PROJECT_ERROR_DIRECTORY_OVERLAP, src, (Span){0});
-        return false;
     }
     for (size_t i = 0; i < proj->embeds.count; ++i) {
         const ParsedEmbedDecl *e = &proj->embeds.data[i];
@@ -1052,7 +1005,6 @@ int load_and_parse_project(Loader *l, const char *raw_config_path, bool is_entry
     ParsedProject *proj = (ParsedProject *)ae_arena_calloc(l->scratch, 1, sizeof(ParsedProject));
     proj->config_source = src;
     proj->root_dir = root_dir;
-    proj->doc_output = AE_STRING_VIEW_LIT("doc");
     proj->build_output = AE_STRING_VIEW_LIT("output");
     proj->build_dir = AE_STRING_VIEW_LIT("build");
     proj->supported_targets = target_pat_vector_make(l->scratch);

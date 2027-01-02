@@ -342,55 +342,45 @@ static void test_fmt_decl_signature(void) {
     TEST_ASSERT_NOT_NULL(pr.program);
     TEST_ASSERT_EQUAL_UINT64(4u, pr.program->declarations.count);
 
-    /* Public struct omits @internal field and appends `// private fields` */
+    /* Public struct omits @internal fields cleanly without placeholder comments */
     StringView s_pub = ae_fmt_decl_signature(src, pr.program->declarations.data[0], false, arena);
     TEST_ASSERT_EQUAL_STRING(
         "@public\n"
         "struct Box$[T] {\n"
         "    data: &T,\n"
-        "    // private fields\n"
         "}",
         (const char *)s_pub.data
     );
 
-    /* Internal mode retains @internal field without placeholder */
-    StringView s_all = ae_fmt_decl_signature(src, pr.program->declarations.data[0], true, arena);
+    /* Header-only mode omits struct body and ends with ';' */
+    StringView s_hdr = ae_fmt_decl_signature(src, pr.program->declarations.data[0], true, arena);
     TEST_ASSERT_EQUAL_STRING(
         "@public\n"
-        "struct Box$[T] {\n"
-        "    data: &T,\n"
-        "    @internal cap: usize,\n"
-        "}",
-        (const char *)s_all.data
+        "struct Box$[T];",
+        (const char *)s_hdr.data
     );
 
-    /* Function signature omits body and keeps require clauses */
+    /* Function signature omits body, keeps require clauses, and ends with ';' */
     StringView f_sig = ae_fmt_decl_signature(src, pr.program->declarations.data[1], false, arena);
     TEST_ASSERT_EQUAL_STRING(
         "@public\n"
         "func Box$[T]::get(self: &readonly Box$[T]): T\n"
-        "    require T::equal(T, T): bool",
+        "    require T::equal(T, T): bool;",
         (const char *)f_sig.data
     );
 
-    /* Simple literal let keeps initializer; composite-literal let hides it in public mode */
+    /* All let signatures omit initializers and terminate with ';' */
     StringView l_simple = ae_fmt_decl_signature(src, pr.program->declarations.data[2], false, arena);
     TEST_ASSERT_EQUAL_STRING(
         "@public\n"
-        "let MAX_N: usize = 64u;",
+        "let MAX_N: usize;",
         (const char *)l_simple.data
     );
-    StringView l_comp_pub = ae_fmt_decl_signature(src, pr.program->declarations.data[3], false, arena);
+    StringView l_comp = ae_fmt_decl_signature(src, pr.program->declarations.data[3], false, arena);
     TEST_ASSERT_EQUAL_STRING(
         "@public\n"
         "let PRIV_INIT: Box$[u8];",
-        (const char *)l_comp_pub.data
-    );
-    StringView l_comp_all = ae_fmt_decl_signature(src, pr.program->declarations.data[3], true, arena);
-    TEST_ASSERT_EQUAL_STRING(
-        "@public\n"
-        "let PRIV_INIT: Box$[u8] = Box$[u8]{ data = @bitcast(&u8, 0u), cap = 0u };",
-        (const char *)l_comp_all.data
+        (const char *)l_comp.data
     );
 
     /* @cold / @noinline are preserved by ae_fmt_source but omitted from ae_fmt_decl_signature */
@@ -415,13 +405,13 @@ static void test_fmt_decl_signature(void) {
         StringView sig_pub = ae_fmt_decl_signature(hsrc, hpr.program->declarations.data[0], false, arena);
         TEST_ASSERT_EQUAL_STRING(
             "@public\n"
-            "func grow_slow(x: usize): usize",
+            "func grow_slow(x: usize): usize;",
             (const char *)sig_pub.data
         );
 
-        StringView sig_priv = ae_fmt_decl_signature(hsrc, hpr.program->declarations.data[1], true, arena);
+        StringView sig_priv = ae_fmt_decl_signature(hsrc, hpr.program->declarations.data[1], false, arena);
         TEST_ASSERT_EQUAL_STRING(
-            "func private_slow()",
+            "func private_slow();",
             (const char *)sig_priv.data
         );
     }
@@ -445,9 +435,9 @@ static void test_fmt_decl_signature(void) {
         SyntaxParseResult bpr = ae_syntax_parse(bsrc, arena);
         TEST_ASSERT_NOT_NULL(bpr.program);
         StringView sig0 = ae_fmt_decl_signature(bsrc, bpr.program->declarations.data[0], false, arena);
-        TEST_ASSERT_EQUAL_STRING("@public\nlet MAGIC_A: u8 = b'A';", (const char *)sig0.data);
+        TEST_ASSERT_EQUAL_STRING("@public\nlet MAGIC_A: u8;", (const char *)sig0.data);
         StringView sig1 = ae_fmt_decl_signature(bsrc, bpr.program->declarations.data[1], false, arena);
-        TEST_ASSERT_EQUAL_STRING("@public\nlet NEWLINE: u8 = b'\\n';", (const char *)sig1.data);
+        TEST_ASSERT_EQUAL_STRING("@public\nlet NEWLINE: u8;", (const char *)sig1.data);
     }
 
     /* match statement and ::Case shorthand for is */
@@ -529,11 +519,9 @@ static void test_fmt_decl_signature(void) {
 
         SyntaxParseResult stpr = ae_syntax_parse(stsrc2, arena);
         TEST_ASSERT_NOT_NULL(stpr.program);
-        /* Public doc hides `= var ...` storage initializer; internal doc keeps it */
+        /* Public doc omits initializer */
         StringView z_pub = ae_fmt_decl_signature(stsrc2, stpr.program->declarations.data[0], false, arena);
         TEST_ASSERT_EQUAL_STRING("@public @const\nlet ZERO: &readonly i32;", (const char *)z_pub.data);
-        StringView z_all = ae_fmt_decl_signature(stsrc2, stpr.program->declarations.data[0], true, arena);
-        TEST_ASSERT_EQUAL_STRING("@public @const\nlet ZERO: &readonly i32 = var 0_i32;", (const char *)z_all.data);
     }
 
     /* Receiver method call `->` formatting (single-line, generic args, multiline chains, defer, set) */

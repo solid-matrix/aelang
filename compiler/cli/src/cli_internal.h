@@ -104,8 +104,8 @@ typedef struct CliOptions {
     bool fmt_check;
     bool fmt_stdin;
     /* ae doc options */
-    bool doc_internal;
-    bool doc_check;
+    const char *doc_queries[256];
+    size_t doc_query_count;
 } CliOptions;
 
 typedef struct CliEnv {
@@ -353,12 +353,10 @@ int cli_run_fmt_cmd(
 /* ========================================================================= */
 /* cli_doc.c                                                                 */
 /* ========================================================================= */
-int cli_run_doc_emit(
+int cli_run_doc_cmd(
     Arena *arena,
-    const Project *entry_proj,
-    const SemanticUnitInputSlice *entry_units,
-    CliTargetSpec target,
     const CliOptions *opts,
+    const CliEnv *env,
     const CliDiagContext *dctx
 );
 

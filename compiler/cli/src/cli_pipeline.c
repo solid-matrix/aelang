@@ -986,8 +986,7 @@ static int run_compile_pipeline(
                 ae_source_set_virtual_path(sm, src, disp);
                 dmap_push(&dmap, src, disp);
 
-                bool need_comments = (opts->command == CLI_CMD_DOC) && is_entry_proj && !is_test_u;
-                SyntaxParseResult pr = ae_syntax_parse_ex(src, need_comments, arena);
+                SyntaxParseResult pr = ae_syntax_parse_ex(src, false, arena);
                 dctx->display_map = dmap.data;
                 dctx->display_map_count = dmap.count;
                 if (pr.diagnostics.count > 0) {
@@ -1033,18 +1032,6 @@ static int run_compile_pipeline(
     }
 
     const SemanticProgram *prog = sem_res.program;
-
-    if (opts->command == CLI_CMD_DOC) {
-        exit_code = cli_run_doc_emit(
-            arena,
-            graph->entry_project,
-            &sem_projs[entry_sem_id].units,
-            target,
-            opts,
-            dctx
-        );
-        goto cleanup;
-    }
 
     if (is_test && opts->test_list) {
         cli_test_print_list(prog, opts, env);
@@ -1837,6 +1824,8 @@ int ae_cli_run_with_env(int argc, const char *const *argv, const CliEnv *env) {
         rc = run_clean_cmd(arena, &opts, env, &dctx);
         break;
     case CLI_CMD_DOC:
+        rc = cli_run_doc_cmd(arena, &opts, env, &dctx);
+        break;
     case CLI_CMD_CHECK:
     case CLI_CMD_BUILD:
     case CLI_CMD_RUN:

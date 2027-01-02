@@ -1522,53 +1522,10 @@ static void test_file_symlink_boundaries(void) {
 static void test_doc_table_and_singular_keys(void) {
     ProjectLoadOptions opts = default_opts();
 
-    /* Default doc.output is "doc" when [doc] is omitted */
-    write_text_file("tmp_proj/doc_cfg/default/project.ae.toml", "");
-    write_text_file("tmp_proj/doc_cfg/default/src/main.ae", "");
-    {
-        SourceManager *sm = ae_source_manager_create();
-        Arena *arena = ae_arena_create();
-        ProjectLoadResult r = ae_project_load("tmp_proj/doc_cfg/default/project.ae.toml", &opts, sm, arena);
-        TEST_ASSERT_NOT_NULL(r.graph);
-        TEST_ASSERT_TRUE(ae_string_view_equal(r.graph->entry_project->doc_output, AE_STRING_VIEW_LIT("doc")));
-        ae_arena_destroy(arena);
-        ae_source_manager_destroy(sm);
-    }
-
-    /* Custom [doc].output normalized cleanly */
-    write_text_file("tmp_proj/doc_cfg/custom/project.ae.toml", "[doc]\noutput = \"docs/api/\"\n");
-    write_text_file("tmp_proj/doc_cfg/custom/src/main.ae", "");
-    {
-        SourceManager *sm = ae_source_manager_create();
-        Arena *arena = ae_arena_create();
-        ProjectLoadResult r = ae_project_load("tmp_proj/doc_cfg/custom/project.ae.toml", &opts, sm, arena);
-        TEST_ASSERT_NOT_NULL(r.graph);
-        TEST_ASSERT_TRUE(ae_string_view_equal(r.graph->entry_project->doc_output, AE_STRING_VIEW_LIT("docs/api")));
-        ae_arena_destroy(arena);
-        ae_source_manager_destroy(sm);
-    }
-
-    /* Invalid [doc] field / type / "." / ".." / overlap with source.dir & build.dir */
+    /* Removed [doc] table and legacy plural top-level table names must be rejected */
     write_text_file("tmp_proj/doc_cfg/bad/src/main.ae", "");
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\ndir = \"doc\"\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_FIELD);
-
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = 123\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_FIELD_TYPE);
-
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \".\"\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
-
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"../outside\"\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_INVALID_RELATIVE_PATH);
-
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"src\"\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
-
-    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"build/doc\"\n");
-    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
-
-    /* Legacy plural top-level table names must be rejected */
+    write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[doc]\noutput = \"doc\"\n");
+    assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY);
     write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[sources]\ndir = \"src\"\n");
     assert_load_err("tmp_proj/doc_cfg/bad/project.ae.toml", &opts, PROJECT_ERROR_UNKNOWN_TOP_LEVEL_KEY);
     write_text_file("tmp_proj/doc_cfg/bad/project.ae.toml", "[dependencies]\nselect = []\n");
@@ -1665,8 +1622,6 @@ static void test_default_test_table(void) {
     /* 6. Overlap with default test.dir ("test") is rejected statically even when [test] is omitted */
     write_text_file("tmp_proj/def_test/overlap/src/main.ae", "");
     write_text_file("tmp_proj/def_test/overlap/project.ae.toml", "[build]\ndir = \"test\"\n");
-    assert_load_err("tmp_proj/def_test/overlap/project.ae.toml", &norm_opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
-    write_text_file("tmp_proj/def_test/overlap/project.ae.toml", "[doc]\noutput = \"test\"\n");
     assert_load_err("tmp_proj/def_test/overlap/project.ae.toml", &norm_opts, PROJECT_ERROR_DIRECTORY_OVERLAP);
 }
 

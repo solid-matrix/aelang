@@ -116,7 +116,6 @@ typedef struct Project {
     StringView version;
     StringView root_dir;
     StringView sources_dir;
-    StringView doc_output;
     StringView build_output;
     StringView build_dir;
     ProjectWindowsSubsystem windows_subsystem;
