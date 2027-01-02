@@ -1,22 +1,17 @@
 #include <ae/doc/doc.h>
 #include <ae/fmt/fmt.h>
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 AE_SLICE_DEFINE(DocUnitInputSlice, ae_doc_unit_input_slice, DocUnitInput)
 AE_SLICE_DEFINE(DocOverviewInputSlice, ae_doc_overview_input_slice, DocOverviewInput)
-AE_SLICE_DEFINE(DocFileSlice, ae_doc_file_slice, DocFile)
-
-static char *doc_arena_strdup(Arena *arena, const char *s) {
-    if (s == NULL) return ae_arena_strndup(arena, "", 0u);
-    return ae_arena_strndup(arena, s, strlen(s));
-}
+AE_SLICE_DEFINE(DocPackageInputSlice, ae_doc_package_input_slice, DocPackageInput)
+AE_SLICE_DEFINE(DocQuerySlice, ae_doc_query_slice, StringView)
 
 /* ========================================================================= */
-/* Growable UTF-8 Markdown buffer                                            */
+/* Growable UTF-8 text buffer                                                */
 /* ========================================================================= */
 typedef struct DocBuf {
     char *data;
@@ -60,150 +55,15 @@ static void db_put_sv(DocBuf *b, StringView sv) {
     }
 }
 
-static void db_put_gfm_slug(DocBuf *b, const char *s, size_t n) {
-    for (size_t i = 0u; i < n; ++i) {
-        unsigned char c = (unsigned char)s[i];
-        if (c >= 'A' && c <= 'Z') {
-            db_putc(b, (char)(c + ('a' - 'A')));
-        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-            db_putc(b, (char)c);
-        } else if (c == ' ') {
-            db_putc(b, '-');
-        } else if (c >= 0x80u) {
-            db_putc(b, (char)c);
-        }
-    }
-}
-
-static void db_put_escaped_cell(DocBuf *b, StringView sv) {
-    if (sv.length == 0u || sv.data == NULL) {
-        db_puts(b, "—");
-        return;
-    }
-    size_t start = 0u;
-    size_t end = sv.length;
-    while (start < end && (sv.data[start] == ' ' || sv.data[start] == '\t' ||
-                           sv.data[start] == '\n' || sv.data[start] == '\r')) {
-        ++start;
-    }
-    while (end > start && (sv.data[end - 1u] == ' ' || sv.data[end - 1u] == '\t' ||
-                           sv.data[end - 1u] == '\n' || sv.data[end - 1u] == '\r')) {
-        --end;
-    }
-    if (start >= end) {
-        db_puts(b, "—");
-        return;
-    }
-    for (size_t i = start; i < end; ++i) {
-        unsigned char c = sv.data[i];
-        if (c == '|') {
-            db_puts(b, "\\|");
-        } else if (c == '\n' || c == '\r' || c == '\t') {
-            db_putc(b, ' ');
-        } else {
-            db_putc(b, (char)c);
-        }
-    }
-}
-
-/* Emit CommonMark text while shifting ATX headings (#..######) by `shift` levels
- * (clamped to 6), ignoring fenced code blocks (``` / ~~~). */
-static void db_put_shifted_markdown(DocBuf *b, StringView md, uint32_t shift) {
-    if (md.length == 0u || md.data == NULL) return;
-    const char *p = (const char *)md.data;
-    size_t len = md.length;
-    size_t pos = 0u;
-    bool in_fence = false;
-    char fence_ch = 0;
-    size_t fence_len = 0u;
-
-    while (pos < len) {
-        size_t line_start = pos;
-        while (pos < len && p[pos] != '\n') {
-            ++pos;
-        }
-        size_t line_end = pos;
-        bool has_nl = (pos < len && p[pos] == '\n');
-        if (has_nl) ++pos;
-
-        size_t l = line_end - line_start;
-        const char *line = p + line_start;
-
-        /* Check up to 3 leading spaces */
-        size_t sp = 0u;
-        while (sp < l && sp < 3u && line[sp] == ' ') {
-            ++sp;
-        }
-
-        /* Track fenced code blocks */
-        if (sp < l && (line[sp] == '`' || line[sp] == '~')) {
-            char ch = line[sp];
-            size_t run = 0u;
-            while (sp + run < l && line[sp + run] == ch) {
-                ++run;
-            }
-            if (run >= 3u) {
-                if (!in_fence) {
-                    bool valid_open = true;
-                    if (ch == '`') {
-                        for (size_t k = sp + run; k < l; ++k) {
-                            if (line[k] == '`') {
-                                valid_open = false;
-                                break;
-                            }
-                        }
-                    }
-                    if (valid_open) {
-                        in_fence = true;
-                        fence_ch = ch;
-                        fence_len = run;
-                    }
-                } else if (ch == fence_ch && run >= fence_len) {
-                    bool only_ws = true;
-                    for (size_t k = sp + run; k < l; ++k) {
-                        if (line[k] != ' ' && line[k] != '\t') {
-                            only_ws = false;
-                            break;
-                        }
-                    }
-                    if (only_ws) {
-                        in_fence = false;
-                        fence_ch = 0;
-                        fence_len = 0u;
-                    }
-                }
-                db_put_bytes(b, line, l);
-                if (has_nl) db_putc(b, '\n');
-                continue;
-            }
-        }
-
-        if (!in_fence && shift > 0u && sp < l && line[sp] == '#') {
-            size_t h = 0u;
-            while (sp + h < l && h < 6u && line[sp + h] == '#') {
-                ++h;
-            }
-            if (h > 0u && (sp + h == l || line[sp + h] == ' ' || line[sp + h] == '\t')) {
-                uint32_t new_h = (uint32_t)h + shift;
-                if (new_h > 6u) new_h = 6u;
-                for (uint32_t k = 0u; k < new_h; ++k) {
-                    db_putc(b, '#');
-                }
-                db_put_bytes(b, line + sp + h, l - (sp + h));
-                if (has_nl) db_putc(b, '\n');
-                continue;
-            }
-        }
-
-        db_put_bytes(b, line, l);
-        if (has_nl) db_putc(b, '\n');
-    }
+static char *doc_arena_strdup(Arena *arena, const char *s) {
+    if (s == NULL) return ae_arena_strndup(arena, "", 0u);
+    return ae_arena_strndup(arena, s, strlen(s));
 }
 
 /* ========================================================================= */
-/* Text normalization & summary extraction                                   */
+/* Text normalization & top-level /// doc comment extraction                 */
 /* ========================================================================= */
-static StringView normalize_markdown_bytes(Arena *arena, const uint8_t *raw, size_t raw_len) {
+static StringView normalize_doc_bytes(Arena *arena, const uint8_t *raw, size_t raw_len) {
     if (raw == NULL || raw_len == 0u) return (StringView){NULL, 0u};
 
     size_t i = 0u;
@@ -235,7 +95,8 @@ static StringView normalize_markdown_bytes(Arena *arena, const uint8_t *raw, siz
             break;
         }
     }
-    while (end > start && (b.data[end - 1u] == '\n' || b.data[end - 1u] == ' ' || b.data[end - 1u] == '\t')) {
+    while (end > start &&
+           (b.data[end - 1u] == '\n' || b.data[end - 1u] == ' ' || b.data[end - 1u] == '\t')) {
         --end;
     }
 
@@ -248,71 +109,6 @@ static StringView normalize_markdown_bytes(Arena *arena, const uint8_t *raw, siz
     return res;
 }
 
-static bool line_starts_block_break(const char *line, size_t len) {
-    size_t sp = 0u;
-    while (sp < len && (line[sp] == ' ' || line[sp] == '\t')) ++sp;
-    if (sp == len) return true;
-    char c = line[sp];
-    if (c == '#') return true;
-    if (len - sp >= 3u && ((c == '`' && line[sp + 1u] == '`' && line[sp + 2u] == '`') ||
-                           (c == '~' && line[sp + 1u] == '~' && line[sp + 2u] == '~'))) {
-        return true;
-    }
-    if ((c == '-' || c == '*' || c == '+') && sp + 1u < len && line[sp + 1u] == ' ') {
-        return true;
-    }
-    if (c == '>' && (sp + 1u == len || line[sp + 1u] == ' ')) {
-        return true;
-    }
-    return false;
-}
-
-static StringView extract_summary_paragraph(Arena *arena, StringView md) {
-    if (md.length == 0u || md.data == NULL) return (StringView){NULL, 0u};
-
-    const char *p = (const char *)md.data;
-    size_t len = md.length;
-    size_t pos = 0u;
-    DocBuf b = {NULL, 0u, 0u};
-    bool started = false;
-
-    while (pos < len) {
-        size_t ls = pos;
-        while (pos < len && p[pos] != '\n') ++pos;
-        size_t le = pos;
-        if (pos < len && p[pos] == '\n') ++pos;
-
-        size_t t0 = ls;
-        size_t t1 = le;
-        while (t0 < t1 && (p[t0] == ' ' || p[t0] == '\t')) ++t0;
-        while (t1 > t0 && (p[t1 - 1u] == ' ' || p[t1 - 1u] == '\t')) --t1;
-
-        if (t0 == t1) {
-            if (started) break;
-            continue;
-        }
-        if (line_starts_block_break(p + t0, t1 - t0)) {
-            if (started) break;
-            continue;
-        }
-
-        if (started) db_putc(&b, ' ');
-        db_put_bytes(&b, p + t0, t1 - t0);
-        started = true;
-    }
-
-    StringView res = {NULL, 0u};
-    if (b.len > 0u) {
-        char *copy = ae_arena_strndup(arena, b.data, b.len);
-        res = (StringView){(const uint8_t *)copy, b.len};
-    }
-    ae_free(b.data);
-    return res;
-}
-
-/* ========================================================================= */
-/* Top-level /// attachment & warning collection (reusing ae_syntax comments)*/
-/* ========================================================================= */
 static size_t doc_comment_trimmed_end(const uint8_t *data, const SyntaxComment *c) {
     size_t cbegin = c->span.begin;
     size_t cend = c->span.end;
@@ -321,15 +117,6 @@ static size_t doc_comment_trimmed_end(const uint8_t *data, const SyntaxComment *
         --cend;
     }
     return cend;
-}
-
-static bool offset_inside_any_decl(const SyntaxProgram *ast, size_t off) {
-    for (size_t i = 0u; i < ast->declarations.count; ++i) {
-        Span sp = ast->declarations.data[i]->span;
-        if (off >= sp.begin && off < sp.end) return true;
-        if (sp.begin > off) break;
-    }
-    return false;
 }
 
 static StringView build_doc_block(
@@ -354,25 +141,19 @@ static StringView build_doc_block(
         }
     }
 
-    StringView res = normalize_markdown_bytes(arena, (const uint8_t *)b.data, b.len);
+    StringView res = normalize_doc_bytes(arena, (const uint8_t *)b.data, b.len);
     ae_free(b.data);
     return res;
 }
 
 static void extract_unit_docs(
     Arena *scratch,
-    Arena *out_arena,
     const Source *src,
     const SyntaxProgram *ast,
-    StringView *out_decl_docs,
-    DiagnosticVector *io_diags
+    StringView *out_decl_docs
 ) {
     const SyntaxComment *comments = ast->comments.data;
     size_t comment_cnt = ast->comments.count;
-    bool *attached = (comment_cnt > 0u)
-                         ? (bool *)ae_arena_calloc(scratch, comment_cnt, sizeof(bool))
-                         : NULL;
-
     size_t decl_cnt = ast->declarations.count;
     size_t prev_decl_end = 0u;
 
@@ -385,7 +166,6 @@ static void extract_unit_docs(
             continue;
         }
 
-        /* Find last comment strictly in [prev_decl_end, decl->span.begin) */
         size_t last_gap = comment_cnt;
         for (size_t ci = 0u; ci < comment_cnt; ++ci) {
             if (comments[ci].span.begin >= decl->span.begin) break;
@@ -408,60 +188,32 @@ static void extract_unit_docs(
                 first_idx -= 1u;
                 expected_line -= 1u;
             }
-            for (size_t ci = first_idx; ci <= last_gap; ++ci) {
-                attached[ci] = true;
-            }
             out_decl_docs[k] = build_doc_block(scratch, src, comments, first_idx, last_gap);
         }
 
         prev_decl_end = decl->span.end;
     }
-
-    /* Emit coalesced warnings for all unattached /// comments */
-    const uint8_t *data = src->content.data;
-    size_t ci = 0u;
-    while (ci < comment_cnt) {
-        if (!comments[ci].is_doc || attached[ci]) {
-            ++ci;
-            continue;
-        }
-        bool is_misplaced = comments[ci].is_inline || offset_inside_any_decl(ast, comments[ci].span.begin);
-        Span warn_span = ae_span_make(
-            comments[ci].span.begin,
-            doc_comment_trimmed_end(data, &comments[ci])
-        );
-        uint32_t prev_line = comments[ci].line;
-        ++ci;
-        /* Coalesce consecutive unattached /// lines of the same category into one warning */
-        while (ci < comment_cnt && comments[ci].is_doc && !attached[ci]) {
-            bool cur_misplaced = comments[ci].is_inline || offset_inside_any_decl(ast, comments[ci].span.begin);
-            if (cur_misplaced != is_misplaced || comments[ci].line != prev_line + 1u) {
-                break;
-            }
-            prev_line = comments[ci].line;
-            ++ci;
-        }
-
-        const char *msg_lit = is_misplaced
-                                  ? "misplaced doc comment: '///' is only allowed immediately above top-level declarations"
-                                  : "dangling doc comment is not attached to any top-level declaration";
-        size_t msg_len = strlen(msg_lit);
-        char *msg_copy = ae_arena_strndup(out_arena, msg_lit, msg_len);
-
-        Diagnostic d;
-        d.stage = DIAGNOSTIC_STAGE_DRIVER;
-        d.severity = DIAGNOSTIC_SEVERITY_WARNING;
-        d.code = (DiagnosticCode)(is_misplaced ? DOC_WARN_MISPLACED_DOC : DOC_WARN_DANGLING_DOC);
-        d.source = src;
-        d.span = warn_span;
-        d.message = (StringView){(const uint8_t *)msg_copy, msg_len};
-        ae_diagnostic_vector_push(io_diags, d);
-    }
 }
 
 /* ========================================================================= */
-/* Declaration metadata extraction & namespace data model                    */
+/* AST declaration helpers & primitive type table                            */
 /* ========================================================================= */
+static const char *const kPrimitiveOrder[] = {
+    "bool",
+    "i8", "i16", "i32", "i64", "isize",
+    "u8", "u16", "u32", "u64", "usize",
+    "f32", "f64",
+};
+
+static bool is_primitive_type_name(StringView name) {
+    for (size_t i = 0u; i < sizeof(kPrimitiveOrder) / sizeof(kPrimitiveOrder[0]); ++i) {
+        if (ae_string_view_equal(name, ae_string_view_from_cstr(kPrimitiveOrder[i]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool decl_has_annotation(SyntaxNodeSlice anns, const char *name) {
     StringView target = ae_string_view_from_cstr(name);
     for (size_t i = 0u; i < anns.count; ++i) {
@@ -495,24 +247,15 @@ static StringView decl_name(const SyntaxNode *decl) {
     }
 }
 
-static const char *type_decl_keyword(SyntaxKind k) {
-    switch (k) {
-    case SYNTAX_KIND_STRUCT_DECL: return "struct";
-    case SYNTAX_KIND_UNION_DECL: return "union";
-    case SYNTAX_KIND_VARIANT_DECL: return "variant";
-    case SYNTAX_KIND_ENUM_DECL: return "enum";
-    default: return "type";
-    }
-}
-
+/* ========================================================================= */
+/* In-memory namespace tree                                                  */
+/* ========================================================================= */
 typedef struct DocItem {
     const Source *source;
     const SyntaxNode *decl;
     StringView name;
     StringView owner_type; /* Non-empty for associated let/func */
-    bool is_public;
     StringView doc_body;
-    StringView summary;
 } DocItem;
 
 typedef struct DocItemVec {
@@ -534,17 +277,20 @@ static void div_push(DocItemVec *v, DocItem item) {
 }
 
 typedef struct DocTypeGroup {
-    DocItem type_item;
+    bool is_primitive;
+    DocItem type_item; /* For is_primitive, type_item.name holds the primitive name and decl == NULL */
     DocItemVec assoc_lets;
     DocItemVec assoc_funcs;
 } DocTypeGroup;
 
-typedef struct DocNamespace {
-    char *ns_rel;      /* "" for root, "io", "io/windows" */
-    char *ns_display;  /* "" for root, "io", "io::windows" */
-    char *out_file;    /* "doc.md" for root, "io.doc.md", "io.windows.doc.md" */
-    StringView overview_md;
-    StringView overview_summary;
+typedef struct DocNamespace DocNamespace;
+struct DocNamespace {
+    char *segment;      /* Single segment name ("" for root, "ds", "windows", ...) */
+    char *full_display; /* Qualified display path ("" for root, "ds", "os::windows", ...) */
+    bool is_dep_root;   /* Direct external dependency root under root_ns */
+    bool is_test_dep;   /* Belongs to a when = { test = true } dependency */
+    bool visible;       /* Computed during finalize: non-empty or is_dep_root */
+    StringView overview_text;
 
     DocTypeGroup *types;
     size_t type_count;
@@ -554,9 +300,13 @@ typedef struct DocNamespace {
     DocItemVec pending_assoc_funcs;
     DocItemVec free_lets;
     DocItemVec free_funcs;
-} DocNamespace;
 
-static void ns_push_type(DocNamespace *ns, DocItem item) {
+    DocNamespace **children;
+    size_t child_count;
+    size_t child_cap;
+};
+
+static DocTypeGroup *ns_push_type(DocNamespace *ns, DocItem item, bool is_primitive) {
     if (ns->type_count == ns->type_cap) {
         size_t ncap = (ns->type_cap == 0u) ? 8u : (ns->type_cap * 2u);
         DocTypeGroup *nd = (DocTypeGroup *)ae_malloc(ncap * sizeof(DocTypeGroup));
@@ -567,10 +317,89 @@ static void ns_push_type(DocNamespace *ns, DocItem item) {
     }
     DocTypeGroup *g = &ns->types[ns->type_count++];
     memset(g, 0, sizeof(*g));
+    g->is_primitive = is_primitive;
     g->type_item = item;
+    return g;
 }
 
-static void ns_free(DocNamespace *ns) {
+static DocNamespace *ns_find_or_create_child(
+    Arena *arena,
+    DocNamespace *parent,
+    StringView seg,
+    bool is_dep_root,
+    bool is_test_dep
+) {
+    for (size_t i = 0u; i < parent->child_count; ++i) {
+        DocNamespace *ch = parent->children[i];
+        if (ae_string_view_equal(ae_string_view_from_cstr(ch->segment), seg)) {
+            if (is_dep_root) ch->is_dep_root = true;
+            return ch;
+        }
+    }
+
+    if (parent->child_count == parent->child_cap) {
+        size_t ncap = (parent->child_cap == 0u) ? 8u : (parent->child_cap * 2u);
+        DocNamespace **nl = (DocNamespace **)ae_malloc(ncap * sizeof(DocNamespace *));
+        if (parent->child_count > 0u) memcpy(nl, parent->children, parent->child_count * sizeof(DocNamespace *));
+        ae_free(parent->children);
+        parent->children = nl;
+        parent->child_cap = ncap;
+    }
+
+    DocNamespace *ch = (DocNamespace *)ae_arena_calloc(arena, 1u, sizeof(DocNamespace));
+    ch->segment = ae_arena_strndup(arena, (const char *)seg.data, seg.length);
+    if (parent->full_display[0] == '\0') {
+        ch->full_display = ch->segment;
+    } else {
+        size_t plen = strlen(parent->full_display);
+        size_t flen = plen + 2u + seg.length;
+        char *buf = (char *)ae_arena_calloc(arena, flen + 1u, 1u);
+        memcpy(buf, parent->full_display, plen);
+        buf[plen] = ':';
+        buf[plen + 1u] = ':';
+        if (seg.length > 0u) memcpy(buf + plen + 2u, seg.data, seg.length);
+        ch->full_display = buf;
+    }
+    ch->is_dep_root = is_dep_root;
+    ch->is_test_dep = is_test_dep;
+    parent->children[parent->child_count++] = ch;
+    return ch;
+}
+
+static DocNamespace *ns_walk_rel_dir(
+    Arena *arena,
+    DocNamespace *base,
+    StringView ns_rel,
+    bool is_test_dep
+) {
+    DocNamespace *cur = base;
+    size_t pos = 0u;
+    while (pos < ns_rel.length) {
+        while (pos < ns_rel.length && ns_rel.data[pos] == '/') ++pos;
+        if (pos >= ns_rel.length) break;
+        size_t start = pos;
+        while (pos < ns_rel.length && ns_rel.data[pos] != '/') ++pos;
+        StringView seg = {ns_rel.data + start, pos - start};
+        cur = ns_find_or_create_child(arena, cur, seg, false, is_test_dep);
+    }
+    return cur;
+}
+
+static StringView extract_ns_rel_dir(StringView rel_path) {
+    if (rel_path.length == 0u || rel_path.data == NULL) {
+        return (StringView){NULL, 0u};
+    }
+    size_t last_slash = rel_path.length;
+    for (size_t i = 0u; i < rel_path.length; ++i) {
+        if (rel_path.data[i] == '/') last_slash = i;
+    }
+    if (last_slash == rel_path.length || last_slash == 0u) {
+        return (StringView){NULL, 0u};
+    }
+    return (StringView){rel_path.data, last_slash};
+}
+
+static void ns_free_recursive(DocNamespace *ns) {
     for (size_t i = 0u; i < ns->type_count; ++i) {
         ae_free(ns->types[i].assoc_lets.data);
         ae_free(ns->types[i].assoc_funcs.data);
@@ -580,10 +409,10 @@ static void ns_free(DocNamespace *ns) {
     ae_free(ns->pending_assoc_funcs.data);
     ae_free(ns->free_lets.data);
     ae_free(ns->free_funcs.data);
-}
-
-static bool ns_has_items(const DocNamespace *ns) {
-    return ns->type_count > 0u || ns->free_lets.count > 0u || ns->free_funcs.count > 0u;
+    for (size_t i = 0u; i < ns->child_count; ++i) {
+        ns_free_recursive(ns->children[i]);
+    }
+    ae_free(ns->children);
 }
 
 static int cmp_sv(StringView a, StringView b) {
@@ -609,546 +438,558 @@ static int cmp_doc_type_group(const void *a, const void *b) {
     return cmp_sv(ga->type_item.name, gb->type_item.name);
 }
 
-static int cmp_doc_ns_ptr(const void *a, const void *b) {
+static int cmp_doc_child_ns(const void *a, const void *b) {
     const DocNamespace *na = *(const DocNamespace *const *)a;
     const DocNamespace *nb = *(const DocNamespace *const *)b;
-    return strcmp(na->ns_display, nb->ns_display);
+    if (na->is_test_dep != nb->is_test_dep) {
+        return na->is_test_dep ? 1 : -1;
+    }
+    return strcmp(na->segment, nb->segment);
 }
 
-static char *extract_ns_rel(Arena *arena, StringView rel_path) {
-    if (rel_path.length == 0u || rel_path.data == NULL) {
-        return doc_arena_strdup(arena, "");
+static DocTypeGroup *find_or_create_owner_type(DocNamespace *ns, StringView owner_name) {
+    for (size_t t = 0u; t < ns->type_count; ++t) {
+        if (ae_string_view_equal(ns->types[t].type_item.name, owner_name)) {
+            return &ns->types[t];
+        }
     }
-    const char *p = (const char *)rel_path.data;
-    size_t last_slash = rel_path.length;
-    for (size_t i = 0u; i < rel_path.length; ++i) {
-        if (p[i] == '/') last_slash = i;
+    if (is_primitive_type_name(owner_name)) {
+        DocItem prim_item;
+        memset(&prim_item, 0, sizeof(prim_item));
+        prim_item.name = owner_name;
+        return ns_push_type(ns, prim_item, true);
     }
-    if (last_slash == rel_path.length || last_slash == 0u) {
-        return doc_arena_strdup(arena, "");
-    }
-    return ae_arena_strndup(arena, p, last_slash);
+    return NULL;
 }
 
-static char *make_ns_display(Arena *arena, const char *ns_rel) {
-    if (ns_rel == NULL || ns_rel[0] == '\0') return doc_arena_strdup(arena, "");
-    DocBuf b = {NULL, 0u, 0u};
-    for (const char *p = ns_rel; *p != '\0'; ++p) {
-        if (*p == '/') {
-            db_puts(&b, "::");
+static bool finalize_ns_recursive(DocNamespace *ns) {
+    /* Attach associated lets and funcs in source declaration order */
+    for (size_t j = 0u; j < ns->pending_assoc_lets.count; ++j) {
+        DocItem it = ns->pending_assoc_lets.data[j];
+        DocTypeGroup *owner = find_or_create_owner_type(ns, it.owner_type);
+        if (owner != NULL) {
+            div_push(&owner->assoc_lets, it);
+        }
+    }
+    for (size_t j = 0u; j < ns->pending_assoc_funcs.count; ++j) {
+        DocItem it = ns->pending_assoc_funcs.data[j];
+        DocTypeGroup *owner = find_or_create_owner_type(ns, it.owner_type);
+        if (owner != NULL) {
+            div_push(&owner->assoc_funcs, it);
+        }
+    }
+
+    if (ns->type_count > 1u) {
+        qsort(ns->types, ns->type_count, sizeof(DocTypeGroup), cmp_doc_type_group);
+    }
+    if (ns->free_funcs.count > 1u) {
+        qsort(ns->free_funcs.data, ns->free_funcs.count, sizeof(DocItem), cmp_doc_item);
+    }
+    if (ns->free_lets.count > 1u) {
+        qsort(ns->free_lets.data, ns->free_lets.count, sizeof(DocItem), cmp_doc_item);
+    }
+
+    bool any_visible_child = false;
+    for (size_t i = 0u; i < ns->child_count; ++i) {
+        if (finalize_ns_recursive(ns->children[i])) {
+            any_visible_child = true;
+        }
+    }
+    if (ns->child_count > 1u) {
+        qsort(ns->children, ns->child_count, sizeof(DocNamespace *), cmp_doc_child_ns);
+    }
+
+    bool has_direct = (ns->overview_text.length > 0u ||
+                       ns->type_count > 0u ||
+                       ns->free_funcs.count > 0u ||
+                       ns->free_lets.count > 0u);
+    ns->visible = ns->is_dep_root || has_direct || any_visible_child;
+    return ns->visible;
+}
+
+/* ========================================================================= */
+/* Query resolution                                                          */
+/* ========================================================================= */
+typedef enum DocTargetKind {
+    DOC_TARGET_NOT_FOUND = 0,
+    DOC_TARGET_NAMESPACE,
+    DOC_TARGET_TYPE,
+    DOC_TARGET_FUNC,
+    DOC_TARGET_VALUE,
+} DocTargetKind;
+
+typedef struct DocResolvedTarget {
+    DocTargetKind kind;
+    bool is_test_dep;
+    const DocNamespace *ns;
+    const DocTypeGroup *type_group;
+    const DocItem *item;
+} DocResolvedTarget;
+
+static const DocNamespace *find_visible_child_ns(const DocNamespace *parent, StringView seg) {
+    for (size_t i = 0u; i < parent->child_count; ++i) {
+        const DocNamespace *ch = parent->children[i];
+        if (!ch->visible) continue;
+        if (ae_string_view_equal(ae_string_view_from_cstr(ch->segment), seg)) {
+            return ch;
+        }
+    }
+    return NULL;
+}
+
+static const DocTypeGroup *find_type_in_ns(const DocNamespace *ns, StringView name) {
+    for (size_t i = 0u; i < ns->type_count; ++i) {
+        if (ae_string_view_equal(ns->types[i].type_item.name, name)) {
+            return &ns->types[i];
+        }
+    }
+    return NULL;
+}
+
+static const DocItem *find_item_in_vec(const DocItemVec *v, StringView name) {
+    for (size_t i = 0u; i < v->count; ++i) {
+        if (ae_string_view_equal(v->data[i].name, name)) {
+            return &v->data[i];
+        }
+    }
+    return NULL;
+}
+
+static DocResolvedTarget resolve_query(const DocNamespace *root_ns, StringView query) {
+    DocResolvedTarget not_found;
+    memset(&not_found, 0, sizeof(not_found));
+    not_found.kind = DOC_TARGET_NOT_FOUND;
+
+    if (query.length == 0u || query.data == NULL) {
+        return not_found;
+    }
+
+    /* Split query by "::" into non-empty segments */
+    StringView segs[64];
+    size_t seg_cnt = 0u;
+    size_t pos = 0u;
+    while (pos <= query.length) {
+        size_t start = pos;
+        while (pos < query.length) {
+            if (pos + 1u < query.length && query.data[pos] == ':' && query.data[pos + 1u] == ':') {
+                break;
+            }
+            ++pos;
+        }
+        if (pos == start || seg_cnt >= 64u) {
+            return not_found;
+        }
+        segs[seg_cnt++] = (StringView){query.data + start, pos - start};
+        if (pos == query.length) break;
+        pos += 2u;
+        if (pos == query.length) {
+            /* Trailing "::" */
+            return not_found;
+        }
+    }
+
+    /* Disallow "." and explicit "core" / "core::..." prefixes */
+    if (ae_string_view_equal(segs[0], AE_STRING_VIEW_LIT(".")) ||
+        ae_string_view_equal(segs[0], AE_STRING_VIEW_LIT("core"))) {
+        return not_found;
+    }
+
+    /* Walk down visible child namespaces as far as segments match */
+    const DocNamespace *cur = root_ns;
+    size_t matched = 0u;
+    while (matched < seg_cnt) {
+        const DocNamespace *ch = find_visible_child_ns(cur, segs[matched]);
+        if (ch == NULL) break;
+        cur = ch;
+        matched += 1u;
+    }
+
+    size_t rem = seg_cnt - matched;
+    if (rem == 0u) {
+        DocResolvedTarget r = not_found;
+        r.kind = DOC_TARGET_NAMESPACE;
+        r.is_test_dep = cur->is_test_dep;
+        r.ns = cur;
+        return r;
+    }
+
+    if (rem == 1u) {
+        StringView leaf = segs[matched];
+        const DocTypeGroup *tg = find_type_in_ns(cur, leaf);
+        if (tg != NULL) {
+            DocResolvedTarget r = not_found;
+            r.kind = DOC_TARGET_TYPE;
+            r.is_test_dep = cur->is_test_dep;
+            r.type_group = tg;
+            return r;
+        }
+        const DocItem *fn = find_item_in_vec(&cur->free_funcs, leaf);
+        if (fn != NULL) {
+            DocResolvedTarget r = not_found;
+            r.kind = DOC_TARGET_FUNC;
+            r.is_test_dep = cur->is_test_dep;
+            r.item = fn;
+            return r;
+        }
+        const DocItem *lt = find_item_in_vec(&cur->free_lets, leaf);
+        if (lt != NULL) {
+            DocResolvedTarget r = not_found;
+            r.kind = DOC_TARGET_VALUE;
+            r.is_test_dep = cur->is_test_dep;
+            r.item = lt;
+            return r;
+        }
+        return not_found;
+    }
+
+    if (rem == 2u) {
+        const DocTypeGroup *tg = find_type_in_ns(cur, segs[matched]);
+        if (tg == NULL) return not_found;
+        StringView member = segs[matched + 1u];
+        const DocItem *fn = find_item_in_vec(&tg->assoc_funcs, member);
+        if (fn != NULL) {
+            DocResolvedTarget r = not_found;
+            r.kind = DOC_TARGET_FUNC;
+            r.is_test_dep = cur->is_test_dep;
+            r.item = fn;
+            return r;
+        }
+        const DocItem *lt = find_item_in_vec(&tg->assoc_lets, member);
+        if (lt != NULL) {
+            DocResolvedTarget r = not_found;
+            r.kind = DOC_TARGET_VALUE;
+            r.is_test_dep = cur->is_test_dep;
+            r.item = lt;
+            return r;
+        }
+    }
+
+    return not_found;
+}
+
+/* ========================================================================= */
+/* Output rendering                                                          */
+/* ========================================================================= */
+static void render_doc_comment(DocBuf *b, StringView doc_body) {
+    if (doc_body.length == 0u || doc_body.data == NULL) return;
+    const char *p = (const char *)doc_body.data;
+    size_t len = doc_body.length;
+    size_t pos = 0u;
+    while (pos <= len) {
+        size_t ls = pos;
+        while (pos < len && p[pos] != '\n') ++pos;
+        size_t ll = pos - ls;
+        if (ll == 0u) {
+            db_puts(b, "///\n");
         } else {
-            db_putc(&b, *p);
+            db_puts(b, "/// ");
+            db_put_bytes(b, p + ls, ll);
+            db_putc(b, '\n');
         }
+        if (pos == len) break;
+        ++pos;
     }
-    char *res = ae_arena_strndup(arena, b.data, b.len);
-    ae_free(b.data);
-    return res;
 }
 
-static char *make_ns_out_file(Arena *arena, const char *ns_rel) {
-    if (ns_rel == NULL || ns_rel[0] == '\0') return doc_arena_strdup(arena, "doc.md");
-    DocBuf b = {NULL, 0u, 0u};
-    for (const char *p = ns_rel; *p != '\0'; ++p) {
-        db_putc(&b, (*p == '/') ? '.' : *p);
-    }
-    db_puts(&b, ".doc.md");
-    char *res = ae_arena_strndup(arena, b.data, b.len);
-    ae_free(b.data);
-    return res;
-}
-
-static DocNamespace *find_or_create_ns(
-    Arena *arena,
-    DocNamespace ***io_list,
-    size_t *io_count,
-    size_t *io_cap,
-    const char *ns_rel
-) {
-    for (size_t i = 0u; i < *io_count; ++i) {
-        if (strcmp((*io_list)[i]->ns_rel, ns_rel) == 0) {
-            return (*io_list)[i];
+static void render_indented_overview(DocBuf *b, StringView md) {
+    if (md.length == 0u || md.data == NULL) return;
+    const char *p = (const char *)md.data;
+    size_t len = md.length;
+    size_t pos = 0u;
+    while (pos <= len) {
+        size_t ls = pos;
+        while (pos < len && p[pos] != '\n') ++pos;
+        size_t ll = pos - ls;
+        if (ll > 0u) {
+            db_puts(b, "  ");
+            db_put_bytes(b, p + ls, ll);
         }
+        db_putc(b, '\n');
+        if (pos == len) break;
+        ++pos;
     }
-    if (*io_count == *io_cap) {
-        size_t ncap = (*io_cap == 0u) ? 8u : (*io_cap * 2u);
-        DocNamespace **nl = (DocNamespace **)ae_malloc(ncap * sizeof(DocNamespace *));
-        if (*io_count > 0u) memcpy(nl, *io_list, *io_count * sizeof(DocNamespace *));
-        ae_free(*io_list);
-        *io_list = nl;
-        *io_cap = ncap;
-    }
-    DocNamespace *ns = (DocNamespace *)ae_arena_calloc(arena, 1u, sizeof(DocNamespace));
-    ns->ns_rel = doc_arena_strdup(arena, ns_rel);
-    ns->ns_display = make_ns_display(arena, ns_rel);
-    ns->out_file = make_ns_out_file(arena, ns_rel);
-    (*io_list)[*io_count] = ns;
-    *io_count += 1u;
-    return ns;
 }
 
-/* ========================================================================= */
-/* Markdown rendering                                                        */
-/* ========================================================================= */
-static void render_item_section(
+static void render_single_decl(
     Arena *scratch,
     DocBuf *b,
     const DocItem *item,
-    const char *heading_prefix,
-    const char *label_prefix,
-    uint32_t doc_heading_shift,
-    bool include_internal
+    bool header_only
 ) {
-    db_puts(b, heading_prefix);
-    db_puts(b, " `");
-    if (label_prefix != NULL && label_prefix[0] != '\0') {
-        db_puts(b, label_prefix);
-    }
-    db_put_sv(b, item->name);
-    db_putc(b, '`');
-    if (include_internal && !item->is_public) {
-        db_puts(b, " *(internal)*");
-    }
-    db_puts(b, "\n\n```ae\n");
-    StringView sig = ae_fmt_decl_signature(item->source, item->decl, include_internal, scratch);
+    render_doc_comment(b, item->doc_body);
+    StringView sig = ae_fmt_decl_signature(item->source, item->decl, header_only, scratch);
     db_put_sv(b, sig);
-    db_puts(b, "\n```\n");
-    if (item->doc_body.length > 0u) {
-        db_putc(b, '\n');
-        db_put_shifted_markdown(b, item->doc_body, doc_heading_shift);
-        db_putc(b, '\n');
-    }
     db_putc(b, '\n');
 }
 
-static void render_namespace_body(
+static void render_namespace_content(
     Arena *scratch,
     DocBuf *b,
     const DocNamespace *ns,
-    bool include_internal
+    bool is_root
 ) {
-    if (!ns_has_items(ns)) return;
+    bool wrote_any = false;
 
-    /* Index section */
-    db_puts(b, "## Index\n\n");
-    if (ns->type_count > 0u) {
-        db_puts(b, "### Types\n\n");
-        db_puts(b, "| Name | Kind | Summary |\n| --- | --- | --- |\n");
-        for (size_t i = 0u; i < ns->type_count; ++i) {
-            const DocItem *ti = &ns->types[i].type_item;
-            const char *kw = type_decl_keyword(ti->decl->kind);
-            db_puts(b, "| [`");
-            db_put_sv(b, ti->name);
-            db_puts(b, "`](#");
-            db_put_gfm_slug(b, kw, strlen(kw));
-            db_putc(b, '-');
-            db_put_gfm_slug(b, (const char *)ti->name.data, ti->name.length);
-            if (include_internal && !ti->is_public) {
-                db_puts(b, "-internal");
-            }
-            db_puts(b, ") | `");
-            db_puts(b, kw);
-            db_puts(b, "` | ");
-            db_put_escaped_cell(b, ti->summary);
-            db_puts(b, " |\n");
-        }
+    /* 1. Own doc.txt overview (never on root/core) */
+    if (!is_root && ns->overview_text.length > 0u) {
+        db_put_sv(b, ns->overview_text);
         db_putc(b, '\n');
+        wrote_any = true;
     }
 
-    if (ns->free_lets.count > 0u) {
-        db_puts(b, "### Constants\n\n");
-        db_puts(b, "| Name | Summary |\n| --- | --- |\n");
-        for (size_t i = 0u; i < ns->free_lets.count; ++i) {
-            const DocItem *li = &ns->free_lets.data[i];
-            db_puts(b, "| [`");
-            db_put_sv(b, li->name);
-            db_puts(b, "`](#");
-            db_put_gfm_slug(b, (const char *)li->name.data, li->name.length);
-            if (include_internal && !li->is_public) {
-                db_puts(b, "-internal");
-            }
-            db_puts(b, ") | ");
-            db_put_escaped_cell(b, li->summary);
-            db_puts(b, " |\n");
-        }
-        db_putc(b, '\n');
-    }
-
-    if (ns->free_funcs.count > 0u) {
-        db_puts(b, "### Functions\n\n");
-        db_puts(b, "| Name | Summary |\n| --- | --- |\n");
-        for (size_t i = 0u; i < ns->free_funcs.count; ++i) {
-            const DocItem *fi = &ns->free_funcs.data[i];
-            db_puts(b, "| [`");
-            db_put_sv(b, fi->name);
-            db_puts(b, "`](#");
-            db_put_gfm_slug(b, (const char *)fi->name.data, fi->name.length);
-            if (include_internal && !fi->is_public) {
-                db_puts(b, "-internal");
-            }
-            db_puts(b, ") | ");
-            db_put_escaped_cell(b, fi->summary);
-            db_puts(b, " |\n");
-        }
-        db_putc(b, '\n');
-    }
-
-    /* Types detail */
-    if (ns->type_count > 0u) {
-        db_puts(b, "## Types\n\n");
-        for (size_t i = 0u; i < ns->type_count; ++i) {
-            const DocTypeGroup *tg = &ns->types[i];
-            const char *kw = type_decl_keyword(tg->type_item.decl->kind);
-            char lbl_prefix[32];
-            snprintf(lbl_prefix, sizeof(lbl_prefix), "%s ", kw);
-            render_item_section(scratch, b, &tg->type_item, "###", lbl_prefix, 2u, include_internal);
-
-            /* Prefix "<Type>::" for associated bindings & functions */
-            size_t tlen = tg->type_item.name.length;
-            char *assoc_pfx = (char *)ae_arena_calloc(scratch, tlen + 3u, 1u);
-            if (tlen > 0u) memcpy(assoc_pfx, tg->type_item.name.data, tlen);
-            assoc_pfx[tlen] = ':';
-            assoc_pfx[tlen + 1u] = ':';
-
-            for (size_t j = 0u; j < tg->assoc_lets.count; ++j) {
-                render_item_section(scratch, b, &tg->assoc_lets.data[j], "####", assoc_pfx, 3u, include_internal);
-            }
-            for (size_t j = 0u; j < tg->assoc_funcs.count; ++j) {
-                render_item_section(scratch, b, &tg->assoc_funcs.data[j], "####", assoc_pfx, 3u, include_internal);
+    /* 2. Primitive type hosts (if any exist in this namespace, e.g. root/core) */
+    {
+        bool has_prim = false;
+        for (size_t i = 0u; i < sizeof(kPrimitiveOrder) / sizeof(kPrimitiveOrder[0]); ++i) {
+            StringView pname = ae_string_view_from_cstr(kPrimitiveOrder[i]);
+            const DocTypeGroup *tg = find_type_in_ns(ns, pname);
+            if (tg != NULL && tg->is_primitive) {
+                if (!has_prim) {
+                    if (wrote_any) db_putc(b, '\n');
+                    db_puts(b, "// primitive types: ");
+                    has_prim = true;
+                } else {
+                    db_puts(b, ", ");
+                }
+                db_put_sv(b, pname);
             }
         }
-    }
-
-    /* Namespace-level bindings */
-    if (ns->free_lets.count > 0u) {
-        db_puts(b, "## Constants\n\n");
-        for (size_t i = 0u; i < ns->free_lets.count; ++i) {
-            render_item_section(scratch, b, &ns->free_lets.data[i], "###", NULL, 2u, include_internal);
+        if (has_prim) {
+            db_putc(b, '\n');
+            wrote_any = true;
         }
     }
 
-    /* Namespace-level functions */
-    if (ns->free_funcs.count > 0u) {
-        db_puts(b, "## Functions\n\n");
-        for (size_t i = 0u; i < ns->free_funcs.count; ++i) {
-            render_item_section(scratch, b, &ns->free_funcs.data[i], "###", NULL, 2u, include_internal);
+    /* 3. Named @public types (full /// + header only) */
+    for (size_t i = 0u; i < ns->type_count; ++i) {
+        const DocTypeGroup *tg = &ns->types[i];
+        if (tg->is_primitive) continue;
+        if (wrote_any) db_putc(b, '\n');
+        render_single_decl(scratch, b, &tg->type_item, true);
+        wrote_any = true;
+    }
+
+    /* 4. Non-associated @public functions (full /// + full signature) */
+    for (size_t i = 0u; i < ns->free_funcs.count; ++i) {
+        if (wrote_any) db_putc(b, '\n');
+        render_single_decl(scratch, b, &ns->free_funcs.data[i], false);
+        wrote_any = true;
+    }
+
+    /* 5. Non-associated @public lets (full /// + type declaration) */
+    for (size_t i = 0u; i < ns->free_lets.count; ++i) {
+        if (wrote_any) db_putc(b, '\n');
+        render_single_decl(scratch, b, &ns->free_lets.data[i], false);
+        wrote_any = true;
+    }
+
+    /* 6. Direct child namespaces at the end, separated by ------ (including before first) */
+    for (size_t i = 0u; i < ns->child_count; ++i) {
+        const DocNamespace *ch = ns->children[i];
+        if (!ch->visible) continue;
+        if (wrote_any) db_putc(b, '\n');
+        db_puts(b, "------\nnamespace ");
+        if (ch->is_test_dep) {
+            db_puts(b, "[test] ");
         }
+        db_puts(b, ch->full_display);
+        db_puts(b, "::\n");
+        render_indented_overview(b, ch->overview_text);
+        wrote_any = true;
     }
 }
 
-static StringView render_root_doc_md(
+static void render_type_content(
     Arena *scratch,
-    Arena *out_arena,
-    StringView title,
-    StringView target_triple,
-    const DocNamespace *root_ns,
-    DocNamespace *const *sub_ns_list,
-    size_t sub_ns_count,
-    bool include_internal
+    DocBuf *b,
+    const DocTypeGroup *tg
 ) {
-    DocBuf b = {NULL, 0u, 0u};
+    bool wrote_any = false;
 
-    db_puts(&b, "# ");
-    db_put_sv(&b, title);
-    db_puts(&b, "\n\n> Target: `");
-    db_put_sv(&b, target_triple);
-    db_putc(&b, '`');
-    if (include_internal) {
-        db_puts(&b, " | Visibility: `all (including internal)`");
-    }
-    db_puts(&b, "\n\n");
-
-    if (root_ns->overview_md.length > 0u) {
-        db_put_shifted_markdown(&b, root_ns->overview_md, 0u);
-        db_puts(&b, "\n\n");
+    if (!tg->is_primitive) {
+        render_single_decl(scratch, b, &tg->type_item, false);
+        wrote_any = true;
     }
 
-    if (sub_ns_count > 0u) {
-        db_puts(&b, "## Namespaces\n\n");
-        db_puts(&b, "| Namespace | Document | Summary |\n| --- | --- | --- |\n");
-        for (size_t i = 0u; i < sub_ns_count; ++i) {
-            const DocNamespace *sub = sub_ns_list[i];
-            db_puts(&b, "| `");
-            db_puts(&b, sub->ns_display);
-            db_puts(&b, "` | [");
-            db_puts(&b, sub->out_file);
-            db_puts(&b, "](./");
-            db_puts(&b, sub->out_file);
-            db_puts(&b, ") | ");
-            db_put_escaped_cell(&b, sub->overview_summary);
-            db_puts(&b, " |\n");
-        }
-        db_putc(&b, '\n');
+    for (size_t i = 0u; i < tg->assoc_lets.count; ++i) {
+        if (wrote_any) db_putc(b, '\n');
+        render_single_decl(scratch, b, &tg->assoc_lets.data[i], false);
+        wrote_any = true;
     }
 
-    render_namespace_body(scratch, &b, root_ns, include_internal);
-
-    /* Ensure single trailing LF */
-    while (b.len > 1u && b.data[b.len - 1u] == '\n' && b.data[b.len - 2u] == '\n') {
-        b.len -= 1u;
+    for (size_t i = 0u; i < tg->assoc_funcs.count; ++i) {
+        if (wrote_any) db_putc(b, '\n');
+        render_single_decl(scratch, b, &tg->assoc_funcs.data[i], false);
+        wrote_any = true;
     }
-    if (b.len == 0u || b.data[b.len - 1u] != '\n') {
-        db_putc(&b, '\n');
-    }
-
-    char *copy = ae_arena_strndup(out_arena, b.data, b.len);
-    StringView res = {(const uint8_t *)copy, b.len};
-    ae_free(b.data);
-    return res;
 }
 
-static StringView render_sub_ns_doc_md(
-    Arena *scratch,
-    Arena *out_arena,
-    StringView project_title,
-    StringView target_triple,
-    const DocNamespace *ns,
-    bool include_internal
-) {
-    DocBuf b = {NULL, 0u, 0u};
-
-    db_puts(&b, "# ");
-    db_puts(&b, ns->ns_display);
-    db_puts(&b, "\n\n> Project: [");
-    db_put_sv(&b, project_title);
-    db_puts(&b, "](./doc.md) | Target: `");
-    db_put_sv(&b, target_triple);
-    db_putc(&b, '`');
-    if (include_internal) {
-        db_puts(&b, " | Visibility: `all (including internal)`");
+static const char *target_kind_label(DocTargetKind k) {
+    switch (k) {
+    case DOC_TARGET_NAMESPACE: return "namespace";
+    case DOC_TARGET_TYPE: return "type";
+    case DOC_TARGET_FUNC: return "func";
+    case DOC_TARGET_VALUE: return "value";
+    default: return "";
     }
-    db_puts(&b, "\n\n");
-
-    if (ns->overview_md.length > 0u) {
-        db_put_shifted_markdown(&b, ns->overview_md, 0u);
-        db_puts(&b, "\n\n");
-    }
-
-    render_namespace_body(scratch, &b, ns, include_internal);
-
-    while (b.len > 1u && b.data[b.len - 1u] == '\n' && b.data[b.len - 2u] == '\n') {
-        b.len -= 1u;
-    }
-    if (b.len == 0u || b.data[b.len - 1u] != '\n') {
-        db_putc(&b, '\n');
-    }
-
-    char *copy = ae_arena_strndup(out_arena, b.data, b.len);
-    StringView res = {(const uint8_t *)copy, b.len};
-    ae_free(b.data);
-    return res;
 }
 
 /* ========================================================================= */
 /* Public entry point                                                        */
 /* ========================================================================= */
-DocGenerateResult ae_doc_generate(
-    DocUnitInputSlice units,
-    DocOverviewInputSlice overviews,
-    const DocOptions *options,
+DocQueryResult ae_doc_query(
+    DocPackageInputSlice packages,
+    DocQuerySlice queries,
     Arena *result_arena
 ) {
-    if (options == NULL || result_arena == NULL) {
+    if (result_arena == NULL) {
         abort();
     }
-    if ((units.count > 0u && units.data == NULL) ||
-        (overviews.count > 0u && overviews.data == NULL)) {
+    if ((packages.count > 0u && packages.data == NULL) ||
+        (queries.count > 0u && queries.data == NULL)) {
         abort();
     }
 
     Arena *scratch = ae_arena_create();
-    DiagnosticVector diags = ae_diagnostic_vector_make(scratch);
 
-    DocNamespace **ns_list = NULL;
-    size_t ns_count = 0u;
-    size_t ns_cap = 0u;
+    DocNamespace *root_ns = (DocNamespace *)ae_arena_calloc(scratch, 1u, sizeof(DocNamespace));
+    root_ns->segment = doc_arena_strdup(scratch, "");
+    root_ns->full_display = doc_arena_strdup(scratch, "");
 
-    /* Root namespace always exists */
-    DocNamespace *root_ns = find_or_create_ns(scratch, &ns_list, &ns_count, &ns_cap, "");
+    /* 1. Build unified namespace tree (core at root + external deps under dep_key) */
+    for (size_t p = 0u; p < packages.count; ++p) {
+        const DocPackageInput *pkg = &packages.data[p];
+        DocNamespace *base_ns = root_ns;
+        if (!pkg->is_core) {
+            if (pkg->dep_key.length == 0u || pkg->dep_key.data == NULL) continue;
+            base_ns = ns_find_or_create_child(scratch, root_ns, pkg->dep_key, true, pkg->is_test_dep);
+        }
 
-    /* 1. Extract /// doc comments & collect items per namespace */
-    for (size_t u = 0u; u < units.count; ++u) {
-        const DocUnitInput *unit = &units.data[u];
-        if (unit->source == NULL || unit->ast == NULL) continue;
+        for (size_t u = 0u; u < pkg->units.count; ++u) {
+            const DocUnitInput *unit = &pkg->units.data[u];
+            if (unit->source == NULL || unit->ast == NULL) continue;
 
-        char *ns_rel = extract_ns_rel(scratch, unit->rel_path);
-        DocNamespace *ns = find_or_create_ns(scratch, &ns_list, &ns_count, &ns_cap, ns_rel);
+            StringView ns_rel = extract_ns_rel_dir(unit->rel_path);
+            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, ns_rel, pkg->is_test_dep);
 
-        size_t dcnt = unit->ast->declarations.count;
-        StringView *decl_docs = (dcnt > 0u)
-                                    ? (StringView *)ae_arena_calloc(scratch, dcnt, sizeof(StringView))
-                                    : NULL;
-        extract_unit_docs(scratch, result_arena, unit->source, unit->ast, decl_docs, &diags);
+            size_t dcnt = unit->ast->declarations.count;
+            StringView *decl_docs = (dcnt > 0u)
+                                        ? (StringView *)ae_arena_calloc(scratch, dcnt, sizeof(StringView))
+                                        : NULL;
+            extract_unit_docs(scratch, unit->source, unit->ast, decl_docs);
 
-        for (size_t k = 0u; k < dcnt; ++k) {
-            const SyntaxNode *decl = unit->ast->declarations.data[k];
-            SyntaxNodeSlice anns = decl_annotations(decl);
-            if (decl_has_annotation(anns, "test")) continue;
+            for (size_t k = 0u; k < dcnt; ++k) {
+                const SyntaxNode *decl = unit->ast->declarations.data[k];
+                SyntaxNodeSlice anns = decl_annotations(decl);
+                if (decl_has_annotation(anns, "test")) continue;
+                if (!decl_has_annotation(anns, "public")) continue;
 
-            bool is_pub = decl_has_annotation(anns, "public");
-            if (!options->include_internal && !is_pub) continue;
+                DocItem item;
+                memset(&item, 0, sizeof(item));
+                item.source = unit->source;
+                item.decl = decl;
+                item.name = decl_name(decl);
+                item.doc_body = decl_docs[k];
 
-            DocItem item;
-            memset(&item, 0, sizeof(item));
-            item.source = unit->source;
-            item.decl = decl;
-            item.name = decl_name(decl);
-            item.is_public = is_pub;
-            item.doc_body = decl_docs[k];
-            item.summary = extract_summary_paragraph(scratch, decl_docs[k]);
+                switch (decl->kind) {
+                case SYNTAX_KIND_STRUCT_DECL:
+                case SYNTAX_KIND_UNION_DECL:
+                case SYNTAX_KIND_VARIANT_DECL:
+                case SYNTAX_KIND_ENUM_DECL:
+                    (void)ns_push_type(ns, item, false);
+                    break;
 
-            switch (decl->kind) {
-            case SYNTAX_KIND_STRUCT_DECL:
-            case SYNTAX_KIND_UNION_DECL:
-            case SYNTAX_KIND_VARIANT_DECL:
-            case SYNTAX_KIND_ENUM_DECL:
-                ns_push_type(ns, item);
-                break;
-
-            case SYNTAX_KIND_LET_DECL: {
-                const SyntaxLetDecl *ld = (const SyntaxLetDecl *)decl;
-                if (ld->associated != NULL) {
-                    item.owner_type = ld->associated->type_name->value;
-                    div_push(&ns->pending_assoc_lets, item);
-                } else {
-                    div_push(&ns->free_lets, item);
+                case SYNTAX_KIND_LET_DECL: {
+                    const SyntaxLetDecl *ld = (const SyntaxLetDecl *)decl;
+                    if (ld->associated != NULL) {
+                        item.owner_type = ld->associated->type_name->value;
+                        div_push(&ns->pending_assoc_lets, item);
+                    } else {
+                        div_push(&ns->free_lets, item);
+                    }
+                    break;
                 }
-                break;
-            }
 
-            case SYNTAX_KIND_FUNC_DECL: {
-                const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
-                if (fd->associated != NULL) {
-                    item.owner_type = fd->associated->type_name->value;
-                    div_push(&ns->pending_assoc_funcs, item);
-                } else {
-                    div_push(&ns->free_funcs, item);
+                case SYNTAX_KIND_FUNC_DECL: {
+                    const SyntaxFuncDecl *fd = (const SyntaxFuncDecl *)decl;
+                    if (fd->associated != NULL) {
+                        item.owner_type = fd->associated->type_name->value;
+                        div_push(&ns->pending_assoc_funcs, item);
+                    } else {
+                        div_push(&ns->free_funcs, item);
+                    }
+                    break;
                 }
-                break;
-            }
 
+                default:
+                    break;
+                }
+            }
+        }
+
+        for (size_t ov = 0u; ov < pkg->overviews.count; ++ov) {
+            const DocOverviewInput *oi = &pkg->overviews.data[ov];
+            if (pkg->is_core && oi->ns_rel.length == 0u) continue;
+            StringView norm = normalize_doc_bytes(scratch, oi->text.data, oi->text.length);
+            if (norm.length == 0u) continue;
+            DocNamespace *ns = ns_walk_rel_dir(scratch, base_ns, oi->ns_rel, pkg->is_test_dep);
+            ns->overview_text = norm;
+        }
+    }
+
+    (void)finalize_ns_recursive(root_ns);
+
+    /* 2. Render root namespace (0 queries) or batch query results */
+    DocBuf out = {NULL, 0u, 0u};
+
+    if (queries.count == 0u) {
+        render_namespace_content(scratch, &out, root_ns, true);
+    } else {
+        for (size_t i = 0u; i < queries.count; ++i) {
+            if (i > 0u) db_putc(&out, '\n');
+            StringView q = queries.data[i];
+            DocResolvedTarget tgt = resolve_query(root_ns, q);
+            if (tgt.kind == DOC_TARGET_NOT_FOUND) {
+                db_puts(&out, "=== ");
+                db_put_sv(&out, q);
+                db_puts(&out, " ===\nNot found.\n");
+                continue;
+            }
+            db_puts(&out, "=== ");
+            if (tgt.is_test_dep) {
+                db_puts(&out, "[test] ");
+            }
+            db_put_sv(&out, q);
+            db_puts(&out, " (");
+            db_puts(&out, target_kind_label(tgt.kind));
+            db_puts(&out, ") ===\n");
+
+            switch (tgt.kind) {
+            case DOC_TARGET_NAMESPACE:
+                render_namespace_content(scratch, &out, tgt.ns, false);
+                break;
+            case DOC_TARGET_TYPE:
+                render_type_content(scratch, &out, tgt.type_group);
+                break;
+            case DOC_TARGET_FUNC:
+            case DOC_TARGET_VALUE:
+                render_single_decl(scratch, &out, tgt.item, false);
+                break;
             default:
                 break;
             }
         }
     }
 
-    /* 2. Attach associated decls to owner types and sort deterministically */
-    for (size_t i = 0u; i < ns_count; ++i) {
-        DocNamespace *ns = ns_list[i];
-
-        for (size_t j = 0u; j < ns->pending_assoc_lets.count; ++j) {
-            DocItem it = ns->pending_assoc_lets.data[j];
-            for (size_t t = 0u; t < ns->type_count; ++t) {
-                if (ae_string_view_equal(ns->types[t].type_item.name, it.owner_type)) {
-                    div_push(&ns->types[t].assoc_lets, it);
-                    break;
-                }
-            }
-        }
-        for (size_t j = 0u; j < ns->pending_assoc_funcs.count; ++j) {
-            DocItem it = ns->pending_assoc_funcs.data[j];
-            for (size_t t = 0u; t < ns->type_count; ++t) {
-                if (ae_string_view_equal(ns->types[t].type_item.name, it.owner_type)) {
-                    div_push(&ns->types[t].assoc_funcs, it);
-                    break;
-                }
-            }
-        }
-
-        if (ns->type_count > 1u) {
-            qsort(ns->types, ns->type_count, sizeof(DocTypeGroup), cmp_doc_type_group);
-        }
-        for (size_t t = 0u; t < ns->type_count; ++t) {
-            if (ns->types[t].assoc_lets.count > 1u) {
-                qsort(ns->types[t].assoc_lets.data, ns->types[t].assoc_lets.count, sizeof(DocItem), cmp_doc_item);
-            }
-            if (ns->types[t].assoc_funcs.count > 1u) {
-                qsort(ns->types[t].assoc_funcs.data, ns->types[t].assoc_funcs.count, sizeof(DocItem), cmp_doc_item);
-            }
-        }
-        if (ns->free_lets.count > 1u) {
-            qsort(ns->free_lets.data, ns->free_lets.count, sizeof(DocItem), cmp_doc_item);
-        }
-        if (ns->free_funcs.count > 1u) {
-            qsort(ns->free_funcs.data, ns->free_funcs.count, sizeof(DocItem), cmp_doc_item);
-        }
-    }
-
-    /* 3. Attach caller-supplied namespace overview Markdown bytes */
-    for (size_t ov = 0u; ov < overviews.count; ++ov) {
-        const DocOverviewInput *oi = &overviews.data[ov];
-        for (size_t i = 0u; i < ns_count; ++i) {
-            DocNamespace *ns = ns_list[i];
-            if (ae_string_view_equal(oi->ns_rel, ae_string_view_from_cstr(ns->ns_rel))) {
-                ns->overview_md = normalize_markdown_bytes(scratch, oi->markdown.data, oi->markdown.length);
-                ns->overview_summary = extract_summary_paragraph(scratch, ns->overview_md);
-                break;
-            }
-        }
-    }
-
-    DocGenerateResult res;
+    DocQueryResult res;
     memset(&res, 0, sizeof(res));
-    if (diags.count > 0u) {
-        DiagnosticSlice tmp = ae_diagnostic_slice_make(diags.data, diags.count);
-        res.diagnostics = ae_diagnostic_slice_clone(result_arena, tmp);
+    if (out.len > 0u) {
+        char *copy = ae_arena_strndup(result_arena, out.data, out.len);
+        res.output = (StringView){(const uint8_t *)copy, out.len};
     }
 
-    /* 4. Under check_only, skip Markdown rendering */
-    if (options->check_only) {
-        res.ok = (res.diagnostics.count == 0u);
-        for (size_t k = 0u; k < ns_count; ++k) ns_free(ns_list[k]);
-        ae_free(ns_list);
-        ae_arena_destroy(scratch);
-        return res;
-    }
-
-    /* 5. Filter & sort exported sub-namespaces */
-    DocNamespace **sub_list = (ns_count > 1u)
-                                  ? (DocNamespace **)ae_malloc(ns_count * sizeof(DocNamespace *))
-                                  : NULL;
-    size_t sub_count = 0u;
-    for (size_t i = 0u; i < ns_count; ++i) {
-        DocNamespace *ns = ns_list[i];
-        if (ns == root_ns) continue;
-        if (ns_has_items(ns)) {
-            sub_list[sub_count++] = ns;
-        }
-    }
-    if (sub_count > 1u) {
-        qsort(sub_list, sub_count, sizeof(DocNamespace *), cmp_doc_ns_ptr);
-    }
-
-    /* 6. Render doc.md + each <ns>.doc.md into result_arena */
-    size_t file_count = 1u + sub_count;
-    DocFile *files = (DocFile *)ae_arena_calloc(result_arena, file_count, sizeof(DocFile));
-
-    {
-        char *root_name = ae_arena_strndup(result_arena, "doc.md", 6u);
-        files[0].rel_path = (StringView){(const uint8_t *)root_name, 6u};
-        files[0].content = render_root_doc_md(
-            scratch, result_arena, options->title, options->target_triple,
-            root_ns, sub_list, sub_count, options->include_internal
-        );
-    }
-
-    for (size_t i = 0u; i < sub_count; ++i) {
-        const DocNamespace *sub = sub_list[i];
-        size_t nlen = strlen(sub->out_file);
-        char *fname = ae_arena_strndup(result_arena, sub->out_file, nlen);
-        files[1u + i].rel_path = (StringView){(const uint8_t *)fname, nlen};
-        files[1u + i].content = render_sub_ns_doc_md(
-            scratch, result_arena, options->title, options->target_triple,
-            sub, options->include_internal
-        );
-    }
-
-    res.ok = true;
-    res.files = ae_doc_file_slice_make(files, file_count);
-
-    ae_free(sub_list);
-    for (size_t k = 0u; k < ns_count; ++k) ns_free(ns_list[k]);
-    ae_free(ns_list);
+    ae_free(out.data);
+    ns_free_recursive(root_ns);
     ae_arena_destroy(scratch);
     return res;
 }

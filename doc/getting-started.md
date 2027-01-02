@@ -162,7 +162,7 @@ ae test --mode release -j 4
 | --- | --- |
 | `ae init [path] [--lib]` | Scaffold a new application or library project |
 | `ae fmt [paths...] [--check]` | Format `.ae` files according to canonical zero-config style |
-| `ae doc [--check]` | Generate Markdown API docs from `///` comments or check doc comments |
+| `ae doc [targets...]` | Batch-query and print public API documentation for `core` and project dependencies |
 | `ae check` | Run full syntax, semantic, and layout/deployment checks without codegen |
 | `ae build` | Compile, archive/link, and deploy outputs (`--mode`, `--target`, `--cpu`, `--static`, `--emit`) |
 | `ae run [-- <args>...]` | Build and run an executable project, forwarding arguments |

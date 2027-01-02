@@ -202,12 +202,12 @@ Baseline: C / C++ `-O3` (`100%`).
 - [x] Full compiler pipeline (`project` → `syntax` → `semantic` → `ir` → `cli`) with incremental object caching
 - [x] Out-of-the-box cross-compilation across Windows, Linux, and macOS (`x86`, `x86_64`, `aarch64`)
 - [x] Debug info emission (`DWARF v4` on Linux/macOS/MinGW, `CodeView` / `.pdb` on Windows MSVC)
-- [x] Built-in `core` library, portable `Simd$[T, N]`, C FFI, `ae fmt`, `ae doc`, and isolated `ae test` runner
+- [x] Built-in `core` library, portable `Simd$[T, N]`, C FFI, `ae fmt`, live batch-query `ae doc`, and isolated `ae test` runner
 - [x] Official standard libraries (`ds`, `math`, `os`, `crypto`, `testing`) in [`solid-matrix/ae`](https://github.com/solid-matrix/ae)
 
 **Actively in progress**
 - [ ] Rich diagnostics with fix-it hints, compact plain-text output, and parser error recovery
-- [ ] AI-native CLI workflows: version-locked `ae guide`, semantic risk analyzer `ae audit`, and live batch-query `ae doc`
+- [ ] AI-native CLI workflows: version-locked `ae guide` and semantic risk analyzer `ae audit`
 - [ ] Dynamic safety verification in `ae test` (ASan/TSan sanitizers, coverage, and fuzzing integration)
 - [ ] Shared semantic kernel powering `ae lsp`, `ae mcp`, and editor tooling
 - [ ] Expanded standard libraries (`net`, `path`, `text`, `json`)

@@ -170,8 +170,6 @@ bool cli_parse_args(
     bool seen_init_lib = false;
     bool seen_fmt_check = false;
     bool seen_fmt_stdin = false;
-    bool seen_doc_internal = false;
-    bool seen_doc_check = false;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -237,6 +235,19 @@ bool cli_parse_args(
             continue;
         }
 
+        if (cmd == CLI_CMD_DOC && arg[0] != '-') {
+            if (arg[0] == '\0') {
+                snprintf(err_buf, err_buf_sz, "query target for 'ae doc' must not be empty");
+                return false;
+            }
+            if (out_opts->doc_query_count >= sizeof(out_opts->doc_queries) / sizeof(out_opts->doc_queries[0])) {
+                snprintf(err_buf, err_buf_sz, "too many query targets for 'ae doc' (max 256)");
+                return false;
+            }
+            out_opts->doc_queries[out_opts->doc_query_count++] = arg;
+            continue;
+        }
+
         const char *val = NULL;
         bool missing = false;
 
@@ -250,31 +261,8 @@ bool cli_parse_args(
                 out_opts->fmt_check = true;
                 continue;
             }
-            if (cmd == CLI_CMD_DOC) {
-                if (seen_doc_check) {
-                    snprintf(err_buf, err_buf_sz, "duplicate option '--check'");
-                    return false;
-                }
-                seen_doc_check = true;
-                out_opts->doc_check = true;
-                continue;
-            }
-            snprintf(err_buf, err_buf_sz, "option '--check' is only valid for 'fmt' and 'doc'");
+            snprintf(err_buf, err_buf_sz, "option '--check' is only valid for 'fmt'");
             return false;
-        }
-
-        if (strcmp(arg, "--internal") == 0) {
-            if (cmd != CLI_CMD_DOC) {
-                snprintf(err_buf, err_buf_sz, "option '--internal' is only valid for 'doc'");
-                return false;
-            }
-            if (seen_doc_internal) {
-                snprintf(err_buf, err_buf_sz, "duplicate option '--internal'");
-                return false;
-            }
-            seen_doc_internal = true;
-            out_opts->doc_internal = true;
-            continue;
         }
 
         if (strcmp(arg, "--stdin") == 0) {
@@ -571,7 +559,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--core-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--core-dir' is not valid for this subcommand");
                 return false;
             }
@@ -590,7 +578,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--sysroot-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--sysroot-dir' is not valid for this subcommand");
                 return false;
             }
@@ -609,7 +597,7 @@ bool cli_parse_args(
 
         if (match_opt_with_value(arg, "--repo-dir", NULL, argc, argv, &i, &val, &missing)) {
             if (cmd != CLI_CMD_CHECK && cmd != CLI_CMD_BUILD && cmd != CLI_CMD_RUN &&
-                cmd != CLI_CMD_TEST && cmd != CLI_CMD_DOC && cmd != CLI_CMD_VERSION) {
+                cmd != CLI_CMD_TEST && cmd != CLI_CMD_VERSION) {
                 snprintf(err_buf, err_buf_sz, "option '--repo-dir' is not valid for this subcommand");
                 return false;
             }
@@ -627,6 +615,10 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--diag-format", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd == CLI_CMD_DOC) {
+                snprintf(err_buf, err_buf_sz, "option '--diag-format' is not valid for 'doc'");
+                return false;
+            }
             if (missing) {
                 snprintf(err_buf, err_buf_sz, "option '--diag-format' requires 'text' or 'jsonl'");
                 return false;
@@ -648,6 +640,10 @@ bool cli_parse_args(
         }
 
         if (match_opt_with_value(arg, "--color", NULL, argc, argv, &i, &val, &missing)) {
+            if (cmd == CLI_CMD_DOC) {
+                snprintf(err_buf, err_buf_sz, "option '--color' is not valid for 'doc'");
+                return false;
+            }
             if (missing) {
                 snprintf(err_buf, err_buf_sz, "option '--color' requires 'auto', 'always', or 'never'");
                 return false;
@@ -722,19 +718,14 @@ void cli_print_help(FILE *out, CliCommand cmd) {
         break;
     case CLI_CMD_DOC:
         fprintf(out,
-                "Usage: ae doc [options]\n\n"
-                "Generate Markdown API documentation for the entry project into [doc].output (default: doc).\n\n"
+                "Usage: ae doc [targets...] [options]\n\n"
+                "Query and print public API documentation for core and project dependencies.\n\n"
+                "Arguments:\n"
+                "  [targets...]                    One or more paths to query (default: root scope)\n\n"
                 "Options:\n"
                 "  -p, --project <path>            Project directory or project.ae.toml (default: .)\n"
-                "  --mode <debug|release>          Build mode for conditional source selection (default: debug)\n"
-                "  --target <os>-<arch>-<abi>      Target triple for conditional source selection (default: host)\n"
-                "  --internal                      Include @internal declarations and fields in generated docs\n"
-                "  --check                         Validate doc comments without writing files (exit 1 on warnings)\n"
-                "  --core-dir <path>               Override core library directory\n"
-                "  --sysroot-dir <path>            Override target sysroot directory\n"
-                "  --repo-dir <path>               Override project repository root directory\n"
-                "  --diag-format <text|jsonl>      Diagnostic format (default: text)\n"
-                "  --color <auto|always|never>     ANSI color mode for text diagnostics (default: auto)\n"
+                "  --target <os>-<arch>-<abi>      Target triple for conditional selection (default: host)\n"
+                "  --mode <debug|release>          Build mode for conditional selection (default: debug)\n"
                 "  -h, --help                      Show this help\n");
         break;
     case CLI_CMD_CHECK:
@@ -847,7 +838,7 @@ void cli_print_help(FILE *out, CliCommand cmd) {
                 "Subcommands:\n"
                 "  init        Initialize a new aelang project scaffold\n"
                 "  fmt         Format aelang source files according to canonical style\n"
-                "  doc         Generate Markdown API documentation for the entry project\n"
+                "  doc         Query and print public API docs for core and project dependencies\n"
                 "  check       Validate configuration, syntax, semantics, and deployment conflicts\n"
                 "  build       Compile, archive/link, and deploy project outputs\n"
                 "  run         Build and execute an executable entry project\n"

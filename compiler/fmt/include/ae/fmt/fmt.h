@@ -21,15 +21,16 @@ FmtResult ae_fmt_source(
     Arena *result_arena
 );
 
-/* Format a single top-level declaration as a clean documentation signature
- * (canonical ae fmt style, no comments, no function body).
- * When include_internal_fields is false, @internal fields of struct/union
- * are omitted and replaced by a trailing `// private fields` marker, and
- * non-trivial let initializers that may reference private items are omitted. */
+/* Format a single top-level declaration as a clean public documentation signature
+ * (canonical ae fmt style, no comments, no function body, no let initializer).
+ * Complete struct/union declarations include only non-@internal fields (empty `{}`
+ * when all fields are @internal); enum and variant declarations include all
+ * members/cases verbatim from AST. When header_only is true, type declarations
+ * omit `{ ... }` and terminate with `;`. */
 StringView ae_fmt_decl_signature(
     const Source *source,
     const SyntaxNode *decl,
-    bool include_internal_fields,
+    bool header_only,
     Arena *result_arena
 );
 

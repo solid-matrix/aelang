@@ -10,16 +10,6 @@
 void setUp(void) {}
 void tearDown(void) {}
 
-static const DocFile *find_doc_file(DocFileSlice files, const char *rel_path) {
-    StringView target = ae_string_view_from_cstr(rel_path);
-    for (size_t i = 0u; i < files.count; ++i) {
-        if (ae_string_view_equal(files.data[i].rel_path, target)) {
-            return &files.data[i];
-        }
-    }
-    return NULL;
-}
-
 static bool sv_contains(StringView hay, const char *needle) {
     if (needle == NULL || needle[0] == '\0') return true;
     size_t nlen = strlen(needle);
@@ -30,215 +20,271 @@ static bool sv_contains(StringView hay, const char *needle) {
     return false;
 }
 
-static void test_doc_basic_namespaces_and_visibility(void) {
+static DocUnitInput parse_unit(SourceManager *sm, Arena *arena, const char *rel, const char *code) {
+    const Source *s = ae_source_manager_add_buffer(sm, rel, ae_string_view_from_cstr(code));
+    TEST_ASSERT_NOT_NULL(s);
+    SyntaxParseResult pr = ae_syntax_parse_ex(s, true, arena);
+    TEST_ASSERT_NOT_NULL(pr.program);
+    DocUnitInput u;
+    u.source = s;
+    u.ast = pr.program;
+    u.rel_path = ae_string_view_from_cstr(rel);
+    return u;
+}
+
+static void test_doc_root_and_namespace_isomorphism(void) {
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
 
-    const char *root_src_code =
-        "/// Bounded counter.\n"
-        "///\n"
-        "/// ## Details\n"
-        "/// Keeps `n` bounded.\n"
-        "///\n"
-        "/// ```ae\n"
-        "/// # not a heading\n"
-        "/// ```\n"
-        "@public\n"
-        "struct Counter {\n"
-        "    limit: usize,\n"
-        "    @internal cur: usize,\n"
-        "}\n"
-        "\n"
-        "/// Construct a counter.\n"
-        "@public @cold @noinline\n"
-        "func Counter::make(limit: usize): Counter {\n"
-        "    return Counter{ limit = limit, cur = 0u };\n"
-        "}\n"
-        "\n"
-        "/// Private helper.\n"
-        "@internal\n"
-        "func hidden_helper(): usize {\n"
-        "    return 1u;\n"
-        "}\n"
-        "\n"
-        "@test\n"
-        "func test_ignored() {}\n";
-
-    const char *io_src_code =
-        "/// Flush stream | pipe.\n"
-        "@public\n"
-        "func flush(): bool {\n"
-        "    return true;\n"
-        "}\n";
-
-    const char *priv_ns_code =
-        "/// Only internal.\n"
-        "func secret(): usize {\n"
-        "    return 0u;\n"
-        "}\n";
-
-    const Source *s_root = ae_source_manager_add_buffer(sm, "lib.ae", ae_string_view_from_cstr(root_src_code));
-    const Source *s_io = ae_source_manager_add_buffer(sm, "io/stream.ae", ae_string_view_from_cstr(io_src_code));
-    const Source *s_priv = ae_source_manager_add_buffer(sm, "secret/priv.ae", ae_string_view_from_cstr(priv_ns_code));
-
-    SyntaxParseResult pr_root = ae_syntax_parse_ex(s_root, true, arena);
-    SyntaxParseResult pr_io = ae_syntax_parse_ex(s_io, true, arena);
-    SyntaxParseResult pr_priv = ae_syntax_parse_ex(s_priv, true, arena);
-    TEST_ASSERT_NOT_NULL(pr_root.program);
-    TEST_ASSERT_NOT_NULL(pr_io.program);
-    TEST_ASSERT_NOT_NULL(pr_priv.program);
-
-    DocUnitInput units[3] = {
-        {s_root, pr_root.program, ae_string_view_from_cstr("lib.ae")},
-        {s_io, pr_io.program, ae_string_view_from_cstr("io/stream.ae")},
-        {s_priv, pr_priv.program, ae_string_view_from_cstr("secret/priv.ae")},
+    DocUnitInput core_units[2] = {
+        parse_unit(sm, arena, "string.ae",
+            "/// UTF-8 string view.\n"
+            "@public\n"
+            "struct String {\n"
+            "    data: &readonly u8,\n"
+            "    len: usize,\n"
+            "}\n"
+            "\n"
+            "/// Return byte length.\n"
+            "@public\n"
+            "func String::len(s: String): usize { return s.len; }\n"
+            "\n"
+            "/// Terminate process immediately.\n"
+            "@public @intrinsic\n"
+            "func trap(message: String): never;\n"
+            "\n"
+            "@internal\n"
+            "func core_secret() {}\n"),
+        parse_unit(sm, arena, "u32.ae",
+            "/// Maximum u32 value.\n"
+            "@public\n"
+            "let u32::MAX: u32 = 4294967295_u32;\n"
+            "\n"
+            "/// Checked addition.\n"
+            "@public\n"
+            "func u32::checked_add(a: u32, b: u32): u32 { return a + b; }\n"),
     };
-    DocOverviewInput overviews[2] = {
-        {ae_string_view_from_cstr(""), ae_string_view_from_cstr("Root overview.\r\n\r\n## Architecture\r\n")},
-        {ae_string_view_from_cstr("io"), ae_string_view_from_cstr("Streaming I/O.\n")},
+    DocOverviewInput core_ovs[1] = {
+        {ae_string_view_from_cstr(""), ae_string_view_from_cstr("Ignored core root doc.\n")},
     };
 
-    /* 1. Public-only mode */
+    DocUnitInput ds_units[1] = {
+        parse_unit(sm, arena, "hash_map.ae",
+            "/// Open-addressed hash map.\n"
+            "///\n"
+            "/// Ownership: call `destroy` to free.\n"
+            "@public\n"
+            "struct HashMap$[K, V] {\n"
+            "    @internal cap: usize,\n"
+            "}\n"
+            "\n"
+            "/// Create an empty map.\n"
+            "@public\n"
+            "func HashMap$[K, V]::new(): HashMap$[K, V] { return HashMap$[K, V]{ cap = 0u }; }\n"
+            "\n"
+            "/// Insert entry.\n"
+            "/// Errors: `OutOfMemory` on growth failure.\n"
+            "@public\n"
+            "func HashMap$[K, V]::insert(m: &HashMap$[K, V], k: K, v: V): bool\n"
+            "    require K::equal(K, K): bool\n"
+            "{ return true; }\n"),
+    };
+    DocOverviewInput ds_ovs[1] = {
+        {ae_string_view_from_cstr(""), ae_string_view_from_cstr("Explicit-allocator data structures.\n")},
+    };
+
+    DocUnitInput os_units[2] = {
+        parse_unit(sm, arena, "file.ae",
+            "/// Opaque handle.\n"
+            "@public\n"
+            "struct Entropy;\n"
+            "\n"
+            "/// File access mode.\n"
+            "@public\n"
+            "enum FileAccess: u8 {\n"
+            "    Read = 0_u8,\n"
+            "    Write = 1_u8,\n"
+            "}\n"
+            "\n"
+            "/// Seek position.\n"
+            "@public\n"
+            "variant SeekPos: u8 {\n"
+            "    Start: u64,\n"
+            "    End: i64,\n"
+            "}\n"),
+        parse_unit(sm, arena, "windows/console.ae",
+            "/// Standard error handle constant.\n"
+            "@public\n"
+            "let STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4_u32;\n"),
+    };
+    DocOverviewInput os_ovs[2] = {
+        {ae_string_view_from_cstr(""), ae_string_view_from_cstr("Cross-platform OS abstractions.\n")},
+        {ae_string_view_from_cstr("windows"), ae_string_view_from_cstr("Win32 platform bindings.\n")},
+    };
+
+    DocUnitInput test_units[1] = {
+        parse_unit(sm, arena, "assert.ae",
+            "/// Assert condition is true.\n"
+            "@public\n"
+            "func assert(cond: bool, msg: String) {}\n"),
+    };
+    DocOverviewInput test_ovs[1] = {
+        {ae_string_view_from_cstr(""), ae_string_view_from_cstr("Unit test assertions.\n")},
+    };
+
+    DocPackageInput pkgs[4];
+    memset(pkgs, 0, sizeof(pkgs));
+    pkgs[0] = (DocPackageInput){
+        AE_STRING_VIEW_LIT(""), true, false,
+        ae_doc_unit_input_slice_make(core_units, 2u),
+        ae_doc_overview_input_slice_make(core_ovs, 1u),
+    };
+    pkgs[1] = (DocPackageInput){
+        AE_STRING_VIEW_LIT("ds"), false, false,
+        ae_doc_unit_input_slice_make(ds_units, 1u),
+        ae_doc_overview_input_slice_make(ds_ovs, 1u),
+    };
+    pkgs[2] = (DocPackageInput){
+        AE_STRING_VIEW_LIT("os"), false, false,
+        ae_doc_unit_input_slice_make(os_units, 2u),
+        ae_doc_overview_input_slice_make(os_ovs, 2u),
+    };
+    pkgs[3] = (DocPackageInput){
+        AE_STRING_VIEW_LIT("testing"), false, true,
+        ae_doc_unit_input_slice_make(test_units, 1u),
+        ae_doc_overview_input_slice_make(test_ovs, 1u),
+    };
+    DocPackageInputSlice pslice = ae_doc_package_input_slice_make(pkgs, 4u);
+
+    /* 1. Root query (0 args): no === header, core root doc ignored, core decls + ------ dep namespaces at end */
     {
-        DocOptions opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.title = ae_string_view_from_cstr("demo_lib");
-        opts.target_triple = ae_string_view_from_cstr("linux-x86_64-gnu");
-        opts.include_internal = false;
-        opts.check_only = false;
-
-        DocGenerateResult res = ae_doc_generate(
-            ae_doc_unit_input_slice_make(units, 3u),
-            ae_doc_overview_input_slice_make(overviews, 2u),
-            &opts,
-            arena
-        );
-        TEST_ASSERT_TRUE(res.ok);
-        TEST_ASSERT_EQUAL_UINT64(0u, res.diagnostics.count);
-        TEST_ASSERT_EQUAL_UINT64(2u, res.files.count);
-
-        const DocFile *f_root = find_doc_file(res.files, "doc.md");
-        const DocFile *f_io = find_doc_file(res.files, "io.doc.md");
-        TEST_ASSERT_NOT_NULL(f_root);
-        TEST_ASSERT_NOT_NULL(f_io);
-        TEST_ASSERT_NULL(find_doc_file(res.files, "secret.doc.md"));
-
-        /* Root overview, heading shift (+2 on struct doc => #### Details), fence preserved, @cold/@noinline omitted */
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "# demo_lib"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "Root overview."));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "| `io` | [io.doc.md](./io.doc.md) | Streaming I/O. |"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "#### Details"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "# not a heading"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "// private fields"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "func Counter::make(limit: usize): Counter"));
-        TEST_ASSERT_FALSE(sv_contains(f_root->content, "@cold"));
-        TEST_ASSERT_FALSE(sv_contains(f_root->content, "@noinline"));
-        TEST_ASSERT_FALSE(sv_contains(f_root->content, "hidden_helper"));
-        TEST_ASSERT_FALSE(sv_contains(f_root->content, "test_ignored"));
-
-        /* Sub-namespace table pipe escaping */
-        TEST_ASSERT_TRUE(sv_contains(f_io->content, "Flush stream \\| pipe."));
+        DocQueryResult r = ae_doc_query(pslice, ae_doc_query_slice_make(NULL, 0u), arena);
+        TEST_ASSERT_FALSE(sv_contains(r.output, "==="));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "Ignored core root doc"));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "core_secret"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "// primitive types: u32\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// UTF-8 string view.\n@public\nstruct String;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// Terminate process immediately.\n@public @intrinsic\nfunc trap(message: String): never;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "------\nnamespace ds::\n  Explicit-allocator data structures.\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "------\nnamespace os::\n  Cross-platform OS abstractions.\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "------\nnamespace [test] testing::\n  Unit test assertions.\n"));
+        /* Header-only: String fields must not expand in root namespace view */
+        TEST_ASSERT_FALSE(sv_contains(r.output, "data: &readonly u8"));
+        /* Sub-namespaces come after declarations */
+        const char *p_trap = strstr((const char *)r.output.data, "func trap");
+        const char *p_sep = strstr((const char *)r.output.data, "------\nnamespace ds::");
+        TEST_ASSERT_NOT_NULL(p_trap);
+        TEST_ASSERT_NOT_NULL(p_sep);
+        TEST_ASSERT_TRUE(p_trap < p_sep);
     }
 
-    /* 2. Include-internal mode exports secret.doc.md and private fields */
+    /* 2. Namespace query (os): full docs for types (header-only) + ------ sub-namespace at end */
     {
-        DocOptions opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.title = ae_string_view_from_cstr("demo_lib");
-        opts.target_triple = ae_string_view_from_cstr("linux-x86_64-gnu");
-        opts.include_internal = true;
-        opts.check_only = false;
+        StringView q[1] = {AE_STRING_VIEW_LIT("os")};
+        DocQueryResult r = ae_doc_query(pslice, ae_doc_query_slice_make(q, 1u), arena);
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== os (namespace) ===\nCross-platform OS abstractions.\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// Opaque handle.\n@public\nstruct Entropy;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// File access mode.\n@public\nenum FileAccess: u8;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// Seek position.\n@public\nvariant SeekPos: u8;\n"));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "Read = 0_u8"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "------\nnamespace os::windows::\n  Win32 platform bindings.\n"));
+    }
 
-        DocGenerateResult res = ae_doc_generate(
-            ae_doc_unit_input_slice_make(units, 3u),
-            ae_doc_overview_input_slice_make(overviews, 2u),
-            &opts,
-            arena
-        );
-        TEST_ASSERT_TRUE(res.ok);
-        TEST_ASSERT_EQUAL_UINT64(3u, res.files.count);
+    /* 3. Type queries: incomplete struct, private-field struct {}, enum, variant, primitive host */
+    {
+        StringView q[5] = {
+            AE_STRING_VIEW_LIT("os::Entropy"),
+            AE_STRING_VIEW_LIT("ds::HashMap"),
+            AE_STRING_VIEW_LIT("os::FileAccess"),
+            AE_STRING_VIEW_LIT("os::SeekPos"),
+            AE_STRING_VIEW_LIT("u32"),
+        };
+        DocQueryResult r = ae_doc_query(pslice, ae_doc_query_slice_make(q, 5u), arena);
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== os::Entropy (type) ===\n/// Opaque handle.\n@public\nstruct Entropy;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== ds::HashMap (type) ===\n/// Open-addressed hash map.\n///\n/// Ownership: call `destroy` to free.\n@public\nstruct HashMap$[K, V] {}\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "func HashMap$[K, V]::new(): HashMap$[K, V];\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "/// Errors: `OutOfMemory` on growth failure.\n@public\nfunc HashMap$[K, V]::insert("));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "private fields"));
+        /* Associated functions stay in source order: new before insert */
+        const char *p_new = strstr((const char *)r.output.data, "HashMap$[K, V]::new");
+        const char *p_ins = strstr((const char *)r.output.data, "HashMap$[K, V]::insert");
+        TEST_ASSERT_NOT_NULL(p_new);
+        TEST_ASSERT_NOT_NULL(p_ins);
+        TEST_ASSERT_TRUE(p_new < p_ins);
 
-        const DocFile *f_root = find_doc_file(res.files, "doc.md");
-        const DocFile *f_sec = find_doc_file(res.files, "secret.doc.md");
-        TEST_ASSERT_NOT_NULL(f_root);
-        TEST_ASSERT_NOT_NULL(f_sec);
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "hidden_helper"));
-        TEST_ASSERT_TRUE(sv_contains(f_root->content, "@internal cur: usize,"));
-        TEST_ASSERT_TRUE(sv_contains(f_sec->content, "secret"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== os::FileAccess (type) ===\n/// File access mode.\n@public\nenum FileAccess: u8 {\n    Read = 0_u8,\n    Write = 1_u8,\n}\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== os::SeekPos (type) ===\n/// Seek position.\n@public\nvariant SeekPos: u8 {\n    Start: u64,\n    End: i64,\n}\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== u32 (type) ===\n/// Maximum u32 value.\n@public\nlet u32::MAX: u32;\n"));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "4294967295"));
+    }
+
+    /* 4. Single func/value, [test] prefix, core:: / . rejection, and Not found. */
+    {
+        StringView q[7] = {
+            AE_STRING_VIEW_LIT("u32::MAX"),
+            AE_STRING_VIEW_LIT("os::windows::STD_ERROR_HANDLE"),
+            AE_STRING_VIEW_LIT("testing::assert"),
+            AE_STRING_VIEW_LIT("ds::HashMap::insert"),
+            AE_STRING_VIEW_LIT("core::String"),
+            AE_STRING_VIEW_LIT("."),
+            AE_STRING_VIEW_LIT("ds::Missing"),
+        };
+        DocQueryResult r = ae_doc_query(pslice, ae_doc_query_slice_make(q, 7u), arena);
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== u32::MAX (value) ===\n/// Maximum u32 value.\n@public\nlet u32::MAX: u32;\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== os::windows::STD_ERROR_HANDLE (value) ===\n/// Standard error handle constant.\n@public\nlet STD_ERROR_HANDLE: u32;\n"));
+        TEST_ASSERT_FALSE(sv_contains(r.output, "0xFFFF_FFF4"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== [test] testing::assert (func) ===\n/// Assert condition is true.\n@public\nfunc assert(cond: bool, msg: String);\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== ds::HashMap::insert (func) ===\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== core::String ===\nNot found.\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== . ===\nNot found.\n"));
+        TEST_ASSERT_TRUE(sv_contains(r.output, "=== ds::Missing ===\nNot found.\n"));
     }
 
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
 }
 
-static void test_doc_warnings_and_check_only(void) {
+static void test_doc_empty_and_strict_comment_attachment(void) {
     SourceManager *sm = ae_source_manager_create();
     Arena *arena = ae_arena_create();
 
-    const char *bad_code =
-        "/// Dangling block line 1\n"
-        "/// Dangling block line 2\n"
-        "\n"
-        "/// Attached doc\n"
-        "@public\n"
-        "func foo(): i32 { /// inline misplaced\n"
-        "    let x = 1;\n"
-        "    /// inside body misplaced 1\n"
-        "    /// inside body misplaced 2\n"
-        "    return x;\n"
-        "}\n"
-        "/// Trailing dangling doc\n";
-
-    const Source *src = ae_source_manager_add_buffer(sm, "warn.ae", ae_string_view_from_cstr(bad_code));
-    SyntaxParseResult pr = ae_syntax_parse_ex(src, true, arena);
-    TEST_ASSERT_NOT_NULL(pr.program);
-
-    DocUnitInput units[1] = {
-        {src, pr.program, ae_string_view_from_cstr("warn.ae")},
+    /* Blank line breaks /// attachment; internal-only sub-namespace is pruned */
+    DocUnitInput dep_units[2] = {
+        parse_unit(sm, arena, "lib.ae",
+            "/// Detached comment.\n"
+            "\n"
+            "@public\n"
+            "func bare_fn(): bool { return true; }\n"),
+        parse_unit(sm, arena, "priv/secret.ae",
+            "/// Hidden.\n"
+            "@internal\n"
+            "func secret() {}\n"),
     };
+    DocPackageInput pkgs[2];
+    memset(pkgs, 0, sizeof(pkgs));
+    pkgs[0] = (DocPackageInput){
+        AE_STRING_VIEW_LIT("dep"), false, false,
+        ae_doc_unit_input_slice_make(dep_units, 2u),
+        ae_doc_overview_input_slice_make(NULL, 0u),
+    };
+    pkgs[1] = (DocPackageInput){
+        AE_STRING_VIEW_LIT("empty_dep"), false, false,
+        ae_doc_unit_input_slice_make(NULL, 0u),
+        ae_doc_overview_input_slice_make(NULL, 0u),
+    };
+    DocPackageInputSlice pslice = ae_doc_package_input_slice_make(pkgs, 2u);
 
-    /* 1. check_only = true fails with 4 coalesced warnings and emits zero files */
-    {
-        DocOptions opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.title = ae_string_view_from_cstr("warn_pkg");
-        opts.target_triple = ae_string_view_from_cstr("linux-x86_64-gnu");
-        opts.check_only = true;
-
-        DocGenerateResult res = ae_doc_generate(
-            ae_doc_unit_input_slice_make(units, 1u),
-            ae_doc_overview_input_slice_make(NULL, 0u),
-            &opts,
-            arena
-        );
-        TEST_ASSERT_FALSE(res.ok);
-        TEST_ASSERT_EQUAL_UINT64(0u, res.files.count);
-        TEST_ASSERT_EQUAL_UINT64(4u, res.diagnostics.count);
-        TEST_ASSERT_EQUAL_INT(DOC_WARN_DANGLING_DOC, (int)res.diagnostics.data[0].code);
-        TEST_ASSERT_EQUAL_INT(DOC_WARN_MISPLACED_DOC, (int)res.diagnostics.data[1].code);
-        TEST_ASSERT_EQUAL_INT(DOC_WARN_MISPLACED_DOC, (int)res.diagnostics.data[2].code);
-        TEST_ASSERT_EQUAL_INT(DOC_WARN_DANGLING_DOC, (int)res.diagnostics.data[3].code);
-    }
-
-    /* 2. check_only = false still produces doc.md alongside the 4 warnings */
-    {
-        DocOptions opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.title = ae_string_view_from_cstr("warn_pkg");
-        opts.target_triple = ae_string_view_from_cstr("linux-x86_64-gnu");
-        opts.check_only = false;
-
-        DocGenerateResult res = ae_doc_generate(
-            ae_doc_unit_input_slice_make(units, 1u),
-            ae_doc_overview_input_slice_make(NULL, 0u),
-            &opts,
-            arena
-        );
-        TEST_ASSERT_TRUE(res.ok);
-        TEST_ASSERT_EQUAL_UINT64(4u, res.diagnostics.count);
-        TEST_ASSERT_EQUAL_UINT64(1u, res.files.count);
-        TEST_ASSERT_TRUE(sv_contains(res.files.data[0].content, "Attached doc"));
-    }
+    StringView q[3] = {
+        AE_STRING_VIEW_LIT("dep"),
+        AE_STRING_VIEW_LIT("dep::priv"),
+        AE_STRING_VIEW_LIT("empty_dep"),
+    };
+    DocQueryResult r = ae_doc_query(pslice, ae_doc_query_slice_make(q, 3u), arena);
+    TEST_ASSERT_TRUE(sv_contains(r.output, "=== dep (namespace) ===\n@public\nfunc bare_fn(): bool;\n"));
+    TEST_ASSERT_FALSE(sv_contains(r.output, "Detached comment"));
+    TEST_ASSERT_FALSE(sv_contains(r.output, "namespace dep::priv::"));
+    TEST_ASSERT_TRUE(sv_contains(r.output, "=== dep::priv ===\nNot found.\n"));
+    TEST_ASSERT_TRUE(sv_contains(r.output, "=== empty_dep (namespace) ===\n"));
 
     ae_arena_destroy(arena);
     ae_source_manager_destroy(sm);
@@ -246,7 +292,7 @@ static void test_doc_warnings_and_check_only(void) {
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_doc_basic_namespaces_and_visibility);
-    RUN_TEST(test_doc_warnings_and_check_only);
+    RUN_TEST(test_doc_root_and_namespace_isomorphism);
+    RUN_TEST(test_doc_empty_and_strict_comment_attachment);
     return UNITY_END();
 }

@@ -1408,76 +1408,24 @@ static bool slice_has_annotation(SyntaxNodeSlice anns, const char *name) {
     return false;
 }
 
-static bool expr_is_public_doc_initializer(const SyntaxNode *expr) {
-    if (expr == NULL) return false;
-    switch (expr->kind) {
-    case SYNTAX_KIND_INTEGER_LITERAL_EXPR:
-    case SYNTAX_KIND_FLOAT_LITERAL_EXPR:
-    case SYNTAX_KIND_BYTE_LITERAL_EXPR:
-    case SYNTAX_KIND_RUNE_LITERAL_EXPR:
-    case SYNTAX_KIND_STRING_LITERAL_EXPR:
-    case SYNTAX_KIND_NAMED:
-    case SYNTAX_KIND_REFERENCE_TYPE:
-    case SYNTAX_KIND_FUNC_TYPE:
-        return true;
-
-    case SYNTAX_KIND_UNARY_EXPR:
-        return expr_is_public_doc_initializer(((const SyntaxUnaryExpr *)expr)->operand);
-
-    case SYNTAX_KIND_BINARY_EXPR: {
-        const SyntaxBinaryExpr *be = (const SyntaxBinaryExpr *)expr;
-        return expr_is_public_doc_initializer(be->left) &&
-               expr_is_public_doc_initializer(be->right);
-    }
-
-    case SYNTAX_KIND_PARENTHESIZED_EXPR:
-        return expr_is_public_doc_initializer(((const SyntaxParenthesizedExpr *)expr)->expression);
-
-    case SYNTAX_KIND_BUILTIN_EXPR: {
-        const SyntaxBuiltinExpr *bi = (const SyntaxBuiltinExpr *)expr;
-        StringView bn = bi->name->value;
-        if (ae_string_view_equal(bn, AE_STRING_VIEW_LIT("uninit")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("embed")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("file")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("function")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("line")) ||
-            ae_string_view_equal(bn, AE_STRING_VIEW_LIT("column"))) {
-            return false;
-        }
-        for (size_t i = 0u; i < bi->arguments.count; ++i) {
-            if (!expr_is_public_doc_initializer(bi->arguments.data[i])) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    default:
-        return false;
-    }
-}
-
 static void fmt_sig_member_body(
     FmtCtx *f,
     SyntaxNodeSlice members,
     bool is_struct_or_union,
-    bool include_internal_fields,
     bool has_requires
 ) {
     size_t visible_cnt = 0u;
-    bool has_hidden = false;
     for (size_t i = 0u; i < members.count; ++i) {
-        if (is_struct_or_union && !include_internal_fields) {
+        if (is_struct_or_union) {
             const SyntaxField *fl = (const SyntaxField *)members.data[i];
             if (slice_has_annotation(fl->annotations, "internal")) {
-                has_hidden = true;
                 continue;
             }
         }
         visible_cnt += 1u;
     }
 
-    if (visible_cnt == 0u && !has_hidden) {
+    if (visible_cnt == 0u) {
         buf_puts(&f->out, has_requires ? "\n{}" : " {}");
         return;
     }
@@ -1485,7 +1433,7 @@ static void fmt_sig_member_body(
     buf_puts(&f->out, has_requires ? "\n{\n" : " {\n");
     for (size_t i = 0u; i < members.count; ++i) {
         const SyntaxNode *m = members.data[i];
-        if (is_struct_or_union && !include_internal_fields) {
+        if (is_struct_or_union) {
             const SyntaxField *fl = (const SyntaxField *)m;
             if (slice_has_annotation(fl->annotations, "internal")) {
                 continue;
@@ -1494,10 +1442,6 @@ static void fmt_sig_member_body(
         buf_indent(&f->out, 1u);
         fmt_node(f, m, 1u);
         buf_puts(&f->out, ",\n");
-    }
-    if (has_hidden) {
-        buf_indent(&f->out, 1u);
-        buf_puts(&f->out, "// private fields\n");
     }
     buf_putc(&f->out, '}');
 }
@@ -1521,7 +1465,7 @@ static void fmt_doc_func_annotations(FmtCtx *f, SyntaxNodeSlice anns) {
 StringView ae_fmt_decl_signature(
     const Source *source,
     const SyntaxNode *decl,
-    bool include_internal_fields,
+    bool header_only,
     Arena *result_arena
 ) {
     if (source == NULL || decl == NULL || result_arena == NULL) {
@@ -1567,10 +1511,10 @@ StringView ae_fmt_decl_signature(
         if (reqs.count > 0u) {
             fmt_require_list(&ctx, reqs, after_hdr);
         }
-        if (!has_body) {
+        if (!has_body || header_only) {
             buf_putc(&ctx.out, ';');
         } else {
-            fmt_sig_member_body(&ctx, fields, true, include_internal_fields, reqs.count > 0u);
+            fmt_sig_member_body(&ctx, fields, true, reqs.count > 0u);
         }
         break;
     }
@@ -1595,10 +1539,10 @@ StringView ae_fmt_decl_signature(
         if (vd->require_clauses.count > 0u) {
             fmt_require_list(&ctx, vd->require_clauses, vd->tag_type->span.end);
         }
-        if (!vd->has_body) {
+        if (!vd->has_body || header_only) {
             buf_putc(&ctx.out, ';');
         } else {
-            fmt_sig_member_body(&ctx, vd->cases, false, true, vd->require_clauses.count > 0u);
+            fmt_sig_member_body(&ctx, vd->cases, false, vd->require_clauses.count > 0u);
         }
         break;
     }
@@ -1613,10 +1557,10 @@ StringView ae_fmt_decl_signature(
         buf_put_sv(&ctx.out, ed->name->value);
         buf_puts(&ctx.out, ": ");
         fmt_type(&ctx, ed->underlying_type, 0u);
-        if (!ed->has_body) {
+        if (!ed->has_body || header_only) {
             buf_putc(&ctx.out, ';');
         } else {
-            fmt_sig_member_body(&ctx, ed->members, false, true, false);
+            fmt_sig_member_body(&ctx, ed->members, false, false);
         }
         break;
     }
@@ -1636,11 +1580,6 @@ StringView ae_fmt_decl_signature(
         buf_put_sv(&ctx.out, ld->name->value);
         buf_puts(&ctx.out, ": ");
         fmt_type(&ctx, ld->type, 0u);
-        if (ld->initializer != NULL &&
-            (include_internal_fields || expr_is_public_doc_initializer(ld->initializer))) {
-            buf_puts(&ctx.out, " = ");
-            fmt_expr(&ctx, ld->initializer, 0u, 1u, false);
-        }
         buf_putc(&ctx.out, ';');
         break;
     }
@@ -1685,6 +1624,7 @@ StringView ae_fmt_decl_signature(
         if (fd->require_clauses.count > 0u) {
             fmt_require_list(&ctx, fd->require_clauses, after_sig);
         }
+        buf_putc(&ctx.out, ';');
         break;
     }
 
